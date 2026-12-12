@@ -1,6 +1,6 @@
 # Typesjekk, tester og bygging for hver push og pull request. Ingenting
-# legges ut: bildet bygges bare for å se at Dockerfile og compose-filene
-# fortsatt virker. Klokka (klokke/) bygges ikke her; den trenger Connect IQ.
+# legges ut her: bildet bygges bare for å se at Dockerfile og compose-filene
+# fortsatt virker. Bildet som legges ut på ghcr.io, bygges av bilde.yml. Klokka (klokke/) bygges ikke her; den trenger Connect IQ.
 name: CI
 
 on:

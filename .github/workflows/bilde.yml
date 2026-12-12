@@ -1,0 +1,62 @@
+# Bygger Docker-bildet for arm64 (Raspberry Pi) og x86, og legger det ut på
+# GitHub Container Registry: ghcr.io/<eier>/<repo>. Klubber kan da hente et
+# ferdig bilde (BILDE i «.env», se .env.eksempel) i stedet for å bygge selv.
+#
+#   main        → :latest, :main og :sha-<kort hash>
+#   tagg v1.2.3 → :1.2.3 og :1.2
+#
+# Bildet pakker kildekoden det er bygget av (kilde-steget i Dockerfile), så
+# AGPL-tilbudet på /kildekode følger med.
+name: Bilde
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: bilde-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bilde:
+    name: Bygg og legg ut bildet
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=ref,event=branch
+            type=sha
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable={{is_default_branch}}
+          labels: |
+            org.opencontainers.image.title=O-løyper
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
+      - uses: docker/build-push-action@v6
+        with:
+          # Utsjekkingen, med .git, så kilde-steget kan bruke git archive.
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

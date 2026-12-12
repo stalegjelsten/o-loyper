@@ -12,8 +12,10 @@ npm test
 Et nytt worktree har ikke `node_modules` — kjør `npm ci` der først. Hjelpen,
 `.env.eksempel` og dokumentasjonen oppdateres i samme commit som funksjonen
 (se «Hjelp og veiledninger» under). CI (`.github/workflows/ci.yml`) kjører
-typesjekk, tester og bygging, og bygger og starter Docker-bildet; det legges
-ikke ut noe bilde. Klokka (`klokke/`) bygges med `klokke/bygg.sh`, som
+typesjekk, tester og bygging, og bygger og starter Docker-bildet. På GitHub
+legger `.github/workflows/bilde.yml` ut bildet for arm64 og x86 på ghcr.io
+(`latest` fra main, versjoner fra tagger `v*`), og compose-filene bruker det
+når `BILDE` er satt i `.env`. Klokka (`klokke/`) bygges med `klokke/bygg.sh`, som
 trenger Connect IQ SDK, og er ikke med i CI.
 
 Hvor koden pushes og hvordan en tjeneste rulles ut, hører til den som kjører
