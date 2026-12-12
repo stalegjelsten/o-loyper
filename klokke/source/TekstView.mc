@@ -105,6 +105,43 @@ class TekstView extends WatchUi.View {
         return erStor() ? VALG[idx] : SMA[idx];
     }
 
+    // Ett valg i hjulet, med fargen som er satt. «←» og «␣» finnes ikke i
+    // fontene på mange klokker (FR 965 viser «?»), så de tegnes som streker,
+    // like store som en bokstav i fonten.
+    function tegnValg(dc as Graphics.Dc, x as Lang.Number, y as Lang.Number, i as Lang.Number,
+            font as Graphics.FontType) as Void {
+        var n = VALG.size();
+        var idx = (i + n) % n;
+        if (idx != 1 && idx != 2) {
+            dc.drawText(x, y, font, visningstegn(idx),
+                Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+            return;
+        }
+        // Halve bredden og strektykkelsen, etter bokstavhøyden.
+        var s = (dc.getFontHeight(font) * 0.28).toNumber();
+        if (s < 5) {
+            s = 5;
+        }
+        var t = s / 4;
+        if (t < 2) {
+            t = 2;
+        }
+        if (idx == 1) {
+            // Slett: en pil mot venstre.
+            var spiss = x - s;
+            var hode = (s * 0.8).toNumber();
+            dc.fillPolygon([ [spiss, y], [spiss + hode, y - hode * 2 / 3], [spiss + hode, y + hode * 2 / 3] ]);
+            dc.fillRectangle(spiss + hode - 1, y - t / 2, x + s - (spiss + hode - 1), t);
+        } else {
+            // Mellomrom: en klamme åpen oppover.
+            var bunn = y + s / 2;
+            var topp = y - s / 6;
+            dc.fillRectangle(x - s, bunn - t, s * 2, t);
+            dc.fillRectangle(x - s, topp, t, bunn - topp);
+            dc.fillRectangle(x + s - t, topp, t, bunn - topp);
+        }
+    }
+
     function onUpdate(dc as Graphics.Dc) as Void {
         var w = dc.getWidth();
         var h = dc.getHeight();
@@ -137,13 +174,13 @@ class TekstView extends WatchUi.View {
         var hjulY = (h * 0.54).toNumber();
         var stegX = (w * 0.22).toNumber();
         dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt - stegX * 2, hjulY, Graphics.FONT_XTINY, visningstegn(plass - 2), senter);
-        dc.drawText(midt - stegX, hjulY, Graphics.FONT_SMALL, visningstegn(plass - 1), senter);
-        dc.drawText(midt + stegX, hjulY, Graphics.FONT_SMALL, visningstegn(plass + 1), senter);
-        dc.drawText(midt + stegX * 2, hjulY, Graphics.FONT_XTINY, visningstegn(plass + 2), senter);
+        tegnValg(dc, midt - stegX * 2, hjulY, plass - 2, Graphics.FONT_XTINY);
+        tegnValg(dc, midt - stegX, hjulY, plass - 1, Graphics.FONT_SMALL);
+        tegnValg(dc, midt + stegX, hjulY, plass + 1, Graphics.FONT_SMALL);
+        tegnValg(dc, midt + stegX * 2, hjulY, plass + 2, Graphics.FONT_XTINY);
 
         dc.setColor(aktivFarge, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt, hjulY, Graphics.FONT_LARGE, visningstegn(plass), senter);
+        tegnValg(dc, midt, hjulY, plass, Graphics.FONT_LARGE);
         var oppY = (h * 0.40).toNumber();
         var nedY = (h * 0.68).toNumber();
         dc.fillPolygon([ [midt, oppY - 5], [midt - 6, oppY + 2], [midt + 6, oppY + 2] ]);

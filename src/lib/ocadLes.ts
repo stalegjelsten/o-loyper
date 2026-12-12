@@ -53,7 +53,47 @@ export async function lesOcadFil(buffer: ArrayBuffer) {
   kobleStrengerTilObjekter(buffer, ocad.parameterStrings)
   fyllUtKoordinatsystem(ocad.parameterStrings)
   if (versjon >= 12) rettObjektstrenger(buffer, ocad.objects as unknown as Lestobjekt12[])
+  rettTekster(buffer, ocad.objects as unknown as Lestobjekttekst[], versjon)
   return ocad
+}
+
+export interface Lestobjekttekst {
+  nItem: number
+  nText: number
+  unicode?: boolean
+  text?: string
+  helTekst?: string
+  objIndex: { pos: number }
+}
+
+/**
+ * Teksten på tekstobjektene, slik den står i fila (`helTekst`), til tegneren.
+ *
+ * ocad2geojson kutter mellomrom, tabulatorer og linjeskift i begge ender av
+ * teksten (`trim`). En tegnforklaring der hver linje begynner med en
+ * tabulator, fikk da den første linja inntil venstre kant, oppå symbolet.
+ * Her leses den på nytt der biblioteket leste den: etter objekthodet (40 byte
+ * før OCAD 12, 56 fra 12) og koordinatene, med vognretur tatt bort. `text`
+ * står som før, siden resten av appen sammenlikner den (koder, navn).
+ */
+export function rettTekster(buffer: ArrayBuffer, objekter: Lestobjekttekst[], versjon: number): void {
+  const dv = new DataView(buffer)
+  const hode = versjon >= 12 ? 56 : 40
+  for (const o of objekter) {
+    if (!o.nText || o.text === undefined) continue
+    const start = o.objIndex.pos + hode + o.nItem * 8
+    const bredde = o.unicode ? 1 : 2
+    let tekst = ''
+    for (let i = 0; i < o.nText * (o.unicode ? 2 : 4); i++) {
+      const p = start + i * bredde
+      if (p + bredde > dv.byteLength) break
+      const c = o.unicode ? dv.getUint8(p) : dv.getUint16(p, true)
+      if (!c) break
+      if (c !== 13) tekst += String.fromCharCode(c)
+    }
+    // Leste vi noe annet enn biblioteket (utenom endene), er plassen feil.
+    if (tekst !== o.text && tekst.trim() === o.text) o.helTekst = tekst
+  }
 }
 
 /**

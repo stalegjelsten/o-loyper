@@ -5775,7 +5775,13 @@ button.liten.pa {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .handtak-kropp .handtak-knott {
+  /*
+   * Knotten er tom (ingen etikett), og `.handtak-knott:empty` skjuler tomme
+   * knotter med mus. Her er knotten selve håndtaket, så den skal stå.
+   */
+  .handtak-kropp .handtak-knott,
+  .handtak-kropp .handtak-knott:empty {
+    display: block;
     --b: 18px;
     --h: 18px;
     border-width: 2px;

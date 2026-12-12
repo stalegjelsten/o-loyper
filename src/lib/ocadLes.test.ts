@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ocadToGeoJson } from 'ocad2geojson'
-import { fyllUtKoordinatsystem, lesOcadFil } from './ocadLes'
+import { fyllUtKoordinatsystem, lesOcadFil, rettTekster } from './ocadLes'
 import { ocadVersjon } from './ocadVersjon'
 import { readCourseFile } from './courseFile'
 
@@ -92,5 +92,24 @@ describe.skipIf(!existsSync(OCAD9))('lesOcadFil mot en ekte OCAD 9-fil', () => {
     const geojson = ocadToGeoJson(ocad)
     expect(geojson.features.length).toBeGreaterThan(0)
     expect(ocad.getCrs().scale).toBe(10000)
+  })
+})
+
+describe('rettTekster', () => {
+  it('tar vare på tabulatoren først i teksten, som ocad2geojson kutter bort', () => {
+    // Et objekt i OCAD 11: 40 byte hode, én koordinat (8 byte), så teksten i UTF-16.
+    const rå = '\tdyrket mark\t\r\n\thage'
+    const buffer = new ArrayBuffer(100 + 40 + 8 + rå.length * 2 + 2)
+    const dv = new DataView(buffer)
+    for (let i = 0; i < rå.length; i++) dv.setUint16(100 + 48 + i * 2, rå.charCodeAt(i), true)
+    const objekt = { nItem: 1, nText: 6, unicode: false, text: 'dyrket mark\t\n\thage', objIndex: { pos: 100 } }
+    rettTekster(buffer, [objekt], 11)
+    expect(objekt).toMatchObject({ text: 'dyrket mark\t\n\thage', helTekst: '\tdyrket mark\t\n\thage' })
+  })
+
+  it('rører ikke teksten når det som står på plassen, er noe annet', () => {
+    const objekt = { nItem: 0, nText: 1, unicode: false, text: 'Myra', objIndex: { pos: 0 } }
+    rettTekster(new ArrayBuffer(64), [objekt], 12)
+    expect(objekt).not.toHaveProperty('helTekst')
   })
 })

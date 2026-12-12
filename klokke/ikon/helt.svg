@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="720" viewBox="0 0 1440 720">
+  <!-- Heltebildet til Connect IQ Store (1440 × 720). lag.sh tegner det til
+       butikk-helt-1440x720.png. Samme farger og motiv som startikonet. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#9427c2"/>
+      <stop offset="1" stop-color="#5a1080"/>
+    </linearGradient>
+    <radialGradient id="glass" cx="0.4" cy="0.35" r="0.75">
+      <stop offset="0" stop-color="#2a1236"/>
+      <stop offset="1" stop-color="#0d0612"/>
+    </radialGradient>
+    <linearGradient id="kant" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d9d4de"/>
+      <stop offset="0.5" stop-color="#7d7486"/>
+      <stop offset="1" stop-color="#cfc9d6"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1440" height="720" fill="url(#bg)"/>
+
+  <!-- En løype i bakgrunnen, svakt, over teksten: start, poster og mål. -->
+  <g fill="none" stroke="#fff" stroke-opacity="0.14" stroke-width="6" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M700 60 L742 112 L680 128 Z"/>
+    <line x1="760" y1="94" x2="852" y2="82"/>
+    <circle cx="900" cy="76" r="46"/>
+    <line x1="946" y1="84" x2="1064" y2="112"/>
+    <circle cx="1110" cy="122" r="46"/>
+    <line x1="1154" y1="110" x2="1244" y2="80"/>
+    <circle cx="1290" cy="66" r="46"/>
+    <line x1="1320" y1="102" x2="1360" y2="150"/>
+    <circle cx="1392" cy="188" r="34"/>
+    <circle cx="1392" cy="188" r="48"/>
+  </g>
+
+  <!-- Klokka med motivet fra ikonet på skjermen. -->
+  <g transform="translate(330 360)">
+    <rect x="-95" y="-300" width="190" height="120" rx="30" fill="#1b1020"/>
+    <rect x="-95" y="180" width="190" height="120" rx="30" fill="#1b1020"/>
+    <circle r="232" fill="url(#kant)"/>
+    <circle r="214" fill="#1b1020"/>
+    <circle r="190" fill="url(#glass)"/>
+    <rect x="224" y="-50" width="22" height="34" rx="6" fill="#bdb5c6"/>
+    <rect x="224" y="40" width="22" height="34" rx="6" fill="#bdb5c6"/>
+    <rect x="-246" y="-50" width="22" height="34" rx="6" fill="#bdb5c6"/>
+    <!-- Motivet i ikon.svg (40 × 40), skalert til skjermen. -->
+    <g transform="translate(-150 -170) scale(7.4)" fill="none" stroke="#c77dea" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M11.9 23.2 L14.1 32.3 L5.2 29.7 Z"/>
+      <line x1="12.3" y1="21.7" x2="13.6" y2="17.3"/>
+      <circle cx="15.4" cy="11" r="5"/>
+      <line x1="20.1" y1="15.6" x2="24.7" y2="20"/>
+      <circle cx="29.4" cy="24.6" r="5"/>
+    </g>
+    <text x="0" y="150" text-anchor="middle" font-family="Avenir Next, Helvetica Neue, Arial, sans-serif" font-weight="600" font-size="40" fill="#fff">48 m</text>
+  </g>
+
+  <!-- Navn og hva appen gjør. -->
+  <g font-family="Avenir Next, Helvetica Neue, Arial, sans-serif" fill="#fff">
+    <text x="660" y="300" font-size="132" font-weight="700" letter-spacing="-2">O-løyper</text>
+    <text x="664" y="384" font-size="46" font-weight="500" fill-opacity="0.92">Postutsetting og løypekontroll</text>
+    <text x="664" y="442" font-size="46" font-weight="500" fill-opacity="0.92">Løp med klokka som brikke</text>
+    <text x="666" y="530" font-size="30" font-weight="500" fill-opacity="0.7">For klubber med egen O-løyper-server</text>
+  </g>
+</svg>

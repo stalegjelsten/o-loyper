@@ -574,6 +574,46 @@ describe('tegnOcad', () => {
     expect(tekst!.ordrom).toBeCloseTo(mellomrom)
   })
 
+  it('trykker Arial Narrow sammen på tvers, så den ikke blir bredere enn i OCAD', () => {
+    const t = tegnOcad(
+      kart(
+        [{ type: 4, symNum: 4000, fontName: 'Arial Narrow', fontColor: SVART, fontSize: 100, alignment: 2 }],
+        [{ objType: 5, sym: 4000, ang: 0, text: 'VÅGSBYGD', coordinates: [pkt(0, 0), pkt(4000, 0), pkt(4000, 1000), pkt(0, 1000)] }],
+      ),
+    )
+    const [tekst] = alle(t.liste.lag.get(SVART), 'tekst') as Tekst[]
+    expect(tekst!.smal).toBeCloseTo(0.82)
+    const vanlig = linjebredde('VÅGSBYGD', { størrelse: tekst!.størrelse, fet: false })
+    expect(linjebredde('VÅGSBYGD', tekst!)).toBeCloseTo(vanlig * 0.82)
+  })
+
+  it('setter teksten etter en tabulator ved tabulatorstoppet, og gjentar avstanden etter det siste', () => {
+    // Slik er en tegnforklaring bygget: symbolet til venstre, teksten ved tabulatoren.
+    const t = tegnOcad(
+      kart(
+        [{ type: 4, symNum: 4000, fontName: 'Arial', fontColor: SVART, fontSize: 70, nTabs: 1, tabs: [1500, 0], paraSpace: -20 }],
+        [{ objType: 4, sym: 4000, ang: 0, text: 'x', helTekst: '\tTEGNFORKLARING\t\n\thøydekurver\t\ta\tb', coordinates: [pkt(0, 0)] }],
+      ),
+    )
+    const tekster = alle(t.liste.lag.get(SVART), 'tekst') as Tekst[]
+    expect(tekster.map((p) => p.linjer[0])).toEqual(['TEGNFORKLARING', 'høydekurver', 'a', 'b'])
+    expect(tekster.map((p) => p.x)).toEqual([15, 15, 45, 60].map((x) => expect.closeTo(x)))
+    const størrelse = (7 * 25.4) / 72
+    // Hver linje er et avsnitt, og avsnittsluften (−0,2 mm) kommer i tillegg.
+    expect(tekster[1]!.y).toBeCloseTo(-(størrelse * 1.2 - 0.2))
+  })
+
+  it('tegner ikke tekst i en symbolskrift, som ville blitt tilfeldige bokstaver', () => {
+    const t = tegnOcad(
+      kart(
+        [{ type: 4, symNum: 4000, fontName: 'SKTFSYMBOLTTN1', fontColor: SVART, fontSize: 100 }],
+        [{ objType: 4, sym: 4000, ang: 0, text: '¨', coordinates: [pkt(0, 0)] }],
+      ),
+    )
+    expect(alle(t.liste.lag.get(SVART), 'tekst')).toEqual([])
+    expect(t.advarsler.join()).toMatch(/symbolskrift/)
+  })
+
   it('sier fra om det som ikke tegnes riktig', () => {
     const t = tegnOcad(
       kart(
