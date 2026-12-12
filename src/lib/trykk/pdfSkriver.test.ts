@@ -109,6 +109,17 @@ describe('sideinnhold', () => {
     expect(ut).toContain(`2 0 0 2 ${tall(10 - bredde)} 0 Tm (a b) Tj\n0 Tc 0 Tw ET\n`)
   })
 
+  it('trykker smal skrift sammen på tvers i tekstmatrisa, med rommet delt på smalheten', () => {
+    const liste = new Tegneliste()
+    liste.tekst(SVART.nummer, {
+      x: 0, y: 0, vinkel: 0, størrelse: 2, linjeavstand: 3, smal: 0.5,
+      linjer: ['ab'], fet: false, kursiv: false, juster: 'venstre', bokstavrom: 0.2,
+    })
+    const ut = tekst(liste)
+    expect(ut).toContain('BT /F1 1 Tf 0.2 Tc\n')
+    expect(ut).toContain('1 0 0 2 0 0 Tm (ab) Tj\n')
+  })
+
   it('dreier tekst om ankerpunktet', () => {
     const liste = new Tegneliste()
     liste.tekst(SVART.nummer, {

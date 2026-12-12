@@ -41,7 +41,7 @@ import type { Punkt } from '../types'
 import { justertCmyk, type Fargejustering, type Kartfarge } from '../fargejustering'
 import { iKopiene, medSymboljustering, overtrykksfarge, type Symboljustering } from './symboljustering'
 import { nordlinjeCss, nordlinjefarge, type Nordlinjefarge } from './nordlinjevalg'
-import { linjebredde, tekstbredde, type Tekstrom } from './tekstbredde'
+import { linjebredde, smalhetFor, tekstbredde, type Tekstrom } from './tekstbredde'
 import {
   ENDE_BUTT,
   ENDE_RUND,
@@ -154,6 +154,14 @@ export interface OcadSymbol {
   charSpace?: number
   /** Bredden på et mellomrom, i prosent av det vanlige (100). */
   wordSpace?: number
+  /** Luft etter hvert avsnitt, i hundredels millimeter (kan være negativ). */
+  paraSpace?: number
+  /** Innrykk for første linje i avsnittet og for de andre, i hundredels millimeter. */
+  indentFirst?: number
+  indentOther?: number
+  /** Tabulatorene, i hundredels millimeter fra venstre kant; de `nTabs` første gjelder. */
+  nTabs?: number
+  tabs?: number[]
 }
 
 export interface OcadObjekt {
@@ -164,6 +172,8 @@ export interface OcadObjekt {
   col?: number
   lineWidth?: number
   text?: string
+  /** Teksten med mellomrom, tabulatorer og linjeskift i endene (`rettTekster`). */
+  helTekst?: string
   coordinates: OcadKoordinat[]
   objIndex?: { status?: number }
 }
@@ -1153,11 +1163,21 @@ function tegnTekst(k: Kontekst, s: OcadSymbol, o: OcadObjekt): void {
   if (!k.farger.has(s.fontColor ?? -1) || !o.text) return
   const anker = o.coordinates[0]
   if (!anker) return
+  if (s.fontName && SYMBOLSKRIFT.test(s.fontName)) {
+    // Tegnene i en symbolskrift er bilder (kulturminner, piler …), og ville
+    // blitt tilfeldige bokstaver i Helvetica.
+    k.advarsler.add(`Symbol ${s.number} bruker symbolskrifta ${s.fontName}, og er ikke tegnet`)
+    return
+  }
 
   // Skriftstørrelsen står i tidels punkt. Ett punkt er 1/72 tomme.
   const størrelse = (((s.fontSize ?? 0) / 10) * 25.4) / 72
   if (størrelse <= 0) return
   const linjeavstand = (størrelse * (s.lineSpace || 120)) / 100
+  /** Luften etter et avsnitt kommer i tillegg til linjeavstanden. */
+  const avsnittsluft = (s.paraSpace ?? 0) / 100
+  const innrykkFørste = (s.indentFirst ?? 0) / 100
+  const innrykkAndre = (s.indentOther ?? 0) / 100
 
   // Justeringen: bit 0–1 vannrett (venstre, midt, høyre, hele linja),
   // bit 2–3 loddrett (grunnlinja, midt, toppen).
@@ -1166,16 +1186,24 @@ function tegnTekst(k: Kontekst, s: OcadSymbol, o: OcadObjekt): void {
   const juster = vannrett === 1 ? 'midt' : vannrett === 2 ? 'høyre' : 'venstre'
   const vinkel = rad(o.ang)
   const fet = (s.weight ?? 400) > 550
+  const smal = smalhetFor(s.fontName)
 
   // Bokstav- og ordrommet regnes i prosent av et mellomrom.
-  const mellomrom = tekstbredde(' ') * størrelse
+  const mellomrom = tekstbredde(' ') * størrelse * smal
   const rom: Tekstrom = {
     størrelse,
     fet,
+    smal,
     bokstavrom: ((s.charSpace ?? 0) / 100) * mellomrom,
     ordrom: (((s.wordSpace ?? 100) - 100) / 100) * mellomrom,
   }
-  let linjer = o.text.split(/\r\n|\r|\n/)
+  const tabber = (s.tabs ?? []).slice(0, s.nTabs ?? 0).map((t) => t / 100).filter((t) => t > 0)
+  // Uten tabulatorer i symbolet står de med åtte gjennomsnittlige bokstavers
+  // mellomrom (0,441 av skriftstørrelsen i Arial), som i OpenOrienteering Mapper.
+  const tabsteg = tabber.length
+    ? tabber[tabber.length - 1]! - (tabber[tabber.length - 2] ?? 0)
+    : 8 * 0.441 * størrelse * smal
+  let linjer = (o.helTekst ?? o.text).replace(/\s+$/, '').split(/\r\n|\r|\n/)
   /** Linjene som slutter et avsnitt, og derfor ikke strekkes ut til hele bredden. */
   let avsnittslutt = linjer.map(() => true)
   let boksbredde = 0
@@ -1190,7 +1218,7 @@ function tegnTekst(k: Kontekst, s: OcadSymbol, o: OcadObjekt): void {
     const tv = o.coordinates[3]!
     const th = o.coordinates[2]!
     boksbredde = Math.hypot(th[0]! - tv[0]!, th[1]! - tv[1]!) / 100
-    const brutt = bruttOm(linjer, boksbredde, rom)
+    const brutt = bruttOm(linjer, boksbredde - Math.max(innrykkFørste, innrykkAndre, 0), rom)
     linjer = brutt.linjer
     avsnittslutt = brutt.avsnittslutt
     const andel = juster === 'høyre' ? 1 : juster === 'midt' ? 0.5 : 0
@@ -1199,37 +1227,72 @@ function tegnTekst(k: Kontekst, s: OcadSymbol, o: OcadObjekt): void {
     const ned = størrelse * OVERHØYDE
     x += Math.sin(vinkel) * ned
     y -= Math.cos(vinkel) * ned
-  } else if (loddrett) {
+  }
+
+  // Hvor langt ned hver linje står under den første: linjeavstanden, og
+  // luften etter hvert avsnitt som er slutt.
+  const nedover: number[] = []
+  linjer.forEach((_, i) => {
+    nedover.push(i === 0 ? 0 : nedover[i - 1]! + linjeavstand + (avsnittslutt[i - 1] ? avsnittsluft : 0))
+  })
+  if (o.objType !== 5 && loddrett) {
     // Ankeret er toppen av teksten (8) eller midten av den (4), ikke
     // grunnlinja til første linje — slik står tekstene i en tegnforklaring.
     const topp = størrelse * OVERHØYDE
-    const ned = loddrett === 8 ? topp : (topp - (linjer.length - 1) * linjeavstand) / 2
+    const ned = loddrett === 8 ? topp : (topp - nedover[nedover.length - 1]!) / 2
     x += Math.sin(vinkel) * ned
     y -= Math.cos(vinkel) * ned
   }
 
-  const felles = { vinkel, størrelse, linjeavstand, fet, kursiv: !!s.italic, juster } as const
+  const felles = { vinkel, størrelse, linjeavstand, fet, kursiv: !!s.italic, smal: smal === 1 ? undefined : smal } as const
   const bokstavrom = rom.bokstavrom || undefined
   const ordrom = rom.ordrom || undefined
+  /** Punktet `langs` millimeter bortover linja og `ned` millimeter ned fra ankeret. */
+  const punkt = (langs: number, ned: number) => ({
+    x: x + Math.cos(vinkel) * langs + Math.sin(vinkel) * ned,
+    y: y + Math.sin(vinkel) * langs - Math.cos(vinkel) * ned,
+  })
 
-  if (vannrett === 3 && boksbredde > 0) {
-    // Hele linja: hver linje i boksen strekkes ut til kantene med større
-    // mellomrom, bortsett fra den siste i hvert avsnitt.
-    linjer.forEach((linje, i) => {
-      const ord = linje.split(' ').length - 1
-      const luft = boksbredde - linjebredde(linje, rom)
-      const strekk = !avsnittslutt[i] && ord > 0 && luft > 0
-      k.liste.tekst(s.fontColor!, {
-        ...felles,
-        x: x + Math.sin(vinkel) * i * linjeavstand,
-        y: y - Math.cos(vinkel) * i * linjeavstand,
-        linjer: [linje],
-        bokstavrom,
-        ordrom: strekk ? (rom.ordrom ?? 0) + luft / ord : ordrom,
-      })
-    })
+  const særlig =
+    vannrett === 3 && boksbredde > 0 ||
+    avsnittsluft !== 0 ||
+    innrykkFørste !== 0 ||
+    innrykkAndre !== 0 ||
+    linjer.some((l) => l.includes('\t'))
+  if (!særlig) {
+    k.liste.tekst(s.fontColor!, { ...felles, x, y, linjer, juster, bokstavrom, ordrom })
   } else {
-    k.liste.tekst(s.fontColor!, { ...felles, x, y, linjer, bokstavrom, ordrom })
+    // Linje for linje: hver får sin egen plass ned, sitt innrykk, og biter
+    // satt ved tabulatorene.
+    linjer.forEach((linje, i) => {
+      const førsteIAvsnitt = i === 0 || avsnittslutt[i - 1]!
+      const innrykk = førsteIAvsnitt ? innrykkFørste : innrykkAndre
+      const biter = tabulert(linje, rom, innrykk, tabber, tabsteg)
+      const slutt = biter.length ? biter[biter.length - 1]!.fra + linjebredde(biter[biter.length - 1]!.tekst, rom) : 0
+      const bredde = slutt - innrykk
+      let ekstraOrd = 0
+      if (vannrett === 3 && boksbredde > 0 && biter.length === 1) {
+        // Hele linja: hver linje i boksen strekkes ut til kantene med større
+        // mellomrom, bortsett fra den siste i hvert avsnitt.
+        const ord = linje.split(' ').length - 1
+        const luft = boksbredde - innrykk - linjebredde(linje, rom)
+        if (!avsnittslutt[i] && ord > 0 && luft > 0) ekstraOrd = luft / ord
+      }
+      // Linja som helhet justeres; bitene står så til venstre fra der den begynner.
+      const forskyvning = juster === 'høyre' ? -slutt : juster === 'midt' ? -(innrykk + bredde / 2) : 0
+      for (const bit of biter) {
+        if (!bit.tekst) continue
+        const p = punkt(forskyvning + bit.fra, nedover[i]!)
+        k.liste.tekst(s.fontColor!, {
+          ...felles,
+          ...p,
+          linjer: [bit.tekst],
+          juster: 'venstre',
+          bokstavrom,
+          ordrom: ekstraOrd ? (rom.ordrom ?? 0) + ekstraOrd : ordrom,
+        })
+      }
+    })
   }
 
   if (s.fontName && !/^(arial|helvetica)/i.test(s.fontName)) {
@@ -1237,6 +1300,44 @@ function tegnTekst(k: Kontekst, s: OcadSymbol, o: OcadObjekt): void {
       `Symbol ${s.number} bruker skrifta ${s.fontName}, som er erstattet med Helvetica`,
     )
   }
+}
+
+/** Skrifter der tegnene er bilder, ikke bokstaver. */
+const SYMBOLSKRIFT = /symbol|wingding|webding|dingbat/i
+
+/**
+ * Linja delt ved tabulatorene, med hvor hver bit begynner, i millimeter fra
+ * venstre kant av teksten. En tabulator går til neste tabulatorstopp forbi
+ * det som står foran; etter de som er satt, følger nye med samme avstand.
+ */
+export function tabulert(
+  linje: string,
+  rom: Tekstrom,
+  innrykk: number,
+  tabber: number[],
+  tabsteg: number,
+): { tekst: string; fra: number }[] {
+  const deler = linje.split('\t')
+  const ut: { tekst: string; fra: number }[] = []
+  let fra = innrykk
+  deler.forEach((tekst, i) => {
+    if (i > 0) {
+      const her = fra
+      const neste = tabber.find((t) => t > her + 1e-6)
+      if (neste !== undefined) fra = neste
+      else {
+        const sist = tabber[tabber.length - 1] ?? 0
+        const steg = tabsteg > 0 ? tabsteg : 1
+        fra = sist + Math.max(1, Math.ceil((her - sist + 1e-6) / steg)) * steg
+      }
+    }
+    ut.push({ tekst, fra })
+    fra += linjebredde(tekst, rom) + (tekst ? (rom.bokstavrom ?? 0) : 0)
+  })
+  // Tomme biter (tabulatorer etter hverandre, eller på slutten) tegnes ikke,
+  // men den siste med tekst bestemmer bredden.
+  while (ut.length > 1 && !ut[ut.length - 1]!.tekst) ut.pop()
+  return ut
 }
 
 /**

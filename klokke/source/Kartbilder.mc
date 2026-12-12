@@ -60,9 +60,10 @@ class Kartbilder {
     // hovedvisningens tidtaker (hvert kvarter sekund): klokka har bare noen få
     // tidtakere, og en egen ga «Too Many Timers». Blir det for mye i samme
     // kall, stopper vakthunden appen («Code Executed Too Long»): på fēnix 6X
-    // Pro gikk 2306 løp i ett tikk, mens 2463 krasjet. Et enkelt kart tegnes
+    // Pro gikk 2306 løp i ett tikk, mens 2463 krasjet, men Forerunner 255S
+    // krasjet alt med 1600 (simulatoren, 2026-12-12). Et enkelt kart tegnes
     // da mange rader om gangen, et detaljert færre.
-    const LOP_PER_TIKK = 1600;
+    const LOP_PER_TIKK = 1000;
     // Hver rad koster litt i seg selv (teksten pakkes ut), regnet som så
     // mange løp.
     const LOP_PER_RAD = 6;

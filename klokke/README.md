@@ -359,7 +359,11 @@ Bruk `./bygg.sh enheter --uten-monokrom` hvis du vil utelate 1-bits svart-hvitt-
 
 **Startikonet** tegnes av `ikon/ikon.svg` (og `ikon-svarthvit.svg` for
 1-bits svart-hvitt-skjerm) i størrelsen hver klokke vil ha, med
-`ikon/lag.sh` (som også lager `ikon/butikk-ikon-500.png` til Connect IQ Store).
+`ikon/lag.sh`, som også tegner heltebildet til Connect IQ Store,
+`ikon/butikk-helt-1440x720.png`, av `ikon/helt.svg`. Butikkikonet,
+`ikon/butikk-ikon-500.png`, er et eget bilde av klokka med kartet; butikken
+vil ha omslagsbildet under 300 KB, så det lastes opp som
+`ikon/butikk-omslag-500.jpg` (JPEG i kvalitet 90).
 
 **Connect IQ-butikken.** Butikken kjenner en app på id-en i `manifest.xml`,
 og en beta-app må ha sin egen id. `manifest.xml` har id-en til appen som

@@ -96,6 +96,11 @@ export interface Tekst {
   fet: boolean
   kursiv: boolean
   juster: 'venstre' | 'midt' | 'høyre'
+  /**
+   * Hvor smal skriften er mot Helvetica, som andel (Arial Narrow er 0,82).
+   * Bokstavene trykkes sammen på tvers. Uten er den 1.
+   */
+  smal?: number
   /** Luft lagt til etter hver bokstav, i kart-millimeter. */
   bokstavrom?: number
   /** Luft lagt til i hvert mellomrom, i tillegg til bokstavrommet (kart-millimeter). */

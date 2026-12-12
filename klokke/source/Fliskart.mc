@@ -39,7 +39,7 @@ class Kartfliser {
     // Et svar som aldri kom, stenger ikke for alltid.
     const SVAR_TIDSFRIST_MS = 45000;
     // Så mye tegnes per tikk, som i Kartbilder.mc.
-    const LOP_PER_TIKK = 1600;
+    const LOP_PER_TIKK = 1000;
     const LOP_PER_RAD = 6;
 
     // Settet: merket, flisenes side, avbildningen fra grader, og hvor og med

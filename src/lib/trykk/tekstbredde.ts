@@ -39,6 +39,11 @@ export function tekstbredde(tekst: string, fet = false): number {
 export interface Tekstrom {
   størrelse: number
   fet: boolean
+  /**
+   * Hvor smal skriften er mot Helvetica (Arial Narrow er 0,82): bokstavene
+   * trykkes sammen på tvers, ikke i høyden. Uten er den 1.
+   */
+  smal?: number
   bokstavrom?: number
   ordrom?: number
 }
@@ -52,8 +57,16 @@ export function linjebredde(linje: string, p: Tekstrom): number {
   const tegn = [...linje]
   const mellomrom = tegn.filter((t) => t === ' ').length
   return (
-    tekstbredde(linje, p.fet) * p.størrelse +
+    tekstbredde(linje, p.fet) * p.størrelse * (p.smal ?? 1) +
     (p.bokstavrom ?? 0) * Math.max(0, tegn.length - 1) +
     (p.ordrom ?? 0) * mellomrom
   )
+}
+
+/**
+ * Hvor smal en skrift er mot Helvetica, etter navnet: Arial Narrow og andre
+ * «narrow»- og «condensed»-skrifter har bokstaver som er 82 % så brede.
+ */
+export function smalhetFor(skrift: string | undefined): number {
+  return skrift && /narrow|condensed|\bcond\b|compressed/i.test(skrift) ? 0.82 : 1
 }

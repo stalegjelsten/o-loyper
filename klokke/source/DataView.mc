@@ -120,14 +120,34 @@ class DataView extends WatchUi.View {
         dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
         dc.drawText(x, topp + (hoyde * 0.22).toNumber(), Graphics.FONT_XTINY, etikett,
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
-        // Lange tider (over en time) får en mindre font, så de får plass.
-        var font = verdi.length() > 5 ? Graphics.FONT_NUMBER_MILD : Graphics.FONT_NUMBER_MEDIUM;
-        if (dc.getTextWidthInPixels(verdi, font) > dc.getWidth() / 2 - 12) {
-            font = Graphics.FONT_MEDIUM;
-        }
+        var font = verdifont(dc, verdi, hoyde);
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
         dc.drawText(x, topp + (hoyde * 0.62).toNumber(), font, verdi,
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+    }
+
+    // Den største fonten verdien får plass med i feltet. Feltet er om lag en
+    // tredjedel av skjermen bredt (smalere nederst, der skjermen runder av),
+    // og verdien skal ikke ta mer enn vel halve høyden, under etiketten.
+    // Hvor store tallfontene er, varierer mye fra klokke til klokke, så de
+    // måles framfor å velges fast.
+    function verdifont(dc as Graphics.Dc, verdi as Lang.String, hoyde as Lang.Number) as Graphics.FontType {
+        var maksBredde = (dc.getWidth() * 0.36).toNumber();
+        var maksHoyde = (hoyde * 0.68).toNumber();
+        var fonter = [
+            Graphics.FONT_NUMBER_MEDIUM,
+            Graphics.FONT_NUMBER_MILD,
+            Graphics.FONT_LARGE,
+            Graphics.FONT_MEDIUM,
+            Graphics.FONT_SMALL
+        ] as Lang.Array<Graphics.FontType>;
+        for (var i = 0; i < fonter.size(); i++) {
+            var f = fonter[i];
+            if (dc.getTextWidthInPixels(verdi, f) <= maksBredde && dc.getFontHeight(f) <= maksHoyde) {
+                return f;
+            }
+        }
+        return Graphics.FONT_TINY;
     }
 
     // Aktivitetstiden som m:ss, eller t:mm:ss fra en time.

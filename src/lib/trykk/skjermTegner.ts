@@ -201,7 +201,7 @@ function bokstavplasser(linje: string, p: Tekst): { tekst: string; fra: number; 
   const ut: { tekst: string; fra: number; bredde: number }[] = []
   let fra = 0
   for (const tegn of linje) {
-    const bredde = tekstbredde(tegn, p.fet) * p.størrelse
+    const bredde = tekstbredde(tegn, p.fet) * p.størrelse * (p.smal ?? 1)
     if (tegn !== ' ') ut.push({ tekst: tegn, fra, bredde })
     fra += bredde + (p.bokstavrom ?? 0) + (tegn === ' ' ? (p.ordrom ?? 0) : 0)
   }

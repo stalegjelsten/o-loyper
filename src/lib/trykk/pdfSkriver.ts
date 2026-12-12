@@ -395,8 +395,11 @@ function skrivTekst(p: Tekst, ut: string[]): void {
   // høy: millimeterne deles på skriftstørrelsen. Tw gjelder bare byte 32,
   // som er mellomrommet i WinAnsi. Begge er en del av grafikktilstanden, og
   // settes tilbake etterpå, som tegnemåten.
-  const tc = (p.bokstavrom ?? 0) / p.størrelse
-  const tw = (p.ordrom ?? 0) / p.størrelse
+  // En smal skrift er Helvetica trykket sammen på tvers i tekstmatrisa, så
+  // rommet deles også på smalheten.
+  const smal = p.smal ?? 1
+  const tc = (p.bokstavrom ?? 0) / (p.størrelse * smal)
+  const tw = (p.ordrom ?? 0) / (p.størrelse * smal)
   const rom = `${tc ? ` ${tall4(tc)} Tc` : ''}${tw ? ` ${tall4(tw)} Tw` : ''}`
   ut.push(`BT /${fontnavn} 1 Tf${p.omriss ? ' 1 Tr' : ''}${rom}\n`)
   p.linjer.forEach((linje, i) => {
@@ -407,7 +410,7 @@ function skrivTekst(p: Tekst, ut: string[]): void {
     const y = p.y + langs * sin + ned * cos
     // Skriftstørrelsen ligger i matrisa, sammen med dreiningen.
     ut.push(
-      `${tall4(cos * p.størrelse)} ${tall4(sin * p.størrelse)} ${tall4(-sin * p.størrelse)} ${tall4(cos * p.størrelse)} ${tall(x)} ${tall(y)} Tm ${pdfStreng(linje)} Tj\n`,
+      `${tall4(cos * p.størrelse * smal)} ${tall4(sin * p.størrelse * smal)} ${tall4(-sin * p.størrelse)} ${tall4(cos * p.størrelse)} ${tall(x)} ${tall(y)} Tm ${pdfStreng(linje)} Tj\n`,
     )
   })
   ut.push(`${p.omriss ? '0 Tr ' : ''}${tc ? '0 Tc ' : ''}${tw ? '0 Tw ' : ''}ET\n`)

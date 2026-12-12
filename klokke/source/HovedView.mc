@@ -444,15 +444,15 @@ class HovedView extends WatchUi.View {
             }
         }
 
-        // Teksten står rett på kartet med en tynn svart kant, så den kan
-        // leses uten å dekke mer av kartet enn bokstavene.
+        // Teksten står på en svart lapp over kartet: en tynn kant rundt
+        // bokstavene drukner i et tett o-kart.
         var tid = System.getClockTime();
         var topp = tid.hour.format("%02d") + ":" + tid.min.format("%02d") + "  " + statusTekst();
         var beskjed = Modell.gjeldendeBeskjed();
         if (beskjed != null) {
             topp = beskjed as Lang.String;
         }
-        tekstMedKant(dc, mx, (h * 0.12).toNumber(), Graphics.FONT_XTINY, topp,
+        tekstPaaLapp(dc, mx, (h * 0.12).toNumber(), Graphics.FONT_XTINY, topp,
             beskjed != null || synk.feil != null ? Graphics.COLOR_YELLOW : Graphics.COLOR_WHITE);
 
         var bunn = kode;
@@ -461,10 +461,10 @@ class HovedView extends WatchUi.View {
         } else {
             bunn = bunn + "  venter på GPS";
         }
-        tekstMedKant(dc, mx, (h * 0.86).toNumber(), Graphics.FONT_TINY, bunn,
+        tekstPaaLapp(dc, mx, (h * 0.86).toNumber(), Graphics.FONT_TINY, bunn,
             framme ? okFarge : Graphics.COLOR_WHITE);
         if (utstyr != null) {
-            tekstMedKant(dc, mx, (h * 0.19).toNumber(), Graphics.FONT_XTINY, utstyr, Graphics.COLOR_YELLOW);
+            tekstPaaLapp(dc, mx, (h * 0.19).toNumber(), Graphics.FONT_XTINY, utstyr, Graphics.COLOR_YELLOW);
         }
 
         var gpsFarge = Graphics.COLOR_RED;
@@ -479,10 +479,8 @@ class HovedView extends WatchUi.View {
         dc.fillCircle(mx, (h * 0.03).toNumber() + 2, 4);
     }
 
-    // Tekst på en svart boks, sentrert om (x, y).
-    // Tekst med en svart kant rundt bokstavene: kanten tegnes ved å skrive
-    // teksten i svart en piksel forskjøvet i hver retning.
-    function tekstMedKant(
+    // Tekst på en svart, avrundet lapp, sentrert om (x, y).
+    function tekstPaaLapp(
         dc as Graphics.Dc,
         x as Lang.Number,
         y as Lang.Number,
@@ -492,21 +490,22 @@ class HovedView extends WatchUi.View {
     ) as Void {
         // Får ikke teksten plass i bredden skjermen har der, blir fonten
         // mindre, og til slutt kortes teksten av med «…».
-        var plass = plassI(dc, y, font);
+        // Lappen tar `luft` på hver side av teksten.
+        var luft = 6;
+        var plass = plassI(dc, y, font) - 2 * luft;
         while (dc.getTextWidthInPixels(tekst, font) > plass && font != Graphics.FONT_XTINY) {
             font = font == Graphics.FONT_SMALL ? Graphics.FONT_TINY : Graphics.FONT_XTINY;
-            plass = plassI(dc, y, font);
+            plass = plassI(dc, y, font) - 2 * luft;
         }
         while (dc.getTextWidthInPixels(tekst, font) > plass && tekst.length() > 2) {
             tekst = tekst.substring(0, tekst.length() - 2) + "…";
         }
 
         var just = Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER;
+        var bredde = dc.getTextWidthInPixels(tekst, font) + 2 * luft;
+        var hoyde = dc.getFontHeight(font) + 2;
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(x - 1, y, font, tekst, just);
-        dc.drawText(x + 1, y, font, tekst, just);
-        dc.drawText(x, y - 1, font, tekst, just);
-        dc.drawText(x, y + 1, font, tekst, just);
+        dc.fillRoundedRectangle(x - bredde / 2, y - hoyde / 2, bredde, hoyde, hoyde / 3);
         dc.setColor(farge, Graphics.COLOR_TRANSPARENT);
         dc.drawText(x, y, font, tekst, just);
     }
@@ -1204,6 +1203,14 @@ function kanDreieKart() as Lang.Boolean {
     return false;
 }
 
+// Kartbildene til postene har palett (se `lagBilde` i Kartbilder.mc), og
+// `drawBitmap2` avviser et bilde med palett («Source must not use a color
+// palette»). Bildet kopieres derfor over i dette lerretet uten palett før
+// det dreies eller forstørres. Paletten får stå i bildene som holdes, der den
+// sparer minne.
+(:bitmapNy)
+var dreielerret as Graphics.BufferedBitmap or Null = null;
+
 // Tegner kartbildet med midten i (mx, my), dreid `dreid` radianer mot klokka
 // og forstørret `skala` ganger.
 (:bitmapNy)
@@ -1213,13 +1220,27 @@ function tegnKartbilde(dc as Graphics.Dc, mx as Lang.Number, my as Lang.Number, 
         dc.drawBitmap(mx - side / 2, my - side / 2, bilde);
         return;
     }
+    var lerret = dreielerret;
+    if (lerret == null || lerret.getWidth() != side) {
+        dreielerret = null;
+        try {
+            lerret = Graphics.createBufferedBitmap({ :width => side, :height => side }).get()
+                as Graphics.BufferedBitmap;
+        } catch (e) {
+            // Ikke plass i grafikkminnet: kartbildet med nord opp.
+            dc.drawBitmap(mx - side / 2, my - side / 2, bilde);
+            return;
+        }
+        dreielerret = lerret;
+    }
+    lerret.getDc().drawBitmap(0, 0, bilde);
     // Leses bakfra: midten av bildet til origo, forstørr, drei — og origo
     // havner i (mx, my).
     var t = new Graphics.AffineTransform();
     t.rotate(-dreid.toFloat());
     t.scale(skala, skala);
     t.translate(-side / 2.0, -side / 2.0);
-    dc.drawBitmap2(mx, my, bilde, {
+    dc.drawBitmap2(mx, my, lerret, {
         :transform => t,
         :filterMode => Graphics.FILTER_MODE_BILINEAR
     });
