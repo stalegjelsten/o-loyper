@@ -63,6 +63,19 @@ Den første byggingen tar noen minutter på en Raspberry Pi. Har maskinen alt
 en proxy på 80 og 443, bruk `docker-compose.proxy.yml` i stedet (se
 `.env.eksempel`).
 
+### Ferdig bilde
+
+I stedet for å bygge selv kan dere hente et ferdig bilde fra GitHub Container
+Registry. Det bygges for arm64 (Raspberry Pi) og x86 for hver endring på
+`main` (`latest`) og hver versjon. Sett i `.env`:
+
+```sh
+BILDE=ghcr.io/stalegjelsten/o-loyper:latest
+```
+
+og start med `docker compose pull` og `docker compose up -d` (uten
+`--build`). Bildet har kildekoden det er bygget av med seg (se «Lisens»).
+
 ### Innlogging
 
 `INNLOGGING` i `.env` velger hvordan folk logger inn:
@@ -104,6 +117,14 @@ tittelfeltet uten bilder.
 ```sh
 git pull
 docker compose up -d --build
+```
+
+Med et ferdig bilde (`BILDE` i `.env`):
+
+```sh
+git pull
+docker compose pull
+docker compose up -d
 ```
 
 Databasen og filene ligger i Docker-volumet `o-loyper-data`, ikke i bildet,

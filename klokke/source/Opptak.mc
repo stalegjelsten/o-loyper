@@ -24,21 +24,18 @@ module Opptak {
     // Forkast skal ikke et nytt modusvalg starte et nytt av seg selv.
     var begynt as Lang.Boolean = false;
 
-    // Sportkonstantene flyttet til Activity i API 3.2.0. Eldre klokker har
-    // dem bare i ActivityRecording, og et oppslag på et symbol som mangler
-    // krasjer appen uten at try/catch fanger det. Verdiene er de samme.
-    function sport() as Activity.Sport or ActivityRecording.Sport {
-        if (Activity has :SPORT_RUNNING) {
-            return Activity.SPORT_RUNNING;
-        }
-        return ActivityRecording.SPORT_RUNNING;
+    // Terrengløp, som FIT-verdiene: sport 1 (løping), undersport 3 (terreng).
+    // Konstantene i ActivityRecording er utgått, og de som erstatter dem i
+    // Activity, finnes først fra API 3.2.0, mens noen av klokkene (fēnix 5,
+    // Forerunner 935, vívoactive 3 …) har 3.0 og 3.1. Et oppslag på et symbol
+    // klokka ikke har, krasjer appen uten at try/catch fanger det, så tallene
+    // står her. De er de samme i begge modulene og i FIT-formatet.
+    function sport() as Activity.Sport {
+        return 1 as Activity.Sport;
     }
 
-    function underSport() as Activity.SubSport or ActivityRecording.SubSport {
-        if (Activity has :SUB_SPORT_TRAIL) {
-            return Activity.SUB_SPORT_TRAIL;
-        }
-        return ActivityRecording.SUB_SPORT_TRAIL;
+    function underSport() as Activity.SubSport {
+        return 3 as Activity.SubSport;
     }
 
     function start() as Void {

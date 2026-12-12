@@ -7,7 +7,9 @@
 # greit for arm64: det er ingen native moduler å kompilere.
 
 # --- Byggesteg: bare klienten trenger et --------------------------------------
-FROM node:24-alpine AS bygg
+# Klienten er lik for alle plattformer, så den bygges på maskinen som bygger
+# ($BUILDPLATFORM): et arm64-bilde bygd på x86 slipper å kjøre Vite emulert.
+FROM --platform=$BUILDPLATFORM node:24-alpine AS bygg
 WORKDIR /app
 
 # Avhengighetene først, så laget gjenbrukes når bare kildekoden er endret.
@@ -26,7 +28,7 @@ RUN NODE_OPTIONS="--max-old-space-size=1024" npx vite build
 # `/kildekode.tar.gz` (se server/src/kildekode.ts). `.git` er derfor med i
 # byggekonteksten, men bare dette steget leser den. Uten git (en utpakket
 # kopi) pakkes byggekonteksten, uten det .dockerignore holder utenfor.
-FROM alpine:3 AS kilde
+FROM --platform=$BUILDPLATFORM alpine:3 AS kilde
 RUN apk add --no-cache git tar
 WORKDIR /kilde
 COPY . .

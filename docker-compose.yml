@@ -8,13 +8,15 @@
 # Har maskinen alt en proxy (Caddy, nginx, Traefik …) på 80 og 443, bruk
 # «docker-compose.proxy.yml» i stedet, se README.
 #
-# En oppgradering: «git pull» og «docker compose up -d --build». Dataene
-# ligger i volumet «o-loyper-data» og følger ikke med bildet.
+# En oppgradering: «git pull» og «docker compose up -d --build», eller med
+# et ferdig bilde (BILDE i .env) «docker compose pull» og «docker compose up -d».
+# Dataene ligger i volumet «o-loyper-data» og følger ikke med bildet.
 
 services:
   o-loyper:
     build: .
-    image: o-loyper
+    # Et ferdig bilde fra ghcr.io når BILDE er satt i «.env», ellers bygges det her.
+    image: ${BILDE:-o-loyper}
     restart: unless-stopped
     # Alt fra «.env», så en ny innstilling der ikke også må stå her.
     env_file: .env

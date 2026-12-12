@@ -13,7 +13,8 @@
 services:
   loypelegging:
     build: .
-    image: loypelegging
+    # Et ferdig bilde fra ghcr.io når BILDE er satt i «.env», ellers bygges det her.
+    image: ${BILDE:-loypelegging}
     container_name: loypelegging
     restart: unless-stopped
     ports:
