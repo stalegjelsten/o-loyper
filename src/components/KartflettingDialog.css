@@ -1,0 +1,46 @@
+/* --- Overføring av kartendringer til en ny kartversjon ------------------- */
+
+.kartfletting-versjon {
+  display: grid;
+  gap: var(--rom-2);
+  margin: 0 0 var(--rom-3);
+}
+
+.kartfletting-versjon h3 {
+  margin: var(--rom-2) 0 0;
+  font-size: 0.92rem;
+}
+
+.kartfletting-versjon h3 small {
+  font-weight: 400;
+  color: var(--tekst-svak);
+}
+
+.kartfletting-endring.finnes,
+.kartfletting-endring.konflikt {
+  cursor: default;
+}
+
+.kartfletting-endring.finnes > span {
+  color: var(--tekst-svak);
+}
+
+.kartfletting-status {
+  display: inline-block;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0 var(--rom-2);
+  margin-left: var(--rom-1);
+  border: 1px solid currentColor;
+  color: var(--gronn);
+}
+
+.kartfletting-status.finnes {
+  color: var(--tekst-svak);
+}
+
+.kartfletting-status.konflikt {
+  color: var(--gul);
+}
+

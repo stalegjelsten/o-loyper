@@ -1,0 +1,7 @@
+<properties>
+    <property id="serverUrl" type="string"></property>
+    <property id="navn" type="string"></property>
+    <property id="klubb" type="string"></property>
+    <property id="eventorId" type="string"></property>
+    <property id="lopskode" type="string"></property>
+</properties>

@@ -1,0 +1,16 @@
+<strings>
+    <!-- Appen er på norsk, også det som står på klokka (i .mc-filene), så
+         norsk er standarden for alle språk. Skal appen få et språk til,
+         legges tekstene i resources-<språk>/ og språket i manifest.xml. -->
+    <string id="AppName">O-løyper</string>
+    <string id="ServerUrlTitle">Serveradresse</string>
+    <string id="ServerUrlPrompt">Adressen til O-løyper-tjenesten klubben din bruker, f.eks. https://loyper.klubb.no</string>
+    <string id="NavnTitle">Navnet ditt (valgfritt)</string>
+    <string id="NavnPrompt">Står på resultatene når du løper en løype med klokka</string>
+    <string id="KlubbTitle">Klubb (valgfritt)</string>
+    <string id="KlubbPrompt">Klubben du løper for. Står ved navnet ditt i resultatene</string>
+    <string id="EventorIdTitle">Eventor-ID (valgfritt)</string>
+    <string id="EventorIdPrompt">Person-ID-en din i Eventor (bare tall). Knytter sporet ditt til brikketidene dine, også når flere har samme navn</string>
+    <string id="LopskodeTitle">Løpskode (valgfritt)</string>
+    <string id="LopskodePrompt">De seks sifrene til et løp med klokka. Klokka kobler seg til løpet neste gang appen er åpen, så du slipper å taste koden på klokka</string>
+</strings>

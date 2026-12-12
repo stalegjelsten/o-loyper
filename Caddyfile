@@ -1,0 +1,12 @@
+# Caddy foran O-løyper, brukt av «docker-compose.yml». Domenet kommer fra
+# DOMENE i «.env»; Caddy henter sertifikatet til det selv.
+{$DOMENE} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+	# Caddy tar ikke imot X-Forwarded-For fra klienten, men setter den selv.
+	# Serveren bremser gjetting av passord og koder på den adressen, se
+	# `klientadresse` i server/src/auth.ts.
+	reverse_proxy o-loyper:8080
+}

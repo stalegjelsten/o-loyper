@@ -1,0 +1,24 @@
+node_modules
+**/node_modules
+dist
+data
+# Passordet kommer fra miljøet til containeren, ikke fra en fil i bildet.
+.env
+.env.*
+.claude
+coverage
+*.ocd
+*.ppen
+tsconfig.tsbuildinfo
+# Utenfor git, og skal ikke med i kildekoden bildet pakker når git mangler
+# (se kilde-steget i Dockerfile): utviklernøkkelen til klokka, byggene og det
+# som gjelder én maskin eller tjeneste.
+klokke/bin
+klokke/standardserver.txt
+klokke/source/Standardserver.mc
+klokke/*.prg
+klokke/*.iq
+**/*.der
+**/developer_key*
+CLAUDE.local.md
+/klubbprofil

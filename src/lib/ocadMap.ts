@@ -1,0 +1,245 @@
+import type { LayerSpecification } from 'maplibre-gl'
+import type { MapCrs } from './geo'
+import type { Kartdeler } from './kartdeler'
+import type { Kartindeks } from './kartgjenkjenning'
+import type { Feature } from 'geojson'
+import type { Kartobjekt, Kartutkast } from './kartobjekt'
+import type { Strekmål } from './minstemal'
+
+import type { Nordlinjegitter } from './nordlinjer'
+
+/** Området løypene dekker, i kartmillimeter. */
+export interface ClipBox {
+  minX: number
+  minY: number
+  maxX: number
+  maxY: number
+  /** Hvor mye terreng utenfor løypene som skal beholdes, i meter. */
+  marginM: number
+}
+
+export interface OcadWorkerRequest {
+  buffer: ArrayBuffer
+  /**
+   * Leser kartet for redigering: hvert tegnet objekt får nøkkelen sin med
+   * (`o`), objektene og symbolene følger svaret, og arbeideren blir stående
+   * for å tegne endrede objekter. Se `åpneKartredigering`.
+   */
+  rediger?: boolean
+  /**
+   * Begrenser kartet til løypeområdet. Et fullt orienteringskart er gjerne
+   * flere ganger større enn løypene, og alt utenfor koster bare minne.
+   */
+  clip?: ClipBox
+}
+
+/**
+ * Ett bilde i kartet, med hjørnene i det syntetiske rommet: øverst til venstre,
+ * øverst til høyre, nederst til høyre, nederst til venstre.
+ */
+export interface Kartbilde {
+  blob: Blob
+  hjørner: [[number, number], [number, number], [number, number], [number, number]]
+}
+
+/**
+ * Et kart lest inn og klart til å tegnes.
+ *
+ * Navnet er fra den tida alle kart var OCAD. Et bildekart (PNG eller JPEG)
+ * leveres i samme form, med tomme kartdata og bildet i `bilder` — da trenger
+ * ikke resten av appen å vite hva slags fil kartet kom fra. Se lib/rasterkart.ts.
+ */
+export interface OcadMapResult {
+  /** Kartdata som JSON-blob. Tom når kartet er delt i ruter (`deler`). */
+  data: Blob
+  /**
+   * Oppdelte, komprimerte kartruter for store kart. Bare rutene i synsfeltet
+   * lastes inn i MapLibre om gangen — se `lib/kartdeler.ts`.
+   */
+  deler?: Kartdeler
+  /** Ferdig genererte MapLibre-lag som gjengir OCAD-symbolene. */
+  style: LayerSpecification[]
+  crs: MapCrs
+  /** Utstrekning i syntetiske grader: [vest, sør, øst, nord]. */
+  bounds: [number, number, number, number]
+  objectCount: number
+  /** Hvor mange kartobjekter som ble beholdt etter klipping. */
+  keptCount: number
+  /** Kartbildet, delt i ruter, når kartet er et bilde framfor en vektorfil. */
+  bilder?: Kartbilde[]
+  /** Hvilket filformat kartet ble lest fra. Utelatt regnes som `'ocad'` (eller `'raster'` ved `bilder`). */
+  format?: 'ocad' | 'omap' | 'raster'
+  /**
+   * Kompakt romlig indeks over kartdetaljene i kartmillimeter, til automatiske
+   * forslag for postbeskrivelse. Mangler for bildekart.
+   */
+  indeks?: Kartindeks
+  /**
+   * Nordlinjene i kartet som rutenett, til hvite felt som slipper dem
+   * gjennom (`Kartobjekt.nordlinjer`, lib/nordlinjer.ts).
+   */
+  nordlinjer?: Nordlinjegitter
+}
+
+/** Et symbol i kartfila, slik redigeringen trenger å kjenne det. */
+export interface Kartsymbol {
+  /** Symbolnummeret slik objektene viser til det: 101.0 er 101000. */
+  sym: number
+  /** Nummeret slik det står i symbolboksen: «101.0». */
+  nummer: string
+  navn: string
+  /** 1 punkt, 2 linje, 3 flate. Tekst og andre typer er ikke med. */
+  type: number
+  /** Hvor langt symbolet rekker ut fra punktet, i hundredels millimeter. */
+  utstrekning: number
+  /** Hovedfargen, som CSS-farge. */
+  farge: string
+  /** Strekbredden til en linje, i hundredels millimeter. */
+  linjebredde?: number
+  /** Strekene i en stiplet linje, i hundredels millimeter (se `Strekmål`). */
+  streker?: Strekmål
+}
+
+/** En åpen kartfil under redigering. */
+export interface Kartredigering {
+  mapData: OcadMapResult
+  objekter: Kartobjekt[]
+  symboler: Kartsymbol[]
+  /** Tegner objektene slik kartet ville tegnet dem, som kartdata. */
+  tegn: (objekter: Kartobjekt[]) => Promise<Feature[]>
+  /** Tegner symbolene som ikoner, `px` piksler i kvadrat, som PNG etter symbolnummer. */
+  ikoner: (symboler: Kartsymbol[], px: number) => Promise<Record<number, Blob>>
+  /** Skriver utkastet inn i en kopi av originalfila på arbeidertråden. */
+  skriv: (utkast: Kartutkast) => Promise<ArrayBuffer>
+  lukk: () => void
+}
+
+/** Svaret på en `rediger`-forespørsel. */
+export interface RedigerSvar {
+  result: OcadMapResult
+  objekter: Kartobjekt[]
+  symboler: Kartsymbol[]
+}
+
+/**
+ * Leser en OCAD-kartfil for redigering. Arbeideren blir stående til `lukk`
+ * kalles, så endrede objekter kan tegnes uten å lese fila på nytt.
+ */
+export function åpneKartredigering(
+  buffer: ArrayBuffer,
+  clip?: ClipBox,
+): Promise<Kartredigering> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('./ocadMap.worker.ts', import.meta.url), {
+      type: 'module',
+    })
+    let neste = 1
+    const venter = new Map<number, (f: Feature[]) => void>()
+    const venterIkoner = new Map<number, (b: Record<number, Blob>) => void>()
+    const venterSkriv = new Map<
+      number,
+      { ok: (b: ArrayBuffer) => void; feil: (e: Error) => void }
+    >()
+
+    worker.onmessage = (
+      ev: MessageEvent<
+        | ({ ok: true } & RedigerSvar)
+        | { ok: false; error: string }
+        | { tegnet: number; features: Feature[] }
+        | { ikonene: number; bilder: Record<number, Blob> }
+        | { skrevet: number; ok: true; buffer: ArrayBuffer }
+        | { skrevet: number; ok: false; error: string }
+      >,
+    ) => {
+      const d = ev.data
+      if ('skrevet' in d) {
+        const p = venterSkriv.get(d.skrevet)
+        venterSkriv.delete(d.skrevet)
+        if (p) {
+          if (d.ok) p.ok(d.buffer)
+          else p.feil(new Error(d.error))
+        }
+        return
+      }
+      if ('ikonene' in d) {
+        venterIkoner.get(d.ikonene)?.(d.bilder)
+        venterIkoner.delete(d.ikonene)
+        return
+      }
+      if ('tegnet' in d) {
+        venter.get(d.tegnet)?.(d.features)
+        venter.delete(d.tegnet)
+        return
+      }
+      if (!d.ok) {
+        worker.terminate()
+        reject(new Error(d.error))
+        return
+      }
+      resolve({
+        mapData: d.result,
+        objekter: d.objekter,
+        symboler: d.symboler,
+        tegn: (objekter) =>
+          new Promise((ferdig) => {
+            const id = neste++
+            venter.set(id, ferdig)
+            worker.postMessage({ tegn: objekter, id })
+          }),
+        ikoner: (symboler, px) =>
+          new Promise((ferdig) => {
+            const id = neste++
+            venterIkoner.set(id, ferdig)
+            worker.postMessage({ ikoner: symboler, px, id })
+          }),
+        skriv: (utkast) =>
+          new Promise((ok, feil) => {
+            const id = neste++
+            venterSkriv.set(id, { ok, feil })
+            worker.postMessage({ skriv: utkast, id })
+          }),
+        lukk: () => worker.terminate(),
+      })
+    }
+    worker.onerror = (ev) => {
+      worker.terminate()
+      reject(new Error(ev.message || 'Klarte ikke å lese kartfila.'))
+    }
+    worker.postMessage({ buffer, rediger: true, clip } satisfies OcadWorkerRequest, [buffer])
+  })
+}
+
+type WorkerReply =
+  | { ok: true; result: OcadMapResult }
+  | { ok: false; error: string }
+
+/**
+ * Leser en OCAD-kartfil til ferdig projiserte kartdata og MapLibre-lag.
+ *
+ * Jobben gjøres i en worker: et orienteringskart har lett titusenvis av
+ * objekter, og parsingen ville ellers fryse grensesnittet i flere sekunder.
+ */
+export function loadOcadMap(
+  buffer: ArrayBuffer,
+  clip?: ClipBox,
+): Promise<OcadMapResult> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(
+      new URL('./ocadMap.worker.ts', import.meta.url),
+      { type: 'module' },
+    )
+
+    worker.onmessage = (ev: MessageEvent<WorkerReply>) => {
+      worker.terminate()
+      if (ev.data.ok) resolve(ev.data.result)
+      else reject(new Error(ev.data.error))
+    }
+    worker.onerror = (ev) => {
+      worker.terminate()
+      reject(new Error(ev.message || 'Klarte ikke å lese kartfila.'))
+    }
+
+    // Bufferet overføres framfor å kopieres; det kan være mange megabyte.
+    worker.postMessage({ buffer, clip } satisfies OcadWorkerRequest, [buffer])
+  })
+}

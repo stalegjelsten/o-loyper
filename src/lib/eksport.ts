@@ -1,0 +1,237 @@
+/**
+ * Postoversikten ut av appen: som regneark og som PDF — og nedlastingen alle
+ * eksportene går gjennom.
+ *
+ * De to formatene svarer på hver sin ting. Regnearket er til den som skal
+ * regne videre — sortere på status, legge sammen bukkene, lime inn i lista
+ * over enheter som skal programmeres. PDF-en er til den som skal ha lista på
+ * papir i bilen, der en telefon i regnet er en dårlig leseplass.
+ *
+ * Begge bygges av de samme radene, se lib/postoversikt.ts. Det er med vilje:
+ * to bygg fra samme kilde kan ikke si forskjellige ting om hvor mange poster
+ * som er satt ut.
+ *
+ * GPX-fila bygges i lib/gpx.ts og versjonsfilene ligger ferdige i lageret,
+ * men alle fire havner i nedlastingsmappa gjennom `lastNedFil` her.
+ */
+
+import { tabellPdf, type PdfKolonne } from './pdf'
+import { oppsummer, type OversiktRad } from './postoversikt'
+import { fileNameSafe, medDato, type EventNaming } from './revisions'
+
+/**
+ * Kolonneskille i regneark for norsk oppsett.
+ *
+ * Semikolon, ikke komma: Excel med norsk landinnstilling leser komma som
+ * desimaltegn, og en fil med komma havner i én kolonne. Det er ikke en detalj
+ * for den som får fila og bare ser rot.
+ */
+const SKILLE = ';'
+
+/**
+ * Rader som tekst, én linje per post.
+ *
+ * Antallet enheter står alltid, også når det er én: dette er kolonnen man
+ * legger sammen, og et tomt felt i en sum leses som null. Stativ er derimot en
+ * avkryssing, og der sier et tomt felt nettopp det det skal.
+ */
+function celler(rad: OversiktRad): string[] {
+  return [
+    rad.kode,
+    rad.varKode ?? '',
+    rad.løyper.join(', '),
+    rad.beskrivelse,
+    rad.statusTekst,
+    String(rad.enheter),
+    rad.stativ ? 'Ja' : '',
+    rad.tagger.join(', '),
+    rad.av ?? '',
+    rad.når ? norskTid(rad.når) : '',
+    rad.åpne > 0 ? String(rad.åpne) : '',
+    rad.notat.join(' · '),
+    rad.duplikat ? 'Koden brukes av flere poster' : '',
+  ]
+}
+
+const OVERSKRIFTER = [
+  'Kode',
+  'Var kode',
+  'Løyper',
+  'Beskrivelse',
+  'Status',
+  'Stemplingsenheter',
+  'Stativ eller fot',
+  'Tagger',
+  'Sist endret av',
+  'Sist endret',
+  'Åpne kommentarer',
+  'Notat',
+  'Merknad',
+]
+
+/**
+ * Hele oversikten som en CSV-fil.
+ *
+ * Linjeskiftet er CR LF, som er det regneark venter seg — og som er det eneste
+ * som virker likt i Excel på Windows og på Mac.
+ */
+export function tilCsv(rader: OversiktRad[]): string {
+  const linjer = [OVERSKRIFTER, ...rader.map(celler)].map((rad) =>
+    rad.map(csvFelt).join(SKILLE),
+  )
+  return `${linjer.join('\r\n')}\r\n`
+}
+
+/**
+ * Ett felt, sitert når det må være det.
+ *
+ * En postbeskrivelse kan inneholde både semikolon og anførselstegn, og et
+ * notat kan inneholde linjeskift. Uten sitering ville en enkelt post kunne
+ * skyve resten av fila ut av stilling.
+ */
+function csvFelt(verdi: string): string {
+  // Et felt som begynner med =, +, - eller @ leser Excel som en formel: et
+  // notat som «-5 m fra stien» kommer ut som #NAVN?. Et mellomrom foran gjør
+  // det til tekst igjen. Rene tall får stå — «-3» skal fortsatt kunne summeres.
+  const trygg =
+    /^[=+\-@]/.test(verdi) && !/^[+-]?\d+([.,]\d+)?$/.test(verdi)
+      ? ` ${verdi}`
+      : verdi
+  if (!/[";\r\n]/.test(trygg)) return trygg
+  return `"${trygg.replace(/"/g, '""')}"`
+}
+
+/**
+ * CSV-en som en blob, med byterekkefølgemerke.
+ *
+ * Merket er det som gjør at Excel leser fila som UTF-8. Uten det blir «Løype»
+ * til «LÃ¸ype», og det er nok til at fila ser ødelagt ut for den som får den.
+ */
+export function csvBlob(rader: OversiktRad[]): Blob {
+  return new Blob(['﻿', tilCsv(rader)], {
+    type: 'text/csv;charset=utf-8',
+  })
+}
+
+/** Kolonnene i PDF-en, i punkt. Til sammen bredden på et liggende A4 minus marg. */
+const PDF_KOLONNER: PdfKolonne[] = [
+  { navn: 'Kode', bredde: 42 },
+  { navn: 'Løyper', bredde: 88 },
+  // Bredden rollekolonnen hadde er lagt her og på kommentarene: hva slags post
+  // det er, står i koden — S1 og F1 for start og mål, se `kortKode` i
+  // lib/control.ts.
+  { navn: 'Beskrivelse', bredde: 214 },
+  { navn: 'Status', bredde: 82 },
+  { navn: 'Enheter', bredde: 42, høyre: true },
+  { navn: 'Stativ', bredde: 38 },
+  // Bred nok til navn, dato og klokkeslett: et tidspunkt som ender i «16:…»
+  // svarer ikke på spørsmålet man stilte.
+  { navn: 'Sist endret', bredde: 132 },
+  { navn: 'Tagger, kommentarer og notat', bredde: 140 },
+]
+
+export function pdfBlob(rader: OversiktRad[], event: EventNaming): Blob {
+  return new Blob([pdfBytes(rader, event) as BlobPart], {
+    type: 'application/pdf',
+  })
+}
+
+export function pdfBytes(
+  rader: OversiktRad[],
+  event: EventNaming,
+): Uint8Array {
+  const sum = oppsummer(rader)
+
+  return tabellPdf({
+    tittel: `${event.title} — postoversikt`,
+    undertittel: `Løpsdato ${norskDato(event.eventDate)}`,
+    kolonner: PDF_KOLONNER,
+    rader: rader.map((rad) => [
+      rad.duplikat ? `${rad.kode} !` : rad.kode,
+      rad.løyper.join(', '),
+      rad.beskrivelse,
+      rad.statusTekst,
+      String(rad.enheter),
+      rad.stativ ? 'Ja' : '',
+      [rad.av, rad.når ? norskTid(rad.når) : ''].filter(Boolean).join(' '),
+      [
+        ...rad.tagger,
+        rad.åpne > 0 ? `${rad.åpne} åpne` : '',
+        ...rad.notat,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    ]),
+    bunntekst: bunntekst(sum),
+  })
+}
+
+function bunntekst(sum: ReturnType<typeof oppsummer>): string {
+  const deler = [
+    `${sum.poster} poster`,
+    `${sum.utsatt} satt ut`,
+    `${sum.enheter} stemplingsenheter`,
+    `${sum.stativ} med stativ eller fot`,
+  ]
+  if (sum.åpne > 0) deler.push(`${sum.åpne} åpne kommentarer`)
+  // Utropstegnet i kodekolonnen trenger en forklaring, og den hører hjemme på
+  // arket — den som leser papiret har ikke appen foran seg.
+  if (sum.duplikater.length > 0) {
+    deler.push(`! samme kode flere steder: ${sum.duplikater.join(', ')}`)
+  }
+  return deler.join(' · ')
+}
+
+/**
+ * Legger en blob i nedlastingsmappa under et gitt navn.
+ *
+ * Alle eksportene deler denne, slik at en fil som er bygget riktig ikke kan
+ * bli borte på veien ut av ulike grunner ett sted til.
+ */
+export function lastNedFil(blob: Blob, navn: string): void {
+  const url = URL.createObjectURL(blob)
+  const lenke = document.createElement('a')
+  lenke.href = url
+  lenke.download = navn
+  lenke.hidden = true
+  // Firefox laster bare ned fra en lenke som står i dokumentet.
+  document.body.append(lenke)
+  lenke.click()
+  lenke.remove()
+  // Adressen må leve til nettleseren faktisk har hentet fila, og det er ikke
+  // nødvendigvis med en gang: Vivaldi (og Chrome med «Spør hvor filen skal
+  // lagres») spør først, og henter ikke blobben før brukeren har trykket
+  // «Lagre». Ble adressen trukket tilbake mens dialogen sto åpen, meldte
+  // nettleseren fila som lastet ned, men ingenting havnet i mappa. Uten
+  // opprydding ville fila ligge i minnet så lenge fanen er åpen, så den
+  // slippes likevel — etter så lang tid at ingen står i dialogen ennå.
+  setTimeout(() => URL.revokeObjectURL(url), FRIGI_ETTER_MS)
+}
+
+/** Hvor lenge en nedlastet fil holdes i minnet, se `lastNedFil`. */
+const FRIGI_ETTER_MS = 10 * 60_000
+
+/** Filnavnet oversikten lastes ned under, i samme form som versjonsfilene. */
+export function oversiktFilnavn(event: EventNaming, endelse: string): string {
+  return `${medDato(event.eventDate, fileNameSafe(event.title))} postoversikt${endelse}`
+}
+
+/** «12.06.2026 14:22» — tidspunktet slik det leses i Norge. */
+export function norskTid(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return `${norskDato(d)} ${to(d.getHours())}:${to(d.getMinutes())}`
+}
+
+/** «12.06.2026». Tar både en dato og en `ÅÅÅÅ-MM-DD`-streng. */
+export function norskDato(dato: Date | string): string {
+  if (typeof dato === 'string') {
+    const [år, måned, dag] = dato.split('-')
+    return år && måned && dag ? `${dag}.${måned}.${år}` : dato
+  }
+  return `${to(dato.getDate())}.${to(dato.getMonth() + 1)}.${dato.getFullYear()}`
+}
+
+function to(v: number): string {
+  return String(v).padStart(2, '0')
+}

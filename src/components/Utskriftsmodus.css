@@ -1,0 +1,1068 @@
+/* --- Utskriftsmodus --------------------------------------------------------- */
+
+/* Dekker appen helt, som løypeleggeren: forhåndsvisningen der kartet står, og
+   valgene der postlista står. Samme oppsett fra kontrollrunden og
+   løypeleggeren. */
+.utskriftsmodus {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  background: var(--bg);
+}
+
+.utskriftsmodus .toppbar {
+  border-bottom: 3px solid var(--lilla);
+}
+
+.utskriftsmodus .toppbar h1 {
+  flex: 1 1 auto;
+}
+
+.utskriftsmodus .toppbar button.primar {
+  padding: 0 var(--rom-3);
+}
+
+.utskrift-zoom {
+  display: inline-flex;
+  gap: 0;
+  margin-left: auto;
+}
+
+.utskrift-zoom button {
+  border-radius: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.utskrift-zoom button:first-child {
+  border-radius: 8px 0 0 8px;
+}
+
+.utskrift-zoom button:last-child {
+  border-radius: 0 8px 8px 0;
+}
+
+.utskrift-innhold {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Bordet arket ligger på: grått, så det hvite papiret skiller seg ut. */
+.utskrift-flate {
+  position: relative;
+  flex: 1 1 55%;
+  min-height: 0;
+  /* Tilpasset vinduet får arket alltid plass; rullefelt bare når det er zoomet inn. */
+  overflow: hidden;
+  background: #8a8a93;
+  display: grid;
+  padding: 24px;
+  overscroll-behavior: contain;
+}
+
+.utskrift-flate.zoomet {
+  overflow: auto;
+}
+
+.utskrift-scene {
+  cursor: move;
+  /* Midt på flata, men et arket større enn flata starter øverst til venstre,
+     så alt kan nås med rullefeltene (place-items: center kuttet venstre kant). */
+  margin: auto;
+  position: relative;
+  flex: none;
+  touch-action: none;
+  user-select: none;
+  overflow: hidden;
+  background: #fff;
+}
+
+.utskrift-scene.drar {
+  cursor: move;
+}
+
+/* Saksa: dra over nordlinjene der de skal klippes. */
+.utskrift-scene.klipper {
+  cursor: crosshair;
+}
+
+.nordlinjeklipp {
+  fill: none;
+  stroke: rgba(230, 0, 90, 0.35);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.nordlinjeklipp.ny {
+  stroke: rgba(230, 0, 90, 0.6);
+}
+
+/* Hånda flytter visningen, ikke kartet. */
+.utskrift-flate.hånd,
+.utskrift-flate.hånd .utskrift-scene {
+  cursor: grab;
+}
+
+.utskrift-flate.panorerer,
+.utskrift-flate.panorerer .utskrift-scene {
+  cursor: grabbing;
+}
+
+/* Verktøyene: panorer, flytt kartet, flytt alt. */
+.utskrift-verktøy {
+  display: inline-flex;
+  gap: 0;
+}
+
+.utskrift-verktøy button {
+  border-radius: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--rom-2);
+}
+
+.utskrift-verktøy button:first-child {
+  border-radius: 8px 0 0 8px;
+}
+
+.utskrift-verktøy button:last-child {
+  border-radius: 0 8px 8px 0;
+}
+
+.utskrift-verktøy button[aria-checked='true'] {
+  background: var(--lilla);
+  border-color: var(--lilla);
+  color: #fff;
+}
+
+.utskrift-verktøy svg {
+  width: 18px;
+  height: 18px;
+}
+
+.utskrift-bilde {
+  position: absolute;
+  pointer-events: none;
+}
+
+.utskrift-ark {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* Feltene på et felles ark: et trykk åpner løypa som står der. */
+.utskrift-arkfelt {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+  outline: 2px dashed transparent;
+  outline-offset: -2px;
+}
+
+.utskrift-arkfelt:hover {
+  outline-color: rgb(0 0 0 / 0.35);
+}
+
+.utskrift-arkfelt.drabar {
+  cursor: move;
+}
+
+/* Kartet i feltet som dras, forskjøvet og klippet til feltet. */
+.utskrift-feltkopi {
+  position: absolute;
+  overflow: hidden;
+  visibility: hidden;
+  background: #fff;
+  pointer-events: none;
+}
+
+.utskrift-arkfelt.aktiv {
+  outline: 2px solid var(--bla);
+}
+
+.utskriftsmodus .hånd .utskrift-arkfelt,
+.utskrift-flate.hånd .utskrift-arkfelt {
+  cursor: inherit;
+}
+
+.utskrift-visvalg button {
+  gap: var(--rom-1);
+  max-width: 14em;
+}
+
+.utskrift-visvalg button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Kartet utenfor arket kommer ikke med; det dempes, så arket står fram. */
+.utskrift-slør {
+  fill: rgb(60 60 70 / 0.55);
+}
+
+.utskrift-blankt {
+  fill: #fff;
+}
+
+.utskrift-kant {
+  fill: none;
+  stroke: #16161a;
+  stroke-width: 1;
+  filter: drop-shadow(0 2px 6px rgb(0 0 0 / 0.4));
+}
+
+/* Kanten skriveren ikke når. */
+.utskrift-skriverkant {
+  fill: none;
+  stroke: var(--bla);
+  stroke-width: 1;
+  stroke-dasharray: 6 4;
+  opacity: 0.6;
+}
+
+.utskrift-tegner {
+  position: absolute;
+  top: var(--rom-2);
+  right: var(--rom-2);
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+  font-size: 0.8rem;
+  padding: var(--rom-1) var(--rom-2);
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.utskrift-tom {
+  margin: auto;
+  color: #fff;
+  text-align: center;
+}
+
+.utskrift-visfeil {
+  position: absolute;
+  left: var(--rom-3);
+  right: var(--rom-3);
+  bottom: var(--rom-3);
+  margin: 0;
+  background: var(--bg);
+  padding: var(--rom-2) var(--rom-3);
+  border-radius: 8px;
+}
+
+.utskrift-panel {
+  flex: 1 1 45%;
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--bg-2);
+  border-top: 1px solid var(--kant);
+  padding-bottom: var(--bunn);
+}
+
+.utskrift-bolk {
+  padding: var(--flatekant);
+  border-bottom: 1px solid var(--kant);
+}
+
+.utskrift-bolk:last-child {
+  border-bottom: 0;
+}
+
+.utskrift-bolk h2 {
+  font-size: 0.95rem;
+  margin: 0 0 var(--rom-2);
+}
+
+.utskrift-løyper {
+  list-style: none;
+  margin: 0 0 var(--rom-2);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-1);
+}
+
+.utskrift-løyper li {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+  padding-left: var(--rom-2);
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--kant);
+}
+
+.utskrift-løyper li[aria-current='true'] {
+  outline: 2px solid var(--lilla);
+  outline-offset: -2px;
+}
+
+/* En utgave av løypa over: rykket inn, så den leses som et ark til for samme løype. */
+.utskrift-løyper li.utgave {
+  margin-left: var(--rom-4);
+  background: var(--bg-2);
+}
+
+/* Valg som ikke kan endres her (en utgave som bruker lagrede innstillinger):
+   gruppa har ingen ramme, bare det at alt inni er slått av. */
+.utskrift-låsbar {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.utskrift-låsbar:disabled {
+  opacity: 0.6;
+}
+
+.utskrift-løyper input {
+  width: 1.2rem;
+  height: 1.2rem;
+  flex: none;
+  accent-color: var(--lilla-mork);
+}
+
+.utskrift-løype {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: var(--rom-1) var(--rom-2) var(--rom-1) 0;
+}
+
+.utskrift-løype .navn {
+  font-weight: 600;
+}
+
+.utskrift-løype small {
+  color: var(--tekst-svak);
+  font-size: 0.78rem;
+}
+
+.utskrift-løype small.advarseltekst {
+  color: var(--gul);
+}
+
+.utskrift-flytt {
+  display: flex;
+  gap: var(--rom-1);
+  margin-bottom: var(--rom-2);
+}
+
+.utskrift-flytt button {
+  min-width: var(--knapp-lav);
+  min-height: var(--knapp-lav);
+  padding: 0;
+}
+
+.utskrift-bolk .knapperad {
+  flex-wrap: wrap;
+}
+
+@media (min-width: 900px) {
+  .utskrift-innhold {
+    flex-direction: row;
+  }
+
+  .utskrift-flate {
+    flex: 1;
+  }
+
+  .utskrift-panel {
+    flex: 0 0 clamp(17rem, 25vw, 24rem);
+    width: clamp(17rem, 25vw, 24rem);
+    border-top: 0;
+    border-left: 1px solid var(--kant);
+  }
+}
+
+@media (pointer: fine) and (max-width: 1366px), (pointer: fine) and (max-height: 820px) {
+  .utskrift-flate {
+    padding: 12px;
+  }
+
+  .utskrift-bolk {
+    padding: var(--rom-2) var(--flatekant);
+  }
+
+  .utskrift-bolk h2 {
+    font-size: 0.9rem;
+    margin-bottom: var(--rom-1);
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .utskrift-flate {
+    background: #2a2a30;
+  }
+}
+
+.kartfarger-valg {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+  margin: var(--rom-2) 0;
+}
+
+.kartfarger-valg select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.kartfarger-oppsett {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+  margin-bottom: var(--rom-2);
+}
+
+.kartfarger-oppsett input,
+.kartfarger-oppsett .hjelp {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+}
+
+.kartfarger-klubb {
+  margin-bottom: var(--rom-2);
+}
+
+.kartfarger-klubb p {
+  margin: 0 0 var(--rom-2);
+}
+
+.kartfarger-deling {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-2);
+  margin: var(--rom-2) 0;
+}
+
+.kartfarger-deling label:not(.avkryss) {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.kartfarger-deling .hjelp {
+  margin: 0;
+}
+
+.kartfarger-liste {
+  list-style: none;
+  margin: var(--rom-2) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-1);
+}
+
+.kartfarger-liste li {
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--kant);
+  padding: var(--rom-1) var(--rom-2);
+}
+
+.kartfarger-liste li.endret {
+  border-color: var(--lilla);
+}
+
+.kartfarge-rad {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+}
+
+.kartfarge-navn {
+  flex: 1 1 45%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+  border: 0;
+  background: transparent;
+  padding: var(--rom-1) 0;
+  text-align: left;
+}
+
+.kartfarge-navn .navn {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kartfarge-prøve {
+  flex: none;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 4px;
+  border: 1px solid var(--kant);
+}
+
+.kartfarge-rad input[type='range'] {
+  flex: 1 1 40%;
+  min-width: 4rem;
+  accent-color: var(--lilla-mork);
+}
+
+.kartfarge-tall {
+  flex: none;
+  width: 3.2rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.85rem;
+}
+
+.kartfarge-cmyk {
+  border: 0;
+  margin: var(--rom-1) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-1);
+}
+
+.kartfarge-cmyk legend {
+  font-size: 0.8rem;
+  color: var(--tekst-svak);
+  padding: 0;
+  margin-bottom: var(--rom-1);
+}
+
+.kartfarge-plate {
+  display: grid;
+  grid-template-columns: 4.5rem 1fr 4rem;
+  align-items: center;
+  gap: var(--rom-2);
+  font-size: 0.85rem;
+}
+
+.kartfarge-plate input[type='range'] {
+  accent-color: var(--lilla-mork);
+}
+
+/* --- Forhåndsvisningen ved siden av kartet i Layout --------------------------- */
+
+/* Tegn og juster til venstre, arket slik det skrives ut i midten, valgene i
+   sidespalta. Kartet og ruta deles med en linje som kan dras. */
+.utskrift-innebygd {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 260px;
+  overflow: hidden;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.utskrift-linje {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-1) var(--rom-2);
+  padding: var(--rom-1) var(--rom-2);
+  border-bottom: 3px solid var(--lilla);
+  background: var(--bg-2);
+  min-height: var(--knapp-lav);
+}
+
+.utskrift-linje-navn {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.utskrift-linje button {
+  min-height: var(--knapp-lav);
+  white-space: nowrap;
+}
+
+.utskrift-linje button.primar {
+  padding: 0 var(--rom-3);
+}
+
+.utskrift-innebygd .utskrift-zoom {
+  margin-left: 0;
+}
+
+.utskrift-innebygd .utskrift-flate {
+  flex: 1 1 auto;
+}
+
+/* Verktøyene flyter øverst over bordet, inni ruta. Beholderen er det som står
+   i ro, så de blir stående når arket er zoomet inn og flata ruller. */
+.utskrift-flatebeholder {
+  position: relative;
+  container-type: inline-size;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.utskrift-flatebeholder .utskrift-flate {
+  /* Plass til verktøyene over arket. */
+  padding-top: 60px;
+}
+
+.utskrift-flytende {
+  position: absolute;
+  top: var(--rom-2);
+  left: var(--rom-2);
+  right: var(--rom-2);
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  gap: var(--rom-2);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.utskrift-flytende-gruppe {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  min-width: 0;
+  gap: var(--rom-2);
+  pointer-events: auto;
+}
+
+.utskrift-flytende button {
+  min-height: var(--knapp-lav);
+  white-space: nowrap;
+  background: var(--bg);
+}
+
+.utskrift-flytende-gruppe > * {
+  border-radius: 8px;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+}
+
+.utskrift-flytende .utskrift-verktøy button[aria-checked='true'] {
+  background: var(--lilla);
+}
+
+.utskrift-flytende .utskrift-zoom {
+  margin-left: 0;
+}
+
+/* Zoomen står på linja med verktøyene: knappene er smale, og de krymper
+   heller enn at linja brekker når ruta er trang. */
+.utskrift-flytende .utskrift-zoom button {
+  padding: 0 var(--rom-2);
+  min-width: var(--knapp-lav);
+}
+
+.utskrift-flytende .utskrift-zoom button:nth-child(2) {
+  min-width: 4.5em;
+}
+
+@container (max-width: 420px) {
+  .utskrift-flytende {
+    gap: var(--rom-1);
+  }
+
+  .utskrift-flytende-gruppe {
+    gap: var(--rom-1);
+  }
+
+  .utskrift-flytende .utskrift-verktøy button,
+  .utskrift-flytende .utskrift-zoom button,
+  .utskrift-flytende .utskrift-fold {
+    padding: 0 var(--rom-1);
+    min-width: 30px;
+    min-height: 30px;
+  }
+
+  .utskrift-flytende .utskrift-zoom button:nth-child(2) {
+    min-width: 3.6em;
+    font-size: 0.8rem;
+  }
+
+  .utskrift-flytende .utskrift-verktøy svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+.utskrift-flytende .utskrift-fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--rom-2);
+}
+
+/* På telefon: forhåndsvisningen øverst og valgene under, i samme fane. */
+.utskrift-innebygd.panel-under {
+  position: absolute;
+  inset: 0;
+  min-width: 0;
+}
+
+/* Fanen og løypevelgeren over sier alt navnet sier, og uten det står
+   verktøyene og zoomen på én linje. */
+.utskrift-innebygd.panel-under .utskrift-linje-navn {
+  display: none;
+}
+
+.utskrift-innebygd.panel-under .utskrift-zoom {
+  margin-left: auto;
+}
+
+.utskrift-innebygd.panel-under .utskrift-flate {
+  flex: 1 1 55%;
+}
+
+.utskrift-innebygd.panel-under .utskrift-panel {
+  flex: 1 1 45%;
+  width: auto;
+  border-left: 0;
+  border-top: 1px solid var(--kant);
+}
+
+/* Linja mellom kartet og forhåndsvisningen. */
+.delingslinje {
+  flex: 0 0 8px;
+  cursor: col-resize;
+  touch-action: none;
+  background: var(--kant);
+  position: relative;
+  z-index: 2;
+}
+
+.delingslinje::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: 4px;
+  height: 40px;
+  margin-top: -20px;
+  border-radius: 2px;
+  background: var(--tekst-svak);
+  opacity: 0.6;
+}
+
+.delingslinje:hover,
+.delingslinje:focus-visible {
+  background: var(--lilla);
+  outline: none;
+}
+
+/* Sammenlagt: en smal stripe med en pil, mellom kartet og sidespalta. */
+.utskrift-innebygd.sammen {
+  flex: 0 0 auto;
+  min-width: 0;
+  border-left: 1px solid var(--kant);
+  background: var(--bg-2);
+}
+
+.utskrift-fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--rom-1);
+}
+
+.utskrift-fold svg {
+  width: 18px;
+  height: 18px;
+}
+
+.utskrift-innebygd.sammen .utskrift-fold {
+  flex: 1;
+  flex-direction: column;
+  gap: var(--rom-2);
+  justify-content: flex-start;
+  padding: var(--rom-3) var(--rom-1);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--tekst-svak);
+}
+
+.utskrift-innebygd.sammen .utskrift-fold:hover {
+  color: var(--tekst);
+  background: var(--bg);
+}
+
+.utskrift-innebygd.sammen .utskrift-fold span {
+  writing-mode: vertical-rl;
+  font-size: 0.85rem;
+  letter-spacing: 0.02em;
+}
+
+/* Layouten og utskriften i samme sidespalte, som ruller samlet: alt står
+   framme, uten faner. */
+.sidespalte.rullende {
+  overflow-y: auto;
+}
+
+.sidespalte.rullende > * {
+  flex: none;
+}
+
+.sidespalte.rullende .sidespalte-liste .liste {
+  position: static;
+  overflow: visible;
+  padding-bottom: var(--rom-2);
+}
+
+/* Panelet ruller med spalta. Som egen rullebeholder (`overflow-y: auto` og
+   `overscroll-behavior: contain` fra `.panel`) slukte det hjulet og
+   styreflata, så spalta bare kunne rulles med rullefeltet. */
+.sidespalte.rullende .panel {
+  max-height: none;
+  overflow: visible;
+  overscroll-behavior: auto;
+}
+
+.sidespalte-utskrift {
+  border-top: 1px solid var(--kant);
+}
+
+.sidespalte-utskrift .utskrift-panel {
+  width: auto;
+  border: 0;
+  overflow: visible;
+  padding-bottom: var(--bunn);
+}
+
+/* «Lag PDF» står fast nederst i spalta, så den kan nås uansett hvor langt
+   ned valgene går (objektlista og kartfargene kan bli lange). */
+.utskrift-pdflinje {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin: 0;
+  padding: var(--rom-2) var(--flatekant) calc(var(--rom-2) + var(--bunn));
+  background: var(--bg-2);
+  border-top: 1px solid var(--kant);
+}
+
+/* Panelet har alt bunnrommet i linja. */
+.utskrift-panel:has(> .utskrift-pdflinje) {
+  padding-bottom: 0;
+}
+
+/* I sidespalta i Utskrift står linja som spaltas siste barn, så den kan
+   stå fast mens spalta ruller samlet. */
+.sidespalte.rullende > .sidespalte-pdf {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-top: auto;
+}
+
+.sidespalte.rullende > .sidespalte-pdf:empty {
+  display: none;
+}
+
+/* Den øvre delen av valgene — oppsett, løyper, ark, målestokk og plassering —
+   står over layouten i spalta, og trykket og PDF-en under. */
+.sidespalte-utskrift.topp {
+  border-top: 0;
+  border-bottom: 1px solid var(--kant);
+}
+
+.sidespalte-utskrift.topp .utskrift-panel {
+  padding-bottom: 0;
+}
+
+.sidespalte-utskrift:empty {
+  display: none;
+}
+
+/* --- Symbolene i utskriften (Kartsymboler) ---------------------------------- */
+
+.kartsymbol-navn {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: var(--rom-1) 0;
+}
+
+.kartsymbol-valg {
+  border: 0;
+  margin: 0;
+  padding: 0 0 var(--rom-1);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-1) var(--rom-3);
+  font-size: 0.85rem;
+}
+
+.kartsymbol-valg label {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-1);
+}
+
+.kartsymbol-valg input[type='number'] {
+  width: 4.5rem;
+}
+
+/* Ark og målestokk side om side, så bolken tar halve høyden. Er spalta for
+   smal, legger de seg under hverandre. */
+.felt-par {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--rom-3);
+}
+
+.felt-par > .felt {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.felt-par select {
+  width: 100%;
+}
+
+/* «Ny utgave» er en ordentlig knapp: som lenke var den for svak mot den mørke
+   bakgrunnen, og den er det man faktisk gjør der. */
+.utskrift-nyutgave button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rom-1);
+}
+
+.utskrift-nyutgave svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* --- Venstre rute i Utskrift: layouten, eller valgene for trykket ---------- */
+/* Veksleren står i verktøyraden over kartet. Kartet står i live under flaten,
+   så zoom, utsnitt og angre-historikk er der når man går tilbake til layouten. */
+.arbeidslinje {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin-left: var(--rom-2);
+  padding-left: var(--rom-2);
+  border-left: 1px solid var(--kant);
+}
+
+.arbeidslinje:empty {
+  display: none;
+}
+
+.arbeidsveksler {
+  display: flex;
+  gap: var(--rom-1);
+  flex-wrap: nowrap;
+}
+
+/* Knappene får størrelsen til verktøyraden de står i. */
+.arbeidsveksler button {
+  white-space: nowrap;
+}
+
+.arbeidsveksler button[aria-pressed='true'] {
+  background: var(--lilla-mork);
+  border-color: var(--lilla-mork);
+  color: #fff;
+}
+
+.arbeidsvalg-flate {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
+}
+
+.arbeidsvalg-flate .utskrift-panel.arbeidsvalg {
+  width: auto;
+  max-width: none;
+  border: 0;
+  overflow: visible;
+  background: var(--bg);
+  padding: var(--rom-2) var(--rom-3) var(--rom-5);
+}
+
+/* Bredt nok til to spalter: trykket ved siden av symbolene, og gruppene i
+   treningskart side om side. */
+.arbeidsvalg-trykk {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr));
+  align-items: start;
+}
+
+.arbeidsvalg-trykk > .utskrift-bolk {
+  border-bottom: 0;
+}
+
+.arbeidsvalg-treningskart #utskrift-treningskart > fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
+  gap: 0 var(--rom-5);
+  align-items: start;
+}
+
+.arbeidsvalg-fot {
+  padding: 0 var(--flatekant);
+}
+
+/* I sidespalta: én rad per valg som står i venstre rute, med hva det står på. */
+.arbeidsvalg-lenker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-1);
+}
+
+.arbeidsvalg-rad {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas: 'pil navn' 'pil sammendrag';
+  align-items: center;
+  column-gap: var(--rom-2);
+  width: 100%;
+  min-height: var(--knapp-lav);
+  padding: var(--rom-1) var(--rom-2);
+  text-align: left;
+}
+
+.arbeidsvalg-rad > .lucide {
+  grid-area: pil;
+  width: 1rem;
+  height: 1rem;
+}
+
+.arbeidsvalg-rad > .arbeidsvalg-navn {
+  grid-area: navn;
+  font-weight: 600;
+}
+
+.arbeidsvalg-rad > small {
+  grid-area: sammendrag;
+  color: var(--tekst-svak);
+}
+
+.arbeidsvalg-rad[aria-pressed='true'] {
+  border-color: var(--lilla-mork);
+  box-shadow: inset 3px 0 0 var(--lilla-mork);
+}

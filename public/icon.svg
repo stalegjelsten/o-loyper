@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="O-løyper">
+  <!-- Bygget av scripts/build-icons.mjs — endre motivet der, ikke her. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#9427c2" />
+      <stop offset="1" stop-color="#6a1490" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)" />
+  <g transform="translate(256 256) scale(1.1) translate(-256 -256)" fill="none" stroke="#ffffff" stroke-width="25" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M154.8 300.8 173.7 223.3" />
+    <path d="M248 201.6 318 268.4" />
+    <path d="M150.2 319.7 179.4 419.4 78.4 394.9Z" />
+    <circle cx="192" cy="148" r="58" />
+    <circle cx="374" cy="322" r="58" />
+  </g>
+</svg>

@@ -1,0 +1,169 @@
+import type { Måtenavn } from './innloggingsmater.ts'
+import { tryggHtml } from './innlogging.ts'
+
+/**
+ * Personvernerklæringen på `/personvern`, åpen for alle.
+ *
+ * Den er skrevet ut fra hvordan akkurat denne serveren er satt opp: hvem som
+ * er ansvarlig (`PERSONVERN_ANSVARLIG`, `PERSONVERN_KONTAKT`), hvordan folk
+ * logger inn, hvor lenge sporene tas vare på, og om Eventor og arrangørsystemet er
+ * med. Det verten ikke har oppgitt, sier den rett ut. En ny måte å samle inn
+ * eller dele opplysninger på, skal inn her samtidig.
+ */
+export interface Personvernoppsett {
+  /** Navnet på tjenesten (`INSTANSNAVN`, ellers vertsnavnet). */
+  instansnavn: string
+  /** Klubben eller organisasjonen som er behandlingsansvarlig. */
+  ansvarlig?: string
+  /** Hvor man spør om innsyn og sletting: en e-postadresse eller en annen vei. */
+  kontakt?: string
+  måter: Måtenavn[]
+  sporLevetidDager: number
+  /** Henter serveren brikketider fra Eventor (`EVENTOR_API_KEY`)? */
+  eventorApi: boolean
+  arrangørsystem: boolean
+}
+
+const avsnitt = (tekst: string) => `<p>${tekst}</p>`
+const liste = (punkter: string[]) => `<ul>${punkter.map((p) => `<li>${p}</li>`).join('')}</ul>`
+
+/** E-postadresser blir en lenke; alt annet står som det er. */
+function kontaktHtml(kontakt: string): string {
+  const trygt = tryggHtml(kontakt)
+  return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(kontakt) ? `<a href="mailto:${trygt}">${trygt}</a>` : trygt
+}
+
+export function personvernside(o: Personvernoppsett): string {
+  const her = tryggHtml(o.instansnavn)
+  const ansvarlig = o.ansvarlig ? tryggHtml(o.ansvarlig) : null
+  const kontakt = o.kontakt ? kontaktHtml(o.kontakt) : null
+  const spørHvem = kontakt
+    ? `Kontakt ${kontakt}.`
+    : 'Verten har ikke oppgitt hvor du spør. Spør klubben som ga deg adressen.'
+
+  const innlogging: string[] = []
+  if (o.måter.includes('passord')) {
+    innlogging.push(
+      'Med det felles passordet har du ingen brukerkonto. Enheten husker at passordet er skrevet, i en informasjonskapsel som varer i 400 dager.',
+    )
+  }
+  if (o.måter.includes('eventor')) {
+    innlogging.push(
+      'Logger du inn med Eventor, lagres navnet ditt, person-ID-en og klubben din fra Eventor, så klubben ser hvem som har gjort hva. Passordet ditt i Eventor sendes videre til Eventor for å sjekke det, og lagres ikke her.',
+    )
+  }
+  if (o.måter.includes('lokal')) {
+    innlogging.push(
+      'Med en bruker på denne serveren lagres navnet ditt og brukernavnet. Passordet lagres bare som en saltet nøkkel (scrypt), og kan ikke leses tilbake.',
+    )
+  }
+  if (o.måter.includes('passkey')) {
+    innlogging.push('Legger du til en passnøkkel, lagres bare den offentlige delen av den.')
+  }
+  if (o.måter.some((m) => m !== 'passord')) {
+    innlogging.push('En innlogging varer i 180 dager på enheten, til du logger ut.')
+  }
+
+  const andre: string[] = [
+    'Bakgrunnskartene: velger du et kart fra Kartverket, OpenStreetMap, Esri (flyfoto) eller MapAnt, henter nettleseren kartflisene rett derfra. Den som leverer flisene, ser da IP-adressen din.',
+    'Garmin: klokkeappen sender og henter alt gjennom Garmin Connect på telefonen din.',
+  ]
+  if (o.måter.includes('eventor') || o.eventorApi) {
+    andre.push(
+      'Eventor (Norges Orienteringsforbund): ved innlogging, og når arrangøren henter brikketidene fra et løp der. Da kobles resultatene fra Eventor til sporene her, på navn, Eventor-ID eller tidene.',
+    )
+  }
+  if (o.arrangørsystem) {
+    andre.push(
+      'Arrangørsystemet: klubbens arrangørsystem får løypene, statusen på postene og hvem som har tilgang til arrangementet.',
+    )
+  }
+
+  const innhold = `
+    <h1>Personvern</h1>
+    ${avsnitt(`Slik behandles opplysninger om deg på ${her}, en tjeneste for løypelegging, postutsetting og løp med klokka, laget med O-løyper.`)}
+
+    <h2>Hvem som er ansvarlig</h2>
+    ${avsnitt(
+      ansvarlig
+        ? `${ansvarlig} er behandlingsansvarlig for opplysningene på ${her}.${kontakt ? ` Spørsmål om personvern: ${kontakt}.` : ''}`
+        : `Verten har ikke oppgitt hvem som er behandlingsansvarlig. Det er klubben eller organisasjonen som driver ${her}.${kontakt ? ` Spørsmål om personvern: ${kontakt}.` : ''}`,
+    )}
+
+    <h2>Hva som lagres</h2>
+    <h3>Når du logger inn</h3>
+    ${liste(innlogging)}
+    <h3>I arrangementene</h3>
+    ${liste([
+      'Navnet ditt står ved det du fører: status på postene, kommentarer, oppgaver og versjoner av løypene og kartet. Det er slik klubben ser hvem som gjorde hva.',
+      'Det ligger så lenge arrangementet ligger. Kart- og løypefilene ryddes bort når arrangementet er et år gammelt; historikken står.',
+      'Posisjonen din deles bare når du slår det på i appen, og bare med klubben i arrangementet. Sporet etter deg tas vare på i 12 timer.',
+    ])}
+    <h3>Løp med klokka</h3>
+    ${liste([
+      'Navnet, klubben og Eventor-ID-en du har skrevet i klokkeinnstillingene (alle er valgfrie), tidene ved postene og GPS-sporet fra løpet. Et spor kan også lastes opp på resultatsida, av deg eller av noen i klubben for deg.',
+      'Et løp er privat med mindre arrangøren gjør det offentlig: da ser bare de som er logget inn, resultatene og sporene. Et offentlig løp står i løpsarkivet, og resultatene og sporene kan ses av alle med koden.',
+      'Velger du «Privat» på klokka når løypa velges, sendes verken tidene eller sporet hit.',
+      `Sporene slettes etter ${o.sporLevetidDager} dager. Resultatlista blir liggende med løpet.`,
+    ])}
+    <h3>Ellers</h3>
+    ${liste([
+      'IP-adressen din brukes til å bremse gjetting av passord og koder, og holdes bare i minnet.',
+      'Informasjonskapslene er bare de som trengs for innloggingen. Det er ingen analyse, sporing eller reklame.',
+      'Appen lagrer arrangementene på enheten din, så den virker uten dekning.',
+    ])}
+
+    <h2>Hvem andre som får noe</h2>
+    ${liste(andre)}
+
+    <h2>Rettighetene dine</h2>
+    ${avsnitt(
+      `Du kan be om innsyn i det som er lagret om deg, få det rettet eller slettet, og protestere mot at det brukes. ${spørHvem} Administratoren kan finne resultatene og sporene dine på tvers av løpene, gi deg en kopi og slette dem.`,
+    )}
+    ${avsnitt(
+      'Mener du at opplysningene om deg ikke behandles riktig, kan du klage til <a href="https://www.datatilsynet.no/">Datatilsynet</a>.',
+    )}
+    <p class="tilbake"><a href="/">Til ${her}</a></p>`
+
+  return åpenSide(`Personvern – ${her}`, innhold)
+}
+
+/**
+ * Rammen rundt en åpen side fra serveren (personvernerklæringen og
+ * `/kildekode`): samme utseende, uten noe fra appen. `tittel` må være trygg
+ * HTML.
+ */
+export function åpenSide(tittel: string, innhold: string): string {
+  return `<!doctype html>
+<html lang="nb">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#7a1fa2" />
+<meta name="referrer" content="no-referrer" />
+<link rel="icon" href="/favicon.png" sizes="48x48" />
+<title>${tittel}</title>
+<style>
+  :root { color-scheme: light; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 1.5rem; background: #f4f4f6; color: #16161a;
+    font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 42rem; margin: 0 auto; background: #fff; border: 1px solid #d5d5de;
+    border-radius: 14px; padding: 1.5rem 1.75rem; }
+  h1 { margin: 0 0 0.75rem; font-size: 1.5rem; color: #7a1fa2; }
+  h2 { margin: 1.6rem 0 0.4rem; font-size: 1.15rem; }
+  h3 { margin: 1rem 0 0.3rem; font-size: 1rem; color: #5c5c6b; }
+  p, li { color: #2c2c35; }
+  ul { padding-left: 1.2rem; margin: 0.3rem 0; }
+  li + li { margin-top: 0.35rem; }
+  a { color: #7a1fa2; }
+  .tilbake { margin-top: 1.6rem; }
+</style>
+</head>
+<body>
+<main>${innhold}
+</main>
+</body>
+</html>
+`
+}

@@ -1,0 +1,274 @@
+/* --- Postoversikten --------------------------------------------------------- */
+
+/* Oversikten er ikke en beskjed man lukker igjen, men et arbeidsbord: her
+   fordeles arbeid, settes status på en hel runde, og leses av hvor langt laget
+   er kommet. Den tar derfor nesten hele skjermen — resten av dialogene er
+   spørsmål med et svar, denne er et sted å stå og jobbe. */
+.dialog.oversiktsflate {
+  max-width: 96rem;
+  height: 94%;
+  max-height: 94%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Tallene, advarslene og knappene står fast; tabellen og kartutsnittet deler
+   på det som blir igjen. Uten dette ville knapperaden nederst blitt skjøvet ut
+   av skjermen av en lang liste. */
+.oversiktsrom {
+  display: flex;
+  gap: var(--rom-3);
+  flex: 1;
+  min-height: 0;
+  margin-bottom: var(--rom-3);
+}
+
+/*
+ * Tabellen ruller for seg selv, både ned og sidelengs — og er bredere enn en
+ * telefon.
+ *
+ * Uten et tegn på det ser en beskrivelse som er kuttet midt i et ord ut som en
+ * feil framfor som noe man kan rulle til — den samme grunnen til at knapperaden
+ * i dialogene har en kantlinje over seg. Skyggene her ligger festet til
+ * rullingen: den til høyre forsvinner når man er kommet helt ut, og den til
+ * venstre kommer først når det faktisk er noe bak kanten.
+ */
+.oversikt-rullehint {
+  margin: 0 0 var(--rom-2);
+}
+
+@media (min-width: 720px) {
+  .oversikt-rullehint {
+    display: none;
+  }
+}
+
+.tabellrom {
+  overflow: auto;
+  flex: 1;
+  min-width: 0;
+  background:
+    /* Dekker som følger innholdet og skjuler skyggen når enden er nådd. */
+    linear-gradient(to right, var(--bg) 60%, transparent) left center / 2rem 100%
+      no-repeat local,
+    linear-gradient(to left, var(--bg) 60%, transparent) right center / 2rem 100%
+      no-repeat local,
+    /* Selve skyggene, som blir stående mens innholdet ruller forbi. */
+      radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / 0.16), transparent)
+      left center / 0.75rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / 0.16), transparent)
+      right center / 0.75rem 100% no-repeat scroll;
+}
+
+/* Kartutsnittet ved siden av tabellen. Bredt nok til at det er terreng å kjenne
+   seg igjen i, smalt nok til at tabellen fortsatt er det man leser. */
+.forhandsvisning {
+  flex: 0 0 21rem;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-2);
+  min-width: 0;
+  border-left: 1px solid var(--kant);
+  padding-left: var(--rom-3);
+}
+
+/* MapView legger kartet absolutt inne i denne, se `.kart`. */
+.forhandsvisning-kart {
+  position: relative;
+  flex: 1;
+  min-height: 12rem;
+  border: 1px solid var(--kant);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.postkort {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-1);
+  font-size: 0.88rem;
+}
+
+.postkort p {
+  margin: 0;
+}
+
+.postkort-topp {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--rom-2);
+}
+
+.postkort-topp h3 {
+  margin: 0;
+  font-size: 1.2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.postkort-status {
+  color: var(--tekst-svak);
+}
+
+/* Hele fordelingen, også trinnene ingen har fått: «hvem tar inntaket» skal
+   kunne besvares med «ingen ennå». */
+.postkort-ansvar {
+  margin: var(--rom-1) 0 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 var(--rom-2);
+  font-size: 0.85rem;
+}
+
+.postkort-ansvar > div {
+  display: contents;
+}
+
+.postkort-ansvar dt {
+  color: var(--tekst-svak);
+  white-space: nowrap;
+}
+
+.postkort-ansvar dd {
+  margin: 0;
+}
+
+.postkort-ansvar .din dt,
+.postkort-ansvar .din dd {
+  color: var(--bla);
+  font-weight: 700;
+}
+
+/* Bytte mellom kolonnesettene. To knapper framfor et nedtrekk: valget er
+   binært, og et nedtrekk skjuler halve svaret bak et trykk. */
+.kolonnevalg {
+  display: flex;
+  gap: var(--rom-1);
+  margin: var(--rom-2) 0;
+}
+
+/* Lilla som alt annet som er valgt — fanene, kart/liste-vekslingen og trinnet
+   i stigen. Den blå her var det eneste stedet valgt betydde noe annet. */
+.kolonnevalg button.valgt {
+  border-color: var(--lilla-mork);
+  color: var(--lilla-mork);
+  font-weight: 700;
+}
+
+.oversikt {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.82rem;
+}
+
+.oversikt th,
+.oversikt td {
+  text-align: left;
+  padding: var(--rom-1) var(--rom-2);
+  border-bottom: 1px solid var(--kant);
+  white-space: nowrap;
+}
+
+.oversikt thead th {
+  position: sticky;
+  top: 0;
+  background: var(--bg);
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--tekst-svak);
+}
+
+.oversikt tbody tr {
+  cursor: pointer;
+}
+
+.oversikt tbody tr:hover {
+  background: var(--bg-2);
+}
+
+.oversikt .tall {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Én kolonne per oppgave, og oppgavene heter det de ber om: «Sjekk
+   merkebånd», «Kontroller post». Overskriftene får bryte over to linjer —
+   sju kolonner på én linje hver ville skjøvet tabellen ut av skjermen, og en
+   tabell man ruller sidelengs er en tabell man ikke leser. */
+.oversikt th.oppgavekolonne {
+  white-space: normal;
+  min-width: 5.5rem;
+  max-width: 7rem;
+  /* Lange sammensetninger som «POSTPLASSERING» stakk ut av kolonnen og inn
+     i nabokolonnen. De deles heller med bindestrek. */
+  hyphens: auto;
+  overflow-wrap: anywhere;
+}
+
+/* Løypekolonnen er et tall til den slås ut. Tallet står smalt, navnene får
+   bryte linja — ellers ville en post i fem løyper skjøvet resten ut igjen. */
+.oversikt td.løyper {
+  white-space: normal;
+  font-variant-numeric: tabular-nums;
+}
+
+/* En overskrift som også er en bryter. Skal se ut som de andre
+   overskriftene, ikke som en knapp midt i tabellhodet. */
+.kolonneknapp {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+/* Beskrivelsen er den ene kolonnen som tåler å bli lang, og den eneste som
+   skal få lov til å bryte linja. Merket med klasse framfor plass i raden:
+   kolonnesettene har den ikke på samme sted. */
+.oversikt td.beskrivelse {
+  white-space: normal;
+  min-width: 14rem;
+}
+
+.oversikt .prikk {
+  display: inline-block;
+  margin-right: var(--rom-2);
+  vertical-align: middle;
+}
+
+/* Koden er en knapp, men skal se ut som det den er: en kode i en tabell. */
+.oversikt th[scope='row'] .lenkeknapp {
+  color: inherit;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-decoration: none;
+  font-size: inherit;
+}
+
+.oversikt th[scope='row'] .lenkeknapp:focus-visible {
+  text-decoration: underline;
+}
+
+/* Samme kode to steder koster en løper posten sin. Raden skal ikke være til å
+   bla forbi. */
+.oversikt tr.duplikat th[scope='row'] {
+  color: var(--raud);
+}
+
+/* En enhet med åpent avvik er like alvorlig: den finnes, og blir derfor lett
+   med ut. Koder utenfor registeret får bare en liten merknad i raden. */
+.oversikt tr.register-avvik th[scope='row'] {
+  color: var(--raud);
+}
+
+.registermerke {
+  color: var(--raud);
+  font-weight: 700;
+}
+

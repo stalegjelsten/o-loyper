@@ -1,0 +1,17 @@
+<settings>
+    <setting propertyKey="@Properties.serverUrl" title="@Strings.ServerUrlTitle" prompt="@Strings.ServerUrlPrompt">
+        <settingConfig type="url"/>
+    </setting>
+    <setting propertyKey="@Properties.navn" title="@Strings.NavnTitle" prompt="@Strings.NavnPrompt">
+        <settingConfig type="alphaNumeric" maxLength="40"/>
+    </setting>
+    <setting propertyKey="@Properties.klubb" title="@Strings.KlubbTitle" prompt="@Strings.KlubbPrompt">
+        <settingConfig type="alphaNumeric" maxLength="60"/>
+    </setting>
+    <setting propertyKey="@Properties.eventorId" title="@Strings.EventorIdTitle" prompt="@Strings.EventorIdPrompt">
+        <settingConfig type="alphaNumeric" maxLength="12"/>
+    </setting>
+    <setting propertyKey="@Properties.lopskode" title="@Strings.LopskodeTitle" prompt="@Strings.LopskodePrompt">
+        <settingConfig type="alphaNumeric" maxLength="6"/>
+    </setting>
+</settings>

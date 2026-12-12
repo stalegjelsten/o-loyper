@@ -1,0 +1,15 @@
+{
+  // Testene kjører i Node og trenger fs, path og process. Produksjonskoden
+  // skal ikke ha de globalene tilgjengelig, så de holdes til denne filen.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["vite/client", "vite-plugin-pwa/client", "node", "vitest/globals"],
+    "noEmit": true
+  },
+  "include": [
+    "src/**/*.test.ts",
+    "src/**/*.test.tsx",
+    "src/test/**/*.ts",
+    "vitest.config.ts"
+  ]
+}

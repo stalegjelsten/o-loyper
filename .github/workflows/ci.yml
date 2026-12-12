@@ -1,0 +1,55 @@
+# Typesjekk, tester og bygging for hver push og pull request. Ingenting
+# legges ut: bildet bygges bare for å se at Dockerfile og compose-filene
+# fortsatt virker. Klokka (klokke/) bygges ikke her; den trenger Connect IQ.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Typesjekk, tester og bygging
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  docker:
+    name: Docker-bildet og compose-filene
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compose-filene henger sammen
+        run: |
+          printf 'DOMENE=loyper.example.org\nAPP_PASSORD=bare-for-ci\n' > .env
+          docker compose -f docker-compose.yml config --quiet
+          printf 'SERVER_URL=https://loyper.example.org\n' >> .env
+          docker compose -f docker-compose.proxy.yml config --quiet
+      - name: Bygg bildet
+        run: docker build -t o-loyper:ci .
+      - name: Serveren starter og svarer
+        run: |
+          docker run -d --name o-loyper -p 8080:8080 -e APP_PASSORD=bare-for-ci o-loyper:ci
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8080/api/helse && exit 0
+            sleep 1
+          done
+          docker logs o-loyper
+          exit 1

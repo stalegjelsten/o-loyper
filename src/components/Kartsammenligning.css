@@ -1,0 +1,481 @@
+/* --- Sammenlign kart: to kart som følger hverandre --------------------------
+ *
+ * Ligger over hele appen, som utskriften, og lukkes med krysset til høyre.
+ * Side ved side står rutene i hver sin halvdel (oppå hverandre på en smal
+ * skjerm); med glidebryteren ligger de oppå hverandre, og den høyre klippes
+ * fra streken og bortover.
+ */
+
+.kartsammenligning {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+}
+
+.kartsammenligning .toppbar h1 {
+  display: block;
+}
+
+.kartsammenligning .toppbar .mellomrom {
+  flex: 1;
+}
+
+.kartsammenligning .toppbar button.aktiv {
+  background: var(--valgt);
+  color: #fff;
+}
+
+.sammenligning-flate {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  overflow: hidden;
+}
+
+.sammenligning-flate.side {
+  flex-direction: row;
+  gap: 2px;
+  background: var(--kant);
+}
+
+.sammenligning-rute {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: #fff;
+}
+
+.sammenligning-flate.glid .sammenligning-rute {
+  position: absolute;
+  inset: 0;
+}
+
+.sammenligning-kart {
+  position: absolute;
+  inset: 0;
+}
+
+.sammenligning-status {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: var(--rom-4);
+  text-align: center;
+  color: var(--tekst-svak);
+  pointer-events: none;
+}
+
+/* Mens en kartfil dras over ruta den havner i. Tar ikke imot trykk. */
+.sammenligning-slipp {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  border: 3px dashed var(--gronn);
+  background: color-mix(in srgb, var(--gronn) 18%, transparent);
+  pointer-events: none;
+}
+
+.sammenligning-slipp span {
+  padding: var(--rom-2) var(--rom-4);
+  border-radius: 8px;
+  background: var(--bg);
+  font-weight: 600;
+}
+
+.sammenligning-status.feil {
+  color: var(--raud);
+}
+
+/* Velgeren for hvert kart, som et merke i hjørnet av ruta. */
+.sammenligning-merke {
+  position: absolute;
+  top: var(--rom-2);
+  z-index: 2;
+  max-width: calc(50% - var(--rom-4));
+}
+
+.sammenligning-merke select {
+  max-width: 100%;
+  min-height: var(--knapp-lav);
+  font-size: 0.82rem;
+  box-shadow: var(--skygge);
+}
+
+.sammenligning-flate .merke-0 {
+  left: var(--rom-2);
+}
+
+.sammenligning-flate.side .merke-1 {
+  left: calc(50% + var(--rom-2));
+}
+
+.sammenligning-flate.glid .merke-1 {
+  right: var(--rom-2);
+}
+
+/* Der musa står i det andre kartet. */
+.sammenligning-speil {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
+  border: 2px solid var(--valgt);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #fff;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.sammenligning-speil::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: var(--valgt);
+}
+
+.sammenligning-glid {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 24px;
+  margin-left: -12px;
+  z-index: 3;
+  cursor: ew-resize;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sammenligning-glid::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 11px;
+  width: 2px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.35);
+}
+
+.sammenligning-knott {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #fff;
+  color: var(--tekst);
+  box-shadow: var(--skygge);
+}
+
+.sammenligning-glid:focus-visible .sammenligning-knott {
+  outline: 2px solid var(--lilla);
+}
+
+.sammenligning-los {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--knapp-lav) + var(--rom-4));
+  transform: translateX(-50%);
+  z-index: 3;
+  margin: 0;
+  padding: var(--rom-1) var(--rom-3);
+  border-radius: 8px;
+  background: var(--valgt);
+  color: #fff;
+  font-size: 0.85rem;
+  box-shadow: var(--skygge);
+  pointer-events: none;
+}
+
+/* På en smal, høy skjerm står rutene over hverandre. */
+@media (max-width: 700px) and (orientation: portrait) {
+  .sammenligning-flate.side {
+    flex-direction: column;
+  }
+
+  .sammenligning-flate.side .merke-1 {
+    left: var(--rom-2);
+    top: calc(50% + var(--rom-2));
+  }
+
+  .sammenligning-merke {
+    max-width: calc(100% - var(--rom-4));
+  }
+}
+
+.kartsammenligning .toppbar button.på {
+  background: var(--lilla-mork);
+  color: #fff;
+}
+
+.kartsammenligning .toppbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rom-1);
+}
+
+/* --- Forskjellene: opptelling og blaing, nederst over kartene --- */
+.sammenligning-forskjeller {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--rom-3) + var(--bunn));
+  transform: translateX(-50%);
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--rom-2);
+  max-width: calc(100% - var(--rom-4));
+  padding: var(--rom-1) var(--rom-2);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: var(--skygge);
+  font-size: 0.85rem;
+}
+
+.sammenligning-forskjeller .feil {
+  color: var(--raud);
+}
+
+.sammenligning-forskjeller .brikker {
+  display: flex;
+  gap: var(--rom-1);
+}
+
+.sammenligning-forskjeller .brikker button {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-1);
+  min-height: var(--knapp-lav);
+  padding: 0 var(--rom-2);
+  font-size: 0.82rem;
+  border-radius: 999px;
+}
+
+.sammenligning-forskjeller .brikker button[aria-pressed='true'] {
+  background: var(--bg-2);
+  color: var(--tekst);
+  border: 1px solid var(--kant);
+}
+
+.sammenligning-forskjeller .brikker button[aria-pressed='false'] {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+.sammenligning-prikk {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.sammenligning-bla {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-1);
+}
+
+.sammenligning-bla button {
+  min-height: var(--knapp-lav);
+  min-width: var(--knapp-lav);
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+
+.sammenligning-teller {
+  min-width: 5.5em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.sammenligning-hva {
+  font-weight: 600;
+  max-width: 24rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --- Med i rapporten, og kommentaren, for forskjellen som er valgt --- */
+.sammenligning-med {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-1);
+  white-space: nowrap;
+}
+
+.sammenligning-kommentar {
+  min-width: 14rem;
+  min-height: var(--knapp-lav);
+  font-size: 0.85rem;
+}
+
+/* --- Rapporten til karttegneren, over sammenligningen --- */
+.forskjellsrapport-overlegg {
+  z-index: 40;
+}
+
+.forskjellsrapport-liste {
+  list-style: none;
+  margin: 0 0 var(--rom-3);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-2);
+  counter-reset: post;
+}
+
+.forskjellsrapport-liste li {
+  counter-increment: post;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-1);
+  padding: var(--rom-2);
+  border: 1px solid var(--kant);
+  border-radius: 8px;
+}
+
+.forskjellsrapport-topp {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+}
+
+.forskjellsrapport-topp::before {
+  content: counter(post);
+  font-weight: 700;
+  min-width: 1.5em;
+}
+
+.forskjellsrapport-topp .lenkeknapp {
+  flex: 1;
+  text-align: left;
+}
+
+.forskjellsrapport-art {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.forskjellsrapport-art.ny {
+  background: #00b33c;
+}
+
+.forskjellsrapport-art.borte {
+  background: #e5002b;
+}
+
+.forskjellsrapport-art.endret {
+  background: #ff8a00;
+}
+
+.forskjellsrapport-liste textarea {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+/* Den valgte forskjellen slik den blir i PDF-en til karttegneren
+ * (PdfForhandsvisning). Øverst til høyre, under velgeren; kan legges sammen. */
+.pdfvisning {
+  position: absolute;
+  top: calc(var(--rom-2) * 2 + var(--knapp-lav));
+  right: var(--rom-2);
+  z-index: 4;
+  max-width: calc(100% - var(--rom-4));
+  padding: var(--rom-1) var(--rom-2) var(--rom-2);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: var(--skygge);
+  font-size: 0.82rem;
+}
+
+.pdfvisning.lukket {
+  padding-bottom: var(--rom-1);
+}
+
+.pdfvisning-hode {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-1);
+  width: 100%;
+  justify-content: space-between;
+  min-height: 0;
+  padding: var(--rom-1) 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  font-weight: 600;
+  color: var(--tekst);
+}
+
+.pdfvisning-tittel {
+  display: flex;
+  flex-direction: column;
+  max-width: 310px;
+  margin: 0 0 var(--rom-1);
+}
+
+.pdfvisning-tittel span {
+  color: var(--tekst-svak);
+}
+
+.pdfvisning-ruter {
+  display: flex;
+  gap: var(--rom-2);
+}
+
+.pdfvisning-ruter figure {
+  margin: 0;
+}
+
+.pdfvisning-ruter figcaption {
+  color: var(--tekst-svak);
+  margin-bottom: 2px;
+}
+
+.pdfvisning-ruter canvas {
+  display: block;
+  border: 1px solid var(--kant);
+  background: #fff;
+}
+
+.pdfvisning-ruter canvas.venter {
+  opacity: 0.4;
+}
+
+.pdfvisning-feil {
+  margin: var(--rom-1) 0 0;
+  max-width: 310px;
+  color: var(--raud);
+}
+
+@media (max-width: 700px) {
+  .pdfvisning-ruter canvas {
+    width: 110px !important;
+    height: 110px !important;
+  }
+}
