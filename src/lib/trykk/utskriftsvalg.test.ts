@@ -63,6 +63,11 @@ const valg = (over: Partial<Utskriftsvalg> = {}): Utskriftsvalg => ({
   ...over,
 })
 
+const midtAv = (b: { minX: number; minY: number; maxX: number; maxY: number }) => ({
+  x: (b.minX + b.maxX) / 2,
+  y: (b.minY + b.maxY) / 2,
+})
+
 describe('standardvalg og papirvalg', () => {
   it('åpner med A4 i den retningen løypa ligger', () => {
     expect(standardvalg(arrangement(), '1', PAATRYKK)).toEqual(valg())
@@ -196,6 +201,39 @@ describe('utskriftsoppsett', () => {
     expect(o.utsnitt.maxY).toBeCloseTo(utskrift.område!.maxY)
     expect(o.papir).toEqual(papir)
     expect(o.passer).toBe(true)
+  })
+
+  it('flytter ikke arket når layout som følger arket, flyttes', () => {
+    // Et hvitt felt lagt ut på arket (med arkmidt) ute ved kanten. Arket står
+    // midt over løypa, uansett hvor feltet dras.
+    const felt = (x: number) =>
+      arrangement({
+        objekter: [
+          {
+            id: 'h',
+            art: 'whiteout',
+            punkter: [
+              { x, y: 0 },
+              { x: x + 20, y: 20 },
+            ],
+            arkmidt: { x: 50, y: 30 },
+          },
+        ],
+      })
+    const før = utskriftsoppsett(felt(150), valg(), PAATRYKK).utsnitt
+    const etter = utskriftsoppsett(felt(170), valg(), PAATRYKK).utsnitt
+    expect(før).toEqual({ minX: 50 - 148.5, minY: 30 - 105, maxX: 50 + 148.5, maxY: 30 + 105 })
+    expect(etter).toEqual(før)
+    const lagd = (x: number) => utskriftsoppsett(felt(x), valg({ papir: 'utsnitt' }), PAATRYKK).utsnitt
+    expect(midtAv(lagd(170))).toEqual(midtAv(lagd(150)))
+  })
+
+  it('legger arket midt over layout som står fast i kartet', () => {
+    // Uten arkmidt står feltet der det står i kartet, og arket legges rundt det også.
+    const ev = arrangement({
+      objekter: [{ id: 'h', art: 'whiteout', punkter: [{ x: 150, y: 0 }, { x: 170, y: 20 }] }],
+    })
+    expect(midtAv(utskriftsoppsett(ev, valg(), PAATRYKK).utsnitt)).toEqual({ x: 85, y: 30 })
   })
 
   it('kaster når det ikke er noe å skrive ut', () => {
