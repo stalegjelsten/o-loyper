@@ -1,0 +1,320 @@
+import type { Boks, Samleark } from './utskriftsvalg'
+import type { Sidevalg } from './loypePdf'
+import type { Georef, Rasterplassering } from '../types'
+import type { Kartfarge } from '../fargejustering'
+import type { Kartsymbol } from './symboljustering'
+import type { Mørkekart } from '../kartmorke'
+import type { Kartkropp } from '../kartkropp'
+
+/** Meldingene til utskriftsarbeideren, se `utskrift.worker.ts`. */
+export type Forespørsel =
+  | { t: 'kart'; kart: ArrayBuffer; raster?: Rasterplassering; kropp?: Kartkropp | null }
+  | {
+      t: 'forhånd'
+      id: number
+      side: Sidevalg
+      område: Boks
+      piksler: number
+      /** Tegn også kartet og layouten hver for seg, se `Forhåndsvisning.lag`. */
+      lag?: boolean
+    }
+  | { t: 'pdf'; id: number; sider: Sidevalg[]; tittel: string; samleark?: Samleark }
+  | { t: 'forhåndArk'; id: number; sider: Sidevalg[]; samleark: Samleark; piksler: number }
+  | { t: 'klokkebilder'; id: number; flate: Klokkeflate; utsnitt: Klokkeutsnitt[] }
+  | {
+      t: 'klokkefliser'
+      id: number
+      flate: Klokkeflate
+      blokker: Klokkeutsnitt[]
+      flis: number
+      nett: Klokkerutenett
+    }
+  | { t: 'garminkart'; id: number; georef: Georef; tittel: string }
+  | { t: 'overlegg'; id: number; maksSide: number }
+  | { t: 'bilde'; id: number; format: 'png' | 'jpeg'; dpi: number }
+  | { t: 'arkbilder'; id: number; sider: Sidevalg[]; samleark?: Samleark; format: 'png' | 'jpeg'; dpi: number }
+  | { t: 'farger'; id: number }
+  | { t: 'symboler'; id: number }
+  | { t: 'nordlinjer'; id: number }
+  | { t: 'mørke'; id: number }
+
+export type Svar =
+  | {
+      t: 'forhånd'
+      id: number
+      ok: true
+      bilde: ImageBitmap
+      advarsler: string[]
+      lag?: { kart: ImageBitmap; layout: ImageBitmap }
+    }
+  | { t: 'pdf'; id: number; ok: true; pdf: Uint8Array; advarsler: string[][] }
+  | { t: 'klokkebilder'; id: number; ok: true; bilder: [string, Uint8Array][] }
+  | { t: 'klokkefliser'; id: number; ok: true; fliser: [string, Uint8Array][] }
+  | { t: 'garminkart'; id: number; ok: true; kmz: Uint8Array; fliser: number; mpp: number }
+  | { t: 'overlegg'; id: number; ok: true; png: Uint8Array; område: Boks }
+  | { t: 'bilde'; id: number; ok: true; bilde: Kartbilde }
+  | { t: 'arkbilder'; id: number; ok: true; bilder: Arkbilde[]; advarsler: string[][] }
+  | { t: 'farger'; id: number; ok: true; farger: Kartfarge[] }
+  | { t: 'symboler'; id: number; ok: true; symboler: Kartsymbol[] }
+  | { t: 'nordlinjer'; id: number; ok: true; avstand: number | null }
+  | { t: 'mørke'; id: number; ok: true; mørke: Mørkekart | null }
+  | {
+      t: 'forhånd' | 'pdf' | 'klokkebilder' | 'klokkefliser' | 'garminkart' | 'overlegg' | 'bilde' | 'arkbilder' | 'farger' | 'symboler' | 'nordlinjer' | 'mørke'
+      id: number
+      ok: false
+      feil: string
+    }
+
+/** Hele kartet som ett bilde, se lib/worldfil.ts. */
+export interface Kartbilde {
+  data: Uint8Array
+  /** Bildets utstrekning i kart-mm; øvre venstre piksel er (minX, maxY). */
+  område: Boks
+  /** Piksler per kartmillimeter. */
+  skala: number
+  bredde: number
+  høyde: number
+  /** Om oppløsningen måtte settes ned for at bildet skulle få plass. */
+  nedskalert: boolean
+}
+
+/** Ett ark av utskriften som bilde, se `Utskriftsmotor.arkbilder`. */
+export interface Arkbilde {
+  data: Uint8Array
+  bredde: number
+  høyde: number
+  /** Oppløsningen det ble, i punkter per tomme på arket. */
+  dpi: number
+  /**
+   * Kartet bak bildet, når arket har ett felt: øvre venstre hjørne i
+   * kartmillimeter og piksler per kartmillimeter — det world-fila trenger.
+   * Mangler for felles ark, der hvert felt viser sin egen bit av kartet.
+   */
+  kart?: { minX: number; maxY: number; skala: number }
+}
+
+/** Kartflaten klokkebildene skjæres ut av, se lib/klokkekart.ts. */
+export interface Klokkeflate {
+  område: Boks
+  /** Piksler per kartmillimeter. */
+  skala: number
+  bredde: number
+  høyde: number
+  /** Bildenes side i piksler. */
+  side: number
+}
+
+/** Flisene som skal med, se `Flisrutenett` i lib/klokkekart.ts. */
+export interface Klokkerutenett {
+  i0: number
+  i1: number
+  j0: number
+  j1: number
+}
+
+/** Ett bilde: posten det hører til, og øvre venstre hjørne i flatens piksler. */
+export interface Klokkeutsnitt {
+  id: string
+  x: number
+  y: number
+}
+
+/** Et bilde av kartet rundt arket, slik det skrives ut. */
+export interface Forhåndsvisning {
+  bilde: ImageBitmap
+  /** Den delen av kartet bildet viser, i kart-millimeter. */
+  område: Boks
+  advarsler: string[]
+  /**
+   * Det samme delt i to, når det er bedt om: kartet med løypa og de hvite
+   * feltene som ligger på kartet, og layouten som står på arket, gjennomsiktig
+   * rundt. Mens kartet dras under arket, flyttes bare det første.
+   */
+  lag?: { kart: ImageBitmap; layout: ImageBitmap }
+}
+
+/**
+ * Det utskriftsmodusen trenger for å tegne: forhåndsvisninger og PDF-er.
+ * Byttes ut i tester; ellers gjøres alt i en worker som holder kartet lest.
+ */
+export interface Utskriftsmotor {
+  /** Tegner området rundt arket, `piksler` på den lengste leden. */
+  forhåndsvis(side: Sidevalg, område: Boks, piksler: number, lag?: boolean): Promise<Forhåndsvisning>
+  /**
+   * Det første felles arket løypene fyller, slik det står i PDF-en, `piksler`
+   * på den lengste leden. Området er arket i millimeter, med y oppover.
+   */
+  forhåndsvisArk?(sider: Sidevalg[], samleark: Samleark, piksler: number): Promise<Forhåndsvisning>
+  /** Én PDF med en side per løype, eller med løypene i felt på felles ark. */
+  lagPdf(
+    sider: Sidevalg[],
+    tittel: string,
+    samleark?: Samleark,
+  ): Promise<{ pdf: Uint8Array; advarsler: string[][] }>
+  /** Grunnkartet rundt hver post, som PNG — til Garmin-klokka. */
+  klokkebilder(flate: Klokkeflate, utsnitt: Klokkeutsnitt[]): Promise<Map<string, Uint8Array>>
+  /**
+   * Kartflisene til klokka, som PNG etter navnet `i_j`: blokker på
+   * `flate.side` piksler skåret i fliser på `flis`. Tomme fliser er ikke med.
+   */
+  klokkefliser(
+    flate: Klokkeflate,
+    blokker: Klokkeutsnitt[],
+    flis: number,
+    nett: Klokkerutenett,
+  ): Promise<Map<string, Uint8Array>>
+  /** Hele kartet som Garmin Custom Map (KMZ), se lib/garminkart.ts. */
+  garminkart(georef: Georef, tittel: string): Promise<{ kmz: Uint8Array; fliser: number; mpp: number }>
+  /**
+   * Hele kartet som én PNG med gjennomsiktig papir, til å legge oppå et
+   * flyfoto, se lib/overlegg.ts. `område` er bildets utstrekning i kart-mm.
+   */
+  overlegg(maksSide: number): Promise<{ png: Uint8Array; område: Boks }>
+  /**
+   * Utskriften som bilder framfor PDF, ett per ark: det samme som `lagPdf`
+   * legger på hver side.
+   */
+  arkbilder?(
+    sider: Sidevalg[],
+    format: 'png' | 'jpeg',
+    dpi: number,
+    samleark?: Samleark,
+  ): Promise<{ bilder: Arkbilde[]; advarsler: string[][] }>
+  /** Hele kartet, uten løypetrykk, som PNG eller JPEG i `dpi` på papiret. */
+  kartbilde?(format: 'png' | 'jpeg', dpi: number): Promise<Kartbilde>
+  /** Fargetabellen i OCAD-kartet. Tom for et bildekart, som ikke har noen. */
+  kartfarger?(): Promise<Kartfarge[]>
+  /** Symbolene i OCAD-kartet, se symboljustering.ts. Tom for andre kart. */
+  kartsymboler?(): Promise<Kartsymbol[]>
+  /** Avstanden mellom nordlinjene i kartet, i kartets millimeter, eller null uten nordlinjer. */
+  nordlinjeavstand?(): Promise<number | null>
+  /**
+   * Hvor mørkt kartet er, til plasseringen av postnumrene på skjermen — det
+   * samme rutenettet PDF-en bruker, se `lib/kartmorke.ts`. Null for bildekart.
+   */
+  mørkekart?(): Promise<Mørkekart | null>
+  avslutt(): void
+}
+
+/**
+ * En motor som kjører i en worker. Kartet hentes og leses der, én gang. Med
+ * `kropp` (arbeidsområdet) tegnes bare kartet innenfor, i utskriften og i
+ * bildet av hele kartet.
+ */
+export function workerMotor(
+  hentKart: () => Promise<ArrayBuffer>,
+  raster?: Rasterplassering,
+  kropp?: Kartkropp | null,
+): Utskriftsmotor {
+  const worker = new Worker(new URL('./utskrift.worker.ts', import.meta.url), { type: 'module' })
+  let neste = 1
+  const venter = new Map<number, { resolve: (s: Svar) => void; reject: (e: Error) => void }>()
+  let kartFeil: Error | null = null
+
+  worker.onmessage = (ev: MessageEvent<Svar>) => {
+    const v = venter.get(ev.data.id)
+    if (!v) return
+    venter.delete(ev.data.id)
+    if (ev.data.ok) v.resolve(ev.data)
+    else v.reject(new Error(ev.data.feil))
+  }
+  worker.onerror = (ev) => {
+    const feil = new Error(ev.message || 'Utskriften stoppet.')
+    for (const v of venter.values()) v.reject(feil)
+    venter.clear()
+  }
+
+  const kartet = hentKart().then(
+    (kart) => worker.postMessage({ t: 'kart', kart, raster, ...(kropp ? { kropp } : {}) } satisfies Forespørsel, [kart]),
+    (err: unknown) => {
+      kartFeil = err instanceof Error ? err : new Error('Fant ikke kartfila.')
+    },
+  )
+
+  const send = async (lag: (id: number) => Forespørsel): Promise<Svar> => {
+    await kartet
+    if (kartFeil) throw kartFeil
+    const id = neste++
+    return new Promise((resolve, reject) => {
+      venter.set(id, { resolve, reject })
+      worker.postMessage(lag(id))
+    })
+  }
+
+  return {
+    async forhåndsvis(side, område, piksler, lag) {
+      const s = await send((id) => ({ t: 'forhånd', id, side, område, piksler, ...(lag ? { lag } : {}) }))
+      if (s.t !== 'forhånd' || !s.ok) throw new Error('Uventet svar.')
+      return { bilde: s.bilde, område, advarsler: s.advarsler, ...(s.lag ? { lag: s.lag } : {}) }
+    },
+    async forhåndsvisArk(sider, samleark, piksler) {
+      const s = await send((id) => ({ t: 'forhåndArk', id, sider, samleark, piksler }))
+      if (s.t !== 'forhånd' || !s.ok) throw new Error('Uventet svar.')
+      return {
+        bilde: s.bilde,
+        område: { minX: 0, minY: 0, maxX: samleark.bredde, maxY: samleark.høyde },
+        advarsler: s.advarsler,
+      }
+    },
+    async lagPdf(sider, tittel, samleark) {
+      const s = await send((id) => ({ t: 'pdf', id, sider, tittel, ...(samleark ? { samleark } : {}) }))
+      if (s.t !== 'pdf' || !s.ok) throw new Error('Uventet svar.')
+      return { pdf: s.pdf, advarsler: s.advarsler }
+    },
+    async klokkebilder(flate, utsnitt) {
+      const s = await send((id) => ({ t: 'klokkebilder', id, flate, utsnitt }))
+      if (s.t !== 'klokkebilder' || !s.ok) throw new Error('Uventet svar.')
+      return new Map(s.bilder)
+    },
+    async klokkefliser(flate, blokker, flis, nett) {
+      const s = await send((id) => ({ t: 'klokkefliser', id, flate, blokker, flis, nett }))
+      if (s.t !== 'klokkefliser' || !s.ok) throw new Error('Uventet svar.')
+      return new Map(s.fliser)
+    },
+    async garminkart(georef, tittel) {
+      const s = await send((id) => ({ t: 'garminkart', id, georef, tittel }))
+      if (s.t !== 'garminkart' || !s.ok) throw new Error('Uventet svar.')
+      return { kmz: s.kmz, fliser: s.fliser, mpp: s.mpp }
+    },
+    async overlegg(maksSide) {
+      const s = await send((id) => ({ t: 'overlegg', id, maksSide }))
+      if (s.t !== 'overlegg' || !s.ok) throw new Error('Uventet svar.')
+      return { png: s.png, område: s.område }
+    },
+    async arkbilder(sider, format, dpi, samleark) {
+      const s = await send((id) => ({ t: 'arkbilder', id, sider, format, dpi, ...(samleark ? { samleark } : {}) }))
+      if (s.t !== 'arkbilder' || !s.ok) throw new Error('Uventet svar.')
+      return { bilder: s.bilder, advarsler: s.advarsler }
+    },
+    async kartbilde(format, dpi) {
+      const s = await send((id) => ({ t: 'bilde', id, format, dpi }))
+      if (s.t !== 'bilde' || !s.ok) throw new Error('Uventet svar.')
+      return s.bilde
+    },
+    async kartfarger() {
+      const s = await send((id) => ({ t: 'farger', id }))
+      if (s.t !== 'farger' || !s.ok) throw new Error('Uventet svar.')
+      return s.farger
+    },
+    async kartsymboler() {
+      const s = await send((id) => ({ t: 'symboler', id }))
+      if (s.t !== 'symboler' || !s.ok) throw new Error('Uventet svar.')
+      return s.symboler
+    },
+    async nordlinjeavstand() {
+      const s = await send((id) => ({ t: 'nordlinjer', id }))
+      if (s.t !== 'nordlinjer' || !s.ok) throw new Error('Uventet svar.')
+      return s.avstand
+    },
+    async mørkekart() {
+      const s = await send((id) => ({ t: 'mørke', id }))
+      if (s.t !== 'mørke' || !s.ok) throw new Error('Uventet svar.')
+      return s.mørke
+    },
+    avslutt() {
+      worker.terminate()
+      for (const v of venter.values()) v.reject(new Error('Utskriften ble lukket.'))
+      venter.clear()
+    },
+  }
+}

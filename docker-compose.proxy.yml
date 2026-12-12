@@ -1,0 +1,45 @@
+# O-løyper bak en proxy maskinen alt har (Caddy, nginx, Traefik …), som
+# terminerer TLS og når appen over et felles Docker-nett. Velges med
+#
+#   COMPOSE_FILE=docker-compose.proxy.yml
+#
+# i «.env», så «docker compose up -d --build» bruker denne fila. Uten en
+# proxy fra før: bruk «docker-compose.yml», som har Caddy med.
+#
+# Proxyen peker på `loypelegging:8080` — containernavnet og porten inne i
+# nettet. Navnene (tjenesten, containeren og volumet) er fra før appen het
+# O-løyper, og står for at en proxy og et volum som finnes, skal virke.
+
+services:
+  loypelegging:
+    build: .
+    image: loypelegging
+    container_name: loypelegging
+    restart: unless-stopped
+    ports:
+      # Bare loopback, og bare til feilsøking: den vanlige trafikken kommer
+      # gjennom proxyen. Uten sikker kontekst gir nettleseren hverken
+      # GPS-posisjon eller offline-støtte, så den er ikke til vanlig bruk.
+      - '127.0.0.1:8297:8080'
+    # Alt fra «.env», så en ny innstilling der ikke også må stå her.
+    env_file: .env
+    environment:
+      TZ: ${TZ:-Europe/Oslo}
+      # Adressen appen bor på utenfra — det proxyen terminerer TLS på.
+      SERVER_URL: ${SERVER_URL:?Sett SERVER_URL i .env, se .env.eksempel}
+    volumes:
+      # Basen og de opplastede filene, utenfor bildet.
+      - loypelegging-data:/data
+    networks:
+      - default
+      - proxy
+
+volumes:
+  loypelegging-data:
+
+networks:
+  # Nettet proxyen er med i, laget av proxyens eget oppsett. Navnet står i
+  # PROXY_NETT i «.env».
+  proxy:
+    name: ${PROXY_NETT:-caddy_net}
+    external: true

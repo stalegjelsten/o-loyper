@@ -1,0 +1,328 @@
+import { useEffect, useState } from 'react'
+import { erAvbrutt, foreslåNavn, harNøkkelFraFør, støtterPasskey } from '../lib/passkey'
+import { BrukereDialog } from './BrukereDialog'
+import { KartarkivDialog } from './KartarkivDialog'
+import { PersonvernDialog } from './PersonvernDialog'
+import {
+  byttPassord,
+  fjernPassnøkkel,
+  hentPassnøkler,
+  hentØkt,
+  leggTilPassnøkkel,
+  loggUt,
+  settSuperadmin,
+  type ServerConfig,
+  type Økt,
+} from '../lib/server'
+import type { Passnøkkel } from '../lib/tilgang'
+
+export interface InnloggingDialogProps {
+  config: ServerConfig
+  /** Navnet serveren kjenner brukeren under. */
+  navn: string
+  onClose: () => void
+}
+
+/**
+ * Innloggingen din på denne tjenesten: hvem du er logget inn som,
+ * passnøklene dine, og «Logg ut».
+ *
+ * Finnes bare der serveren kjenner brukerne (Eventor eller egne brukere), ikke
+ * med det felles passordet. En bruker med passordet sitt her kan bytte det, og
+ * en administrator kommer herfra til brukerne og invitasjonene (`BrukereDialog`),
+ * og slår superadmin-modus på og av (`SuperadminVarsel` tegner ramma). En passnøkkel legges til på enheten man sitter med, og gjør at
+ * den slipper passordet neste gang — se `server/src/passkey.ts`. Lista viser
+ * alle nøklene, også de som ligger på andre enheter, så en telefon som er
+ * borte kan tas ut herfra.
+ */
+export function InnloggingDialog({ config, navn, onClose }: InnloggingDialogProps) {
+  /** `null` til serveren har svart; `false` når verten ikke har slått på passnøkler. */
+  const [nøkler, setNøkler] = useState<Passnøkkel[] | false | null>(null)
+  /** Det serveren sier om innloggingen: avgjør om passordet og brukerne vises. */
+  const [økt, setØkt] = useState<Økt | null>(null)
+  const [passord, setPassord] = useState({ gammelt: '', nytt: '', gjenta: '' })
+  const [byttet, setByttet] = useState(false)
+  const [brukere, setBrukere] = useState(false)
+  const [kartarkiv, setKartarkiv] = useState(false)
+  const [personvern, setPersonvern] = useState(false)
+  const [nyttNavn, setNyttNavn] = useState(() => foreslåNavn())
+  const [feil, setFeil] = useState<string | null>(null)
+  const [jobber, setJobber] = useState(false)
+
+  useEffect(() => {
+    let avbrutt = false
+    void (async () => {
+      try {
+        const økt = await hentØkt(config)
+        const svar = økt?.passkey ? await hentPassnøkler(config) : false
+        if (!avbrutt) {
+          setØkt(økt)
+          setNøkler(svar)
+        }
+      } catch (err) {
+        if (!avbrutt) {
+          setNøkler(false)
+          setFeil(err instanceof Error ? err.message : String(err))
+        }
+      }
+    })()
+    return () => {
+      avbrutt = true
+    }
+  }, [config])
+
+  const gjør = async (arbeid: () => Promise<void>) => {
+    setJobber(true)
+    setFeil(null)
+    try {
+      await arbeid()
+    } catch (err) {
+      if (harNøkkelFraFør(err)) setFeil('Denne enheten har alt en passnøkkel her.')
+      else if (!erAvbrutt(err)) setFeil(err instanceof Error ? err.message : String(err))
+    } finally {
+      setJobber(false)
+    }
+  }
+
+  const leggTil = () =>
+    gjør(async () => {
+      const ny = await leggTilPassnøkkel(config, nyttNavn)
+      setNøkler((før) => [...(før || []), ny])
+    })
+
+  const fjern = (nøkkel: Passnøkkel) =>
+    gjør(async () => {
+      await fjernPassnøkkel(config, nøkkel.id)
+      setNøkler((før) => (før || []).filter((n) => n.id !== nøkkel.id))
+    })
+
+  const ut = () =>
+    gjør(async () => {
+      await loggUt(config)
+      // Serveren serverer ikke appen til en enhet som ikke er inne: en ny
+      // lasting gir innloggingssida.
+      window.location.reload()
+    })
+
+  const superadmin = (på: boolean) =>
+    gjør(async () => {
+      await settSuperadmin(config, på)
+      // Startsida og arrangementet er hentet med den gamle tilgangen. En ny
+      // lasting henter alt på nytt, og ramma kommer (eller går) med det samme.
+      window.location.reload()
+    })
+
+  const nyttPassord = () =>
+    gjør(async () => {
+      setByttet(false)
+      if (passord.nytt !== passord.gjenta) throw new Error('De to passordene er ikke like.')
+      await byttPassord(config, passord.gammelt, passord.nytt)
+      setPassord({ gammelt: '', nytt: '', gjenta: '' })
+      setByttet(true)
+    })
+
+  // Brukerne har sin egen dialog, som tar plassen til denne mens den er åpen.
+  if (brukere && økt?.bruker) {
+    return (
+      <BrukereDialog config={config} megId={økt.bruker.id} onClose={() => setBrukere(false)} />
+    )
+  }
+
+  if (personvern) {
+    return <PersonvernDialog config={config} onClose={() => setPersonvern(false)} />
+  }
+
+  if (kartarkiv) {
+    return <KartarkivDialog config={config} onClose={() => setKartarkiv(false)} />
+  }
+
+  return (
+    <div className="overlegg">
+      <div className="dialog" role="dialog" aria-label="Innlogging">
+        <h2>Innlogging</h2>
+        <p className="hjelp">
+          Du er logget inn som <strong>{navn}</strong>.
+        </p>
+
+        {nøkler === null && <p className="hjelp">Henter …</p>}
+
+        {nøkler && (
+          <>
+            <h3>Passnøkler</h3>
+            <p className="hjelp">
+              Med en passnøkkel logger du inn med fingeren, ansiktet eller skjermlåsen
+              framfor passordet. Den ligger på enheten du lager den på.
+            </p>
+            {nøkler.length > 0 && (
+              <ul className="tilgangsliste">
+                {nøkler.map((nøkkel) => (
+                  <li key={nøkkel.id}>
+                    <span>
+                      {nøkkel.navn}
+                      <small className="passnøkkeltid">{brukt(nøkkel)}</small>
+                    </span>
+                    <button
+                      disabled={jobber}
+                      aria-label={`Fjern passnøkkelen ${nøkkel.navn}`}
+                      onClick={() => void fjern(nøkkel)}
+                    >
+                      Fjern
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {støtterPasskey() ? (
+              <div className="felt" style={{ marginTop: 'var(--rom-2)' }}>
+                <label htmlFor="passnokkelnavn">Navn på den nye passnøkkelen</label>
+                <input
+                  id="passnokkelnavn"
+                  type="text"
+                  value={nyttNavn}
+                  maxLength={60}
+                  onChange={(e) => setNyttNavn(e.target.value)}
+                />
+                <div className="knapperad" style={{ marginTop: 'var(--rom-1)' }}>
+                  <button disabled={jobber} onClick={() => void leggTil()}>
+                    Legg til passnøkkel på denne enheten
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <p className="hjelp">Denne nettleseren kan ikke lage passnøkler.</p>
+            )}
+          </>
+        )}
+
+        {økt?.egetPassord && (
+          <>
+            <h3>Passord</h3>
+            {(
+              [
+                ['gammelt', 'Passordet du har nå', 'current-password'],
+                ['nytt', 'Nytt passord', 'new-password'],
+                ['gjenta', 'Det nye en gang til', 'new-password'],
+              ] as const
+            ).map(([felt, etikett, autocomplete]) => (
+              <div className="felt" key={felt}>
+                <label htmlFor={`passord-${felt}`}>{etikett}</label>
+                <input
+                  id={`passord-${felt}`}
+                  type="password"
+                  autoComplete={autocomplete}
+                  value={passord[felt]}
+                  onChange={(e) => {
+                    setByttet(false)
+                    setPassord((før) => ({ ...før, [felt]: e.target.value }))
+                  }}
+                />
+              </div>
+            ))}
+            <div className="knapperad" style={{ marginTop: 'var(--rom-1)' }}>
+              <button
+                disabled={jobber || !passord.gammelt || !passord.nytt || !passord.gjenta}
+                onClick={() => void nyttPassord()}
+              >
+                Bytt passord
+              </button>
+            </div>
+            {byttet && (
+              <p className="hjelp" role="status">
+                Passordet er byttet.
+              </p>
+            )}
+          </>
+        )}
+
+        {økt?.lokale && økt.bruker?.rolle === 'admin' && (
+          <>
+            <h3>Brukere</h3>
+            <p className="hjelp">
+              Du er administrator: du inviterer nye brukere og styrer dem som finnes.
+            </p>
+            <div className="knapperad">
+              <button onClick={() => setBrukere(true)}>Brukere og invitasjoner …</button>
+            </div>
+          </>
+        )}
+
+        {økt?.bruker?.rolle === 'admin' && (
+          <>
+            <h3>Kartarkiv</h3>
+            <p className="hjelp">
+              Bakgrunnskart du legger ut på tjenesten, kan velges når et nytt løp lages.
+            </p>
+            <div className="knapperad">
+              <button onClick={() => setKartarkiv(true)}>Kartarkivet …</button>
+            </div>
+          </>
+        )}
+
+        {/* Administratoren svarer for personvernet. Se `/api/personvern`. */}
+        {økt?.bruker?.rolle === 'admin' && (
+          <>
+            <h3>Personvern</h3>
+            <p className="hjelp">
+              Når en løper ber om å se eller slette resultatene og GPS-sporene sine.
+            </p>
+            <div className="knapperad">
+              <button onClick={() => setPersonvern(true)}>Innsyn og sletting for en løper …</button>
+            </div>
+          </>
+        )}
+
+        {økt?.superadmin.kan && (
+          <>
+            <h3>Superadmin</h3>
+            {økt.superadmin.til ? (
+              <>
+                <p className="hjelp">
+                  Superadmin-modus er <strong>på</strong>: du er eier i alle arrangementene på
+                  serveren, også dem du ikke er med i. Den røde ramma rundt skjermen står så
+                  lenge, og modusen slår seg av selv etter åtte timer.
+                </p>
+                <div className="knapperad">
+                  <button disabled={jobber} onClick={() => void superadmin(false)}>
+                    Avslutt superadmin-modus
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p className="hjelp">
+                  Til vanlig ser og endrer du bare arrangementene du selv er med i. I
+                  superadmin-modus ser du alle på serveren, som eier — til å rydde og hjelpe.
+                  Den gjelder bare denne nettleseren, og slår seg av selv etter åtte timer.
+                </p>
+                <div className="knapperad">
+                  <button disabled={jobber} onClick={() => void superadmin(true)}>
+                    Slå på superadmin-modus
+                  </button>
+                </div>
+              </>
+            )}
+          </>
+        )}
+
+        {feil && <p className="feil">{feil}</p>}
+
+        <div className="knapperad fyll" style={{ marginTop: 'var(--rom-2)' }}>
+          <button className="primar" onClick={onClose}>
+            Ferdig
+          </button>
+          <button disabled={jobber} onClick={() => void ut()}>
+            Logg ut
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function brukt(nøkkel: Passnøkkel): string {
+  const dato = (tid: number) =>
+    new Date(tid).toLocaleDateString('nb-NO', { day: 'numeric', month: 'short', year: 'numeric' })
+  return nøkkel.sistBrukt
+    ? `Sist brukt ${dato(nøkkel.sistBrukt)}`
+    : `Lagt til ${dato(nøkkel.opprettet)}`
+}

@@ -1,0 +1,30 @@
+{
+  // Serveren kjøres rett av Node, som stripper typene. Derfor `noEmit` og
+  // `allowImportingTsExtensions`: importene peker på .ts-filene slik Node
+  // faktisk løser dem opp, og det finnes ikke noe byggesteg å peke et
+  // utdatakatalog på.
+  //
+  // Samme modulresolusjon som appen, ikke `nodenext`. Serveren deler typer med
+  // appen, og appens filer importerer hverandre uten filendelse — noe
+  // `nodenext` avviser. Runtime går uansett gjennom Node, som løser opp de
+  // eksplisitte .ts-endelsene i serverens egne importer.
+  "compilerOptions": {
+    "target": "ES2023",
+    // DOM er med selv om serveren ikke rører den: typene som deles med appen
+    // ligger i filer som ellers bruker DOMParser, og de må kunne typesjekkes.
+    "lib": ["ES2023", "DOM"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "noEmit": true,
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts"]
+}

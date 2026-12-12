@@ -1,0 +1,49 @@
+# O-løyper med Caddy foran: alt en klubb trenger på en maskin med Docker,
+# en adresse som peker dit, og portene 80 og 443 åpne. Caddy henter og
+# fornyer sertifikatet selv (Let's Encrypt).
+#
+#   cp .env.eksempel .env     # fyll inn DOMENE og innloggingen
+#   docker compose up -d --build
+#
+# Har maskinen alt en proxy (Caddy, nginx, Traefik …) på 80 og 443, bruk
+# «docker-compose.proxy.yml» i stedet, se README.
+#
+# En oppgradering: «git pull» og «docker compose up -d --build». Dataene
+# ligger i volumet «o-loyper-data» og følger ikke med bildet.
+
+services:
+  o-loyper:
+    build: .
+    image: o-loyper
+    restart: unless-stopped
+    # Alt fra «.env», så en ny innstilling der ikke også må stå her.
+    env_file: .env
+    environment:
+      TZ: ${TZ:-Europe/Oslo}
+      # Adressen appen bor på utenfra, til delelenkene og klokka.
+      SERVER_URL: https://${DOMENE:?Sett DOMENE i .env, se .env.eksempel}
+    volumes:
+      - o-loyper-data:/data
+    # Ingen porter ut: bare Caddy når appen, over nettet compose lager.
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+      - '443:443/udp'
+    environment:
+      DOMENE: ${DOMENE:?Sett DOMENE i .env, se .env.eksempel}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      # Sertifikatene: tas vare på, så Caddy ikke ber om nye ved hver omstart.
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - o-loyper
+
+volumes:
+  o-loyper-data:
+  caddy-data:
+  caddy-config:

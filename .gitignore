@@ -1,0 +1,55 @@
+# Avhengigheter og byggeresultat
+node_modules/
+dist/
+coverage/
+tsconfig.tsbuildinfo
+
+# Serverens datamappe: basen og de opplastede filene.
+data/
+
+# Hemmeligheter. Her ligger passordet til tjenesten (APP_PASSORD), og det skal
+# ikke i git. Malen uten verdier er unntaket — den er til for å vise hva som må
+# settes.
+.env
+.env.*
+!.env.eksempel
+
+# Kart- og løypefiler. Arbeidsmateriale med egen opphavsrett, og kartfila alene
+# er 8 MB. Testene som leser dem hopper over seg selv når filene mangler
+# (`describe.skipIf` i src/lib/ppen.test.ts og src/lib/paatrykk.test.ts), så de
+# kan legges tilbake i prosjektroten lokalt uten videre.
+*.ocd
+*.ppen
+# Tom løypefil fra OCAD 2018, malen for OCAD-løypefiler appen lager (lib/ocadNyLoypefil.ts).
+!src/assets/ocad2018-loypemal.ocd
+# Tom løypefil fra OCAD 9, for «Løypene som OCAD-løypefil» i OCAD 9-format.
+!src/assets/ocad9-loypemal.ocd
+
+# Skriveblokk for maplibre-eksperimenter, ikke en del av appen.
+mltest.html
+
+# Verktøy og operativsystem
+.claude/
+.DS_Store
+.vscode/
+.idea/
+
+# Garmin-klokkeappen: byggeresultat og utviklernøkkelen den signeres med.
+# Nøkkelen er personlig og skal ikke i git.
+klokke/bin/
+# Standardadressen til serveren, laget av klokke/bygg.sh fra KLOKKE_SERVER
+# eller klokke/standardserver.txt. Hører til instansen, ikke til koden.
+klokke/source/Standardserver.mc
+klokke/standardserver.txt
+klokke/*.prg
+klokke/*.iq
+klokke/beta.jungle
+klokke/manifest-beta.xml
+*.der
+developer_key*
+
+# Det som gjelder én maskin og tjeneste, se CLAUDE.md.
+CLAUDE.local.md
+
+# Klubbprofilen til én tjeneste (KLUBBPROFIL), se src/lib/klubbprofil.ts.
+/klubbprofil/

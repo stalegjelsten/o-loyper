@@ -1,0 +1,4 @@
+<drawables>
+    <!-- Laget av ikon/lag.sh. -->
+    <bitmap id="LauncherIcon" filename="launcher_icon.png"/>
+</drawables>

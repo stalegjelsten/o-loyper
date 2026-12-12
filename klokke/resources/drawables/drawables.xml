@@ -1,0 +1,7 @@
+<drawables>
+    <bitmap id="LauncherIcon" filename="launcher_icon.png"/>
+    <!-- Merker i kartvisningen (KartView.mc). -->
+    <bitmap id="PostMaal" filename="post_maal.png"/>
+    <bitmap id="PostGjenstaar" filename="post_gjenstar.png"/>
+    <bitmap id="PostFerdig" filename="post_ferdig.png"/>
+</drawables>

@@ -1,0 +1,303 @@
+// Endelsene står med vilje: serveren leser denne fila rett av Node, som ikke
+// gjetter seg til `.ts` slik byggverktøyet gjør. Se `server/tsconfig.json`.
+import { erPoengløype, poengForPost } from './etikett.ts'
+import { allePostIderILøype, alleVarianter, harGafling, stafettFordeling } from './gafling.ts'
+import { legNøkkel, legOppslag, strekklengdeMm } from './legs.ts'
+import type { Control, ControlKind, EventData } from './types.ts'
+
+/**
+ * Løypene som IOF XML 3.0 `CourseData`.
+ *
+ * Det er formatet tidtaker- og arrangørsystemer leser løyper i: postene med
+ * kode, løypene med rekkefølge og lengde, og hvilke klasser som går hvilken
+ * løype. Purple Pen og OCAD kan begge eksportere det, men da må løypeleggeren
+ * huske å gjøre det på nytt etter hver endring — og det er nettopp den
+ * eksporten som blir glemt kvelden før løpet. Bygd herfra følger fila
+ * versjonen laget faktisk bruker, se `/api/events/:kode/iof.xml`.
+ *
+ * Fila bygges av den tolkede løypa, ikke av løypefila. Det som står her er
+ * derfor det appen har lest: poster, løyper, strekklengder og klasser. Det
+ * løypeleggerprogrammet ellers legger i sin egen eksport — plasseringen av
+ * postnumrene, tekstfelt på kartet — er ikke med.
+ *
+ * Posisjonene står alltid i kartmillimeter (`MapPosition`). Lengde- og
+ * breddegrad (`Position`) kommer i tillegg bare når den som bygger, har
+ * georefereringen og gir den med (`IofMeta.tilWgs84`) — det gjør nedlastingen
+ * i appen. Uten dem må Livelox og andre som legger løypa på et kart, flytte
+ * postene på plass for hånd, for millimeterne sier ikke hvor arket ligger i
+ * terrenget. Serveren har ikke kartfilas egen georeferering, og bygger fila
+ * uten, slik arrangørsystemet alltid har fått den.
+ *
+ * Fila er prøvd mot IOFs eget skjema (`IOF.xsd`, versjon 3.0) med `xmllint`.
+ * Testene kan ikke gjøre det samme — skjemaet ligger ikke i repoet — så
+ * rekkefølgen på elementene og hva som er påkrevd, er festet der i stedet.
+ */
+
+export interface IofMeta {
+  /** Arrangementets navn. */
+  navn: string
+  /** Løpsdato som `ÅÅÅÅ-MM-DD`. Utelates når den ikke har den formen. */
+  dato?: string
+  /**
+   * Når innholdet ble til, som ISO-tidspunkt — versjonens tidspunkt, ikke
+   * klokka nå. To bygg av samme versjon skal gi samme fil, tegn for tegn:
+   * den som henter, kjenner igjen en uendret fil på nettopp det.
+   */
+  laget?: string
+  /**
+   * Kartets georeferering: kartmillimeter (y oppover) til WGS84. Med den får
+   * hver post `Position`, så løypa legger seg på plass av seg selv i Livelox.
+   * En funksjon og ikke en `Georef`, så serveren slipper projeksjonskoden.
+   */
+  tilWgs84?: (x: number, y: number) => { lat: number; lon: number }
+}
+
+/**
+ * Postens rolle slik IOF kaller den, eller ingenting for det som ikke er en
+ * post i IOFs forstand.
+ *
+ * Kartbytte og kartutdeling er steder i løypa, men ikke noe løperen stempler,
+ * og standarden har ikke noe navn på dem. De utelates, og strekket går da fra
+ * posten før til posten etter med hele lengden i behold.
+ */
+const IOF_TYPE: Partial<Record<ControlKind, string>> = {
+  start: 'Start',
+  normal: 'Control',
+  finish: 'Finish',
+  'crossing-point': 'CrossingPoint',
+}
+
+/** Forbokstaven en post uten kode får, etter rolle. */
+const PREFIKS: Partial<Record<ControlKind, string>> = {
+  start: 'S',
+  finish: 'F',
+  'crossing-point': 'X',
+}
+
+/**
+ * Id-en hver post får i fila, nøklet på appens post-id.
+ *
+ * Postkoden der den finnes — det er den mottakeren kjenner posten på. Start og
+ * mål uten kode heter S1 og F1, som i resten av appen (se `kortKode` i
+ * control.ts), og passeringspunkter X1 etter samme mønster.
+ */
+export function iofIder(controls: Control[]): Map<string, string> {
+  const brukt = new Map<ControlKind, number>()
+  const ider = new Map<string, string>()
+  for (const c of controls) {
+    if (!IOF_TYPE[c.kind]) continue
+    if (c.code) {
+      ider.set(c.id, c.code)
+      continue
+    }
+    const n = (brukt.get(c.kind) ?? 0) + 1
+    brukt.set(c.kind, n)
+    ider.set(c.id, `${PREFIKS[c.kind] ?? 'P'}${n}`)
+  }
+  return ider
+}
+
+/** Bygger IOF XML 3.0-dokumentet. */
+export function byggIofXml(event: EventData, meta: IofMeta): string {
+  const ider = iofIder(event.controls)
+  const poster = event.controls.filter((c) => ider.has(c.id))
+  const byId = new Map(event.controls.map((c) => [c.id, c]))
+
+  // Kartets øvre venstre hjørne er origo, og y vokser nedover — slik standarden
+  // definerer `MapPosition`. Serveren kjenner ikke kartbladet, så rammen er den
+  // minste som rommer postene.
+  const venstre = Math.min(...poster.map((c) => c.x))
+  const topp = Math.max(...poster.map((c) => c.y))
+  const høyre = Math.max(...poster.map((c) => c.x))
+  const bunn = Math.min(...poster.map((c) => c.y))
+  const kartpunkt = (c: { x: number; y: number }) =>
+    `x="${tall(c.x - venstre)}" y="${tall(topp - c.y)}" unit="mm"`
+
+  const linjer: string[] = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<CourseData xmlns="http://www.orienteering.org/datastandard/3.0"',
+    '            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"',
+    `            iofVersion="3.0"${meta.laget ? ` createTime="${xml(meta.laget)}"` : ''} creator="O-løyper">`,
+    '  <Event>',
+    `    <Name>${xml(meta.navn)}</Name>`,
+  ]
+  if (meta.dato && /^\d{4}-\d{2}-\d{2}$/.test(meta.dato)) {
+    linjer.push(
+      '    <StartTime>',
+      `      <Date>${meta.dato}</Date>`,
+      '    </StartTime>',
+    )
+  }
+  linjer.push('  </Event>', '  <RaceCourseData>')
+
+  if (poster.length > 0) {
+    linjer.push(
+      '    <Map>',
+      `      <Scale>${tall(event.mapScale)}</Scale>`,
+      '      <MapPositionTopLeft x="0" y="0" unit="mm"/>',
+      `      <MapPositionBottomRight ${kartpunkt({ x: høyre, y: bunn })}/>`,
+      '    </Map>',
+    )
+  }
+
+  for (const c of poster) {
+    linjer.push(
+      `    <Control type="${IOF_TYPE[c.kind]}">`,
+      `      <Id>${xml(ider.get(c.id)!)}</Id>`,
+    )
+    // Skjemaet vil ha `Position` før `MapPosition`.
+    const geo = meta.tilWgs84?.(c.x, c.y)
+    if (geo && Number.isFinite(geo.lat) && Number.isFinite(geo.lon)) {
+      linjer.push(`      <Position lng="${grader(geo.lon)}" lat="${grader(geo.lat)}"/>`)
+    }
+    linjer.push(`      <MapPosition ${kartpunkt(c)}/>`, '    </Control>')
+  }
+
+  // Skjemaet krever minst én post i en løype. En løype uten — tegnet, men ikke
+  // fylt ennå — utelates derfor, sammen med klassene sine: én tom løype skal
+  // ikke gjøre hele fila ugyldig for en mottaker som validerer.
+  const løyper = event.courses.filter((course) =>
+    allePostIderILøype(course).some((id) => ider.has(id)),
+  )
+
+  const skrivLøype = (
+    navn: string,
+    familie: string | null,
+    lengdeM: number,
+    climbM: number | undefined,
+    controlIds: string[],
+    courseId: string,
+    course: EventData['courses'][number],
+  ) => {
+    const erPoeng = erPoengløype(course)
+    linjer.push('    <Course>', `      <Name>${xml(navn)}</Name>`)
+    if (familie) linjer.push(`      <CourseFamily>${xml(familie)}</CourseFamily>`)
+    if (!erPoeng) linjer.push(`      <Length>${tall(lengdeM)}</Length>`)
+    if (climbM !== undefined) {
+      linjer.push(`      <Climb>${tall(climbM)}</Climb>`)
+    }
+
+    const oppslag = legOppslag(event.legs ?? [], courseId)
+    let forrige: Control | undefined
+    // Lengden siden forrige post som kom med i fila. Løper videre over det som
+    // utelates, så et kartbytte midt i et strekk ikke gjør strekket kortere.
+    let mm = 0
+    let første = true
+    for (const id of controlIds) {
+      const c = byId.get(id)
+      if (!c) continue
+      if (forrige) {
+        mm += strekklengdeMm(forrige, c, oppslag.get(legNøkkel(forrige.id, c.id)))
+      }
+      forrige = c
+      if (!ider.has(c.id)) continue
+
+      linjer.push(
+        `      <CourseControl type="${IOF_TYPE[c.kind]}">`,
+        `        <Control>${xml(ider.get(c.id)!)}</Control>`,
+      )
+      if (!erPoeng && !første) {
+        linjer.push(
+          `        <LegLength>${Math.round((mm * event.mapScale) / 1000)}</LegLength>`,
+        )
+      }
+      const p = erPoeng && c.kind === 'normal' ? poengForPost(course, c.id) : undefined
+      if (p !== undefined) {
+        linjer.push(`        <Score>${tall(p)}</Score>`)
+      }
+      linjer.push('      </CourseControl>')
+      første = false
+      mm = 0
+    }
+    linjer.push('    </Course>')
+  }
+
+  for (const course of løyper) {
+    if (harGafling(course)) {
+      for (const v of alleVarianter(event, course)) {
+        skrivLøype(`${course.name} ${v.kode}`, course.name, v.lengdeM, course.climbM, v.controlIds, course.id, course)
+      }
+    } else {
+      skrivLøype(course.name, null, course.lengthM, course.climbM, course.controlIds, course.id, course)
+    }
+  }
+
+  // Etter løypene, ikke inni dem: det er rekkefølgen skjemaet krever.
+  for (const course of løyper) {
+    const varianter = harGafling(course) ? alleVarianter(event, course) : null
+    for (const klasse of course.klasser ?? []) {
+      if (varianter && varianter.length > 0) {
+        for (const v of varianter) {
+          linjer.push(
+            '    <ClassCourseAssignment>',
+            `      <ClassName>${xml(klasse)}</ClassName>`,
+            `      <CourseName>${xml(`${course.name} ${v.kode}`)}</CourseName>`,
+            `      <CourseFamily>${xml(course.name)}</CourseFamily>`,
+            '    </ClassCourseAssignment>',
+          )
+        }
+      } else {
+        linjer.push(
+          '    <ClassCourseAssignment>',
+          `      <ClassName>${xml(klasse)}</ClassName>`,
+          `      <CourseName>${xml(course.name)}</CourseName>`,
+          '    </ClassCourseAssignment>',
+        )
+      }
+    }
+  }
+
+  // Stafettlag med etappefordeling når løypa har gafling og stafettoppsett.
+  for (const course of løyper) {
+    if (!harGafling(course) || !course.stafett || course.stafett.lag <= 0) continue
+    const fordeling = stafettFordeling(alleVarianter(event, course), course.stafett)
+    for (const lag of fordeling) {
+      linjer.push(
+        '    <TeamCourseAssignment>',
+        `      <BibNumber>${lag.lagNr}</BibNumber>`,
+      )
+      for (const e of lag.etapper) {
+        linjer.push(
+          '      <TeamMemberCourseAssignment>',
+          `        <Leg>${e.etappe}</Leg>`,
+          `        <CourseName>${xml(`${course.name} ${e.variantKode}`)}</CourseName>`,
+          `        <CourseFamily>${xml(course.name)}</CourseFamily>`,
+          '      </TeamMemberCourseAssignment>',
+        )
+      }
+      linjer.push('    </TeamCourseAssignment>')
+    }
+  }
+
+  linjer.push('  </RaceCourseData>', '</CourseData>', '')
+  return linjer.join('\n')
+}
+
+/** Løypene som en blob, klar til nedlasting fra appen. */
+export function iofXmlBlob(event: EventData, meta: IofMeta): Blob {
+  return new Blob([byggIofXml(event, meta)], { type: 'application/xml' })
+}
+
+/** Grader med sju desimaler, om lag én centimeter. */
+function grader(v: number): string {
+  return String(Math.round(v * 1e7) / 1e7)
+}
+
+/**
+ * Et tall uten flere desimaler enn det bærer.
+ *
+ * Hundredels millimeter er det filene selv lagrer; mer ville vært støy fra
+ * flyttallsregningen, og den støyen ville gjort to bygg av samme løype ulike.
+ */
+function tall(verdi: number): string {
+  return String(Math.round(verdi * 100) / 100)
+}
+
+/** Tegn som ikke kan stå fritt i XML-innhold eller i en attributt. */
+function xml(tekst: string): string {
+  return tekst
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}

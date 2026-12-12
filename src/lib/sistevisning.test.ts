@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest'
+import { lesSisteVisning, utsnittFor } from './sistevisning'
+
+describe('lesSisteVisning', () => {
+  it('leser det som ble lagret', () => {
+    const lagret = {
+      eventId: 'a1',
+      view: 'liste',
+      listefane: 'kommentarer',
+      courseId: 'H21',
+      utsnitt: { mapRevId: 'k1', x: 120.5, y: -40, zoom: 17.2 },
+    }
+    expect(lesSisteVisning(lagret)).toEqual(lagret)
+  })
+
+  it('godtar bare en id, slik den ble lagret før', () => {
+    expect(lesSisteVisning('a1')).toEqual({
+      eventId: 'a1',
+      view: 'kart',
+      listefane: 'poster',
+      courseId: 'alle',
+      utsnitt: null,
+    })
+  })
+
+  it('gir null for ingenting og for søppel', () => {
+    expect(lesSisteVisning(null)).toBeNull()
+    expect(lesSisteVisning(undefined)).toBeNull()
+    expect(lesSisteVisning('')).toBeNull()
+    expect(lesSisteVisning({ view: 'kart' })).toBeNull()
+    expect(lesSisteVisning(42)).toBeNull()
+  })
+
+  it('faller tilbake til standardverdier for felter som ikke stemmer', () => {
+    const sist = lesSisteVisning({
+      eventId: 'a1',
+      view: 'tabell',
+      listefane: 7,
+      courseId: '',
+      utsnitt: { mapRevId: 'k1', x: Number.NaN, y: 0, zoom: 14 },
+    })
+    expect(sist).toEqual({
+      eventId: 'a1',
+      view: 'kart',
+      listefane: 'poster',
+      courseId: 'alle',
+      utsnitt: null,
+    })
+  })
+})
+
+describe('utsnittFor', () => {
+  const sist = lesSisteVisning({
+    eventId: 'a1',
+    utsnitt: { mapRevId: 'k1', x: 1, y: 2, zoom: 15 },
+  })
+
+  it('gir utsnittet for samme kartversjon', () => {
+    expect(utsnittFor(sist, 'k1')).toEqual({ x: 1, y: 2, zoom: 15 })
+  })
+
+  it('gir null når kartet er byttet', () => {
+    expect(utsnittFor(sist, 'k2')).toBeNull()
+    expect(utsnittFor(null, 'k1')).toBeNull()
+  })
+})

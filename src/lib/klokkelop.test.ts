@@ -1,0 +1,172 @@
+import { describe, expect, it } from 'vitest'
+import {
+  byggLøpsløype,
+  iSammeKlasse,
+  klasseI,
+  lesLøpsløype,
+  lesLøpsmelding,
+  lesNyttløp,
+  type Løpsresultat,
+  plassering,
+  resultatgrupper,
+  resultatstatus,
+  sammenlign,
+  tidTekst,
+} from './klokkelop'
+import type { Control } from './types'
+
+const r = (id: string, tider: (number | null)[], ferdig = true): Løpsresultat => ({
+  id,
+  navn: id,
+  løype: 'A',
+  løypenavn: 'A',
+  start: 1,
+  tider,
+  manuelle: [],
+  ferdig,
+  oppdatert: 0,
+})
+
+describe('sammenlign', () => {
+  it('rangerer de fullførte etter tid, så de som mangler, så de som er ute', () => {
+    const tabell = sammenlign([
+      r('ute', [50, null, null], false),
+      r('mangler', [60, null, 500]),
+      r('treg', [100, 250, 400]),
+      r('rask', [90, 260, 380]),
+    ])
+    expect(tabell.map((s) => s.resultat.id)).toEqual(['rask', 'treg', 'mangler', 'ute'])
+    expect(tabell.map((s) => s.plass)).toEqual([1, 2, null, null])
+    expect(tabell[1].bak).toBe(20)
+    expect(resultatstatus(tabell[2].resultat)).toBe('mangler')
+  })
+
+  it('regner strekktider og beste strekk, uten strekk over en post som mangler', () => {
+    const [rask, treg, mangler] = sammenlign([
+      r('rask', [90, 260, 380]),
+      r('treg', [100, 250, 400]),
+      r('mangler', [60, null, 500]),
+    ])
+    expect(rask.strekk.map((s) => s.tid)).toEqual([90, 170, 120])
+    expect(treg.strekk.map((s) => s.tid)).toEqual([100, 150, 150])
+    // Beste første strekk er 60 (den som mangler en post senere).
+    expect(rask.strekk[0]).toEqual({ tid: 90, plass: 2, bak: 30, hjelp: false })
+    expect(treg.strekk[1]).toEqual({ tid: 150, plass: 1, bak: 0, hjelp: false })
+    expect(mangler.strekk.map((s) => s.tid)).toEqual([60, null, null])
+  })
+
+  it('merker strekk løpt med hjelp, og lar dem ikke telle for de andre', () => {
+    const tabell = sammenlign([
+      { ...r('hjulpet', [60, 200]), hjelp: [0] },
+      r('alene', [90, 220]),
+    ])
+    const hjulpet = tabell.find((s) => s.resultat.id === 'hjulpet')!
+    const alene = tabell.find((s) => s.resultat.id === 'alene')!
+    expect(hjulpet.strekk[0]).toEqual({ tid: 60, plass: null, bak: -30, hjelp: true })
+    expect(alene.strekk[0]).toMatchObject({ plass: 1, bak: 0, hjelp: false })
+    // Sluttida og plassen i løypa står som før.
+    expect(hjulpet.plass).toBe(1)
+  })
+
+  it('gir plassen klokka viser', () => {
+    const liste = [r('a', [10, 20]), r('b', [12, 30])]
+    expect(plassering(liste, 'b')).toEqual({ plass: 2, av: 2, bak: 10 })
+    expect(plassering([r('c', [1, 2], false)], 'c')).toBeNull()
+  })
+})
+
+describe('tidTekst', () => {
+  it('skriver minutter og sekunder, og timer når det trengs', () => {
+    expect(tidTekst(65)).toBe('1:05')
+    expect(tidTekst(3723)).toBe('1:02:03')
+  })
+})
+
+describe('opplesing', () => {
+  it('leser et nytt løp, og klemmer radius og dager', () => {
+    const løp = lesNyttløp({
+      tittel: '  Trening ',
+      radius: 500,
+      dager: 0,
+      løyper: [{ id: 'A', navn: 'A', poster: [['31', 59.123456789, 10.5, 'p']] }],
+    })
+    expect(løp?.tittel).toBe('Trening')
+    expect(løp?.radius).toBe(50)
+    expect(løp?.dager).toBe(1)
+    expect(løp?.løyper[0].poster[0]).toEqual(['31', 59.12346, 10.5, 'p'])
+  })
+
+  it('avviser en løype uten noe å stemple', () => {
+    expect(lesNyttløp({ tittel: 'x', løyper: [{ id: 'A', poster: [['S1', 1, 1, 's']] }] })).toBeNull()
+  })
+
+  it('leser det klokka melder, med -1 som ikke stemplet', () => {
+    const m = lesLøpsmelding({ n: 2, l: 0, st: 100, t: [5, -1], m: [1, 9], f: 1 }, () => 2)
+    expect(m).toEqual({ n: 2, l: 0, st: 100, t: [5, null], m: [1], h: [], f: true })
+    expect(lesLøpsmelding({ l: 0, st: 100, t: [5, 9], m: [], h: [1, 1, 4], f: 0 }, () => 2)?.h).toEqual([1])
+    expect(lesLøpsmelding({ l: 3, st: 100, t: [], m: [], f: true }, () => null)).toBeNull()
+  })
+
+  it('tar med klubben og person-id-en i Eventor fra innstillingene, og dropper en id som ikke er tall', () => {
+    const grunn = { l: 0, st: 100, t: [5], m: [], f: 1 }
+    expect(lesLøpsmelding({ ...grunn, klubb: ' Heimby OK ', eid: '4711' }, () => 1)).toMatchObject({
+      klubb: 'Heimby OK',
+      eid: '4711',
+    })
+    const uten = lesLøpsmelding({ ...grunn, klubb: '  ', eid: 'ola' }, () => 1)
+    expect(uten).not.toHaveProperty('klubb')
+    expect(uten).not.toHaveProperty('eid')
+  })
+})
+
+describe('byggLøpsløype', () => {
+  const c = (id: string, kind: Control['kind'], code?: string): Control =>
+    ({ id, kind, code, x: 0, y: 0, descriptions: [] }) as unknown as Control
+
+  it('tar med start, poster og mål i rekkefølge, og hopper over kryssingspunkter', () => {
+    const løype = byggLøpsløype(
+      { id: 'A', name: 'Lang', controlIds: ['s', 'a', 'x', 'b', 'f'], lengthM: 4321.4 },
+      [c('s', 'start'), c('a', 'normal', '31'), c('x', 'crossing-point'), c('b', 'normal', '32'), c('f', 'finish')],
+      new Map(),
+      () => ({ lat: 60, lon: 10 }),
+    )
+    expect(løype?.poster.map((p) => [p[0], p[3]])).toEqual([
+      ['S1', 's'],
+      ['31', 'p'],
+      ['32', 'p'],
+      ['F1', 'm'],
+    ])
+    expect(løype?.lengde).toBe(4321)
+  })
+})
+
+describe('klasser', () => {
+  const løype = { id: 'A', navn: 'Lang', lengde: 0, poster: [['31', 1, 1, 'p'] as ['31', number, number, 'p']], klasser: ['H21', 'D21'] }
+
+  it('leser klassene i løypa og klassen klokka sender', () => {
+    expect(lesLøpsløype({ ...løype, klasser: ['H21', ' H21 ', '', 7, 'D21'] })?.klasser).toEqual(['H21', 'D21'])
+    expect(lesLøpsløype({ ...løype, klasser: undefined })).not.toHaveProperty('klasser')
+    expect(lesLøpsmelding({ l: 0, k: 'D21', st: 100, t: [5], m: [], f: 1 }, () => 1)?.k).toBe('D21')
+  })
+
+  it('godtar bare en klasse løypa har, og den ene når den har én', () => {
+    expect(klasseI(løype, 'D21')).toBe('D21')
+    expect(klasseI(løype, 'H50')).toBeUndefined()
+    expect(klasseI({ klasser: ['H12'] }, undefined)).toBe('H12')
+    expect(klasseI({}, 'H21')).toBeUndefined()
+  })
+
+  it('fordeler resultatene på klasser, med plassene innen klassen', () => {
+    const ola = { ...r('Ola', [10]), klasse: 'H21' }
+    const kari = { ...r('Kari', [8]), klasse: 'D21' }
+    const per = r('Per', [9])
+    const grupper = resultatgrupper([løype], [ola, kari, per])
+    expect(grupper.map((g) => [g.navn, g.resultater.map((x) => x.id)])).toEqual([
+      ['H21', ['Ola']],
+      ['D21', ['Kari']],
+      ['Lang, uten klasse', ['Per']],
+    ])
+    expect(iSammeKlasse([ola, kari, per], ola).map((x) => x.id)).toEqual(['Ola'])
+    expect(plassering(iSammeKlasse([ola, kari, per], ola), 'Ola')?.plass).toBe(1)
+  })
+})

@@ -1,0 +1,517 @@
+import {
+  type Løpspost,
+  type Resultatgruppe,
+  type Sammenlignet,
+  sammenlign,
+  stemplingsposter,
+  tidTekst,
+} from '../../src/lib/klokkelop.ts'
+import { type Strekkanalyse, strekkanalyse } from '../../src/lib/strekkanalyse.ts'
+import { tryggHtml } from './innlogging.ts'
+
+/**
+ * Resultatene for én klasse på resultatsida (`løpsside`): en oppsummering,
+ * strekktabellen og grafen over tiden bak idealløperen, med en veksler
+ * mellom de to. Analysen er `strekkanalyse` i `src/lib/strekkanalyse.ts`.
+ */
+
+/**
+ * Seriefargene i grafen, i fast rekkefølge etter resultatlista: fargen følger
+ * løperen. De etter den åttende er grå.
+ */
+export const SERIEFARGER = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647']
+
+const farge = (n: number) => (n < SERIEFARGER.length ? `var(--s${n})` : 'var(--sgraa)')
+
+/** Strekklengdene i meter (rett linje), fra forrige post eller start. `null` uten start. */
+export function strekklengder(poster: Løpspost[]): (number | null)[] {
+  const ut: (number | null)[] = []
+  let forrige: Løpspost | null = null
+  for (const p of poster) {
+    if (p[3] !== 's') ut.push(forrige ? meter(forrige, p) : null)
+    forrige = p
+  }
+  return ut
+}
+
+function meter(a: Løpspost, b: Løpspost): number {
+  const r = (g: number) => (g * Math.PI) / 180
+  const dLat = r(b[1] - a[1])
+  const dLon = r(b[2] - a[2])
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a[1])) * Math.cos(r(b[1])) * Math.sin(dLon / 2) ** 2
+  return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(h)))
+}
+
+const km = (m: number) => (m / 1000).toFixed(1).replace('.', ',')
+const lengdetekst = (m: number) => (m >= 1000 ? `${km(m)} km` : `${Math.round(m / 10) * 10} m`)
+/** «6:12 min/km». */
+const fart = (sPerKm: number) => `${tidTekst(sPerKm)}<span class="enhet">/km</span>`
+
+export function klasseseksjon(gruppe: Resultatgruppe, g: number, kanSes: boolean): string {
+  const { løype, indeks: i, navn: gruppenavn, klasse, resultater } = gruppe
+  const poster = stemplingsposter(løype)
+  const tabell = sammenlign(resultater)
+  const analyse = strekkanalyse(tabell, løype.lengde)
+  const lengder = strekklengder(løype.poster)
+  const iMål = tabell.filter((s) => s.plass !== null).length
+  const ute = tabell.filter((s) => s.status === 'underveis').length
+  const vinner = tabell.find((s) => s.plass === 1)
+  const idealtid = analyse.ideal.at(-1) ?? null
+
+  const meta = [
+    klasse && klasse !== løype.navn ? tryggHtml(løype.navn) : '',
+    `${poster.length} poster`,
+    løype.lengde ? `${km(løype.lengde)} km` : '',
+    `løype ${i + 1} på klokka`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+  const fliser =
+    tabell.length === 0
+      ? ''
+      : `<dl class="fliser">
+      <div><dt>Løpere</dt><dd>${tabell.length}<small>${iMål} i mål${ute ? ` · ${ute} ute` : ''}${
+        tabell.length - iMål - ute ? ` · ${tabell.length - iMål - ute} mangler post` : ''
+      }</small></dd></div>
+      ${
+        vinner && vinner.tid !== null
+          ? `<div><dt>Vinner</dt><dd>${tidTekst(vinner.tid)}<small>${tryggHtml(vinner.resultat.navn)}${
+              analyse.rader[0]?.perKm ? ` · ${fart(analyse.rader[0].perKm)}` : ''
+            }</small></dd></div>`
+          : ''
+      }
+      ${
+        idealtid !== null && iMål > 1
+          ? `<div title="Beste strekktid på hvert strekk, lagt sammen"><dt>Idealtid</dt><dd>${tidTekst(idealtid)}<small>beste strekk lagt sammen</small></dd></div>`
+          : ''
+      }
+    </dl>`
+
+  const innhold =
+    tabell.length === 0
+      ? '<p class="tomt">Ingen har løpt den ennå.</p>'
+      : `<div class="visning" role="tablist" aria-label="Visning">
+        <button type="button" role="tab" aria-selected="true" data-vis="tabell">Strekktider</button>
+        <button type="button" role="tab" aria-selected="false" data-vis="graf">Tidstap</button>
+      </div>
+      <div class="panel" data-panel="tabell">${strekktabell(poster, lengder, analyse, løype.id, kanSes)}</div>
+      <div class="panel" data-panel="graf" hidden>${graf(poster, analyse)}</div>`
+
+  return `<section id="g${g}" class="klasse">
+      <header class="klassehode">
+        <h2>${tryggHtml(gruppenavn)}<small>${meta}</small></h2>
+        ${fliser}
+      </header>
+      ${innhold}
+    </section>`
+}
+
+function plassmerke(s: Sammenlignet): string {
+  if (s.plass !== null) {
+    return `<span class="plass${s.plass <= 3 ? ` p${s.plass}` : ''}">${s.plass}</span>`
+  }
+  return s.status === 'underveis'
+    ? '<span class="plass ute" title="Er ute i løypa">ute</span>'
+    : '<span class="plass mp" title="Mangler en eller flere poster">mp</span>'
+}
+
+/**
+ * Navnet som fornavn og etternavn hver for seg (det siste ordet er
+ * etternavnet), så en smal kolonne på telefon kan korte inn begge, og hele
+ * navnet står i `title`.
+ */
+function navnedeler(navn: string): string {
+  const ord = navn.trim().split(/\s+/)
+  const etter = ord.length > 1 ? ord.pop()! : ''
+  const før = ord.join(' ')
+  return `<span class="navnetekst" title="${tryggHtml(navn)}"><span class="fornavn">${tryggHtml(før)}</span>${
+    etter ? ` <span class="etternavn">${tryggHtml(etter)}</span>` : '<span class="etternavn"></span>'
+  }</span>`
+}
+
+function kildemerke(s: Sammenlignet): string {
+  const r = s.resultat
+  if (r.kilde === 'fil') {
+    return ` <span class="fil" title="Tidene er regnet av et opplastet spor${
+      r.lastetOppAv ? `, lastet opp av ${tryggHtml(r.lastetOppAv)}` : ''
+    }">fil</span>`
+  }
+  if (r.kilde === 'eventor') {
+    return ` <span class="fil brikke" title="Brikketider fra Eventor${
+      r.spor ? '. Sporet finnes også, og spilles av med disse tidene' : ''
+    }">brikke${r.spor ? ' + spor' : ''}</span>`
+  }
+  return ''
+}
+
+function strekktabell(
+  poster: Løpspost[],
+  lengder: (number | null)[],
+  analyse: Strekkanalyse,
+  løypeId: string,
+  kanSes: boolean,
+): string {
+  const topp = poster
+    .map((p, n) => {
+      const navn = p[3] === 'm' ? 'Mål' : `${n + 1}<span class="kode">${tryggHtml(p[0])}</span>`
+      const lengde = lengder[n]
+      const under = lengde !== null && lengde !== undefined ? `<small>${lengdetekst(lengde)}</small>` : ''
+      // Med kartet åpent er hvert strekk en vei rett inn i det, strekk for strekk.
+      return kanSes
+        ? `<th scope="col"><button type="button" class="strekk" data-strekk="${tryggHtml(
+            JSON.stringify({ løype: løypeId, i: n }),
+          )}" title="Se strekket i kartet">${navn}${under}</button></th>`
+        : `<th scope="col"><span class="strekkhode">${navn}${under}</span></th>`
+    })
+    .join('')
+
+  // Raden med beste strekktid og idealløperen, øverst, til å lese de andre mot.
+  const besterad = `<tr class="beste">
+      <th scope="row"><span class="lang">Beste strekk</span><span class="kort">Beste</span></th><td class="sum"></td><td class="fart"></td><td class="bomsum"></td>
+      ${analyse.beste
+        .map(
+          (b, n) =>
+            `<td>${b === null ? '–' : tidTekst(b)}${
+              analyse.ideal[n] != null ? `<small>${tidTekst(analyse.ideal[n] as number)}</small>` : ''
+            }</td>`,
+        )
+        .join('')}
+    </tr>`
+
+  const rader = analyse.rader
+    .map((rad, n) => {
+      const s = rad.s
+      const r = s.resultat
+      const sum =
+        s.tid !== null
+          ? `<strong>${tidTekst(s.tid)}</strong>${s.bak ? `<small>+${tidTekst(s.bak)}</small>` : '<small>&nbsp;</small>'}`
+          : s.status === 'underveis'
+            ? '<span class="svak">…</span>'
+            : '<span class="svak">–</span>'
+      const celler = s.strekk
+        .map((st, i) => {
+          const tot = r.tider[i] ?? null
+          const totPlass = rad.plassUnderveis[i]
+          const hjelp = st.hjelp ? '<span class="merke" title="Løpt med hjelp på klokka">†</span>' : ''
+          const manuell = r.manuelle.includes(i)
+            ? '<span class="merke" title="Stemplet for hånd">*</span>'
+            : ''
+          if (st.tid === null) {
+            return `<td class="tom">${tot === null ? '–' : tidTekst(tot)}${hjelp}</td>`
+          }
+          const beste = analyse.beste[i]
+          // Tonen sier hvor mye løperen tapte mot den beste på strekket.
+          const andel = beste && st.bak !== null && !st.hjelp ? Math.min(1, st.bak / beste) : 0
+          const bom = rad.bom[i]
+          const klasser = [st.plass === 1 ? 'best' : '', bom !== null ? 'bom' : '', st.hjelp ? 'hjelp' : '']
+            .filter(Boolean)
+            .join(' ')
+          const tittel = [
+            `Strekk ${i + 1}: ${tidTekst(st.tid)}`,
+            st.plass !== null ? `${st.plass}. beste` : '',
+            st.bak ? `+${tidTekst(st.bak)} bak beste` : '',
+            tot !== null ? `sammenlagt ${tidTekst(tot)}${totPlass ? ` (${totPlass}.)` : ''}` : '',
+            bom !== null ? `anslått bom ${tidTekst(bom)}` : '',
+            r.manuelle.includes(i) ? 'stemplet for hånd' : '',
+            st.hjelp ? 'løpt med hjelp på klokka' : '',
+          ]
+            .filter(Boolean)
+            .join(', ')
+          return `<td${klasser ? ` class="${klasser}"` : ''}${
+            andel > 0 && st.plass !== 1 ? ` style="--tap:${Math.round(andel * 100)}%"` : ''
+          } title="${tryggHtml(tittel)}"><span class="st">${tidTekst(st.tid)}${manuell}${hjelp}${
+            st.plass !== null ? `<sup>${st.plass}</sup>` : ''
+          }</span><small>${tot === null ? '' : tidTekst(tot)}${totPlass ? `<sup>${totPlass}</sup>` : ''}</small>${
+            bom !== null ? `<small class="bomtid">bom ${tidTekst(bom)}</small>` : ''
+          }</td>`
+        })
+        .join('')
+      return `<tr data-loper="${n}">
+        <th scope="row"><span class="navnecelle">${plassmerke(s)}<span class="navn"><span class="navnelinje"><span class="prikk" style="background:${farge(
+          n,
+        )}"></span>${navnedeler(r.navn)}</span><small class="under">${r.klubb ? tryggHtml(r.klubb) : ''}${kildemerke(
+          s,
+        )}</small></span></span></th>
+        <td class="sum">${sum}</td>
+        <td class="fart">${rad.perKm !== null ? fart(rad.perKm) : ''}</td>
+        <td class="bomsum" title="Anslått tid tapt på strekk som gikk mye tregere enn løperen ellers holdt">${
+          rad.bomSum > 0 ? tidTekst(rad.bomSum) : rad.normal === null ? '' : '–'
+        }</td>
+        ${celler}
+      </tr>`
+    })
+    .join('')
+
+  return `<div class="rull"><table class="resultater">
+      <thead><tr>
+        <th scope="col" class="hode-navn">Navn</th>
+        <th scope="col" class="sum">Tid</th>
+        <th scope="col" class="fart" title="Minutter per kilometer, regnet av løypelengden (rette strekk)">Fart</th>
+        <th scope="col" class="bomsum" title="Anslått tid tapt på bom">Bom</th>
+        ${topp}
+      </tr></thead>
+      <tbody>${besterad}${rader}</tbody>
+    </table></div>`
+}
+
+/**
+ * Tiden bak idealløperen ved hver post, én linje per løper: flat linje er et
+ * strekk som den beste, en bratt nedover er tid tapt. Langs x-aksen står
+ * idealtiden, så strekkene får bredde etter hvor lange de er i tid.
+ */
+function graf(poster: Løpspost[], analyse: Strekkanalyse): string {
+  const B = 620
+  const H = 270
+  const v = 44
+  const h = 16
+  const o = 14
+  const u = 30
+  const ideal = analyse.ideal
+  const harIdeal = ideal.length > 0 && ideal.every((t) => t !== null)
+  const xVerdi = (i: number) => (harIdeal ? (ideal[i] as number) : i + 1)
+  const xMaks = Math.max(1, xVerdi(poster.length - 1))
+  const x = (verdi: number) => v + (verdi / xMaks) * (B - v - h)
+
+  const linjer = analyse.rader
+    .map((rad, n) => ({ rad, n, punkter: rad.bakIdeal.map((b, i) => (b === null ? null : { i, b })) }))
+    .filter((l) => l.punkter.some((p) => p !== null))
+  const yMaksRå = Math.max(60, ...linjer.flatMap((l) => l.punkter.map((p) => p?.b ?? 0)))
+  const steg = [30, 60, 120, 300, 600, 900, 1800, 3600].find((s) => yMaksRå / s <= 6) ?? 3600
+  const yMaks = Math.ceil(yMaksRå / steg) * steg
+  const y = (b: number) => o + (b / yMaks) * (H - o - u)
+
+  const rutenett = Array.from({ length: yMaks / steg + 1 }, (_, k) => k * steg)
+    .map(
+      (t) =>
+        `<line x1="${v}" x2="${B - h}" y1="${y(t)}" y2="${y(t)}" class="rute"/><text x="${v - 6}" y="${
+          y(t) + 4
+        }" class="akse" text-anchor="end">${t === 0 ? '0' : `+${tidTekst(t)}`}</text>`,
+    )
+    .join('')
+  const hvert = poster.length > 18 ? 2 : 1
+  const postmerker = poster
+    .map((p, i) => {
+      const px = x(xVerdi(i))
+      return `<line x1="${px}" x2="${px}" y1="${o}" y2="${H - u}" class="postlinje"/>${
+        i % hvert === 0 || p[3] === 'm'
+          ? `<text x="${px}" y="${H - u + 16}" class="akse" text-anchor="middle">${p[3] === 'm' ? 'M' : i + 1}</text>`
+          : ''
+      }`
+    })
+    .join('')
+
+  // De grå først, så de fargede ligger over; den første (vinneren) øverst.
+  const tegnes = [...linjer].sort((a, b) => b.n - a.n)
+  const spor = tegnes
+    .map(({ rad, n, punkter }) => {
+      const biter: string[] = []
+      let bit = `M${x(0)},${y(0)}`
+      let åpen = true
+      punkter.forEach((p, i) => {
+        if (p === null) {
+          if (åpen && bit.includes('L')) biter.push(bit)
+          åpen = false
+          bit = ''
+          return
+        }
+        const pkt = `${x(xVerdi(i)).toFixed(1)},${y(Math.max(0, p.b)).toFixed(1)}`
+        bit = åpen ? `${bit} L${pkt}` : `M${pkt}`
+        åpen = true
+      })
+      if (bit.includes('L')) biter.push(bit)
+      const navn = tryggHtml(rad.s.resultat.navn)
+      const prikker = punkter
+        .map((p, i) =>
+          p === null
+            ? ''
+            : `<circle cx="${x(xVerdi(i)).toFixed(1)}" cy="${y(Math.max(0, p.b)).toFixed(1)}" r="3.5"><title>${navn}, ${
+                poster[i][3] === 'm' ? 'mål' : `post ${i + 1}`
+              }: ${tidTekst(rad.s.resultat.tider[i] as number)}, +${tidTekst(Math.max(0, p.b))} bak idealtid${
+                rad.plassUnderveis[i] ? `, ${rad.plassUnderveis[i]}. plass` : ''
+              }</title></circle>`,
+        )
+        .join('')
+      return `<g class="serie${n >= SERIEFARGER.length ? ' grå' : ''}" data-loper="${n}" style="--farge:${farge(n)}">
+        <path d="${biter.join(' ')}" class="spor-linje"/><path d="${biter.join(' ')}" class="treff"/>${prikker}</g>`
+    })
+    .join('')
+
+  const forklaring = linjer
+    .map(
+      ({ rad, n }) =>
+        `<li data-loper="${n}"><span class="prikk" style="background:${farge(n)}"></span>${tryggHtml(
+          rad.s.resultat.navn,
+        )}${rad.s.plass !== null ? ` <small>${rad.s.plass}.</small>` : ''}</li>`,
+    )
+    .join('')
+
+  return `<figure class="graf">
+      <figcaption>Tid bak idealløperen (beste strekk lagt sammen) ved hver post. Flatt er som den beste, bratt ned er tid tapt.
+      Langs bunnen står postene, med avstand etter idealtiden på strekket.</figcaption>
+      <div class="rull"><svg viewBox="0 0 ${B} ${H}" role="img" aria-label="Tid bak idealløperen ved hver post">
+        ${rutenett}${postmerker}
+        <line x1="${v}" x2="${B - h}" y1="${y(0)}" y2="${y(0)}" class="null"/>
+        ${spor}
+      </svg></div>
+      <ul class="forklaring-graf">${forklaring}</ul>
+    </figure>`
+}
+
+/** Stilen til resultatene, lagt inn i `ramme` i `lopsside.ts`. */
+export const RESULTATSTIL = `
+  section.klasse { padding: 0; overflow: hidden; }
+  .klassehode { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: 0.75rem 1.5rem;
+    padding: 1rem 1rem 0.75rem; background: linear-gradient(180deg, var(--aksent-flate), var(--flate)); border-bottom: 1px solid var(--linje); }
+  .klassehode h2 { margin: 0; font-size: 1.25rem; color: var(--tittel); }
+  dl.fliser { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0; }
+  dl.fliser div { min-width: 7.5rem; padding: 0.45rem 0.75rem; border: 1px solid var(--aksent-kant); border-radius: 10px; background: var(--flate); }
+  dl.fliser dt { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--svakere); }
+  dl.fliser dd { margin: 0; font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--tekst); }
+  dl.fliser dd small { display: block; font-size: 0.75rem; font-weight: 400; color: var(--svak); }
+  .enhet { font-size: 0.8em; color: var(--svakere); font-weight: 400; }
+  .tomt { padding: 0 1rem 1rem; }
+
+  .visning { display: inline-flex; margin: 0.75rem 1rem 0.5rem; padding: 3px; gap: 2px; border-radius: 10px; background: var(--linje); }
+  .visning button { font-size: 0.85rem; font-weight: 600; padding: 0.3rem 0.8rem; border-radius: 8px; background: none; color: var(--tekst2); cursor: pointer; }
+  .visning button[aria-selected="true"] { background: var(--flate); color: var(--aksent); box-shadow: 0 1px 2px rgb(0 0 0 / 0.15); }
+
+  table.resultater { margin: 0 0 0.5rem; font-size: 0.9rem; }
+  table.resultater th, table.resultater td { padding: 0.4rem 0.55rem; border-bottom: 1px solid var(--linje); }
+  table.resultater thead th { position: sticky; top: 0; background: var(--flate); vertical-align: bottom; border-bottom: 2px solid var(--kant); }
+  table.resultater th[scope="row"], table.resultater .hode-navn { position: sticky; left: 0; z-index: 1; background: var(--flate);
+    text-align: left; box-shadow: 1px 0 0 var(--linje); }
+  table.resultater .hode-navn { z-index: 2; }
+  table.resultater tbody tr:hover th[scope="row"], table.resultater tbody tr:hover td:not(.best):not([style]) { background: var(--hover); }
+  tr.fokus th[scope="row"] { background: var(--fokus) !important; }
+  .navnecelle { display: flex; gap: 0.55rem; align-items: start; }
+  .navn { font-weight: 600; min-width: 9rem; }
+  .kort { display: none; }
+  .navn small.under:empty { display: none; }
+  .navn small { display: block; font-weight: 400; color: var(--svakere); font-size: 0.75rem; margin-left: 0.95rem; }
+  .prikk { display: inline-block; width: 0.55rem; height: 0.55rem; border-radius: 50%; margin-right: 0.4rem; vertical-align: 0.05em; }
+  .plass { flex: none; display: inline-grid; place-items: center; min-width: 1.6rem; height: 1.6rem; padding: 0 0.3rem; border-radius: 999px;
+    font-size: 0.8rem; font-weight: 700; background: var(--linje-svak); color: var(--tekst2); }
+  .plass.p1 { background: #f5d76e; color: #5a4300; }
+  .plass.p2 { background: #d9dde3; color: #3a3f47; }
+  .plass.p3 { background: #e6b58c; color: #5b3214; }
+  .plass.ute { background: var(--blaa-bg); color: var(--blaa); font-weight: 600; font-size: 0.72rem; }
+  .plass.mp { background: var(--feil-bg); color: var(--feil); font-weight: 600; font-size: 0.72rem; }
+  td.sum strong { font-size: 1rem; }
+  td.fart, td.bomsum { color: var(--svak); }
+  .svak { color: var(--svakest); }
+
+  table.resultater td sup { font-size: 0.65rem; color: var(--svakere); margin-left: 0.15rem; font-weight: 400; vertical-align: 0.4em; }
+  table.resultater td .st { font-weight: 600; }
+  table.resultater td[style] { background: color-mix(in oklab, var(--tapfarge) calc(var(--tap) * var(--tapstyrke)), var(--flate)); }
+  table.resultater td.best { background: var(--best-bg); }
+  table.resultater td.best .st { color: var(--best); }
+  table.resultater td.best sup { color: var(--best); font-weight: 700; }
+  table.resultater td.bom { box-shadow: inset 0 -3px 0 var(--bom); }
+  small.bomtid { color: var(--feil) !important; font-weight: 600; }
+  .merke { color: var(--aksent); font-weight: 700; margin-left: 0.1rem; cursor: help; }
+  tr.beste th, tr.beste td { background: var(--flate2); font-size: 0.8rem; color: var(--svak); font-style: italic; }
+  tr.beste th[scope="row"] { font-weight: 600; background: var(--flate2); }
+  .strekkhode, button.strekk { display: inline-flex; flex-direction: column; align-items: flex-end; }
+  .kode { font-size: 0.72rem; font-weight: 400; color: var(--svakere); margin-left: 0.25rem; }
+  button.strekk .kode { color: var(--aksent); opacity: 0.75; }
+
+  figure.graf { margin: 0; padding: 0 1rem 1rem; }
+  figure.graf figcaption { font-size: 0.85rem; color: var(--svak); margin-bottom: 0.5rem; max-width: 46rem; }
+  figure.graf svg { width: 100%; max-width: 54rem; min-width: 30rem; height: auto; display: block; font: 11px system-ui, sans-serif; }
+  .graf .rute { stroke: var(--linje); }
+  .graf .postlinje { stroke: var(--linje-svak); }
+  .graf .null { stroke: var(--svakere); }
+  .graf .akse { fill: var(--svakere); font-variant-numeric: tabular-nums; }
+  .graf .serie .spor-linje { fill: none; stroke: var(--farge); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .graf .serie .treff { fill: none; stroke: transparent; stroke-width: 12; }
+  .graf .serie circle { fill: var(--farge); stroke: var(--flate); stroke-width: 1.5; }
+  .graf .serie.grå .spor-linje { stroke-width: 1.25; }
+  .graf .serie.grå circle { r: 2.5; }
+  .graf svg.fokus .serie { opacity: 0.15; }
+  .graf svg.fokus .serie.fokus { opacity: 1; }
+  .graf .serie.fokus .spor-linje { stroke-width: 3; }
+  ul.forklaring-graf { display: flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; list-style: none; margin: 0.6rem 0 0; padding: 0; font-size: 0.85rem; }
+  ul.forklaring-graf li { cursor: default; padding: 0.1rem 0.3rem; border-radius: 6px; }
+  ul.forklaring-graf li.fokus { background: var(--fokus); }
+  ul.forklaring-graf small { color: var(--svakere); }
+  /* Smal skjerm: til slutt, så det går foran det over. */
+  @media (max-width: 600px) {
+    body { padding: 0.6rem; }
+    section { margin: 0.6rem 0; }
+    .klassehode { padding: 0.85rem 0.75rem 0.65rem; }
+    dl.fliser { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; gap: 0.35rem; }
+    dl.fliser div { min-width: 0; padding: 0.35rem 0.5rem; }
+    dl.fliser dd { font-size: 1rem; }
+    dl.fliser dd small { font-size: 0.68rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+    .visning { margin: 0.6rem 0.75rem 0.4rem; }
+    figure.graf { padding: 0 0.75rem 0.75rem; }
+    /* Bare navnekolonna står fast mens strekkene og tida rulles, og den er
+       smal. Alle radene har samme høyde: navnet og klubben kortes inn på én
+       linje hver (fornavn og etternavn hver for seg), og bomtiden står bare
+       som streken under ruta. */
+    table.resultater { font-size: 0.82rem; }
+    table.resultater th, table.resultater td { padding: 0.3rem 0.35rem; }
+    table.resultater tbody th, table.resultater tbody td { height: 3.4rem; }
+    table.resultater th[scope="row"], table.resultater .hode-navn { width: 6.6rem; min-width: 6.6rem; max-width: 6.6rem; }
+    .navnecelle { gap: 0.3rem; align-items: center; }
+    .plass { min-width: 1.3rem; height: 1.3rem; padding: 0 0.2rem; font-size: 0.68rem; }
+    .plass.ute, .plass.mp { font-size: 0.58rem; }
+    table.resultater .navn { flex: 1 1 auto; min-width: 0; width: auto; line-height: 1.25; }
+    .navnelinje { display: flex; align-items: baseline; min-width: 0; }
+    /* Fornavn, etternavn og klubb på hver sin linje, kortet inn når de ikke får plass. */
+    .navnetekst { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+    .fornavn, .etternavn { display: block; min-height: 1.25em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .prikk { display: none; }
+    .navn small.under, .navn small.under:empty { display: block; min-height: 1.2em; margin-left: 0; font-size: 0.68rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .navn .fil { font-size: 0.6rem; padding: 0 0.25rem; }
+    td.sum strong { font-size: 0.9rem; }
+    small.bomtid { display: none; }
+    .lang { display: none; }
+    .kort { display: inline; }
+    /* Farten og bomsummen får ikke plass (bommene er merket i strekkene). */
+    table.resultater .fart, table.resultater .bomsum { display: none; }
+  }
+`
+
+/**
+ * Skriptet til resultatene: veksleren mellom tabellen og grafen (husket på
+ * enheten, så den overlever oppdateringen hvert halve minutt), og at en løper
+ * lyser opp i grafen når man peker på hen.
+ */
+export const RESULTATSKRIPT = `
+  (function () {
+    var NØKKEL = 'lopsside.visning'
+    function vis(seksjon, hva) {
+      ;[].forEach.call(seksjon.querySelectorAll('[data-vis]'), function (b) {
+        b.setAttribute('aria-selected', String(b.getAttribute('data-vis') === hva))
+      })
+      ;[].forEach.call(seksjon.querySelectorAll('[data-panel]'), function (p) {
+        p.hidden = p.getAttribute('data-panel') !== hva
+      })
+    }
+    var husket = null
+    try { husket = localStorage.getItem(NØKKEL) } catch (e) {}
+    ;[].forEach.call(document.querySelectorAll('section.klasse'), function (seksjon) {
+      if (husket) vis(seksjon, husket)
+      ;[].forEach.call(seksjon.querySelectorAll('[data-vis]'), function (b) {
+        b.addEventListener('click', function () {
+          var hva = b.getAttribute('data-vis')
+          try { localStorage.setItem(NØKKEL, hva) } catch (e) {}
+          ;[].forEach.call(document.querySelectorAll('section.klasse'), function (s) { vis(s, hva) })
+        })
+      })
+      var svg = seksjon.querySelector('figure.graf svg')
+      function fokus(n) {
+        ;[].forEach.call(seksjon.querySelectorAll('[data-loper]'), function (el) {
+          el.classList.toggle('fokus', n !== null && el.getAttribute('data-loper') === n)
+        })
+        if (svg) svg.classList.toggle('fokus', n !== null)
+      }
+      ;[].forEach.call(seksjon.querySelectorAll('.graf [data-loper], tr[data-loper]'), function (el) {
+        el.addEventListener('mouseenter', function () { fokus(el.getAttribute('data-loper')) })
+        el.addEventListener('mouseleave', function () { fokus(null) })
+      })
+    })
+  })()
+`
