@@ -305,6 +305,28 @@ export function omPåtrykket(
 }
 
 /**
+ * Midten et ark uten plassering legges over: midt i boksen rundt løypa og
+ * layouten som står fast i kartet. Layout som følger arket (med `arkmidt`),
+ * er ikke med: den står der arket står, og var den med, flyttet arket seg
+ * hver gang et hvitt felt eller en tekst på arket ble dratt. `null` når det
+ * ikke er noe å trykke.
+ */
+export function standardArkmidt(
+  event: EventData,
+  løypeId: string | null,
+  del?: number | null,
+  variant?: string | null,
+): { x: number; y: number } | null {
+  const fast = event.objekter?.some((o) => o.arkmidt)
+    ? { ...event, objekter: event.objekter.filter((o) => !o.arkmidt) }
+    : event
+  const b =
+    samlet([omLøypa(event, løypeId, del, variant), omLayouten(fast, løypeId, del)]) ??
+    omPåtrykket(event, løypeId, del, variant)
+  return b ? midten(b) : null
+}
+
+/**
  * Boksen rundt postene, knekkene og spesialsymbolene i løypa — det som må
  * være innenfor arket. Layouten er ikke med: den er lagt på arket, og står
  * der arket står.
@@ -562,7 +584,7 @@ export function utskriftsoppsett(
   if (valg.papir === 'utsnitt' && !valg.felt) {
     // Arket lages etter løypa og layouten. Layouten som er lagt ut for en
     // annen målestokk, skaleres om midten først; arket står likt rundt den.
-    const midt = valg.midt ?? midten(rundt)
+    const midt = valg.midt ?? standardArkmidt(event, valg.løypeId, valg.del, valg.variant) ?? midten(rundt)
     const alt = omPåtrykket(påArket(midt), valg.løypeId, valg.del, valg.variant)
     const r = alt ? medLuft(alt) : rundt
     const innhold = valg.midt
@@ -596,7 +618,12 @@ export function utskriftsoppsett(
   // løypa et plassert utsnitt — i Purple Pen eller her — står arket der, også
   // når et annet ark eller en annen målestokk er valgt. Ellers står det midt
   // over løypa.
-  const utsnitt = arkutsnitt(valg.midt ?? midten(område ?? rundt), papir, forstørrelse)
+  const utsnitt = arkutsnitt(
+    valg.midt ??
+      (område ? midten(område) : (standardArkmidt(event, valg.løypeId, valg.del, valg.variant) ?? midten(rundt))),
+    papir,
+    forstørrelse,
+  )
 
   // Løypa får plass når postene, knekkene og symbolene holder seg innenfor
   // det skriveren når — og innenfor ramma, når layouten dekker alt utenfor
@@ -658,7 +685,7 @@ export function passendeMålestokk(
   if (valg.papir === 'utsnitt' && !valg.felt) return null
   const påtrykk = omPåtrykket(event, valg.løypeId, valg.del, valg.variant)
   if (!påtrykk) return null
-  const midt = midten(påtrykk)
+  const midt = standardArkmidt(event, valg.løypeId, valg.del, valg.variant) ?? midten(påtrykk)
   const mulige = [...new Set(målestokker)].filter((m) => m >= valg.målestokk).sort((a, b) => a - b)
   for (const målestokk of mulige) {
     if (utskriftsoppsett(event, { ...valg, målestokk, midt }, paatrykk).løypaPasser) return { målestokk, midt }

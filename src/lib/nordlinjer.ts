@@ -44,10 +44,13 @@ export function cmykTilCss([c, m, y, k]: readonly number[]): string {
   return `rgb(${kanal(c!)}, ${kanal(m!)}, ${kanal(y!)})`
 }
 
+/** Hvor langt fra rutenettet en linje kan stå, i andeler av avstanden. */
+const SLINGRING = 0.15
+
 /**
  * Finner rutenettet ut fra nordlinjene i kartet: hver linje som en rekke
  * punkter. Gir `null` når det ikke er minst to linjer å måle avstanden
- * mellom.
+ * mellom. Linjer som ikke står i rutenettet, teller ikke.
  */
 export function finnNordlinjegitter(
   linjer: readonly (readonly Punkt[])[],
@@ -91,27 +94,41 @@ export function finnNordlinjegitter(
   const steg = grupper.slice(1).map((d, i) => d - grupper[i]!)
   // Nedre median: mangler det linjer, er de store stegene flest i den øvre halvdelen.
   const median = [...steg].sort((a, b) => a - b)[Math.floor((steg.length - 1) / 2)]!
-  // Linjer som mangler i kartet, gir et sprang på to eller flere steg.
-  let sum = 0
-  let antall = 0
-  for (const s of steg) {
-    const k = Math.round(s / median)
-    if (k < 1) continue
-    sum += s
-    antall += k
-  }
-  const avstand = sum / antall
-  if (!(avstand > 1)) return null
+  if (!(median > 1)) return null
 
-  // Fasen som et snitt på sirkelen, så linjer på hver side av null teller likt.
-  let fx = 0
-  let fy = 0
-  for (const d of grupper) {
-    const v = (2 * Math.PI * d) / avstand
-    fx += Math.cos(v)
-    fy += Math.sin(v)
+  // En løs linje utenfor rutenettet (en bit tegnet midt mellom to) ville
+  // gitt to korte steg og dratt avstanden ned. Bare linjene som står et helt
+  // antall steg fra hverandre, er med: de som passer med flest andre.
+  const passer = (d: number, fra: number) => {
+    const k = (d - fra) / median
+    return Math.abs(k - Math.round(k)) < SLINGRING
   }
-  const fase = ((((Math.atan2(fy, fx) / (2 * Math.PI)) * avstand) % avstand) + avstand) % avstand
+  let ref = grupper[0]!
+  let flest = 0
+  for (const r of grupper) {
+    const antall = grupper.filter((d) => passer(d, r)).length
+    if (antall > flest) {
+      flest = antall
+      ref = r
+    }
+  }
+  const med = grupper.filter((d) => passer(d, ref))
+  if (med.length < 2) return null
+
+  // Linja gjennom (steg nr., avstand) med minste kvadrater: stigningen er
+  // avstanden mellom linjene, og skjæringen er fasen.
+  const ks = med.map((d) => Math.round((d - ref) / median))
+  const kSnitt = ks.reduce((s, k) => s + k, 0) / ks.length
+  const dSnitt = med.reduce((s, d) => s + d, 0) / med.length
+  let teller = 0
+  let nevner = 0
+  ks.forEach((k, i) => {
+    teller += (k - kSnitt) * (med[i]! - dSnitt)
+    nevner += (k - kSnitt) ** 2
+  })
+  const avstand = nevner > 0 ? teller / nevner : median
+  if (!(avstand > 1)) return null
+  const fase = (((dSnitt - avstand * kSnitt) % avstand) + avstand) % avstand
   return { retning, avstand, fase, ...stil }
 }
 

@@ -38,6 +38,14 @@ describe('finnNordlinjegitter', () => {
     expect(g.fase).toBeCloseTo(5)
   })
 
+  it('lar en løs linje midt mellom to stå utenfor', () => {
+    // Som i et ekte kart: linjer hver 40. mm, og en bit tegnet ved 20.
+    const linjer = [-80, -40, 0, 20, 40, 80, 120, 160].map((x) => linje({ x: x + 3, y: 0 }, { x: x + 3, y: 100 }))
+    const g = finnNordlinjegitter(linjer, STIL)!
+    expect(g.avstand).toBeCloseTo(40)
+    expect(g.fase).toBeCloseTo(3)
+  })
+
   it('gir null med bare én linje', () => {
     expect(finnNordlinjegitter([linje({ x: 0, y: 0 }, { x: 0, y: 10 })], STIL)).toBeNull()
   })

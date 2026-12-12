@@ -36,7 +36,7 @@ import type { Pergruppe, Strekgruppe } from './strektynning'
 import {
   arkmidt,
   layoutFlyttFor,
-  omPåtrykket,
+  standardArkmidt,
   papirvalg,
   plassertUtskrift,
   utskriftsoppsett,
@@ -189,8 +189,8 @@ export function valgFraProfil(
   // Et ark uten plassering står midt over løypa. Har fila fått et utsnitt
   // siden — fra et annet oppsett — ville arket ellers stått midt over det.
   if (!ark.midt && ark.papir !== 'utsnitt' && utskriftForDel(event, ref.løypeId, ref.del)?.område) {
-    const b = omPåtrykket(event, ref.løypeId, ref.del, ref.variant)
-    if (b) return { valg: { ...grunn, midt: { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 } } }
+    const midt = standardArkmidt(event, ref.løypeId, ref.del, ref.variant)
+    if (midt) return { valg: { ...grunn, midt } }
   }
   return {
     valg: {
