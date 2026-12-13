@@ -7,6 +7,11 @@ import { SuperadminVarsel } from './components/SuperadminVarsel'
 import { UpdatePrompt } from './components/UpdatePrompt'
 import './styles.css'
 import { hindreRisteangre } from './lib/risteangre'
+import { fangInstallering } from './lib/installering'
+
+// Chrome sier fra om at appen kan installeres, gjerne før React har startet;
+// forslaget på startsida trenger hendelsen (lib/installering.ts).
+fangInstallering()
 
 // Se lib/risteangre.ts: iOS tilbyr ellers å angre skriving i felt som for
 // lenge siden er lukket, hver gang telefonen ristes.

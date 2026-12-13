@@ -3,6 +3,7 @@ import { useArrangørsystem } from '../lib/arrangorsystem'
 import {
   BookOpen,
   ChevronRight,
+  CircleCheck,
   CircleHelp,
   Cloud,
   CloudDownload,
@@ -16,6 +17,7 @@ import {
   Share2,
   Smartphone,
   Trash2,
+  TriangleAlert,
   UserRound,
   X,
 } from 'lucide-react'
@@ -31,7 +33,14 @@ import type {
   MeldFramdrift,
   VentendeArrangement,
 } from '../lib/deltarrangement'
-import type { EventData } from '../lib/types'
+import type { ControlStatus, EventData } from '../lib/types'
+import {
+  løpsstatus,
+  statuslinje,
+  type Løpsstatus,
+  type Statuslinje,
+} from '../lib/lopsstatus'
+import { aktiveSteg } from '../lib/status'
 import {
   BRIKKESYSTEMNAVN,
   kodeområder,
@@ -40,8 +49,9 @@ import {
 } from '../lib/postregister'
 import type { Klasseplan } from '../lib/utkast'
 import { Planvarsel } from './Planvarsel'
+import { Installforslag } from './Installforslag'
 import { Modulvalg } from './Modulvalg'
-import { ALLE_MODULER, erBareKart, type Modul } from '../lib/moduler'
+import { ALLE_MODULER, erBareKart, moduleneTil, type Modul } from '../lib/moduler'
 import { displayName, type Person } from '../lib/user'
 import { rollenavn } from '../lib/rolle'
 import { extensionOf, fileNameSafe } from '../lib/revisions'
@@ -82,6 +92,22 @@ const BakgrunnsutsnittDialog = lazyNamed(
 
 export interface ImportViewProps {
   existing: StoredEvent[]
+  /**
+   * Statusene til postene i et løp på enheten (`db.getStatuses`), til
+   * statuslinja på løpskortene (`lib/lopsstatus.ts`). Uten den har kortene ingen.
+   */
+  hentStatuser?: (eventId: string) => Promise<ControlStatus[]>
+  /**
+   * Id-ene til postene i en løypeversjon på enheten, så statuser for poster
+   * som er tatt ut av løypefila, ikke telles. Uten den telles de mot antallet.
+   */
+  hentPostIder?: (courseRevId: string) => Promise<string[] | undefined>
+  /**
+   * Henter statusene til et delt løp fra serveren og fletter dem inn på
+   * enheten; sier om noe ble endret. Kortene viser først det enheten har, og
+   * så de nye tallene.
+   */
+  oppdaterStatuser?: (e: StoredEvent) => Promise<boolean>
   /** Hvem du er. Vises så det er lett å se hvilket navn arbeidet stemples med. */
   person: Person | null
   onEditName: () => void
@@ -195,6 +221,35 @@ function datoBrikke(iso: string): { dag: string; mnd: string; år?: string } | n
     mnd: MÅNEDER[mndIdx],
     år: år !== inneværendeÅr ? String(år) : undefined,
   }
+}
+
+/** Statuslinja på et løpskort: utsettingen, eller det som står ute. Se lib/lopsstatus.ts. */
+function Statuslinja({ linje }: { linje: Statuslinje }) {
+  return (
+    <span className={`lopskort-status tone-${linje.tone}`}>
+      <span className="lopskort-status-tekst">
+        {linje.tone === 'ok' ? (
+          <CircleCheck aria-hidden="true" />
+        ) : linje.tone === 'fare' || linje.tone === 'advarsel' ? (
+          <TriangleAlert aria-hidden="true" />
+        ) : null}
+        <span>{linje.tekst}</span>
+        {linje.problem && <span className="lopskort-status-problem">{linje.problem}</span>}
+      </span>
+      {linje.andel !== undefined && (
+        <span
+          className="lopskort-status-linje"
+          role="progressbar"
+          aria-label="Satt ut"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(linje.andel * 100)}
+        >
+          <span style={{ width: `${linje.andel * 100}%` }} />
+        </span>
+      )}
+    </span>
+  )
 }
 
 /** Diskrete høydekurver i bakgrunnen på velkomstfeltet. Rent dekorativt. */
@@ -431,6 +486,9 @@ type ÅpenDialog = 'moduler' | 'nytt' | 'blimed' | null
 
 export function ImportView({
   existing,
+  hentStatuser,
+  hentPostIder,
+  oppdaterStatuser,
   person,
   onEditName,
   onOpen,
@@ -1007,6 +1065,52 @@ export function ImportView({
     return { kommende: kom, tidligere: tidl, kart }
   }, [existing])
 
+  /** Statuslinja per løp på enheten, lest av statusene der. Se lib/lopsstatus.ts. */
+  const [statusPerLøp, setStatusPerLøp] = useState<ReadonlyMap<string, Løpsstatus>>(
+    () => new Map(),
+  )
+  useEffect(() => {
+    if (!hentStatuser) return
+    let avbrutt = false
+    const løp = existing.filter(
+      (e) => !e.kartprosjekt && moduleneTil(e).has('poster') && e.controlCount > 0,
+    )
+    const tell = async (e: StoredEvent): Promise<Løpsstatus | null> => {
+      try {
+        const [statuser, ider] = await Promise.all([
+          hentStatuser(e.id),
+          hentPostIder?.(e.courseRevId).catch(() => undefined),
+        ])
+        return løpsstatus(statuser, ider ?? e.controlCount, aktiveSteg(e.steg))
+      } catch {
+        return null
+      }
+    }
+    const sett = (id: string, s: Løpsstatus | null) =>
+      setStatusPerLøp((før) => {
+        const neste = new Map(før)
+        if (s) neste.set(id, s)
+        else neste.delete(id)
+        return neste
+      })
+    for (const e of løp) {
+      void (async () => {
+        // Først det enheten har, så det serveren har som er nyere.
+        const lokalt = await tell(e)
+        if (avbrutt) return
+        sett(e.id, lokalt)
+        if (!oppdaterStatuser || !e.shareCode) return
+        const endret = await oppdaterStatuser(e).catch(() => false)
+        if (!endret || avbrutt) return
+        const nytt = await tell(e)
+        if (!avbrutt) sett(e.id, nytt)
+      })()
+    }
+    return () => {
+      avbrutt = true
+    }
+  }, [existing, hentStatuser, hentPostIder, oppdaterStatuser])
+
   const harLøp = existing.length > 0 || påServeren.length > 0
   const førstegang = !harLøp && !venter
 
@@ -1017,6 +1121,8 @@ export function ImportView({
 
   const rendrLøpskort = (e: StoredEvent, erTidligere: boolean) => {
     const brikke = datoBrikke(e.eventDate)
+    const status = statusPerLøp.get(e.id)
+    const linje = status ? statuslinje(status, e.eventDate, dagensIso()) : null
     return (
       <div key={e.id} className={`lopskort ${erTidligere ? 'tidligere' : ''}`}>
         <button
@@ -1061,6 +1167,7 @@ export function ImportView({
                 </span>
               ) : null}
             </span>
+            {linje && <Statuslinja linje={linje} />}
           </span>
           <ChevronRight className="lopskort-pil" aria-hidden="true" />
         </button>
@@ -1117,6 +1224,8 @@ export function ImportView({
   return (
     <div className="startside">
       <div className="startside-innhold">
+        <Installforslag />
+
         {/* Toppfelt for tilbakevendende brukere: profil + de to hovedhandlingene. */}
         {!førstegang && (
           <header className="start-topp">
@@ -1414,6 +1523,9 @@ export function ImportView({
             <div className="lopsgrid">
               {påServeren.map((fjernt) => {
                 const brikke = datoBrikke(fjernt.eventDate)
+                const linje = fjernt.status
+                  ? statuslinje(fjernt.status, fjernt.eventDate, dagensIso())
+                  : null
                 const henterDette = hentesFra?.id === fjernt.id
                 const andel = henterDette ? hentesFra.framdrift.andel : null
                 return (
@@ -1457,6 +1569,7 @@ export function ImportView({
                             </>
                           )}
                         </span>
+                        {linje && !henterDette && <Statuslinja linje={linje} />}
                       </span>
                       <CloudDownload
                         className="lopskort-pil"

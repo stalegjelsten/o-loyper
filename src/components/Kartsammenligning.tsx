@@ -33,6 +33,9 @@ import { georefFromMap } from '../lib/ocadGeoref'
 import type { Georef } from '../lib/types'
 import { lazyNamed } from './lazyNamed'
 import type { Rapportpost } from './Forskjellsrapport'
+import type { Rapportlager } from './KartrapportDialog'
+import type { Rapportkart } from '../lib/kartrapport'
+import { filkart } from '../lib/originalfiler'
 import { Hurtigtaster, type Tastegruppe } from './Hurtigtaster'
 import {
   endringsposterFra,
@@ -100,6 +103,8 @@ export interface Sammenligningskilde {
    * Uten den, eller når fila ikke er OCAD, vises ikke forskjellene.
    */
   fil?: () => Promise<ArrayBuffer>
+  /** Hvor kartet kommer fra, så en lagret rapport finner det igjen (lib/kartrapport.ts). */
+  rapportkart?: Rapportkart
 }
 
 /** Fargene forskjellene markeres med. Sterke og mettede, så de skiller seg fra kartfargene. */
@@ -241,6 +246,8 @@ export function Kartsammenligning({
   georef,
   gjeldendeId,
   tittel,
+  rapportlager,
+  onÅpneRapport,
   onClose,
 }: {
   kilder: Sammenligningskilde[]
@@ -253,6 +260,10 @@ export function Kartsammenligning({
   tittel: string
   /** Leser en kartfil fra disken, uten å laste den opp. */
   lesFil: (fil: File) => Promise<OcadMapResult>
+  /** Rapportene på serveren, når arrangementet er delt. */
+  rapportlager?: Rapportlager
+  /** Åpner «Rapporter til karttegneren» med en lagret rapport. */
+  onÅpneRapport?: (id: string) => void
   onClose: () => void
 }) {
   const [kilder, setKilder] = useState(startkilder)
@@ -824,6 +835,7 @@ export function Kartsammenligning({
               merknad: 'Ikke lastet opp',
               hent: () => lesFil(fil),
               fil: () => fil.arrayBuffer(),
+              rapportkart: filkart(fil.name, fil.size),
             },
           ],
     )
@@ -1223,6 +1235,22 @@ export function Kartsammenligning({
             filFør={kildeV.fil}
             filEtter={kildeH.fil}
             georef={rapportGeoref}
+            lagring={
+              rapportlager && kildeV.rapportkart && kildeH.rapportkart
+                ? {
+                    lager: rapportlager,
+                    før: kildeV.rapportkart,
+                    etter: kildeH.rapportkart,
+                    ...(affin && !sammePapir ? { etterAffin: invers(affin) } : {}),
+                    onLagret: () => endreRapport(() => ({})),
+                    onÅpne: (id) => {
+                      if (!onÅpneRapport) return
+                      setVisRapport(false)
+                      onÅpneRapport(id)
+                    },
+                  }
+                : undefined
+            }
             etterRom={
               affin && !sammePapir
                 ? {

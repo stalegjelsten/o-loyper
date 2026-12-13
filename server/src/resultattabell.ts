@@ -1,5 +1,8 @@
 import {
+  besøksrekkefølge,
+  erPoengløp,
   type Løpspost,
+  minuttTekst,
   type Resultatgruppe,
   type Sammenlignet,
   sammenlign,
@@ -48,6 +51,7 @@ const lengdetekst = (m: number) => (m >= 1000 ? `${km(m)} km` : `${Math.round(m 
 const fart = (sPerKm: number) => `${tidTekst(sPerKm)}<span class="enhet">/km</span>`
 
 export function klasseseksjon(gruppe: Resultatgruppe, g: number, kanSes: boolean): string {
+  if (erPoengløp(gruppe.løype)) return poengseksjon(gruppe, g)
   const { løype, indeks: i, navn: gruppenavn, klasse, resultater } = gruppe
   const poster = stemplingsposter(løype)
   const tabell = sammenlign(resultater)
@@ -107,13 +111,132 @@ export function klasseseksjon(gruppe: Resultatgruppe, g: number, kanSes: boolean
     </section>`
 }
 
+/**
+ * Resultatene i en poengløype: etter poengsummen, med trekket for tid over
+ * makstida, og for hver post når løperen tok den og som nummer hvor mange
+ * (rekkefølgen er løperens egen).
+ */
+function poengseksjon(gruppe: Resultatgruppe, g: number): string {
+  const { løype, indeks: i, navn: gruppenavn, klasse, resultater } = gruppe
+  const regler = løype.poeng!
+  const poster = stemplingsposter(løype)
+  const tabell = sammenlign(resultater, løype)
+  const iMål = tabell.filter((s) => s.plass !== null).length
+  const ute = tabell.filter((s) => s.status === 'underveis').length
+  const vinner = tabell.find((s) => s.plass === 1)
+  const maks = regler.verdier.reduce((a, b) => a + b, 0)
+  const meta = [
+    klasse && klasse !== løype.navn ? tryggHtml(løype.navn) : '',
+    'poengløype',
+    `${poster.filter((p) => p[3] !== 'm').length} poster`,
+    `${maks} p i alt`,
+    `makstid ${minuttTekst(regler.makstid)}`,
+    `løype ${i + 1} på klokka`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const regeltekst = `Postene tas i den rekkefølgen løperen vil, innen ${minuttTekst(regler.makstid)}. ${
+    regler.trekk > 0 ? `For sent i mål: −${regler.trekk} p per påbegynte minutt.` : 'Ingen trekk for å komme for sent.'
+  }${regler.grense !== null ? ` Mer enn ${regler.grense} min for sent teller ikke.` : ''}`
+
+  const fliser =
+    tabell.length === 0
+      ? ''
+      : `<dl class="fliser">
+      <div><dt>Løpere</dt><dd>${tabell.length}<small>${iMål} i mål${ute ? ` · ${ute} ute` : ''}</small></dd></div>
+      ${
+        vinner?.poeng
+          ? `<div><dt>Vinner</dt><dd>${vinner.poeng.sum} p<small>${tryggHtml(vinner.resultat.navn)}${
+              vinner.tid !== null ? ` · ${tidTekst(vinner.tid)}` : ''
+            }</small></dd></div>`
+          : ''
+      }
+    </dl>`
+
+  const topp = poster
+    .map(
+      (p, n) =>
+        `<th scope="col"><span class="strekkhode">${p[3] === 'm' ? 'Mål' : tryggHtml(p[0])}${
+          p[3] === 'm' ? '' : `<small>${regler.verdier[n] ?? 0} p</small>`
+        }</span></th>`,
+    )
+    .join('')
+
+  const rader = tabell
+    .map((s, n) => {
+      const r = s.resultat
+      const p = s.poeng!
+      const rekke = besøksrekkefølge(r)
+      const sum =
+        s.status === 'underveis'
+          ? `<span class="svak">${p.poeng} p …</span>`
+          : `<strong>${p.sum} p</strong><small>${
+              p.trekk > 0 ? `${p.poeng} − ${p.trekk}` : s.poeng?.bak ? `−${s.poeng.bak}` : '&nbsp;'
+            }</small>`
+      const tid =
+        p.tid !== null
+          ? `${tidTekst(p.tid)}${p.over > 0 ? `<small>+${tidTekst(p.over)} over</small>` : ''}`
+          : '<span class="svak">–</span>'
+      const celler = r.tider
+        .map((t, k) => {
+          if (t === null) return '<td class="tom">–</td>'
+          const nr = rekke.indexOf(k) + 1
+          const hjelp = s.strekk[k]?.hjelp ? '<span class="merke" title="Løpt med hjelp på klokka">†</span>' : ''
+          const manuell = r.manuelle.includes(k) ? '<span class="merke" title="Stemplet for hånd">*</span>' : ''
+          return `<td title="${tryggHtml(
+            `${poster[k]?.[3] === 'm' ? 'Mål' : `Post ${poster[k]?.[0] ?? ''}`}: ${tidTekst(t)}, nr. ${nr} i rekkefølgen`,
+          )}"><span class="st">${poster[k]?.[3] === 'm' ? '' : `${nr}.`}${manuell}${hjelp}</span><small>${tidTekst(
+            t,
+          )}</small></td>`
+        })
+        .join('')
+      return `<tr data-loper="${n}">
+        <th scope="row"><span class="navnecelle">${plassmerke(s)}<span class="navn"><span class="navnelinje"><span class="prikk" style="background:${farge(
+          n,
+        )}"></span>${navnedeler(r.navn)}</span><small class="under">${r.klubb ? tryggHtml(r.klubb) : ''}${kildemerke(
+          s,
+        )}</small></span></span></th>
+        <td class="sum">${sum}</td>
+        <td class="sum">${tid}</td>
+        <td class="fart">${p.antall}</td>
+        ${celler}
+      </tr>`
+    })
+    .join('')
+
+  const innhold =
+    tabell.length === 0
+      ? '<p class="tomt">Ingen har løpt den ennå.</p>'
+      : `<div class="rull"><table class="resultater">
+      <thead><tr>
+        <th scope="col" class="hode-navn">Navn</th>
+        <th scope="col" class="sum">Poeng</th>
+        <th scope="col" class="sum">Tid</th>
+        <th scope="col" class="fart" title="Poster tatt">Poster</th>
+        ${topp}
+      </tr></thead>
+      <tbody>${rader}</tbody>
+    </table></div>`
+
+  return `<section id="g${g}" class="klasse">
+      <header class="klassehode">
+        <h2>${tryggHtml(gruppenavn)}<small>${meta}</small></h2>
+        ${fliser}
+      </header>
+      <p class="tomt">${regeltekst}</p>
+      ${innhold}
+    </section>`
+}
+
 function plassmerke(s: Sammenlignet): string {
   if (s.plass !== null) {
     return `<span class="plass${s.plass <= 3 ? ` p${s.plass}` : ''}">${s.plass}</span>`
   }
   return s.status === 'underveis'
     ? '<span class="plass ute" title="Er ute i løypa">ute</span>'
-    : '<span class="plass mp" title="Mangler en eller flere poster">mp</span>'
+    : s.poeng
+      ? `<span class="plass mp" title="${s.poeng.forSent ? 'For sent i mål' : 'Ikke i mål'}">${s.poeng.forSent ? 'sent' : 'ut'}</span>`
+      : '<span class="plass mp" title="Mangler en eller flere poster">mp</span>'
 }
 
 /**

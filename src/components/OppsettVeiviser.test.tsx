@@ -214,6 +214,54 @@ describe('OppsettVeiviser med moduler', () => {
     expect(screen.getByLabelText('Kartnavn')).toBeInTheDocument()
   })
 
+  it('spør om løpet, og gir en trening klubbens standard for utskriften', async () => {
+    const onVelgLøpstype = vi.fn().mockResolvedValue(undefined)
+    oppsett({
+      startSteg: 'lopstype',
+      utskriftValgt: 'norm',
+      mapScale: 15000,
+      onVelgLøpstype,
+      klubbutskrift: [
+        {
+          navn: 'Klubbstandard',
+          beskrivelse: null,
+          standard: true,
+          modus: 'utskrift',
+          strek: 1.25,
+          grupper: ['terreng', 'stein'],
+          isom2030Norge: true,
+        },
+      ],
+    })
+    expect(screen.getByRole('radio', { name: /Løp der normen skal følges/ })).toBeChecked()
+    expect(screen.queryByRole('radiogroup', { name: 'Utskriftsinnstillinger' })).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('radio', { name: /Trening eller nærløp/ }))
+    expect(screen.getByText(/bare trinnene «Satt ut» og «Hentet inn»/)).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: /Klubbstandard \(klubbens standard\)/ })).toBeChecked()
+    // Hva valget gjør, regnet av innstillingene.
+    const detaljer = screen.getByRole('heading', { name: 'Dette gjør «Klubbstandard» med utskriften' }).parentElement!
+    expect(detaljer).toHaveTextContent('Løypetrykket forstørres ikke: postringen er 5,35 mm')
+    expect(detaljer).toHaveTextContent(/Etter normen ville ringen vært 8,02 mm i 1:10.000/)
+    expect(detaljer).toHaveTextContent(/taggene \(fallstrekene\) på stup og skrenter kortes til 0,33 mm/)
+
+    await userEvent.click(screen.getByRole('button', { name: /Neste/ }))
+    expect(onVelgLøpstype).toHaveBeenCalledWith('trening', 'Klubbstandard')
+  })
+
+  it('endrer ingenting når løpet står som det var', async () => {
+    const onVelgLøpstype = vi.fn().mockResolvedValue(undefined)
+    oppsett({ startSteg: 'lopstype', utskriftValgt: null, onVelgLøpstype })
+    expect(screen.getByText(/Utskriften har egne innstillinger fra før/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /Neste/ }))
+    expect(onVelgLøpstype).not.toHaveBeenCalled()
+  })
+
+  it('er uten steget Løpet for den som ikke kan endre løypene', () => {
+    oppsett({ startSteg: 'synk' })
+    expect(screen.getByRole('navigation', { name: 'Steg i veiviseren' })).not.toHaveTextContent('Løpet')
+  })
+
   it('slutter i Løyper uten Postutsetting', () => {
     oppsett({ startSteg: 'synk', controlCount: 12, moduler: new Set(['løyper']) })
     expect(screen.getByRole('button', { name: 'Start løypelegging' })).toBeInTheDocument()

@@ -39,6 +39,9 @@ export type FunnKategori =
   | 'utenfor-utsnitt'
   | 'motgående-strekk'
   | 'strekk-gjennom-post'
+  | 'lav-kode'
+  | 'jevnlange-strekk'
+  | 'meldepost-gaflet'
 
 export interface Kvalitetsfunn {
   id: string
@@ -58,7 +61,37 @@ export interface Kvalitetsvalg {
   tettePosterM?: number
   /** Minste vinkel (grader) mellom inn- og utstrekk på en post (hundebein). Standard: 30°. */
   minVinkelDeg?: number
+  /**
+   * Postene som er meldeposter (taggen «Meldepost» på poststatusen). Taggen
+   * står ikke i løypefila, så den som har statusene, sender dem med.
+   */
+  meldeposter?: ReadonlySet<string>
 }
+
+/**
+ * Laveste postkode Løypeleggerboka godtar: kodene skal være over 30, siden
+ * de lave numrene er satt av til start, mål og andre enheter i
+ * stemplingssystemet.
+ */
+export const LAVESTE_POSTKODE = 31
+
+/**
+ * Jevnlange strekk: når strekklengdene i en løype varierer mindre enn dette
+ * (standardavviket delt på snittet), er strekkene for like. Løypeleggerboka
+ * (4.1–4.2, 7.3) advarer mot mange poster med nesten like lange strekk, som
+ * gjør en langdistanse til en lang mellomdistanse. En vanlig løype ligger
+ * godt over 0,4.
+ */
+export const JEVNLANGE_STREKK_VARIASJON = 0.3
+
+/**
+ * …og det lengste strekket må være under så mange ganger det korteste. Et
+ * par korte og et par lange strekk er nok variasjon, selv om resten er like.
+ */
+export const JEVNLANGE_STREKK_SPENN = 2.5
+
+/** Så mange strekk må løypa ha før variasjonen sier noe. */
+export const JEVNLANGE_STREKK_MINST = 6
 
 export interface Postbelastning {
   postId: string
@@ -259,6 +292,15 @@ function strekkLengdeMeter(
 // ---------------------------------------------------------------------------
 // Geometri for forbudte områder, grenser og vinkler
 // ---------------------------------------------------------------------------
+
+/** Standardavviket delt på snittet, eller `null` uten lengder. */
+function variasjonskoeffisient(tall: number[]): number | null {
+  if (tall.length === 0) return null
+  const snitt = tall.reduce((a, b) => a + b, 0) / tall.length
+  if (snitt <= 0) return null
+  const varians = tall.reduce((a, b) => a + (b - snitt) ** 2, 0) / tall.length
+  return Math.sqrt(varians) / snitt
+}
 
 /** Vinkelen i grader (0–180) mellom vektorene fra `mid` til `a` og fra `mid` til `b`. */
 function vinkelGrader(a: Punkt, mid: Punkt, b: Punkt): number | null {
@@ -479,6 +521,22 @@ export function kvalitetskontroll(event: EventData, valg: Kvalitetsvalg = {}): K
           løypeId: løyper[0]?.id,
         })
       }
+    }
+  }
+
+  // Koder under 31: Løypeleggerboka vil ha dem over 30.
+  for (const c of event.controls) {
+    const kode = c.code?.trim()
+    if (c.kind !== 'normal' || !kode || !/^\d+$/.test(kode) || !bruktI.has(c.id)) continue
+    if (Number(kode) < LAVESTE_POSTKODE) {
+      funn.push({
+        id: `lavkode-${c.id}`,
+        alvor: 'advarsel',
+        kategori: 'lav-kode',
+        tittel: `Postkode ${kode} er under ${LAVESTE_POSTKODE}`,
+        detalj: `Postkodene skal være over 30. De lave numrene brukes til start, mål og andre enheter i stemplingssystemet.`,
+        postId: c.id,
+      })
     }
   }
 
@@ -711,6 +769,61 @@ export function kvalitetskontroll(event: EventData, valg: Kvalitetsvalg = {}): K
             variant,
           })
         }
+      }
+    }
+
+    // Jevnlange strekk, i den første varianten. Strekket inn til mål og
+    // strekk med kartutdelingen er ikke med: de er korte av andre grunner.
+    if (!erPoeng) {
+      const lengder: number[] = []
+      for (let i = 1; i < førsteSekvens.length; i++) {
+        const fra = byId.get(førsteSekvens[i - 1]!)
+        const til = byId.get(førsteSekvens[i]!)
+        if (!fra || !til || fra.id === til.id) continue
+        if (fra.kind === 'map-issue' || til.kind === 'map-issue' || til.kind === 'finish') continue
+        lengder.push(strekkLengdeMeter(fra, til, legs.get(legNøkkel(fra.id, til.id)), mPerMm))
+      }
+      const variasjon = variasjonskoeffisient(lengder)
+      const spenn = Math.max(...lengder) / Math.max(1, Math.min(...lengder))
+      if (
+        lengder.length >= JEVNLANGE_STREKK_MINST &&
+        variasjon !== null &&
+        variasjon < JEVNLANGE_STREKK_VARIASJON &&
+        spenn < JEVNLANGE_STREKK_SPENN
+      ) {
+        const snitt = lengder.reduce((a, b) => a + b, 0) / lengder.length
+        funn.push({
+          id: `jevn-${løype.id}`,
+          alvor: 'info',
+          kategori: 'jevnlange-strekk',
+          tittel: `${løype.name} har jevnlange strekk`,
+          detalj: `${lengder.length} strekk på ${Math.round(Math.min(...lengder))}–${Math.round(Math.max(...lengder))} m (snitt ${Math.round(snitt)} m). Bland korte kartlesingsstrekk med lengre veivalgsstrekk, så løypa får variasjon i tempo og teknikk.`,
+          løypeId: løype.id,
+        })
+      }
+    }
+
+    // Meldepost på en gaflet post: ikke alle løperne kommer dit, og meldingen
+    // gir ikke et sammenliknbart bilde av løpet. Den skal stå der alle løper.
+    if (valg.meldeposter?.size && sekvenser.length > 1) {
+      const iAlle = new Set(sekvenser[0]!.controlIds)
+      for (const s of sekvenser.slice(1)) {
+        const her = new Set(s.controlIds)
+        for (const id of iAlle) if (!her.has(id)) iAlle.delete(id)
+      }
+      for (const id of new Set(sekvenser.flatMap((s) => s.controlIds))) {
+        if (!valg.meldeposter.has(id) || iAlle.has(id)) continue
+        const c = byId.get(id)
+        if (!c) continue
+        funn.push({
+          id: `meldegaflet-${løype.id}-${id}`,
+          alvor: 'advarsel',
+          kategori: 'meldepost-gaflet',
+          tittel: `Meldepost ${postEtikett(c, spesial)} er gaflet i ${løype.name}`,
+          detalj: 'Ikke alle variantene går innom posten. Legg meldeposten på en post alle løper, før eller etter gaflingen.',
+          postId: id,
+          løypeId: løype.id,
+        })
       }
     }
 

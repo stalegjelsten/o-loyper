@@ -123,6 +123,11 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
   const [slag, setSlag] = useState<Kartslag | null>(null)
   const [andreKlubber, setAndreKlubber] = useAndreKlubber()
   const [venstre, setVenstre] = useState<Venstre>('oversikt')
+  /**
+   * På smal skjerm står oversiktskartet og ruta ikke under hverandre, men én
+   * om gangen over hele flaten: der er det ikke plass til begge.
+   */
+  const [flate, setFlate] = useState<'rute' | 'kart'>('rute')
 
   useEffect(() => {
     let avbrutt = false
@@ -431,9 +436,17 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
           <button type="button" onClick={lukk}>
             Ferdig
           </button>
+          <div className="veksler kartarkiv-flatevalg" role="group" aria-label="Vis">
+            <button type="button" aria-pressed={flate === 'rute'} onClick={() => setFlate('rute')}>
+              {ny || valgtKart ? 'Opplysninger' : 'Liste'}
+            </button>
+            <button type="button" aria-pressed={flate === 'kart'} onClick={() => setFlate('kart')}>
+              Kart
+            </button>
+          </div>
         </div>
 
-        <div className="kartarkiv-innhold">
+        <div className={`kartarkiv-innhold flate-${flate}`}>
           <div className="kartarkiv-venstre">
             {kartfil && (
               <div className="veksler kartarkiv-venstrevalg" role="group" aria-label="Vis til venstre">
@@ -472,6 +485,12 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
                 </div>
               )}
             </div>
+            {valgtKart && !ny && (
+              <button type="button" className="kartarkiv-tilvalgt" onClick={() => setFlate('rute')}>
+                <span>{valgtKart.navn}</span>
+                <ChevronRight aria-hidden />
+              </button>
+            )}
           </div>
 
           <div className="kartarkiv-rute">

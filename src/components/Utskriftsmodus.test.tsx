@@ -616,6 +616,32 @@ describe('Utskriftsmodus', () => {
       flate.remove()
     })
 
+    it('viser kartpåtrykket ved siden av trykket i venstre rute, uten knappen til dialogen', () => {
+      const panel = document.createElement('div')
+      const linje = document.createElement('div')
+      const flate = document.createElement('div')
+      document.body.append(panel, linje, flate)
+      const onKartpåtrykk = vi.fn()
+      const { props: alle } = lagProps({
+        innebygd: true,
+        panelMål: panel,
+        arbeidslinjeMål: linje,
+        arbeidsMål: flate,
+        onArbeidsvisning: vi.fn(),
+        arbeidsvisning: 'trykk',
+        onKartpåtrykk,
+        kartpåtrykk: <p>påtrykksvalgene</p>,
+      })
+      render(<Utskriftsmodus {...alle} />)
+      const bolk = within(flate).getByRole('region', { name: 'Kartpåtrykk' })
+      expect(bolk).toHaveTextContent('påtrykksvalgene')
+      expect(within(flate).getByRole('heading', { name: 'Trykk' })).toBeInTheDocument()
+      expect(within(flate).queryByRole('button', { name: 'Kartpåtrykk …' })).not.toBeInTheDocument()
+      panel.remove()
+      linje.remove()
+      flate.remove()
+    })
+
     it('har «Lag PDF» nederst i panelet når spalta ikke har en egen linje', () => {
       vis({ innebygd: true, panelUnder: true })
       const linje = screen.getByRole('button', { name: 'Lag PDF av A lang' }).parentElement!

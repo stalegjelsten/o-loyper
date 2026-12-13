@@ -592,6 +592,8 @@ function parseCourse(
     kolRå === 'A' || kolRå === 'B' || kolRå === 'H' ? kolRå : undefined
 
   const skjulVarianterPåKart = nameEl?.getAttribute('hide-variations-on-map') === 'true'
+  const maksRå = Number(nameEl?.getAttribute('layout-max-variations'))
+  const maksVarianter = Number.isInteger(maksRå) && maksRå >= 1 ? maksRå : undefined
   const stafett = parseStafett(el)
   const orden = Number(el.getAttribute('order'))
   const tekstlinjer = parseTekstlinjer(el)
@@ -620,6 +622,7 @@ function parseCourse(
     ...(delValg ? { delValg } : {}),
     ...(harGafling && førsteLedd ? { førsteLedd, ledd: [...nådde.values()] } : {}),
     ...(skjulVarianterPåKart ? { skjulVarianterPåKart: true } : {}),
+    ...(maksVarianter ? { maksVarianter } : {}),
     ...(stafett ? { stafett } : {}),
     ...(erPoeng ? { art: 'poeng' as const } : {}),
     ...(nummereringsstil ? { nummereringsstil } : {}),
@@ -1596,6 +1599,13 @@ export function skrivLøyperPpen(xmlText: string, ønsket: EventData): SkrevetL�
         else navn.removeAttribute('hide-variations-on-map')
       }
     }
+    if ((gammel?.maksVarianter ?? 0) !== (løype.maksVarianter ?? 0)) {
+      const navn = barn(el, 'name')
+      if (navn) {
+        if (løype.maksVarianter) navn.setAttribute('layout-max-variations', String(løype.maksVarianter))
+        else navn.removeAttribute('layout-max-variations')
+      }
+    }
     if (gammel && løype.orden && gammel.orden !== løype.orden) {
       el.setAttribute('order', String(løype.orden))
     }
@@ -1954,12 +1964,19 @@ const SYMBOLSTØRRELSE_PPEN: Record<NonNullable<EventData['symbolstørrelse']>, 
 }
 
 /**
- * Skriver kartnorm (`<standards>`) og utseende (`<course-appearance>`) tilbake
- * i fila når løypeleggeren har endret dem i appen.
+ * Skriver tittelen, kartnorm (`<standards>`) og utseende (`<course-appearance>`)
+ * tilbake i fila når de er endret i appen.
  */
 function skrivUtseende(rot: Element, før: EventData, mål: EventData): void {
   const event = barn(rot, 'event')
   if (!event) return
+
+  // Navnet på arrangementet, som postbeskrivelsen og $(EventTitle) viser.
+  const tittel = mål.title.trim()
+  if (tittel && tittel !== før.title) {
+    const el = barn(event, 'title') ?? nyttBarn(event, 'title', [])
+    el.textContent = tittel
+  }
 
   if (mål.kartnorm && mål.kartnorm !== før.kartnorm) {
     const std = barn(event, 'standards') ?? nyttBarn(event, 'standards', ['map', 'title'])
@@ -2026,8 +2043,7 @@ function skrivUtskrifter(rot: Element, før: EventData, mål: EventData): void {
   for (const løype of mål.courses) {
     const el = løypeEl.get(løype.id)
     if (!el) continue
-    // Løyper med gafling skriver kartbytte direkte på leddene sine over.
-    if (løype.ledd?.length) continue
+    // `<print-area>` står på `<course>`, også i en løype med gafling.
     const gammel = førLøype.get(løype.id)
     const valg = barn(el, 'options') ?? nyttBarn(el, 'options', ['print-area', 'first', 'secondary-title', 'name'])
     if (!likt(gammel?.utskrift, løype.utskrift)) {

@@ -48,6 +48,7 @@ import { lesKartinfo, type Kartinfo } from '../../src/lib/kartinfo.ts'
 import { lesFargejustering, type Fargejustering } from '../../src/lib/fargejustering.ts'
 import { lesModuler, type Modul } from '../../src/lib/moduler.ts'
 import { lesTrinnoppsett, type Trinnoppsett } from '../../src/lib/trinnoppsett.ts'
+import { lesKartrapport, type Kartrapport } from '../../src/lib/kartrapport.ts'
 import { lesDelteUtgaver, type DelteUtgaver } from '../../src/lib/trykk/delteUtgaver.ts'
 import { lesKartkropp, type Kartkropp } from '../../src/lib/kartkropp.ts'
 import { lesPostregister, type Postregister } from '../../src/lib/postregister.ts'
@@ -57,8 +58,10 @@ import {
   lesPosisjon,
   Posisjonslager,
 } from '../../src/lib/posisjon.ts'
+import { lesTilstede, Tilstedelager } from '../../src/lib/tilstede.ts'
 import type { Revision } from '../../src/lib/revisions.ts'
-import { aktiveSteg } from '../../src/lib/status.ts'
+import { aktiveSteg, normaliserState } from '../../src/lib/status.ts'
+import { løpsstatus, type Løpsstatus } from '../../src/lib/lopsstatus.ts'
 import type { ControlStatus, EventData } from '../../src/lib/types.ts'
 import {
   byggUtkastPpen,
@@ -88,6 +91,7 @@ import {
   lesLenkeløype,
 } from './gjester.ts'
 import { somValg } from './innloggingsmater.ts'
+import { Kartrapportlager } from './kartrapporter.ts'
 import { Lokalfeil, type Lokalbrukere } from './lokale.ts'
 import type { Medlemsliste } from './medlemmer.ts'
 import { PasskeyFeil, type Passnøkler } from './passkey.ts'
@@ -107,6 +111,9 @@ import { lesProfilmappe } from './klubbprofil.ts'
 import { lesUtvalg, type Personverntreff, treffer } from '../../src/lib/personvern.ts'
 import { Kartarkivdata } from './kartarkiv.ts'
 import { Klubbfargedata } from './klubbfarger.ts'
+import { Klubblogodata } from './klubblogoer.ts'
+import type { lagSponsorhenter } from './sponsorer.ts'
+import { lesKlubblogofelt, MAKS_KLUBBLOGOER, MAKS_LOGODATA, type Klubblogoliste } from '../../src/lib/klubblogoer.ts'
 import { anbefaltFor, lesKlubbfargefelt, type Klubbfargeliste } from '../../src/lib/klubbfarger.ts'
 import {
   kanSeKart,
@@ -271,6 +278,8 @@ export interface Oppsett {
   brikketider?: ReturnType<typeof lagBrikkehenter>
   /** Løpet i Eventor arrangørsystemet har for arrangementet, før brikketidene hentes. */
   arrangørløp?: ReturnType<typeof lagArrangørløpoppslag>
+  /** Sponsorene til arrangementet fra arrangørsystemet, se `sponsorer.ts`. */
+  sponsorer?: ReturnType<typeof lagSponsorhenter>
   /**
    * Koblingen til arrangørsystemet (`ARRANGORSYSTEM`, se `konfig.ts`). Uten: serveren
    * tar ikke imot og gir ikke ut klasseplanen og postregisteret, og utkastene
@@ -332,6 +341,9 @@ export const KREVER: Record<string, Rett> = {
   'PUT /api/events/:kode/lopsspor/:id/skjult': 'felt',
   'PUT /api/events/:kode/posisjoner/:enhet': 'felt',
   'DELETE /api/events/:kode/posisjoner/:enhet': 'felt',
+  // Hvem som er inne, se src/lib/tilstede.ts. Også den med innsyn sier fra
+  // om seg selv, og ser de andre.
+  'PUT /api/events/:kode/tilstede/:enhet': 'se',
   'POST /api/events/:kode/klokke/koblingskode': 'felt',
   // Klokkeoppsettet og kartbildene regnes ut av telefonen til den som har
   // klokka, ikke av løypeleggeren.
@@ -346,6 +358,10 @@ export const KREVER: Record<string, Rett> = {
   'GET /api/events/:kode/tilganger': 'styre',
   'PUT /api/events/:kode/tilganger': 'styre',
   'PUT /api/events/:kode/tilganger/tjeneste': 'styre',
+  // Rapportene til karttegneren, se src/lib/kartrapport.ts. Å lese dem
+  // krever bare å se arrangementet (standarden for GET).
+  'PUT /api/events/:kode/kartrapporter/:id': 'kart',
+  'DELETE /api/events/:kode/kartrapporter/:id': 'kart',
   'GET /api/events/:kode/gjestelenker': 'styre',
   'POST /api/events/:kode/gjestelenker': 'styre',
   'PUT /api/events/:kode/gjestelenker/:id': 'styre',
@@ -452,13 +468,16 @@ export function byggRuter(
   // Sporene skrives til basen, så de overlever en omstart. Posisjonene selv
   // gjør det ikke: de er ferskvare, se `src/lib/posisjon.ts`.
   const posisjoner = new Posisjonslager(store)
+  const tilstede = new Tilstedelager()
   const klokkekoder = new Klokkekoder()
   const adgang = oppsett.adgang ?? new Adgang(portvakt, new Brukerlager(store.db))
   const gjester = oppsett.gjester ?? new Gjestelager(store.db)
   const klokkeløp = oppsett.klokkeløp ?? new Klokkeløplager(store.db)
   const løpsspor = oppsett.løpsspor ?? new Løpssporlager(store.db)
   const kartarkiv = new Kartarkivdata(store.db)
+  const kartrapporter = new Kartrapportlager(store.db)
   const klubbfarger = new Klubbfargedata(store.db)
+  const klubblogoer = new Klubblogodata(store.db)
 
   /** Hvem hver forespørsel kom fra, og nivået i arrangementet den gjelder. */
   /** Navnet klokka viser når den spør om sporet skal være offentlig. */
@@ -1235,6 +1254,93 @@ export function byggRuter(
     send(res, 200, { profil: oppsett.klubbprofil ? lesProfilmappe(oppsett.klubbprofil).profil : null })
   })
 
+  // --- Klubbens logoer -------------------------------------------------------
+  //
+  // Sponsorene og de andre bildene klubben har lagt i logobanken, se
+  // `src/lib/klubblogoer.ts`. Alle innloggede ser dem; en administrator
+  // (rollen), eller hvem som helst med det felles passordet, der alle er
+  // eiere, legger inn, endrer og tar bort. Gjester slipper ikke til.
+
+  const kanStyreLogoer = (req: import('node:http').IncomingMessage) =>
+    spørrer(req).hvem.slag === 'felles' || erAdministrator(req)
+
+  const logoadministrator = (req: import('node:http').IncomingMessage) => {
+    if (!kanStyreLogoer(req)) {
+      throw new HttpFeil(403, 'Bare en administrator kan endre klubbens logoer.', 'ikke-admin')
+    }
+    const { hvem } = spørrer(req)
+    return hvem.slag === 'bruker' ? hvem.bruker.navn : 'en med det felles passordet'
+  }
+
+  const logoliste = (req: import('node:http').IncomingMessage): Klubblogoliste => ({
+    logoer: klubblogoer.liste(),
+    kanStyre: kanStyreLogoer(req),
+  })
+
+  const logofelt = (kropp: unknown) => {
+    try {
+      return lesKlubblogofelt(kropp ?? {})
+    } catch (feil) {
+      throw new HttpFeil(400, feil instanceof Error ? feil.message : String(feil))
+    }
+  }
+
+  lukket('GET', '/api/klubblogoer', ({ req, res }) => {
+    send(res, 200, logoliste(req))
+  })
+
+  /** Legger inn en logo: `navn`, `format`, `data` og `forhold` må med, `slag` kan. */
+  lukket('POST', '/api/klubblogoer', async ({ req, res }) => {
+    const hvem = logoadministrator(req)
+    const felt = logofelt(await lesJson<unknown>(req, MAKS_LOGODATA + 16 * 1024))
+    if (!felt.navn) throw new HttpFeil(400, 'Logoen må ha et navn.', 'mangler-navn')
+    if (!felt.format || !felt.data || !felt.forhold) throw new HttpFeil(400, 'Bildet mangler.')
+    if (klubblogoer.antall() >= MAKS_KLUBBLOGOER) {
+      throw new HttpFeil(409, `Klubben har alt ${MAKS_KLUBBLOGOER} logoer. Ta bort noen først.`, 'fullt')
+    }
+    const logo = klubblogoer.opprett({
+      navn: felt.navn,
+      slag: felt.slag ?? 'annet',
+      format: felt.format,
+      data: felt.data,
+      forhold: felt.forhold,
+    })
+    console.info(`[server] ${hvem} la logoen «${logo.navn}» i klubbens logoer`)
+    send(res, 201, { ...logoliste(req), id: logo.id })
+  })
+
+  /** Endrer det som står i kroppen: `navn`, `slag`, eller bildet (`format`, `data`, `forhold`). */
+  lukket('PUT', '/api/klubblogoer/:id', async ({ req, res, params }) => {
+    logoadministrator(req)
+    const felt = logofelt(await lesJson<unknown>(req, MAKS_LOGODATA + 16 * 1024))
+    if (!klubblogoer.endre(params.id, felt)) throw new HttpFeil(404, 'Fant ikke logoen.', 'ukjent-logo')
+    send(res, 200, logoliste(req))
+  })
+
+  lukket('DELETE', '/api/klubblogoer/:id', ({ req, res, params }) => {
+    const hvem = logoadministrator(req)
+    const før = klubblogoer.finn(params.id)
+    if (!før) throw new HttpFeil(404, 'Fant ikke logoen.', 'ukjent-logo')
+    klubblogoer.slett(params.id)
+    console.info(`[server] ${hvem} tok logoen «${før.navn}» ut av klubbens logoer`)
+    send(res, 200, logoliste(req))
+  })
+
+  /**
+   * Sponsorene til arrangementet fra arrangørsystemet, med logoene: `{ sponsorer }`,
+   * `{ feil }` når arrangørsystemet sier hva som mangler, eller `null` uten
+   * koblingen (`ARRANGORSYSTEM`).
+   */
+  lukket('GET', '/api/events/:kode/sponsorer', async ({ res, params }) => {
+    const eventId = krevId(params.kode)
+    send(res, 200, oppsett.arrangørsystem && oppsett.sponsorer ? await oppsett.sponsorer(eventId) : null)
+  })
+
+  /** Sponsorene til alle klubbene i arrangørsystemet, uten løp. Som over. */
+  lukket('GET', '/api/sponsorer', async ({ res }) => {
+    send(res, 200, oppsett.arrangørsystem && oppsett.sponsorer ? await oppsett.sponsorer(null) : null)
+  })
+
   lukket('GET', '/api/kartarkiv', ({ req, res }) => {
     send(res, 200, kartliste(req))
   })
@@ -1779,6 +1885,23 @@ export function byggRuter(
   // --- Tilgang -------------------------------------------------------------
 
   /**
+   * Hvor langt utsettingen er kommet i et arrangement, av statusene på
+   * serveren, eller `undefined` når løpet ikke har poster eller ikke bruker
+   * Postutsetting. Uten trinnoppsett på serveren gjelder alle trinnene.
+   */
+  const statusFor = (shareCode: string): Løpsstatus | undefined => {
+    const a = store.finnArrangement(shareCode)
+    if (!a) return undefined
+    if (a.moduler && !a.moduler.includes('poster')) return undefined
+    const statuser = store
+      .hentStatuser(a.id)
+      .map((s) => ({ ...s, state: normaliserState(s.state) }))
+    // Statuser for poster som ikke er i løypefila lenger, skal ikke telles.
+    const poster = (a.courseRevId && store.postIder(a.courseRevId)) || a.controlCount
+    return løpsstatus(statuser, poster, aktiveSteg(a.trinnoppsett?.steg)) ?? undefined
+  }
+
+  /**
    * Arrangementene den som spør, har tilgang til. Det er det som lar en bruker
    * finne arrangementene sine igjen på en ny enhet.
    *
@@ -1787,15 +1910,20 @@ export function byggRuter(
    */
   lukket('GET', '/api/mine-arrangementer', ({ req, res }) => {
     const { hvem } = spørrer(req)
+    const arrangementer =
+      hvem.slag !== 'bruker'
+        ? []
+        : hvem.superadmin
+          ? // Eier overalt, og ser derfor også det ingen står i lista til.
+            adgang.brukere.alleArrangementer(hvem.bruker.id)
+          : adgang.brukere.mineArrangementer(hvem.bruker.id)
     send(res, 200, {
       styrt: hvem.slag === 'bruker',
-      arrangementer:
-        hvem.slag !== 'bruker'
-          ? []
-          : hvem.superadmin
-            ? // Eier overalt, og ser derfor også det ingen står i lista til.
-              adgang.brukere.alleArrangementer(hvem.bruker.id)
-            : adgang.brukere.mineArrangementer(hvem.bruker.id),
+      // Statuslinja på kortene under «På serveren», se lib/lopsstatus.ts.
+      arrangementer: arrangementer.map((a) => {
+        const status = statusFor(a.shareCode)
+        return status ? { ...a, status } : a
+      }),
     })
   })
 
@@ -1870,6 +1998,50 @@ export function byggRuter(
 
   lukket('DELETE', '/api/events/:kode/gjestelenker/:id', ({ res, params }) => {
     if (!gjester.slett(krevId(params.kode), params.id)) throw new HttpFeil(404, 'Ukjent lenke.')
+    send(res, 200, { ok: true })
+  })
+
+  // --- Rapporter til karttegneren -------------------------------------------
+
+  lukket('GET', '/api/events/:kode/kartrapporter', ({ res, params }) => {
+    send(res, 200, kartrapporter.liste(krevId(params.kode)))
+  })
+
+  /**
+   * Lagrer en rapport, ny eller endret. `forrige` er `endret` på utgaven
+   * enheten bygde på; har noen andre lagret siden, svarer serveren 409, og
+   * appen henter rapporten på nytt.
+   */
+  lukket('PUT', '/api/events/:kode/kartrapporter/:id', async ({ req, res, params }) => {
+    const id = krevId(params.kode)
+    const kropp = await lesJson<{ rapport?: unknown; forrige?: unknown; av?: unknown }>(req)
+    let rapport: Kartrapport
+    try {
+      rapport = lesKartrapport(kropp.rapport)
+    } catch (err) {
+      throw new HttpFeil(400, err instanceof Error ? err.message : 'Ugyldig rapport.')
+    }
+    if (rapport.id !== params.id) throw new HttpFeil(400, 'Id-en stemmer ikke med adressen.')
+    const forrige = typeof kropp.forrige === 'string' ? kropp.forrige : undefined
+    const hvem = adgang.hvem(req)
+    const av =
+      hvem?.slag === 'bruker'
+        ? hvem.bruker.navn
+        : typeof kropp.av === 'string' && kropp.av.trim()
+          ? kropp.av.trim().slice(0, 200)
+          : undefined
+    const svar = kartrapporter.lagre(id, rapport, forrige, av)
+    if (!svar.ok) {
+      if (!svar.rapport && forrige === undefined) throw new HttpFeil(400, 'Ugyldig id.')
+      throw new HttpFeil(409, 'Noen andre har lagret rapporten i mellomtiden.', 'endret-av-andre')
+    }
+    send(res, 200, svar.rapport)
+  })
+
+  lukket('DELETE', '/api/events/:kode/kartrapporter/:id', ({ res, params }) => {
+    if (!kartrapporter.slett(krevId(params.kode), params.id)) {
+      throw new HttpFeil(404, 'Ukjent rapport.')
+    }
     send(res, 200, { ok: true })
   })
 
@@ -2311,6 +2483,28 @@ export function byggRuter(
       if (!melding) throw new HttpFeil(400, 'Ugyldig posisjon.')
       posisjoner.sett(arrangement.id, params.enhet, melding, Date.now())
       send(res, 200, { ok: true })
+    },
+  )
+
+  // --- Hvem som er inne ----------------------------------------------------
+  //
+  // Bare i minnet, som posisjonene. Livstegnet svarer med de andre, så det er
+  // ett kall hvert tjuende sekund. Se `src/lib/tilstede.ts`.
+
+  lukket(
+    'PUT',
+    '/api/events/:kode/tilstede/:enhet',
+    async ({ req, res, params }) => {
+      const arrangement = krev(params.kode)
+      if (!erGyldigEnhet(params.enhet)) throw new HttpFeil(400, 'Ugyldig enhet.')
+      const melding = lesTilstede(await lesJson<unknown>(req, 4 * 1024))
+      if (!melding) throw new HttpFeil(400, 'Ugyldig melding.')
+      // Kjenner serveren brukeren, er det navnet derfra som står.
+      const hvem = spørrer(req).hvem
+      if (hvem?.slag === 'bruker') melding.navn = hvem.bruker.navn
+      const nå = Date.now()
+      tilstede.sett(arrangement.id, params.enhet, melding, nå)
+      send(res, 200, tilstede.hent(arrangement.id, nå, params.enhet))
     },
   )
 
@@ -3049,8 +3243,25 @@ export function byggRuter(
     const effektivtNavn = melding.navn ?? navn
     const resultat = klokkeløp.meld(løp, løper, effektivtNavn, melding)
     if (!resultat) throw new HttpFeil(400, 'Ugyldig resultat.')
-    const plass = plassering(iSammeKlasse(klokkeløp.resultater(løp.id), resultat), resultat.id)
-    send(res, 200, plass ? { ok: 1, pl: plass.plass, av: plass.av, bak: plass.bak } : { ok: 1 })
+    const plass = plassering(
+      iSammeKlasse(klokkeløp.resultater(løp.id), resultat),
+      resultat.id,
+      løp.løyper[melding.l],
+    )
+    // I en poengløype også poengene (`pp`) og hvor mange bak vinneren (`pb`).
+    send(
+      res,
+      200,
+      plass
+        ? {
+            ok: 1,
+            pl: plass.plass,
+            av: plass.av,
+            bak: plass.bak,
+            ...(plass.poeng !== undefined ? { pp: plass.poeng, pb: plass.poengbak ?? 0 } : {}),
+          }
+        : { ok: 1 },
+    )
   })
 
   /**

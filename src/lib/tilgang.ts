@@ -14,6 +14,7 @@
  * skogen og siler lister, nivået sier hva man har lov til.
  */
 
+import type { Løpsstatus } from './lopsstatus'
 import type { Gjestetilgang } from './gjestelenke'
 
 /** Nivåene, fra minst til mest. Rekkefølgen brukes i menyer. */
@@ -175,6 +176,12 @@ export interface MittArrangement {
    * lagret på serveren: bare de som står i tilgangslista, kommer inn.
    */
   delt: boolean
+  /**
+   * Hvor langt utsettingen er kommet, og hva som står ute, regnet av statusene
+   * på serveren (`lib/lopsstatus.ts`). Mangler når løpet ikke har poster eller
+   * ikke bruker Postutsetting.
+   */
+  status?: Løpsstatus
 }
 
 /** Et medlem i klubben, slik søket i medlemslista gir dem. */

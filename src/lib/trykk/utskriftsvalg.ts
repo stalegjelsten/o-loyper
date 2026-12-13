@@ -1062,7 +1062,7 @@ export function alleArk(event: EventData, paatrykk: Paatrykk): Boks | null {
 export function pdfFilnavn(tittel: string, event: EventData, valg: Utskriftsvalg): string {
   const løype = løypa(event, valg.løypeId)
   const base =
-    løype && valg.variant && harGafling(løype) ? `${løype.name} ${valg.variant}` : løype?.name
+    løype && harGafling(løype) ? `${løype.name} ${valg.variant || 'alle gaflinger'}` : løype?.name
   const antall = løype ? løypedeler(event, løype).length : 1
   const løypeNavn = !base
     ? 'Alle poster'

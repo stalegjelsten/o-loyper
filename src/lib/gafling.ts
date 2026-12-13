@@ -39,11 +39,280 @@ export interface StafettLag {
   etapper: { etappe: number; variantKode: string; lengdeM: number }[]
 }
 
-const MAKS_VARIANTER = 512
+/** Flere varianter enn dette brukes aldri, heller ikke uten tak på løypa. */
+export const MAKS_VARIANTER = 512
+/** Så mange veier gjennom løypa letes det fram før utvalget gjøres. */
+const MAKS_UTFORSKET = 4096
 
 /** Sant når løypa har minst én gafling eller sommerfugl. */
 export function harGafling(løype: Course | null | undefined): boolean {
   return Boolean(løype?.førsteLedd && løype.ledd?.some((l) => l.gafling))
+}
+
+/** Et ledd i løypestrukturen: en post, eller en gafling med greinene sine. */
+export type Strukturledd =
+  | { slag: 'post'; leddId: string; postId: string }
+  | {
+      slag: 'gafling'
+      type: 'gafling' | 'sløyfe'
+      /** Leddet gaflingen går fra (posten står som `post` rett foran). */
+      fraLedd: string
+      /** Leddet greinene møtes på (for en sløyfe det samme som `fraLedd`). */
+      sluttLedd: string
+      greiner: { hode: string; bokstav: string; innhold: Strukturledd[] }[]
+    }
+
+/**
+ * Løypa slik løypeleggeren tenker på den: postene i rekkefølge, og en
+ * gafling eller sommerfugl som én blokk med greinene sine, hver med postene i
+ * seg (og gaflinger inni dem). Postlista tegner den, så alternativene står
+ * side om side og ikke spredt over variantene.
+ */
+export function løypestruktur(løype: Course): Strukturledd[] {
+  if (!løype.førsteLedd || !løype.ledd?.length) {
+    return løype.controlIds.map((postId, i) => ({ slag: 'post', leddId: String(i + 1), postId }))
+  }
+  const perId = new Map(løype.ledd.map((l) => [l.id, l]))
+  const bokstaver = greinBokstaver(løype)
+  let vakt = 0
+  const gå = (fra: string | undefined, stopp: string | undefined): Strukturledd[] => {
+    const ut: Strukturledd[] = []
+    let p = fra
+    while (p && p !== stopp && vakt++ < 5000) {
+      const node = perId.get(p)
+      if (!node) break
+      ut.push({ slag: 'post', leddId: node.id, postId: node.postId })
+      const g = node.gafling
+      if (g && g.greiner[0] === node.id) {
+        const hoder = g.type === 'sløyfe' ? g.greiner.slice(1) : g.greiner
+        ut.push({
+          slag: 'gafling',
+          type: g.type,
+          fraLedd: node.id,
+          sluttLedd: g.sluttLedd,
+          greiner: hoder.map((hode) => ({
+            hode,
+            bokstav: bokstaver.get(hode) ?? '?',
+            innhold: gå(perId.get(hode)?.neste, g.sluttLedd),
+          })),
+        })
+        p = g.type === 'sløyfe' ? node.neste : g.sluttLedd
+      } else {
+        p = node.neste
+      }
+    }
+    return ut
+  }
+  return gå(løype.førsteLedd, undefined)
+}
+
+/**
+ * Fargene greinene i en gafling har, i rekkefølge: i treet i postlista
+ * (`.gaffelgrein.grein-N` i styles.css) og på kartet med alle gaflingene.
+ * Stammen er lilla, så ingen av dem er det. Den femte greina får den første
+ * igjen. `cmyk` er slik tegneren og løypefila skriver en farge.
+ */
+export const GREINFARGER: { navn: string; cmyk: string; hex: string }[] = [
+  { navn: 'rød', cmyk: '0,1,1,0', hex: '#c62828' },
+  // Mørk nok til å synes over vann.
+  { navn: 'blå', cmyk: '1,0.85,0,0.2', hex: '#1f3a93' },
+  { navn: 'oransje', cmyk: '0,0.5,1,0', hex: '#b4530a' },
+  { navn: 'grønn', cmyk: '0.76,0,0.91,0', hex: '#1b7f47' },
+]
+
+/**
+ * Hvilken grein postene og strekkene i en gaflet løype hører til, som plass
+ * i `GREINFARGER`. Strekket fra posten gaflingen går fra og strekket inn til
+ * der greinene møtes, hører til greina. Det alle løper, og en post eller et
+ * strekk som står i flere greiner, er ikke med: det er stammens.
+ */
+export function greinfarger(løype: Course): { poster: Map<string, number>; strekk: Map<string, number> } {
+  const poster = new Map<string, number | null>()
+  const strekk = new Map<string, number | null>()
+  const sett = (kart: Map<string, number | null>, nøkkel: string, farge: number | null) => {
+    kart.set(nøkkel, kart.has(nøkkel) && kart.get(nøkkel) !== farge ? null : farge)
+  }
+  /** Går gjennom leddene fra posten `fra`; returnerer den siste posten. */
+  const gå = (ledd: Strukturledd[], farge: number | null, fra: string | undefined, møte: string | undefined) => {
+    let forrige = fra
+    // Etter en gafling er strekket inn til neste post greinenes, ikke dette nivåets.
+    let fraGafling = false
+    ledd.forEach((l, i) => {
+      if (l.slag === 'post') {
+        if (forrige && !fraGafling && forrige !== l.postId) sett(strekk, legNøkkel(forrige, l.postId), farge)
+        sett(poster, l.postId, farge)
+        forrige = l.postId
+        fraGafling = false
+        return
+      }
+      const neste = ledd.slice(i + 1).find((x) => x.slag === 'post')
+      const slutt = l.type === 'sløyfe' ? forrige : neste?.slag === 'post' ? neste.postId : møte
+      l.greiner.forEach((g, gi) => {
+        const f = gi % GREINFARGER.length
+        const sist = gå(g.innhold, f, forrige, slutt)
+        if (sist && slutt && sist !== slutt) sett(strekk, legNøkkel(sist, slutt), f)
+      })
+      fraGafling = l.type !== 'sløyfe'
+    })
+    return forrige
+  }
+  gå(løypestruktur(løype), null, undefined, undefined)
+  const med = (kart: Map<string, number | null>) =>
+    new Map([...kart].filter((e): e is [string, number] => e[1] !== null))
+  return { poster: med(poster), strekk: med(strekk) }
+}
+
+/**
+ * Den siste posten i greina som begynner i `hode` — leddet neste post i greina
+ * kommer etter. Hodet selv når greina er tom.
+ */
+export function sisteLeddIGrein(løype: Course, hode: string, sluttLedd: string): string {
+  const perId = new Map((løype.ledd ?? []).map((l) => [l.id, l]))
+  let siste = hode
+  let p = perId.get(hode)?.neste
+  for (let n = 0; p && p !== sluttLedd && n < 5000; n++) {
+    siste = p
+    p = perId.get(p)?.neste
+  }
+  return siste
+}
+
+/**
+ * Hvor neste post skal inn i en gaflet løype. Plassen er et ledd i grafen,
+ * ikke et nummer i en variant: en post står flere ganger i en sommerfugl og
+ * en diamant, og en variant sier ikke hvilken grein som menes.
+ *
+ * - `etter`: rett etter leddet. Etter hodet i en grein er først i greina.
+ * - `etterGafling`: etter gaflingen som går fra leddet, felles for greinene —
+ *   den nye posten blir da den greinene møtes på.
+ */
+export type Innsettingspunkt =
+  | { slag: 'etter'; ledd: string }
+  | { slag: 'etterGafling'; ledd: string }
+
+export function sammePunkt(a: Innsettingspunkt | null, b: Innsettingspunkt | null): boolean {
+  return Boolean(a && b && a.slag === b.slag && a.ledd === b.ledd)
+}
+
+type Greinnavn = { bokstav: string; type: 'gafling' | 'sløyfe' }
+
+/**
+ * Greina hvert ledd hører til: `etter` er greina en post som settes inn etter
+ * leddet, havner i (hodet i en grein gir greina), `som` er greina leddet selv
+ * står i. Ledd som er felles for alle variantene, er ikke med.
+ */
+function greinPerLedd(løype: Course): { etter: Map<string, Greinnavn>; som: Map<string, Greinnavn> } {
+  const etter = new Map<string, Greinnavn>()
+  const som = new Map<string, Greinnavn>()
+  const gå = (ledd: Strukturledd[], grein: Greinnavn | null) => {
+    for (const l of ledd) {
+      if (l.slag === 'post') {
+        if (grein) {
+          etter.set(l.leddId, grein)
+          som.set(l.leddId, grein)
+        }
+        continue
+      }
+      for (const g of l.greiner) {
+        const navn = { bokstav: g.bokstav, type: l.type }
+        gå(g.innhold, navn)
+        etter.set(g.hode, navn)
+      }
+    }
+  }
+  gå(løypestruktur(løype), null)
+  return { etter, som }
+}
+
+/** Om punktet finnes i løypa slik den er nå. */
+export function punktFinnes(løype: Course, punkt: Innsettingspunkt): boolean {
+  const ledd = løype.ledd?.find((l) => l.id === punkt.ledd)
+  if (!ledd) return false
+  return punkt.slag === 'etter' || (ledd.gafling?.type === 'gafling' && ledd.gafling.greiner[0] === ledd.id)
+}
+
+/**
+ * Det som er å si om et innsettingspunkt: postene strekket inn til den nye
+ * posten kommer fra (flere etter en gafling, én per grein), posten den går
+ * videre til, og greina den havner i (`null` når den blir felles for alle
+ * variantene).
+ */
+export function innsettingssted(
+  løype: Course,
+  punkt: Innsettingspunkt,
+): { fra: string[]; til?: string; grein: Greinnavn | null } | null {
+  if (!punktFinnes(løype, punkt)) return null
+  const perId = new Map((løype.ledd ?? []).map((l) => [l.id, l]))
+  const ledd = perId.get(punkt.ledd)!
+  const greiner = greinPerLedd(løype)
+  if (punkt.slag === 'etterGafling') {
+    const g = ledd.gafling!
+    const fra = [...new Set(g.greiner.map((h) => perId.get(sisteLeddIGrein(løype, h, g.sluttLedd))?.postId))]
+    const til = perId.get(g.sluttLedd)?.postId
+    return {
+      fra: fra.filter((id): id is string => Boolean(id)),
+      ...(til ? { til } : {}),
+      grein: greiner.som.get(ledd.id) ?? null,
+    }
+  }
+  const til = ledd.neste ? perId.get(ledd.neste)?.postId : undefined
+  return {
+    fra: [ledd.postId],
+    ...(til && til !== ledd.postId ? { til } : {}),
+    grein: greiner.etter.get(ledd.id) ?? null,
+  }
+}
+
+/**
+ * Der en post havner når ingenting er pekt ut: sist i løypa, foran målet, og
+ * felles for alle variantene — aldri stille inn i en grein. Ender løypa med en
+ * gafling som møtes på målet, er det etter gaflingen.
+ */
+export function standardpunkt(event: EventData, løype: Course): Innsettingspunkt | null {
+  const slag = new Map(event.controls.map((c) => [c.id, c.kind]))
+  const topp = løypestruktur(løype)
+  for (let i = topp.length - 1; i >= 0; i--) {
+    const l = topp[i]!
+    if (l.slag === 'post') {
+      if (slag.get(l.postId) === 'finish') continue
+      return { slag: 'etter', ledd: l.leddId }
+    }
+    return l.type === 'gafling' ? { slag: 'etterGafling', ledd: l.fraLedd } : { slag: 'etter', ledd: l.fraLedd }
+  }
+  return null
+}
+
+/**
+ * Punktet etter en post som er valgt i kartet. Posten kan stå flere steder:
+ * i varianten som vises, er det den siste plassen der, ellers den første i
+ * løypa slik lista viser den. Etter målet settes ingenting inn.
+ */
+export function punktEtterPost(
+  event: EventData,
+  løype: Course,
+  postId: string,
+  variant?: Variant | null,
+): Innsettingspunkt | null {
+  if (event.controls.find((c) => c.id === postId)?.kind === 'finish') return null
+  if (variant) {
+    const i = variant.controlIds.lastIndexOf(postId)
+    if (i >= 0) return { slag: 'etter', ledd: variant.leddIder[i]! }
+  }
+  const finn = (ledd: Strukturledd[]): string | null => {
+    for (const l of ledd) {
+      if (l.slag === 'post') {
+        if (l.postId === postId) return l.leddId
+        continue
+      }
+      for (const g of l.greiner) {
+        const funnet = finn(g.innhold)
+        if (funnet) return funnet
+      }
+    }
+    return null
+  }
+  const ledd = finn(løypestruktur(løype))
+  return ledd ? { slag: 'etter', ledd } : null
 }
 
 /** Alle unike post-id-er i løypa, inkludert poster på alle gaflingsgreiner. */
@@ -126,20 +395,13 @@ export function greinBokstaver(løype: Course): Map<string, string> {
   return ut
 }
 
-/**
- * Regner ut alle gyldige varianter av en løype med gafling eller sommerfugl,
- * sortert på variantkoden (`A`, `B`, `AB`, `BA`, `AC`, …).
- * For løyper uten gafling returneres en tom liste.
- */
-export function alleVarianter(event: EventData, løype: Course): Variant[] {
+type Råvariant = { valg: string[]; leddIder: string[] }
+
+/** Alle veiene gjennom en gaflet løype (høyst `MAKS_UTFORSKET`), i den rekkefølgen de finnes. */
+function råvarianter(løype: Course): Råvariant[] {
   if (!harGafling(løype) || !løype.førsteLedd || !løype.ledd?.length) return []
-
   const perLedd = new Map(løype.ledd.map((l) => [l.id, l]))
-  const perPost = new Map(event.controls.map((c) => [c.id, c]))
-  const legs = legOppslag(event.legs ?? [], løype.id)
-  const bokstaver = greinBokstaver(løype)
-
-  const rå: { valg: string[]; leddIder: string[] }[] = []
+  const rå: Råvariant[] = []
 
   const utforsk = (
     nodeId: string | undefined,
@@ -148,7 +410,7 @@ export function alleVarianter(event: EventData, løype: Course): Variant[] {
     besøkteGreiner: Set<string>,
     dybde: number,
   ) => {
-    if (rå.length >= MAKS_VARIANTER || dybde > 200) return
+    if (rå.length >= MAKS_UTFORSKET || dybde > 200) return
     let peker = nodeId
     while (peker) {
       if (dybde++ > 200) return
@@ -168,13 +430,7 @@ export function alleVarianter(event: EventData, løype: Course): Variant[] {
           if (!gNode) continue
           const nesteBesøkt = new Set(besøkteGreiner)
           nesteBesøkt.add(gId)
-          utforsk(
-            gNode.neste,
-            [...valg, gId],
-            [...leddIder, gId],
-            nesteBesøkt,
-            dybde + 1,
-          )
+          utforsk(gNode.neste, [...valg, gId], [...leddIder, gId], nesteBesøkt, dybde + 1)
         }
         return
       }
@@ -185,6 +441,72 @@ export function alleVarianter(event: EventData, løype: Course): Variant[] {
   }
 
   utforsk(løype.førsteLedd, [], [], new Set(), 0)
+  return rå
+}
+
+/**
+ * Velger `maks` av variantene. Med et lite tak tas de én og én, hver gang den
+ * som bruker greinene som er minst brukt til nå — så alle greinene kommer med,
+ * og like ofte, så langt taket rekker. Med et stort tak tas hver n-te, som er
+ * billig og sprer seg over alle gaflingene.
+ */
+function utvalg(rå: Råvariant[], maks: number): Råvariant[] {
+  if (rå.length <= maks) return rå
+  if (maks > 64) {
+    const steg = rå.length / maks
+    return Array.from({ length: maks }, (_, i) => rå[Math.floor(i * steg)]!)
+  }
+  const brukt = new Map<string, number>()
+  const igjen = [...rå]
+  const ut: Råvariant[] = []
+  while (ut.length < maks && igjen.length > 0) {
+    let best = 0
+    let bestSum = Infinity
+    for (let i = 0; i < igjen.length; i++) {
+      let sum = 0
+      for (const g of igjen[i]!.valg) sum += brukt.get(g) ?? 0
+      if (sum < bestSum) {
+        bestSum = sum
+        best = i
+      }
+    }
+    const [valgt] = igjen.splice(best, 1)
+    for (const g of valgt!.valg) brukt.set(g, (brukt.get(g) ?? 0) + 1)
+    ut.push(valgt!)
+  }
+  return ut
+}
+
+/** Taket som gjelder for løypa: det som er satt, og aldri over `MAKS_VARIANTER`. */
+function varianttak(løype: Course): number {
+  const satt = løype.maksVarianter
+  return satt && satt >= 1 ? Math.min(MAKS_VARIANTER, Math.floor(satt)) : MAKS_VARIANTER
+}
+
+/**
+ * Hvor mange varianter løypa kan gi (talt opp til noen tusen), og hvor mange
+ * som brukes med taket som er satt.
+ */
+export function variantantall(løype: Course): { mulige: number; brukt: number; flere: boolean } {
+  const mulige = råvarianter(løype).length
+  return { mulige, brukt: Math.min(mulige, varianttak(løype)), flere: mulige >= MAKS_UTFORSKET }
+}
+
+/**
+ * Variantene av en løype med gafling eller sommerfugl, sortert på
+ * variantkoden (`A`, `B`, `AB`, `BA`, `AC`, …): alle, eller et utvalg når
+ * løypa har et tak (`Course.maksVarianter`) eller gir flere enn
+ * `MAKS_VARIANTER`. Utskriften, stafettfordelingen og eksporten bruker
+ * disse. For løyper uten gafling returneres en tom liste.
+ */
+export function alleVarianter(event: EventData, løype: Course): Variant[] {
+  if (!harGafling(løype) || !løype.førsteLedd || !løype.ledd?.length) return []
+
+  const perLedd = new Map(løype.ledd.map((l) => [l.id, l]))
+  const perPost = new Map(event.controls.map((c) => [c.id, c]))
+  const legs = legOppslag(event.legs ?? [], løype.id)
+  const bokstaver = greinBokstaver(løype)
+  const rå = utvalg(råvarianter(løype), varianttak(løype))
 
   const ut: Variant[] = rå.map(({ valg, leddIder }) => {
     const kode = valg.map((id) => bokstaver.get(id) ?? '').join('')
@@ -417,25 +739,23 @@ export function opprettGafling(
   antallGreiner = 2,
   variantKode?: string | null,
 ): Course {
-  const antall = Math.max(2, Math.min(4, Math.floor(antallGreiner)))
   const { førsteLedd, ledd } = tilGraf(løype)
   if (!førsteLedd || ledd.length === 0) return løype
+  const node = leddPåPlass(event, løype, førsteLedd, ledd, plass, variantKode)
+  return node ? gaflFraLedd(løype, node.id, type, antallGreiner) : løype
+}
 
-  let målLeddId: string | undefined
-  if (harGafling(løype) && variantKode) {
-    const v = alleVarianter(event, løype).find((x) => x.kode === variantKode)
-    målLeddId = v?.leddIder[plass]
-  } else {
-    // Lineær eller hovedkjede
-    const perId = new Map(ledd.map((l) => [l.id, l]))
-    let p: string | undefined = førsteLedd
-    for (let i = 0; i < plass && p; i++) p = perId.get(p)?.neste
-    målLeddId = p
-  }
-  if (!målLeddId) return løype
-
-  const node = ledd.find((l) => l.id === målLeddId)
-  if (!node || node.gafling || !node.neste) return løype
+/** Som `opprettGafling`, fra et ledd i grafen (i en lineær løype er leddet plassen, fra 1). */
+export function gaflFraLedd(
+  løype: Course,
+  leddId: string,
+  type: 'gafling' | 'sløyfe',
+  antallGreiner = 2,
+): Course {
+  const antall = Math.max(2, Math.min(4, Math.floor(antallGreiner)))
+  const { førsteLedd, ledd } = tilGraf(løype)
+  const node = ledd.find((l) => l.id === leddId)
+  if (!førsteLedd || !node || node.gafling || !node.neste) return løype
 
   const sluttLedd = type === 'sløyfe' ? node.id : node.neste
   const nyeAntall = type === 'sløyfe' ? antall : antall - 1
@@ -453,6 +773,95 @@ export function opprettGafling(
   }
   node.gafling = { type, sluttLedd, greiner }
   return normaliserGraf(løype, førsteLedd, [...ledd, ...nyeNoder])
+}
+
+/**
+ * Leddet på `plass` i varianten som er valgt, eller i hovedkjeden (og den
+ * lineære løypa). `ledd` er kopien fra `tilGraf`, så leddet kan endres.
+ */
+function leddPåPlass(
+  event: EventData,
+  løype: Course,
+  førsteLedd: string,
+  ledd: Løypeledd[],
+  plass: number,
+  variantKode?: string | null,
+): Løypeledd | undefined {
+  let målLeddId: string | undefined
+  if (harGafling(løype) && variantKode) {
+    const v = alleVarianter(event, løype).find((x) => x.kode === variantKode)
+    målLeddId = v?.leddIder[plass]
+  } else {
+    const perId = new Map(ledd.map((l) => [l.id, l]))
+    let p: string | undefined = førsteLedd
+    for (let i = 0; i < plass && p; i++) p = perId.get(p)?.neste
+    målLeddId = p
+  }
+  return målLeddId ? ledd.find((l) => l.id === målLeddId) : undefined
+}
+
+/**
+ * Om en diamant kan gå fra posten på `plass`: den og neste post må være
+ * vanlige poster, og posten kan ikke alt være starten på en gafling.
+ */
+export function kanLageDiamant(
+  event: EventData,
+  løype: Course,
+  plass: number,
+  variantKode?: string | null,
+): boolean {
+  const { førsteLedd, ledd } = tilGraf(løype)
+  const node = førsteLedd ? leddPåPlass(event, løype, førsteLedd, ledd, plass, variantKode) : undefined
+  if (!node || node.gafling || !node.neste) return false
+  const slutt = ledd.find((l) => l.id === node.neste)
+  const slag = (id: string | undefined) => event.controls.find((c) => c.id === id)?.kind
+  return slag(node.postId) === 'normal' && slag(slutt?.postId) === 'normal'
+}
+
+/**
+ * Diamant fra posten på `plass` (a) til neste post (b), med postene `x` og
+ * `y`: løperne tar strekkene a–b, b–x–a og a–y–b, i to rekkefølger —
+ * a–b–x–a–y–b og a–y–b–x–a–b. Begge har de samme strekkene, så de er like
+ * lange. Purple Pen har ingen egen form for det, så det blir en vanlig
+ * gafling med to greiner som møtes på b, der a og b står en gang til inne i
+ * greinene.
+ */
+export function opprettDiamant(
+  event: EventData,
+  løype: Course,
+  plass: number,
+  x: string,
+  y: string,
+  variantKode?: string | null,
+): Course {
+  if (!kanLageDiamant(event, løype, plass, variantKode)) return løype
+  const { førsteLedd, ledd } = tilGraf(løype)
+  const node = leddPåPlass(event, løype, førsteLedd, ledd, plass, variantKode)
+  const slutt = ledd.find((l) => l.id === node?.neste)
+  if (!node || !slutt) return løype
+  const a = node.postId
+  const b = slutt.postId
+  if (x === y || [x, y].some((p) => p === a || p === b)) return løype
+  if (![x, y].every((p) => event.controls.some((c) => c.id === p && c.kind === 'normal'))) return løype
+
+  const alle = [...ledd]
+  const grein = (poster: string[]): string => {
+    let neste = slutt.id
+    for (const postId of [...poster].reverse()) {
+      const id = nesteLeddId(alle)
+      alle.push({ id, postId, neste })
+      neste = id
+    }
+    return neste
+  }
+  const andre: Løypeledd = { id: nesteLeddId(alle), postId: a }
+  alle.push(andre)
+  node.neste = grein([b, x, a, y])
+  andre.neste = grein([y, b, x, a])
+  const greiner = [node.id, andre.id]
+  node.gafling = { type: 'gafling', sluttLedd: slutt.id, greiner }
+  andre.gafling = { type: 'gafling', sluttLedd: slutt.id, greiner }
+  return normaliserGraf(løype, førsteLedd, alle)
 }
 
 /** Legger én ekstra grein eller sløyfe til en eksisterende gafling. */
@@ -540,6 +949,67 @@ export function settInnIVariantGraf(
   etter.neste = nyId
   ledd.push(ny)
   return normaliserGraf(løype, førsteLedd, ledd)
+}
+
+/**
+ * Setter en post inn på et innsettingspunkt, og gir leddet den fikk — neste
+ * post kommer etter det. `null` når punktet ikke finnes, eller posten alt
+ * står rett foran eller etter.
+ */
+export function settInnVedPunkt(
+  løype: Course,
+  punkt: Innsettingspunkt,
+  postId: string,
+): { løype: Course; leddId: string } | null {
+  if (!punktFinnes(løype, punkt)) return null
+  const { førsteLedd, ledd } = tilGraf(løype)
+  const perId = new Map(ledd.map((l) => [l.id, l]))
+  const mål = perId.get(punkt.ledd)!
+  const nyId = nesteLeddId(ledd)
+
+  if (punkt.slag === 'etter') {
+    const neste = mål.neste ? perId.get(mål.neste) : undefined
+    if (mål.postId === postId || neste?.postId === postId) return null
+    ledd.push({ id: nyId, postId, ...(mål.neste ? { neste: mål.neste } : {}) })
+    mål.neste = nyId
+    return { løype: normaliserGraf(løype, førsteLedd, ledd), leddId: nyId }
+  }
+
+  // Etter gaflingen: alt i greinene som gikk til møteposten, går nå til den
+  // nye posten, som blir den greinene møtes på.
+  const møte = mål.gafling!.sluttLedd
+  if (perId.get(møte)?.postId === postId) return null
+  const iGreinene = new Set<string>()
+  const kø = [...mål.gafling!.greiner]
+  while (kø.length > 0) {
+    const id = kø.pop()!
+    if (id === møte || iGreinene.has(id)) continue
+    const l = perId.get(id)
+    if (!l) continue
+    iGreinene.add(id)
+    if (l.neste) kø.push(l.neste)
+    if (l.gafling) kø.push(l.gafling.sluttLedd, ...l.gafling.greiner)
+  }
+  for (const id of iGreinene) {
+    const l = perId.get(id)!
+    if (l.neste === møte) {
+      if (l.postId === postId) return null
+      l.neste = nyId
+    }
+    if (l.gafling?.type === 'gafling' && l.gafling.sluttLedd === møte) l.gafling.sluttLedd = nyId
+  }
+  ledd.push({ id: nyId, postId, neste: møte })
+  return { løype: normaliserGraf(løype, førsteLedd, ledd), leddId: nyId }
+}
+
+/**
+ * Tar ett ledd ut av en gaflet løype: posten på den plassen, ikke de andre
+ * stedene den står.
+ */
+export function fjernLedd(løype: Course, leddId: string): Course {
+  if (!løype.førsteLedd || !løype.ledd?.length) return løype
+  const { førsteLedd, ledd } = tilGraf(løype)
+  return fjernLeddFraGraf(løype, førsteLedd, ledd, leddId)
 }
 
 /**

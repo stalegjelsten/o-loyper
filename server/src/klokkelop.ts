@@ -528,8 +528,19 @@ export function klokkeløpsoversikt(
   }
 }
 
+/**
+ * Postene i én løype. En poengløype har med `pg` (poengene, én per post
+ * etter starten, som `stemplingsposter`; 0 for målet) og `pr` (makstida i
+ * sekunder, trekket per påbegynte minutt og minuttene over makstida før
+ * resultatet ikke teller, -1 uten grense): da stempler klokka postene i
+ * hvilken som helst rekkefølge. Kort, siden klokkene med minst minne har
+ * lite plass til å pakke det ut.
+ */
 export function klokkeløype(løp: Klokkeløp, indeks: number) {
   const løype = løp.løyper[indeks]
   if (!løype) return null
-  return { n: løype.navn, r: løp.radius, p: løype.poster }
+  const grunn = { n: løype.navn, r: løp.radius, p: løype.poster }
+  const regler = løype.poeng
+  if (!regler) return grunn
+  return { ...grunn, pg: regler.verdier, pr: [regler.makstid, regler.trekk, regler.grense ?? -1] }
 }

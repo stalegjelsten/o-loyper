@@ -189,6 +189,78 @@ function bunntekst(sum: ReturnType<typeof oppsummer>): string {
  * bli borte på veien ut av ulike grunner ett sted til.
  */
 export function lastNedFil(blob: Blob, navn: string): void {
+  const fil = delbarFil(blob, navn)
+  if (fil) {
+    void delFil(fil)
+    return
+  }
+  lastNedMedLenke(blob, navn)
+}
+
+/**
+ * Fila slik den kan gis til delingsarket, på iPhone og iPad. Der åpner en
+ * lenke til en blob fila i en visning framfor å lagre den, og i appen lagt
+ * til på Hjem-skjermen ender det med «WebKitBlobResource»-feil. Delingsarket
+ * har «Arkiver i Filer», utskrift og AirDrop. Andre steder lastes fila ned.
+ */
+function delbarFil(blob: Blob, navn: string): File | null {
+  if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') return null
+  const ios =
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+  if (!ios || typeof File !== 'function') return null
+  const fil = new File([blob], navn, { type: blob.type || 'application/octet-stream' })
+  try {
+    return navigator.canShare?.({ files: [fil] }) ? fil : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Åpner delingsarket med fila. Det krever et trykk rett før, og en fil som
+ * har tatt tid å lage (en PDF), har mistet trykket: da spør en linje nederst
+ * om å lagre, og trykket der åpner arket.
+ */
+async function delFil(fil: File): Promise<void> {
+  try {
+    await navigator.share({ files: [fil] })
+  } catch (feil) {
+    const navn = (feil as { name?: string } | null)?.name
+    // Brukeren lukket arket.
+    if (navn === 'AbortError') return
+    if (navn === 'NotAllowedError') visLagrelinje(fil)
+    else lastNedMedLenke(fil, fil.name)
+  }
+}
+
+/** Linja «Fila er klar» med en knapp som åpner delingsarket, se `delFil`. */
+function visLagrelinje(fil: File): void {
+  document.querySelector('.lagrelinje')?.remove()
+  const linje = document.createElement('div')
+  linje.className = 'lagrelinje'
+  linje.setAttribute('role', 'alertdialog')
+  linje.setAttribute('aria-label', 'Fila er klar')
+  const tekst = document.createElement('span')
+  tekst.textContent = fil.name
+  const lagre = document.createElement('button')
+  lagre.type = 'button'
+  lagre.className = 'primar'
+  lagre.textContent = 'Lagre fila'
+  lagre.addEventListener('click', () => {
+    linje.remove()
+    void delFil(fil)
+  })
+  const lukk = document.createElement('button')
+  lukk.type = 'button'
+  lukk.textContent = 'Lukk'
+  lukk.addEventListener('click', () => linje.remove())
+  linje.append(tekst, lagre, lukk)
+  document.body.append(linje)
+  lagre.focus()
+}
+
+function lastNedMedLenke(blob: Blob, navn: string): void {
   const url = URL.createObjectURL(blob)
   const lenke = document.createElement('a')
   lenke.href = url

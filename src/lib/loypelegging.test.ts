@@ -1,6 +1,7 @@
 import { kvalitetskontroll } from './rapporter'
 import { describe, expect, it } from 'vitest'
 import {
+  medArrangementsnavn,
   flyttObjektILaget,
   byttUtPost,
   dupliserLøype,
@@ -269,6 +270,41 @@ describe('løyper', () => {
     expect(u.event.controls).toHaveLength(4)
   })
 
+  it('rydder knekk på strekkene og det løypa hadde på posten, når den tas ut', () => {
+    const s0 = start()
+    const løype = { ...s0.event.courses[0]!, nummerplass: { 'pp:11': { x: 3, y: -2 } }, ringklipp: { 'pp:11': [{ fra: 10, til: 40 }] } }
+    const før: Løypeutkast = { ...s0, event: { ...s0.event, courses: [løype] } }
+    expect(før.event.legs).toHaveLength(1)
+    const u = fjernFraLøype(før, '1', 1)
+    expect(u.event.legs ?? []).toEqual([])
+    expect(u.event.courses[0]!.nummerplass).toBeUndefined()
+    expect(u.event.courses[0]!.ringklipp).toBeUndefined()
+    // Postens egne ringklipp gjelder alle løyper og står igjen.
+    const egne = før.event.controls.find((c) => c.id === 'pp:11')!.ringklipp
+    expect(egne?.length).toBeGreaterThan(0)
+    expect(u.event.controls.find((c) => c.id === 'pp:11')!.ringklipp).toEqual(egne)
+  })
+
+  it('beholder et felles strekk som en annen løype fortsatt har', () => {
+    const før = start()
+    const andre = { ...før.event.courses[0]!, id: '2', name: 'B' }
+    const u0: Løypeutkast = { ...før, event: { ...før.event, courses: [...før.event.courses, andre] } }
+    const u = fjernFraLøype(u0, '1', 1)
+    expect(u.event.legs).toHaveLength(1)
+  })
+
+  it('tar bort et strekk som hører til bare løypa posten tas ut av', () => {
+    const før = start()
+    const andre = { ...før.event.courses[0]!, id: '2', name: 'B' }
+    const legs = før.event.legs!.map((s) => ({ ...s, courseId: '1' }))
+    const u0: Løypeutkast = {
+      ...før,
+      event: { ...før.event, legs, courses: [...før.event.courses, andre] },
+    }
+    expect(fjernFraLøype(u0, '1', 2).event.legs ?? []).toEqual([])
+    expect(fjernFraLøype(u0, '2', 2).event.legs).toHaveLength(1)
+  })
+
   it('legger en ny post sist, foran målet, uansett hvor det trykkes', () => {
     const ny = leggTilPost(start(), 'normal', { x: 150, y: 198 })
     const løype = ny.utkast.event.courses[0]!
@@ -467,6 +503,21 @@ describe('utkastet skrevet inn i Purple Pen-fila', () => {
 
   it('lar en uendret fil stå som den var', () => {
     expect(skrivLøyperPpen(FIL, parsePpen(FIL)).text).toBe(FIL)
+  })
+
+  it('skriver navnet på arrangementet som tittel i fila', () => {
+    const basis = parsePpen(FIL)
+    const medNavn = medArrangementsnavn(basis, '  Nytt navn  ')
+    expect(medNavn.title).toBe('Nytt navn')
+    // Tittelen alene er ingen endring i løypene.
+    expect(erEndret(basis, medNavn)).toBe(false)
+    const { text, event } = skrivLøyperPpen(FIL, medNavn)
+    expect(text).toContain('<title>Nytt navn</title>')
+    expect(text).not.toContain('Testløp')
+    expect(event.title).toBe('Nytt navn')
+    // Et tomt navn lar tittelen stå.
+    expect(medArrangementsnavn(basis, ' ')).toBe(basis)
+    expect(medArrangementsnavn(basis, 'Testløp')).toBe(basis)
   })
 
   it('skriver et eget utsnitt for løypa og for alle poster, og kan ta dem bort igjen', () => {

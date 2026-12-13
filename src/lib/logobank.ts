@@ -2,10 +2,11 @@
  * Logobanken: bilder som er lette å legge på arket med bildeverktøyet i
  * Utskrift, så klubbmerket ikke må lastes opp fra PC-en for hvert løp.
  *
- * Banken har tre kilder: bildene i klubbprofilen (`lib/klubbprofil.ts`), logoene
- * brukeren har lagt i banken på denne enheten (`meta`-lageret i IndexedDB,
- * felles for alle arrangementer), og bildene som alt står på arkene i
- * arrangementet som er åpent.
+ * Banken har fem kilder: bildene i klubbprofilen (`lib/klubbprofil.ts`),
+ * klubbens logoer på tjenesten og sponsorene fra arrangørsystemet
+ * (`lib/klubblogoer.ts`), logoene brukeren har lagt i banken på denne enheten
+ * (`meta`-lageret i IndexedDB, felles for alle arrangementer), og bildene som
+ * alt står på arkene i arrangementet som er åpent.
  */
 import { getMeta, setMeta } from './db'
 import type { Klubbprofil } from './klubbprofil'

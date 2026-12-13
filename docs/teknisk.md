@@ -699,8 +699,9 @@ Fire grenser:
 
 - **Bare Purple Pen-filer.** En OCAD-fil kan få postene sine rettet, men ikke nye
   poster og løyper bygd inn. Løypeleggeren sier det når den åpnes.
-- **Løyper med gafling** kan ikke få rekkefølgen endret her; appen leser bare den
-  ene greina.
+- **Løyper med gafling** kan ikke få rekkefølgen endret med pilene: postene
+  settes inn og tas ut i treet i postlista (`Strukturliste`), der plassen neste
+  post får, er et ledd i grafen (`Innsettingspunkt` i `lib/gafling.ts`).
 - **Merking og annet påtrykk i terrenget** — snitsling, forbudte områder,
   kryssingspunkter — vises, men tegnes fortsatt i Purple Pen.
 - **Doble linjer og avrundede hjørner** leses og skrives, men tegnes som enkle.

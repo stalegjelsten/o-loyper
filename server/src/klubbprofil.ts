@@ -20,11 +20,14 @@ import {
  *   "farger": ["#c52845", "#019444"],
  *   "merke": "merke.svg",
  *   "nordpil": "nordpil.png",
- *   "logoer": [{ "navn": "Heimby-løpet", "fil": "heimbylopet.svg" }]
+ *   "logoer": [{ "navn": "Heimby-løpet", "fil": "heimbylopet.svg" }],
+ *   "utskrift": [{ "navn": "Klubbstandard", "standard": true, "modus": "utskrift",
+ *                  "strek": 1.25, "grupper": ["terreng", "stein"], "isom2030Norge": true }]
  * }
  * ```
  *
- * Bare `kortnavn` må med. Bildene er SVG, PNG eller JPEG, høyst `MAKS_BILDE`
+ * Bare `kortnavn` må med. `utskrift` er klubbens utskriftsinnstillinger
+ * (`Klubbutskrift`, lest i `lesKlubbprofil`), se `lib/trykk/klubbutskrift.ts`. Bildene er SVG, PNG eller JPEG, høyst `MAKS_BILDE`
  * hver, og leses ved hver henting, så en endret profil gjelder uten omstart.
  */
 export const PROFILFIL = 'klubbprofil.json'

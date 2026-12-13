@@ -16,6 +16,7 @@ import { Løpssporlager } from './lopsspor.ts'
 import { lesProfilmappe } from './klubbprofil.ts'
 import { autentiserMotEventor, hentMedlemmer } from './eventor.ts'
 import { lagBrikkehenter, lagArrangørløpoppslag } from './brikketider.ts'
+import { lagSponsorhenter } from './sponsorer.ts'
 import { invitasjonsside } from './invitasjonsside.ts'
 import { KILDE as LOKAL_KILDE, Lokalbrukere } from './lokale.ts'
 import { Medlemsliste } from './medlemmer.ts'
@@ -180,6 +181,8 @@ const brikkeoppsett = {
 }
 const brikketider = lagBrikkehenter(brikkeoppsett)
 const arrangørløp = lagArrangørløpoppslag(brikkeoppsett)
+/** Sponsorene til arrangementet, fra arrangørsystemet. Se `sponsorer.ts`. */
+const sponsorer = lagSponsorhenter(brikkeoppsett)
 
 const ruter = byggRuter(store, portvakt, {
   adgang,
@@ -189,6 +192,7 @@ const ruter = byggRuter(store, portvakt, {
   eventorperson,
   brikketider,
   arrangørløp,
+  sponsorer,
   instansnavn: konfig.instansnavn,
   arrangørsystem: konfig.arrangørsystem,
   klubbprofil: konfig.klubbprofil,

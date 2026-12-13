@@ -25,6 +25,8 @@ export interface SvgMål {
   svart: number
   /** Fargenummeret for hvitt — `#fff`. */
   hvit: number
+  /** Fargenummeret for en annen farge i SVG-en. Uten det, eller med `null`, blir den svart. */
+  farge?: (verdi: string) => number | null
   /** Der SVG-ens origo havner i kartet, i kart-millimeter. */
   x: number
   y: number
@@ -290,7 +292,7 @@ function avbild(bane: Bane, m: Matrise): Bane {
 function fargenummer(mål: SvgMål, verdi: string | undefined): number | null {
   if (!verdi || verdi === 'none' || verdi === 'transparent') return null
   if (/^#f{3}(f{3})?$/i.test(verdi) || verdi === 'white') return mål.hvit
-  return mål.svart
+  return mål.farge?.(verdi) ?? mål.svart
 }
 
 function tegnForm(

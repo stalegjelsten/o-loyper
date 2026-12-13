@@ -18,7 +18,11 @@
  * sporet kommer inn i sirkelen, siden løperen ofte blir stående rundt målet.
  *
  * Et spor som har vært gjennom starten flere ganger (oppvarming), starter ved
- * den siste utgangen før den første posten. Modulen er ren, og importeres av
+ * den siste utgangen før den første posten.
+ *
+ * I en poengløype (`Løpsløype.poeng`) stemples hver post første gang sporet
+ * er innom den, i hvilken som helst rekkefølge, og starten er den siste
+ * utgangen før sporet er innom en hvilken som helst post. Modulen er ren, og importeres av
  * serveren.
  */
 import type { Løpsløype } from './klokkelop.ts'
@@ -112,10 +116,15 @@ export function nærmest(
  * starttrekanten (en løype uten start starter med sporet). Punktene må stå i
  * tidsrekkefølge.
  */
-export function stemple(løype: Pick<Løpsløype, 'poster'>, radius: number, punkter: readonly Sporpunkt[]): Stempling | null {
+export function stemple(
+  løype: Pick<Løpsløype, 'poster' | 'poeng'>,
+  radius: number,
+  punkter: readonly Sporpunkt[],
+): Stempling | null {
   if (punkter.length === 0) return null
   const startpost = løype.poster.find((p) => p[3] === 's')
   const poster = løype.poster.filter((p) => p[3] !== 's').map((p) => ({ lat: p[1], lon: p[2], art: p[3] }))
+  const fri = Boolean(løype.poeng)
 
   // Starten: den siste utgangen fra starttrekanten før sporet når den første
   // posten (eller, uten poster, før det slutter).
@@ -135,12 +144,16 @@ export function stemple(løype: Pick<Løpsløype, 'poster'>, radius: number, pun
         utgang = { ms: punkter[i - 1][2], i: i - 1 }
       }
       inne = erInne
-      if (utgang && første && første.art !== 'm' && inn(punkter[i - 1], p, første, radius) !== null) break
+      if (fri) {
+        if (utgang && poster.some((q) => q.art !== 'm' && inn(punkter[i - 1], p, q, radius) !== null)) break
+      } else if (utgang && første && første.art !== 'm' && inn(punkter[i - 1], p, første, radius) !== null) break
     }
     if (!utgang) return null
     startMs = utgang.ms
     startIndeks = utgang.i
   }
+
+  if (fri) return stempleFritt(poster, radius, punkter, startMs, startIndeks)
 
   const tider: (number | null)[] = poster.map(() => null)
   const mi = poster.length - 1
@@ -183,6 +196,66 @@ export function stemple(løype: Pick<Løpsløype, 'poster'>, radius: number, pun
           tider[mi] = Math.round((ms - startMs) / 1000)
           neste = poster.length
           tilMs = ms
+        }
+      }
+    }
+  }
+  return { start: Math.round(startMs / 1000), tider, fra: startMs, til: tilMs }
+}
+
+/**
+ * Stemplingen i en poengløype: hver post første gang sporet er innom den,
+ * der det er nærmest, og målet som i en vanlig løype — når minst én post er
+ * tatt og sporet har vært et stykke unna. Etter målet stemples ingenting.
+ */
+function stempleFritt(
+  poster: { lat: number; lon: number; art: string }[],
+  radius: number,
+  punkter: readonly Sporpunkt[],
+  startMs: number,
+  startIndeks: number,
+): Stempling {
+  const tider: (number | null)[] = poster.map(() => null)
+  const mi = poster.length - 1
+  const harMål = mi >= 0 && poster[mi].art === 'm'
+  const unna = Math.max(radius * 2, 50)
+  let forlotMål = false
+  let tilMs = punkter[punkter.length - 1][2]
+  let sistMs = startMs
+  let tatt = false
+  for (let i = startIndeks + 1; i < punkter.length; i++) {
+    const a = punkter[i - 1]
+    const b = punkter[i]
+    // Den første posten streken kommer inn i (ved glisne punkter kan det være flere).
+    let k = -1
+    let s = Infinity
+    for (let q = 0; q < poster.length; q++) {
+      if (poster[q].art === 'm' || tider[q] !== null) continue
+      const sq = inn(a, b, poster[q], radius)
+      if (sq !== null && sq < s) {
+        k = q
+        s = sq
+      }
+    }
+    if (k >= 0) {
+      const n = nærmest(punkter, i, s, poster[k], radius)
+      const ms = Math.max(n.ms, sistMs)
+      sistMs = ms
+      tider[k] = Math.round((ms - startMs) / 1000)
+      tatt = true
+      // Videre fra streken der posten ble tatt: flere poster kan ligge nær.
+      i = Math.max(i, n.i) - 1
+      continue
+    }
+    if (harMål && tatt) {
+      if (!forlotMål && avstand(b, poster[mi]) > unna) forlotMål = true
+      if (forlotMål) {
+        const sm = inn(a, b, poster[mi], radius)
+        if (sm !== null) {
+          const ms = Math.max(tidPå(a, b, sm), sistMs)
+          tider[mi] = Math.round((ms - startMs) / 1000)
+          tilMs = ms
+          break
         }
       }
     }
@@ -259,11 +332,18 @@ export function medNærmestePasseringer(
   const tider = [...p.tider]
   let forrige = tider[0] ?? -Infinity
   let endret = false
-  for (let k = 0; k < poster.length; k++) {
+  // Postene i den rekkefølgen de ble tatt: i en poengløype er det ikke
+  // rekkefølgen i løypa. Et nytt tidspunkt holdes mellom naboene i tid.
+  const rekke = poster
+    .map((_, k) => k)
+    .filter((k) => p.tider[k + 1] !== null && p.tider[k + 1] !== undefined)
+    .sort((x, y) => (p.tider[x + 1] as number) - (p.tider[y + 1] as number) || x - y)
+  for (let r = 0; r < rekke.length; r++) {
+    const k = rekke[r]
     const t = tider[k + 1]
     if (t === null || t === undefined) continue
     const post = poster[k]
-    const neste = p.tider.slice(k + 2).find((x): x is number => x !== null) ?? Infinity
+    const neste = r + 1 < rekke.length ? (p.tider[rekke[r + 1] + 1] as number) : Infinity
     // Streken sporet var på da klokka stemplet.
     let lo = 0
     let hi = punkter.length

@@ -41,6 +41,9 @@ export interface Klokkestrekk {
   pl?: number
   av?: number
   bak?: number
+  /** I en poengløype: poengsummen og hvor mange poeng bak vinneren. */
+  pp?: number
+  pb?: number
 }
 
 /**
@@ -79,7 +82,7 @@ export function medTiderFraSporet(
 export function klokkestrekk(
   resultater: readonly Løpsresultat[],
   id: string,
-  løype: Pick<Løpsløype, 'id' | 'navn' | 'poster'>,
+  løype: Pick<Løpsløype, 'id' | 'navn' | 'poster' | 'poeng'>,
   radius: number,
   sporFor: (r: Løpsresultat) => readonly Sporpunkt[] | null,
 ): Klokkestrekk | null {
@@ -98,16 +101,17 @@ export function klokkestrekk(
       return ny
     })
   const megId = brikke?.id ?? eget.id
-  const tabell = sammenlign(liste)
+  const tabell = sammenlign(liste, løype)
   const meg = tabell.find((s) => s.resultat.id === megId)
   if (!meg) return null
   const egen = brikke ?? flyttet.get(eget.id) ?? eget
-  const plass = plassering(liste, megId)
+  const plass = plassering(liste, megId, løype)
   return {
     t: egen.tider,
     b: meg.strekk.map((s) => s.bak),
     p: meg.strekk.map((s) => s.plass),
     s: brikke ? 2 : egen !== eget ? 1 : 0,
     ...(plass ? { pl: plass.plass, av: plass.av, bak: plass.bak } : {}),
+    ...(plass?.poeng !== undefined ? { pp: plass.poeng, pb: plass.poengbak ?? 0 } : {}),
   }
 }

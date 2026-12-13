@@ -31,7 +31,7 @@ describe('beskrivelsesark', () => {
     expect(ark).toMatchObject({ kolonner: 8, rader: 11 })
     expect(ark.svg).toContain('viewBox="-4 -4 808 1108"')
     expect(ark.svg.match(/<rect /g)).toHaveLength(1)
-    expect(ark.svg).toContain('>3.1 km<')
+    expect(ark.svg).toContain('>3,1 km<')
   })
 
   it('deler radene jevnt på spalter ved siden av hverandre', () => {

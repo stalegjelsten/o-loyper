@@ -9,21 +9,13 @@
 import type { Nordlinjefelt } from './nordlinjer'
 import { kartinfoBlokk, kartinfoMakroer, type Kartinfo } from './kartinfo'
 import { målestokkTekst } from './kartnorm'
+import { LAYOUTFARGER } from './kartsymboler'
+import { kuttlengdeTekst } from './kutting'
 import type { Boks, Course, EventData, Kartobjekt, KartobjektArt, Punkt } from './types'
 export type { Boks }
 
 /** Fargene som ligger klare i paletten. Navnet er det brukeren ser. */
-export const LAYOUTFARGER: { farge: string; navn: string }[] = [
-  { farge: 'purple', navn: 'Løypefarge' },
-  { farge: 'black', navn: 'Svart' },
-  { farge: '1,0.5,0,0', navn: 'Blå' },
-  { farge: '0,1,1,0', navn: 'Rød' },
-  { farge: '0.76,0,0.91,0', navn: 'Grønn' },
-  { farge: '0,0.56,1,0.18', navn: 'Brun' },
-  { farge: '0,0.5,1,0', navn: 'Oransje' },
-  { farge: '0,0,0,0.5', navn: 'Grå' },
-  { farge: '0,0,0,0', navn: 'Hvit' },
-]
+export { LAYOUTFARGER }
 
 /** Purple Pens fargenavn, eller CMYK som «c,m,y,k», til en farge på skjermen. */
 export function objektfarge(farge?: string): string {
@@ -722,6 +714,7 @@ export const TEKSTMAKROER: { makro: string; navn: string }[] = [
   { makro: '$(Variation)', navn: 'Variant (f.eks. AB)' },
   { makro: '$(CoursePart)', navn: 'Del (f.eks. Del 1 av 2)' },
   { makro: '$(CourseLength)', navn: 'Lengde (km)' },
+  { makro: '$(CutLength)', navn: 'Lengde med blå kutting (km)' },
   { makro: '$(CourseClimb)', navn: 'Stigning (m)' },
   { makro: '$(PrintScale)', navn: 'Målestokk' },
   { makro: '$(ClassList)', navn: 'Klasser' },
@@ -738,6 +731,12 @@ export const TEKSTMAKROER: { makro: string; navn: string }[] = [
   { makro: '$(MapApprovedYear)', navn: 'Godkjent år' },
   { makro: '$(MapCredits)', navn: 'Konstruksjon, synfaring, rentegning og revisjon' },
 ]
+
+/**
+ * En plassholder i en tekst: `$(Navn)`, eller `$(Navn:valg)` for de som tar
+ * et valg (`$(CutLength:Grønn)`). Navnet er gruppe 1, valget gruppe 2.
+ */
+export const MAKRO = /\$\((\w+)(?::([^()]*))?\)/g
 
 /**
  * Erstatter Purple Pens plassholdere i tekst: `$(CourseName)`, `$(PrintScale)`
@@ -778,6 +777,7 @@ export function erstattTekstmakroer(
     del !== undefined && del !== null && antallDeler && antallDeler > 1
       ? `Del ${del + 1} av ${antallDeler}`
       : ''
+  const km = (m: number) => (m / 1000).toFixed(1).replace('.', ',')
   const verdier: Record<string, string> = {
     EventTitle: event.title,
     EventDate: datoTekst(løpsdato),
@@ -785,7 +785,7 @@ export function erstattTekstmakroer(
     Variation: variant ?? '',
     CoursePart: delTekst,
     PrintScale: målestokkTekst(utskriftsmålestokk),
-    CourseLength: løype ? (løype.lengthM / 1000).toFixed(1).replace('.', ',') : '',
+    CourseLength: løype ? km(løype.lengthM) : '',
     CourseClimb: løype?.climbM ? String(Math.round(løype.climbM)) : '',
     ClassList: løype?.klasser?.join(', ') ?? løype?.undertittel ?? '',
     ...kartinfoMakroer(kartinfo),
@@ -793,7 +793,9 @@ export function erstattTekstmakroer(
   }
   return (
     tekst
-      .replace(/\$\((\w+)\)/g, (hele, navn: string) => verdier[navn] ?? hele)
+      .replace(MAKRO, (hele, navn: string, arg?: string) =>
+        navn === 'CutLength' ? (løype ? kuttlengdeTekst(event, løype, arg) : '') : (verdier[navn] ?? hele),
+      )
       // En plassholder uten innhold skal ikke etterlate et skilletegn: «Lang · »
       // blir «Lang» når løypa ikke har deler.
       .replace(/( · ){2,}/g, ' · ')

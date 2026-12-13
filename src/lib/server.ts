@@ -1,4 +1,6 @@
 import { type Klubbprofil, lesKlubbprofil } from './klubbprofil'
+import type { DeltTilstede, Tilstedemelding } from './tilstede'
+import type { Kartrapport } from './kartrapport'
 import type { Personverntreff, Personvernutvalg } from './personvern'
 import type { DelteUtgaver } from './trykk/delteUtgaver'
 import type { Arkivnorm, Kartarkivliste, Kartsynlighet, Arkivkart, Omriss } from './kartarkiv'
@@ -7,6 +9,7 @@ import type { Sporpunkt } from './sporfil'
 import type { Kartinfo } from './kartinfo'
 import type { Fargejustering } from './fargejustering'
 import { lesKlubbfargeliste, type Klubbfargeliste, type Klubbfargeoppsett } from './klubbfarger'
+import { lesKlubblogoliste, lesSponsorlogoer, type Klubblogo, type Klubblogoliste, type Sponsorlogo } from './klubblogoer'
 import type { Modul } from './moduler'
 import type { Trinnoppsett } from './trinnoppsett'
 import type { Kartkropp } from './kartkropp'
@@ -324,6 +327,62 @@ export async function hentKlubbfarger(config: ServerConfig): Promise<Klubbfargel
 type Klubbfargefelt = Partial<
   Pick<Klubbfargeoppsett, 'navn' | 'beskrivelse' | 'justering' | 'fargenavn' | 'kart'>
 >
+
+/** Klubbens logoer, se `lib/klubblogoer.ts`. `undefined` uten svar. */
+export async function hentKlubblogoer(config: ServerConfig): Promise<Klubblogoliste | undefined> {
+  try {
+    const svar = await kall<{ logoer?: unknown; kanStyre?: unknown }>(config, '/api/klubblogoer', undefined, false)
+    const logoer = lesKlubblogoliste(svar?.logoer)
+    return logoer ? { logoer, kanStyre: svar.kanStyre === true } : undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function logosvar(svar: Promise<{ logoer?: unknown; kanStyre?: unknown }>): Promise<Klubblogoliste> {
+  const s = await svar
+  return { logoer: lesKlubblogoliste(s?.logoer) ?? [], kanStyre: s?.kanStyre === true }
+}
+
+/** Legger en logo i klubbens logoer. Bare for den som kan styre dem. */
+export function lagreKlubblogo(
+  config: ServerConfig,
+  logo: Pick<Klubblogo, 'navn' | 'slag' | 'format' | 'data' | 'forhold'>,
+): Promise<Klubblogoliste> {
+  return logosvar(kall(config, '/api/klubblogoer', { method: 'POST', body: JSON.stringify(logo) }))
+}
+
+export function endreKlubblogo(
+  config: ServerConfig,
+  id: string,
+  felt: Partial<Pick<Klubblogo, 'navn' | 'slag'>>,
+): Promise<Klubblogoliste> {
+  return logosvar(
+    kall(config, `/api/klubblogoer/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(felt) }),
+  )
+}
+
+export function slettKlubblogo(config: ServerConfig, id: string): Promise<Klubblogoliste> {
+  return logosvar(kall(config, `/api/klubblogoer/${encodeURIComponent(id)}`, { method: 'DELETE' }))
+}
+
+/**
+ * Sponsorene fra arrangørsystemet: til arrangementet med `kode`, ellers alle
+ * klubbenes. `null` uten koblingen, `{ feil }` når arrangørsystemet sier hva
+ * som mangler. Kaster uten svar.
+ */
+export async function hentSponsorer(
+  config: ServerConfig,
+  kode: string | null,
+): Promise<{ sponsorer: Sponsorlogo[] } | { feil: string } | null> {
+  const svar = await kall<{ sponsorer?: unknown; feil?: unknown } | null>(
+    config,
+    kode ? `/api/events/${encodeURIComponent(kode)}/sponsorer` : '/api/sponsorer',
+  )
+  if (!svar) return null
+  if (typeof svar.feil === 'string') return { feil: svar.feil }
+  return { sponsorer: lesSponsorlogoer(svar) }
+}
 
 /** Lagrer et nytt fargeoppsett for klubben. Bare for en administrator. */
 export function lagreKlubbfarger(
@@ -802,6 +861,42 @@ export async function slettKlokkeløp(config: ServerConfig, kode: string, id: st
   )
 }
 
+// --- Rapporter til karttegneren, se lib/kartrapport.ts ---------------------
+
+/** Koden serveren svarer med når noen andre har lagret rapporten i mellomtiden. */
+export const ENDRET_AV_ANDRE = 'endret-av-andre'
+
+export function hentKartrapporter(config: ServerConfig, kode: string): Promise<Kartrapport[]> {
+  return kall<Kartrapport[]>(config, `/api/events/${encodeURIComponent(kode)}/kartrapporter`)
+}
+
+/**
+ * Lagrer rapporten. `forrige` er `endret` på utgaven den bygger på (ingen for
+ * en ny). Har andre lagret siden, kastes en `ServerFeil` med `ENDRET_AV_ANDRE`.
+ * `av` er navnet på den som lagrer, når serveren ikke kjenner brukeren.
+ */
+export function lagreKartrapport(
+  config: ServerConfig,
+  kode: string,
+  rapport: Kartrapport,
+  forrige: string | undefined,
+  av?: string,
+): Promise<Kartrapport> {
+  return kall<Kartrapport>(
+    config,
+    `/api/events/${encodeURIComponent(kode)}/kartrapporter/${encodeURIComponent(rapport.id)}`,
+    { method: 'PUT', body: JSON.stringify({ rapport, forrige, av }) },
+  )
+}
+
+export async function slettKartrapport(config: ServerConfig, kode: string, id: string): Promise<void> {
+  await kall(
+    config,
+    `/api/events/${encodeURIComponent(kode)}/kartrapporter/${encodeURIComponent(id)}`,
+    { method: 'DELETE' },
+  )
+}
+
 // --- Gjestelenker: enkelte løyper til en kontrollør ------------------------
 
 /** Lenkene til enkelte løyper i arrangementet. Bare for eieren. */
@@ -1215,6 +1310,25 @@ export async function sendPosisjon(
     config,
     `/api/events/${encodeURIComponent(kode)}/posisjoner/${encodeURIComponent(enhet)}`,
     { method: 'PUT', body: JSON.stringify(melding) },
+  )
+}
+
+/**
+ * Sier fra om denne enheten i arrangementet, og får de andre tilbake. Se
+ * lib/tilstede.ts. `keepalive` så meldingen om at man går, kommer fram også
+ * når siden lukkes.
+ */
+export async function sendTilstede(
+  config: ServerConfig,
+  kode: string,
+  enhet: string,
+  melding: Tilstedemelding,
+  keepalive = false,
+): Promise<DeltTilstede[]> {
+  return kall<DeltTilstede[]>(
+    config,
+    `/api/events/${encodeURIComponent(kode)}/tilstede/${encodeURIComponent(enhet)}`,
+    { method: 'PUT', body: JSON.stringify(melding), ...(keepalive ? { keepalive: true } : {}) },
   )
 }
 

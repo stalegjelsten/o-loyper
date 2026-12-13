@@ -212,6 +212,102 @@ describe('kvalitetskontroll (Event Audit)', () => {
     expect(base.courses.length).toBe(1)
   })
 
+  describe('postkode under 31', () => {
+    it('advarer om en kode under 31 i bruk, men ikke om koder med bokstaver', () => {
+      const e = grunnEvent()
+      const controls = e.controls.map((c) =>
+        c.id === '31' ? { ...c, code: '30' } : c.id === '32' ? { ...c, code: 'A1' } : c,
+      )
+      const funn = kvalitetskontroll(grunnEvent({ controls })).filter((f) => f.kategori === 'lav-kode')
+      expect(funn.map((f) => f.postId)).toEqual(['31'])
+      expect(funn[0]!.alvor).toBe('advarsel')
+    })
+  })
+
+  describe('jevnlange strekk', () => {
+    // Poster langs en sikksakk, alle strekk like lange (200 m).
+    const sikksakk = (lengder: number[]) => {
+      const controls: EventData['controls'] = [{ id: 's', kind: 'start', x: 0, y: 0, descriptions: [] }]
+      let x = 0
+      lengder.forEach((l, i) => {
+        x += l / 10
+        controls.push({
+          id: `p${i}`,
+          kind: 'normal',
+          code: String(31 + i),
+          x,
+          y: i % 2 === 0 ? 0 : 0.01,
+          descriptions: [{ box: 'D', ref: '1.1' }],
+        })
+      })
+      controls.push({ id: 'm', kind: 'finish', x: x + 1, y: 0, descriptions: [] })
+      return grunnEvent({
+        controls,
+        courses: [{ id: 'c1', name: 'H21', controlIds: controls.map((c) => c.id), lengthM: 0 }],
+      })
+    }
+    const jevn = (e: EventData) =>
+      kvalitetskontroll(e, { minVinkelDeg: 0 }).filter((f) => f.kategori === 'jevnlange-strekk')
+
+    it('melder fra når strekkene er nesten like lange', () => {
+      const [f, ...resten] = jevn(sikksakk([200, 210, 190, 200, 205, 195, 200]))
+      expect(resten).toEqual([])
+      expect(f!.alvor).toBe('info')
+      expect(f!.detalj).toContain('7 strekk')
+    })
+
+    it('er fornøyd med variasjon i lengdene', () => {
+      expect(jevn(sikksakk([100, 600, 150, 900, 120, 300, 200]))).toEqual([])
+    })
+
+    it('sier ingenting om en kort løype', () => {
+      expect(jevn(sikksakk([200, 200, 200]))).toEqual([])
+    })
+  })
+
+  describe('meldepost på gaflet post', () => {
+    const gaflet = () => {
+      const ppen = `<?xml version="1.0" encoding="utf-8"?>
+<course-scribe-event>
+  <event id="1"><title>Stafett</title><map kind="OCAD" scale="10000">k.ocd</map></event>
+  <control id="1" kind="start"><location x="0" y="0" /></control>
+  <control id="2" kind="normal"><code>31</code><location x="20" y="0" /><description box="D" iof-2004-ref="1.1" /></control>
+  <control id="3" kind="normal"><code>32</code><location x="40" y="15" /><description box="D" iof-2004-ref="1.1" /></control>
+  <control id="4" kind="normal"><code>33</code><location x="40" y="-15" /><description box="D" iof-2004-ref="1.1" /></control>
+  <control id="5" kind="normal"><code>34</code><location x="60" y="0" /><description box="D" iof-2004-ref="1.1" /></control>
+  <control id="6" kind="finish"><location x="80" y="0" /></control>
+  <course id="1" kind="normal" order="1"><name>Stafett</name><first course-control="1" /></course>
+  <course-control id="1" control="1"><next course-control="2" /></course-control>
+  <course-control id="2" control="2"><next course-control="3" /></course-control>
+  <course-control id="3" control="5"><next course-control="4" /></course-control>
+  <course-control id="4" control="6" />
+</course-scribe-event>`
+      let u = startUtkast(parsePpen(ppen))
+      u = lagGafling(u, '1', 1, 'gafling', 2)
+      u = settInnIVariant(u, '1', 'A', 'pp:3', 1)
+      u = settInnIVariant(u, '1', 'B', 'pp:4', 1)
+      return u.event
+    }
+    const melde = (meldeposter: string[]) =>
+      kvalitetskontroll(gaflet(), { meldeposter: new Set(meldeposter) }).filter(
+        (f) => f.kategori === 'meldepost-gaflet',
+      )
+
+    it('advarer når meldeposten bare er i en av greinene', () => {
+      const [f, ...resten] = melde(['pp:3'])
+      expect(resten).toEqual([])
+      expect(f!.tittel).toContain('Meldepost 32')
+    })
+
+    it('er fornøyd med en meldepost alle løper innom', () => {
+      expect(melde(['pp:2', 'pp:5'])).toEqual([])
+    })
+
+    it('sier ingenting uten meldeposter', () => {
+      expect(kvalitetskontroll(gaflet()).some((f) => f.kategori === 'meldepost-gaflet')).toBe(false)
+    })
+  })
+
   it('fanger poster utenfor utsnittet', () => {
     const event = grunnEvent({
       utskrift: { område: { minX: -5, minY: -5, maxX: 35, maxY: 45 } },

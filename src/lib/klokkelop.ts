@@ -39,6 +39,96 @@ export interface Løpsløype {
    * spør klokka hvilken løperen løper, og resultatene fordeles på dem.
    */
   klasser?: string[]
+  /**
+   * Reglene når løypa er en poengløype (score-O, `Course.art === 'poeng'`):
+   * postene tas i hvilken som helst rekkefølge, og resultatet er poengene
+   * innenfor makstida. Uten feltet er det en vanlig løype i rekkefølge.
+   */
+  poeng?: Poengregler
+}
+
+/**
+ * Poengorientering (score-O): løperen har en makstid og tar så mange poster
+ * hen rekker, i den rekkefølgen hen vil. Hver post gir poengene sine én gang,
+ * og den som kommer for sent i mål, får trukket poeng for hvert påbegynte
+ * minutt. Kommer løperen mer enn `grense` minutter for sent, teller ikke
+ * resultatet. Flest poeng vinner; ved likt vinner den raskeste.
+ */
+export interface Poengregler {
+  /** Poengene for hver post i `stemplingsposter` (målet har 0). */
+  verdier: number[]
+  /** Makstida i sekunder. */
+  makstid: number
+  /** Poeng trukket per påbegynt minutt over makstida. */
+  trekk: number
+  /** Minutter over makstida før resultatet ikke teller. `null`: ingen grense. */
+  grense: number | null
+}
+
+export const MAKSTID_STANDARD_MIN = 45
+export const GRENSE_STANDARD_MIN = 30
+
+/** Poengene et resultat i en poengløype gir. */
+export interface Poengsum {
+  /** Poengene for postene som er tatt. */
+  poeng: number
+  /** Poengene som er trukket for å komme for sent. */
+  trekk: number
+  /** Poeng minus trekk, aldri under null. */
+  sum: number
+  /** Antall poster som er tatt (uten målet). */
+  antall: number
+  /** Tiden i mål, eller ved siste post uten mål. `null` uten. */
+  tid: number | null
+  /** Sekunder over makstida. */
+  over: number
+  /** Mer enn `grense` minutter over: resultatet teller ikke. */
+  forSent: boolean
+}
+
+/** Sann når løypa i løpet er en poengløype. */
+export function erPoengløp(løype: Pick<Løpsløype, 'poeng'> | null | undefined): løype is { poeng: Poengregler } {
+  return Boolean(løype?.poeng)
+}
+
+/** Om løypa har mål sist blant postene som stemples. */
+function harMål(løype: Pick<Løpsløype, 'poster'>): boolean {
+  return løype.poster.at(-1)?.[3] === 'm'
+}
+
+/**
+ * Poengene for et resultat: postene som er tatt, trekket for tiden over
+ * makstida (per påbegynte minutt), og summen.
+ */
+export function poengFor(
+  r: Pick<Løpsresultat, 'tider'>,
+  løype: Pick<Løpsløype, 'poster' | 'poeng'>,
+): Poengsum {
+  const regler = løype.poeng ?? { verdier: [], makstid: 0, trekk: 0, grense: null }
+  const poster = stemplingsposter(løype)
+  let poeng = 0
+  let antall = 0
+  let sist: number | null = null
+  r.tider.forEach((t, i) => {
+    if (t === null) return
+    if (sist === null || t > sist) sist = t
+    if (poster[i]?.[3] === 'm') return
+    antall++
+    poeng += regler.verdier[i] ?? 0
+  })
+  const målIndeks = poster.length - 1
+  const tid = harMål(løype) ? (r.tider[målIndeks] ?? null) : sist
+  const over = tid !== null && regler.makstid > 0 ? Math.max(0, tid - regler.makstid) : 0
+  const trekk = Math.ceil(over / 60) * regler.trekk
+  const forSent = regler.grense !== null && over > regler.grense * 60
+  return { poeng, trekk, sum: Math.max(0, poeng - trekk), antall, tid, over, forSent }
+}
+
+/** «45 min», eller «1 t 30 min». */
+export function minuttTekst(sekunder: number): string {
+  const min = Math.round(sekunder / 60)
+  const t = Math.floor(min / 60)
+  return t > 0 ? `${t} t${min % 60 ? ` ${min % 60} min` : ''}` : `${min} min`
 }
 
 /**
@@ -213,14 +303,24 @@ export function stemplingsposter(løype: Pick<Løpsløype, 'poster'>): Løpspost
   return løype.poster.filter((p) => p[3] !== 's')
 }
 
-export function resultatstatus(r: Løpsresultat): Resultatstatus {
+/**
+ * Hvor løperen står. I en poengløype (`løype` med `poeng`) mangler ingen
+ * poster: resultatet er godkjent når målet er stemplet (eller løypa ikke
+ * har mål) og løperen ikke kom mer enn `grense` minutter for sent.
+ */
+export function resultatstatus(r: Løpsresultat, løype?: Pick<Løpsløype, 'poster' | 'poeng'> | null): Resultatstatus {
   if (!r.ferdig) return 'underveis'
+  if (løype && erPoengløp(løype)) {
+    const p = poengFor(r, løype)
+    return p.tid === null || p.forSent ? 'mangler' : 'ok'
+  }
   return r.tider.every((t) => t !== null) ? 'ok' : 'mangler'
 }
 
 /** Tiden i mål, eller ved siste post når løypa ikke har mål. `null` uten. */
-export function sluttid(r: Løpsresultat): number | null {
+export function sluttid(r: Løpsresultat, løype?: Pick<Løpsløype, 'poster' | 'poeng'> | null): number | null {
   if (!r.ferdig || r.tider.length === 0) return null
+  if (løype && erPoengløp(løype)) return poengFor(r, løype).tid
   return r.tider[r.tider.length - 1]
 }
 
@@ -246,15 +346,26 @@ export function strekktider(r: Løpsresultat): (number | null)[] {
 
 /**
  * Resultatene for én løype: fullført etter tid, så de som mangler poster
- * (flest stemplet først), og til slutt de som er ute.
+ * (flest stemplet først), og til slutt de som er ute. I en poengløype er
+ * de fullførte ordnet etter poengsummen, og ved lik sum etter tiden.
  */
-export function resultatliste(resultater: Løpsresultat[]): Løpsresultat[] {
+export function resultatliste(
+  resultater: Løpsresultat[],
+  løype?: Pick<Løpsløype, 'poster' | 'poeng'> | null,
+): Løpsresultat[] {
   const rang = { ok: 0, mangler: 1, underveis: 2 } as const
   const stemplet = (r: Løpsresultat) => r.tider.filter((t) => t !== null).length
+  const poeng = løype && erPoengløp(løype) ? løype : null
   return [...resultater].sort((a, b) => {
-    const sa = resultatstatus(a)
-    const sb = resultatstatus(b)
+    const sa = resultatstatus(a, løype)
+    const sb = resultatstatus(b, løype)
     if (sa !== sb) return rang[sa] - rang[sb]
+    if (poeng && sa !== 'underveis') {
+      const pa = poengFor(a, poeng)
+      const pb = poengFor(b, poeng)
+      if (pa.sum !== pb.sum) return pb.sum - pa.sum
+      return (pa.tid ?? Infinity) - (pb.tid ?? Infinity)
+    }
     if (sa === 'ok') return (sluttid(a) ?? 0) - (sluttid(b) ?? 0)
     if (sa === 'mangler') return stemplet(b) - stemplet(a)
     return b.start - a.start
@@ -279,6 +390,12 @@ export interface Sammenlignet {
    * tid, og får selv ingen plass.
    */
   strekk: { tid: number | null; plass: number | null; bak: number | null; hjelp: boolean }[]
+  /**
+   * I en poengløype: poengene, og hvor mange poeng bak vinneren. Strekkene
+   * er da tiden ved hver post (strekk mellom ulike poster kan ikke
+   * sammenlignes), uten plass og uten beste.
+   */
+  poeng?: Poengsum & { bak: number | null }
 }
 
 /**
@@ -286,7 +403,11 @@ export interface Sammenlignet {
  * strekk tiden, plassen og hvor langt bak den beste strekktiden. Et strekk
  * etter en post som mangler, har ingen tid: det ville vært to strekk i ett.
  */
-export function sammenlign(resultater: Løpsresultat[]): Sammenlignet[] {
+export function sammenlign(
+  resultater: Løpsresultat[],
+  løype?: Pick<Løpsløype, 'poster' | 'poeng'> | null,
+): Sammenlignet[] {
+  if (løype && erPoengløp(løype)) return sammenlignPoeng(resultater, løype)
   const liste = resultatliste(resultater)
   const strekkAv = liste.map((r) => {
     let forrige: number | null = 0
@@ -333,6 +454,46 @@ export function sammenlign(resultater: Løpsresultat[]): Sammenlignet[] {
   })
 }
 
+/** `sammenlign` for en poengløype: etter poengsummen, med tiden ved hver post. */
+function sammenlignPoeng(
+  resultater: Løpsresultat[],
+  løype: Pick<Løpsløype, 'poster'> & { poeng: Poengregler },
+): Sammenlignet[] {
+  const liste = resultatliste(resultater, løype)
+  const vinner = liste.find((r) => resultatstatus(r, løype) === 'ok')
+  const vinnersum = vinner ? poengFor(vinner, løype).sum : null
+  const vinnertid = vinner ? poengFor(vinner, løype).tid : null
+  let plass = 0
+  return liste.map((r) => {
+    const status = resultatstatus(r, løype)
+    const p = poengFor(r, løype)
+    if (status === 'ok') plass++
+    const ok = status === 'ok'
+    return {
+      resultat: r,
+      status,
+      plass: ok ? plass : null,
+      tid: ok ? p.tid : null,
+      // Tiden bak teller bare mellom dem med like mange poeng.
+      bak: ok && p.tid !== null && vinnertid !== null && p.sum === vinnersum ? p.tid - vinnertid : null,
+      strekk: r.tider.map((t, i) => ({ tid: t, plass: null, bak: null, hjelp: medHjelp(r, i) })),
+      poeng: { ...p, bak: ok && vinnersum !== null ? vinnersum - p.sum : null },
+    }
+  })
+}
+
+/**
+ * Postene i en poengløype i rekkefølgen løperen tok dem: indeksene i
+ * `tider`, etter tiden. Målet står sist, når det er stemplet.
+ */
+export function besøksrekkefølge(r: Pick<Løpsresultat, 'tider'>): number[] {
+  return r.tider
+    .map((t, i) => ({ t, i }))
+    .filter((x): x is { t: number; i: number } => x.t !== null)
+    .sort((a, b) => a.t - b.t || a.i - b.i)
+    .map((x) => x.i)
+}
+
 /** Om strekket inn til post `i` ble løpt med hjelp på klokka. */
 export function medHjelp(r: Pick<Løpsresultat, 'hjelp'>, i: number): boolean {
   return r.hjelp?.includes(i) ?? false
@@ -346,11 +507,17 @@ export function medHjelp(r: Pick<Løpsresultat, 'hjelp'>, i: number): boolean {
 export function plassering(
   resultater: Løpsresultat[],
   id: string,
-): { plass: number; av: number; bak: number } | null {
-  const tabell = sammenlign(resultater)
+  løype?: Pick<Løpsløype, 'poster' | 'poeng'> | null,
+): { plass: number; av: number; bak: number; poeng?: number; poengbak?: number } | null {
+  const tabell = sammenlign(resultater, løype)
   const meg = tabell.find((s) => s.resultat.id === id)
-  if (!meg || meg.plass === null || meg.bak === null) return null
-  return { plass: meg.plass, av: tabell.filter((s) => s.plass !== null).length, bak: meg.bak }
+  if (!meg || meg.plass === null) return null
+  const av = tabell.filter((s) => s.plass !== null).length
+  if (meg.poeng) {
+    return { plass: meg.plass, av, bak: meg.bak ?? 0, poeng: meg.poeng.sum, poengbak: meg.poeng.bak ?? 0 }
+  }
+  if (meg.bak === null) return null
+  return { plass: meg.plass, av, bak: meg.bak }
 }
 
 // --- Brikketider fra Eventor ---------------------------------------------------
@@ -495,17 +662,26 @@ export function brikkeradFor(resultater: readonly Løpsresultat[], r: Løpsresul
  * stemples ikke, og er ikke med. `null` når løypa ikke har noe å stemple.
  */
 export function byggLøpsløype(
-  course: Pick<Course, 'id' | 'name' | 'controlIds' | 'lengthM' | 'klasser'>,
+  course: Pick<Course, 'id' | 'name' | 'controlIds' | 'lengthM' | 'klasser' | 'art' | 'poeng'>,
   controls: Control[],
   statuser: Map<string, ControlStatus>,
   tilWgs84: (x: number, y: number) => { lat: number; lon: number },
+  /** Makstida, trekket og grensen i en poengløype; ellers standardverdiene. */
+  regler?: Partial<Omit<Poengregler, 'verdier'>>,
 ): Løpsløype | null {
   const påId = new Map(controls.map((c) => [c.id, c]))
   const numre = spesialnumre(controls)
   const poster: Løpspost[] = []
+  const erPoeng = course.art === 'poeng'
+  const verdier: number[] = []
+  const sett = new Set<string>()
   for (const id of course.controlIds) {
     const c = påId.get(id)
     if (!c || (c.kind !== 'start' && c.kind !== 'normal' && c.kind !== 'finish')) continue
+    // I en poengløype gir hver post poeng én gang, og står én gang.
+    if (erPoeng && sett.has(id)) continue
+    sett.add(id)
+    if (c.kind !== 'start') verdier.push(erPoeng && c.kind === 'normal' ? poengverdi(course.poeng?.[id]) : 0)
     const s = statuser.get(id)
     const p = posisjon(c, s)
     const { lat, lon } = tilWgs84(p.x, p.y)
@@ -521,7 +697,61 @@ export function byggLøpsløype(
     lengde: Math.round(course.lengthM || 0),
     poster,
     ...(klasser.length > 0 ? { klasser } : {}),
+    ...(erPoeng ? { poeng: poengregler(verdier, regler) } : {}),
   }
+}
+
+function poengverdi(p: unknown): number {
+  return typeof p === 'number' && Number.isFinite(p) && p > 0 ? Math.min(MAKS_POENG, Math.round(p)) : 0
+}
+
+const MAKS_POENG = 1000
+const MAKS_MAKSTID_S = 24 * 3600
+
+/**
+ * Reglene for en poengløype: verdiene til postene, og makstida, trekket og
+ * grensen som er gitt, ellers standard. Trekket er som standard den minste
+ * postverdien per minutt (1 når postene ikke har poeng).
+ */
+export function poengregler(verdier: number[], regler?: Partial<Omit<Poengregler, 'verdier'>>): Poengregler {
+  const positive = verdier.filter((v) => v > 0)
+  const trekkStandard = positive.length > 0 ? Math.min(...positive) : 1
+  const makstid = regler?.makstid
+  const trekk = regler?.trekk
+  const grense = regler?.grense
+  return {
+    verdier: verdier.map(poengverdi),
+    makstid:
+      typeof makstid === 'number' && Number.isFinite(makstid) && makstid > 0
+        ? Math.min(MAKS_MAKSTID_S, Math.round(makstid))
+        : MAKSTID_STANDARD_MIN * 60,
+    trekk:
+      typeof trekk === 'number' && Number.isFinite(trekk) && trekk >= 0
+        ? Math.min(MAKS_POENG, Math.round(trekk))
+        : trekkStandard,
+    grense:
+      grense === null
+        ? null
+        : typeof grense === 'number' && Number.isFinite(grense) && grense >= 0
+          ? Math.min(24 * 60, Math.round(grense))
+          : GRENSE_STANDARD_MIN,
+  }
+}
+
+/** Reglene for en poengløype fra en kropp, med `antall` poster å stemple; `null` ellers. */
+export function lesPoengregler(rå: unknown, antall: number): Poengregler | null {
+  if (!rå || typeof rå !== 'object') return null
+  const { verdier, makstid, trekk, grense } = rå as Record<string, unknown>
+  if (!Array.isArray(verdier) || verdier.length !== antall) return null
+  if (typeof makstid !== 'number' || !(makstid > 0)) return null
+  return poengregler(
+    (verdier as unknown[]).map((v) => poengverdi(v)),
+    {
+      makstid,
+      ...(typeof trekk === 'number' ? { trekk } : {}),
+      grense: grense === null ? null : typeof grense === 'number' ? grense : undefined,
+    },
+  )
 }
 
 const MAKS_KLASSER = 40
@@ -658,12 +888,16 @@ export function lesLøpsløype(rå: unknown): Løpsløype | null {
   }
   // Uten en post å stemple er det ikke noe å løpe.
   if (!lest.some((p) => p[3] !== 's')) return null
+  const rånPoeng = (rå as Record<string, unknown>).poeng
+  const poeng = rånPoeng ? lesPoengregler(rånPoeng, lest.filter((p) => p[3] !== 's').length) : null
+  if (rånPoeng && !poeng) return null
   return {
     id,
     navn: typeof navn === 'string' && navn.trim() ? navn.trim().slice(0, 60) : id,
     lengde: typeof lengde === 'number' && Number.isFinite(lengde) ? Math.max(0, Math.round(lengde)) : 0,
     poster: lest,
     ...(klasser.length > 0 ? { klasser } : {}),
+    ...(poeng ? { poeng } : {}),
   }
 }
 

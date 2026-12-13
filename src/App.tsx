@@ -1,5 +1,6 @@
-import { settKlubbprofil } from './lib/klubbprofil'
+import { settKlubbprofil, useKlubbprofil } from './lib/klubbprofil'
 import { settKlubbensFarger } from './lib/klubbensFarger'
+import { settKlubbensLogoer } from './lib/klubbensLogoer'
 import { appnavn } from './lib/appnavn'
 import { visesUtenLøype } from './lib/kutting'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -23,6 +24,7 @@ import {
   Crop,
   PencilRuler,
   FileDiff,
+  FileStack,
   GitCompare,
   GitMerge,
   Crosshair,
@@ -66,6 +68,7 @@ import { AnnotationList } from './components/AnnotationList'
 import { ControlSheet } from './components/ControlSheet'
 import { ControlList } from './components/ControlList'
 import type { InnstillingerFane } from './components/InnstillingerDialog'
+import type { KartpaatrykkKilde } from './components/Kartpaatrykkvalg'
 import type { VeiviserSteg } from './components/OppsettVeiviser'
 import { kilderForFletting } from './lib/kartfletting'
 import type { JusterPost } from './components/JusteringDialog'
@@ -114,16 +117,25 @@ import {
 import { useMinTilgang } from './lib/minTilgang'
 import { type Bruker, type MittArrangement, NIVÅNAVN } from './lib/tilgang'
 import type { Kartarkivliste } from './lib/kartarkiv'
+import { kartId, originaler, type Kartrapport } from './lib/kartrapport'
+import { filkart, husketeOriginaler } from './lib/originalfiler'
+import type { Rapportlager } from './components/KartrapportDialog'
+import type { Sammenligningskilde } from './components/Kartsammenligning'
 import type { Kartinfo } from './lib/kartinfo'
 import { MODUSFORKLARING, MODUSNAVN } from './lib/gjestelenke'
 import {
   hentFraKartarkiv,
   hentKartarkiv,
+  hentKartrapporter,
+  lagreKartrapport,
+  slettKartrapport,
   hentMineArrangementer,
   hentStandardServer,
+  hentStatuser,
   hentTjenesteoppsett,
   hentKlubbprofil,
   hentKlubbfarger,
+  hentKlubblogoer,
   hentØkt,
   sammeOpprinnelse,
   type ServerConfig,
@@ -250,14 +262,16 @@ import {
   ryddAvkryssinger,
   type Oppgave,
 } from './lib/oppgaver'
-import { kjenteTagger, medTagg } from './lib/tagger'
+import { harTagg, kjenteTagger, medTagg, taggerPå } from './lib/tagger'
 import { kjenteNavn as samleNavn, medTildeling, erMin } from './lib/tildeling'
 import { iLøypeorden } from './lib/loypeorden'
 import { aktiveSteg, erUtsatt, nesteSteg, tellStatuser } from './lib/status'
 import { erFersk, ferskI, gpsFeiltekst } from './lib/gpsalder'
 import { STRENG_STANDARD } from './lib/streng'
 import { bareValgte, feltendringer, medFeltendringer } from './lib/commit'
-import { erEndret, oppsummer, startUtkast, type Løypeutkast } from './lib/loypelegging'
+import { TilstedeKnapp, useTilstede, type Tilstandsleser } from './components/Tilstede'
+import { iVeienTekst } from './lib/tilstede'
+import { erEndret, medArrangementsnavn, oppsummer, startUtkast, type Løypeutkast } from './lib/loypelegging'
 import { isOcad } from './lib/courseFile'
 import { filtype, useVinduslipp, type Slipp } from './lib/filslipp'
 import { erFlyttet, kortKode } from './lib/control'
@@ -282,7 +296,11 @@ import {
 } from './lib/layoutverktoy'
 import { lagreUtskriftsvalg, lesUtskriftsvalg } from './lib/trykk/utskriftsminne'
 import type { Profilpaatrykk } from './lib/trykk/utskriftsprofil'
-import { delteUtgaver, type Utskriftsutgaver } from './lib/trykk/utgaver'
+import { delteUtgaver, INGEN_UTGAVER, type Utskriftsutgaver } from './lib/trykk/utgaver'
+import { klubbpaatrykk, medKlubbutskrift, medNormen, NORMPAATRYKK, valgtUtskrift } from './lib/trykk/klubbutskrift'
+import type { Klubbutskrift } from './lib/klubbprofilformat'
+import type { Kartsymbol } from './lib/trykk/symboljustering'
+import { løpstypeFor, trinnFor, type Løpstype } from './lib/lopstype'
 import { sammeDelte } from './lib/trykk/delteUtgaver'
 import { VerktoyMeny, Verktoyliste, type Verktoy } from './components/VerktoyMeny'
 import { HjelpDialog, Omvisning } from './components/Hjelp'
@@ -326,6 +344,7 @@ const KlokkeDialog = lazyNamed(() => import('./components/KlokkeDialog'), 'Klokk
 const KartinfoDialog = lazyNamed(() => import('./components/KartinfoDialog'), 'KartinfoDialog')
 const OppsettVeiviser = lazyNamed(() => import('./components/OppsettVeiviser'), 'OppsettVeiviser')
 const KartendringerDialog = lazyNamed(() => import('./components/KartendringerDialog'), 'KartendringerDialog')
+const KartrapportDialog = lazyNamed(() => import('./components/KartrapportDialog'), 'KartrapportDialog')
 const KartflettingDialog = lazyNamed(() => import('./components/KartflettingDialog'), 'KartflettingDialog')
 const Kartsammenligning = lazyNamed(() => import('./components/Kartsammenligning'), 'Kartsammenligning')
 const SporDialog = lazyNamed(() => import('./components/SporDialog'), 'SporDialog')
@@ -458,6 +477,11 @@ function erSkrivbart(mål: EventTarget | null): boolean {
   if (mål.tagName !== 'INPUT') return false
   const type = (mål as HTMLInputElement).type
   return !['button', 'checkbox', 'radio', 'range', 'color', 'file', 'submit', 'reset', 'image'].includes(type)
+}
+
+/** Id-ene til postene i en løypeversjon på enheten, til statuslinja på startsida. */
+async function hentPostIder(courseRevId: string): Promise<string[] | undefined> {
+  return (await db.getCourseRevision(courseRevId))?.event.controls.map((c) => c.id)
 }
 
 export default function App() {
@@ -629,6 +653,11 @@ export default function App() {
   const [klokkeDialog, setKlokkeDialog] = useState(false)
   const [kartopplysninger, setKartopplysninger] = useState(false)
   const [kartendringer, setKartendringer] = useState(false)
+  /**
+   * «Rapporter til karttegneren» (`KartrapportDialog`, lib/kartrapport.ts),
+   * med rapporten som skal stå åpen.
+   */
+  const [kartrapporter, setKartrapporter] = useState<{ åpne?: string } | null>(null)
   /**
    * To kart ved siden av hverandre (`Kartsammenligning`): kartversjonene som
    * står i hver rute, og en kartfil som er valgt i Kartfil og kartversjoner,
@@ -815,6 +844,8 @@ export default function App() {
    * fingeren viser plutselig noe annet, og da må det stå hvorfor.
    */
   const [versjonsvarsel, setVersjonsvarsel] = useState<string | null>(null)
+  /** Beskjeden om andre som kan komme i veien, lukket til den endrer seg. */
+  const [lukketIVeien, setLukketIVeien] = useState<string | null>(null)
   /**
    * Advarselen om at utkastet har noe en OCAD-løypefil ikke kan ta imot. Vises
    * første gang per arrangement (`ocadvarsel:<id>` på enheten), se
@@ -837,6 +868,22 @@ export default function App() {
     [serverConfig],
   )
 
+  /**
+   * Henter statusene til et delt løp fra serveren og fletter dem inn, når
+   * startsida vises: synken går bare mens løpet er åpent, og statuslinja på
+   * kortet skal ikke stå på det enheten så sist. Flettingen er den samme som
+   * synkens (det nyeste vinner, felt for felt), så det enheten ikke har sendt,
+   * blir stående. Sier om noe ble endret.
+   */
+  const oppdaterStatuser = useCallback(
+    async (e: StoredEvent): Promise<boolean> => {
+      if (!e.shareCode) return false
+      const fjerne = await hentStatuser(server, e.shareCode)
+      return fjerne.length > 0 && (await db.mergeRemoteStatuses(e.id, fjerne)) > 0
+    },
+    [server],
+  )
+
   // Om serveren er koblet til arrangørsystemet, se lib/arrangorsystem.ts. Svaret
   // huskes, så uten dekning gjelder det serveren sa sist. At den svarer, gir
   // også lenka til personvernerklæringen på startsida.
@@ -855,6 +902,10 @@ export default function App() {
         // Klubbens fargeoppsett til utskriften, husket på enheten.
         void hentKlubbfarger(server).then((f) => {
           if (aktiv && f) settKlubbensFarger(f)
+        })
+        // Klubbens logoer og sponsorer til logobanken, husket på enheten.
+        void hentKlubblogoer(server).then((l) => {
+          if (aktiv && l) settKlubbensLogoer(l)
         })
       })
     hent()
@@ -884,6 +935,9 @@ export default function App() {
     let aktiv = true
     void hentKlubbfarger(server).then((f) => {
       if (aktiv && f) settKlubbensFarger(f)
+    })
+    void hentKlubblogoer(server).then((l) => {
+      if (aktiv && l) settKlubbensLogoer(l)
     })
     return () => {
       aktiv = false
@@ -1925,15 +1979,27 @@ export default function App() {
     return (await db.getMap(loaded.stored.mapRevId))?.buffer
   }, [loaded])
 
+  /**
+   * Det siste grepet i et utkast, og et livstegn snart etter det, så de andre i
+   * laget ser at det redigeres. Se lib/tilstede.ts og `useTilstede` under.
+   */
+  const sisteGrep = useRef<{ i: 'kart' | 'løyper'; tid: number } | null>(null)
+  const tilstedePuls = useRef<() => void>(() => {})
+  const merkGrep = useCallback((i: 'kart' | 'løyper') => {
+    sisteGrep.current = { i, tid: Date.now() }
+    tilstedePuls.current()
+  }, [])
+
   const lagreKartutkast = useCallback(
     (utkast: Kartutkast | null) => {
       if (!loaded) return
+      merkGrep('kart')
       void db.setMeta(
         `kartutkast:${loaded.stored.id}`,
         utkast ? { rev: loaded.stored.mapRevId, utkast } : null,
       )
     },
-    [loaded],
+    [loaded, merkGrep],
   )
 
   /**
@@ -2294,6 +2360,7 @@ export default function App() {
   const lagreLøypeutkast = useCallback(
     (utkast: Løypeutkast | null) => {
       if (!loaded) return
+      merkGrep('løyper')
       void db.setMeta(
         `løypeutkast:${loaded.stored.id}`,
         utkast ? { rev: loaded.courseRev.id, utkast } : null,
@@ -2317,7 +2384,7 @@ export default function App() {
         setOcadVarsel(utkast)
       })
     },
-    [loaded],
+    [loaded, merkGrep],
   )
 
   // Leses på nytt når man går ut av løypeleggeren, og når en annen versjon tas
@@ -2397,7 +2464,7 @@ export default function App() {
     const kartfil = kart ? await db.getRevisionFile(kart) : undefined
     const ut = await lagOcadLøypefil(
       await svar.arrayBuffer(),
-      loaded.courseRev.event,
+      medArrangementsnavn(loaded.courseRev.event, loaded.stored.title),
       kartnavn,
       kartfil?.buffer,
     )
@@ -2413,7 +2480,7 @@ export default function App() {
     const kartnavn = kart
       ? revisionFileName(kart, loaded.stored, extensionOf(kart.fileName) || '.ocd')
       : undefined
-    const ppen = tilPurplePen(loaded.courseRev.event, kartnavn)
+    const ppen = tilPurplePen(medArrangementsnavn(loaded.courseRev.event, loaded.stored.title), kartnavn)
     lastNedFil(
       new Blob([await ppenForPurplePen(ppen.text)], { type: 'application/xml' }),
       revisionFileName(loaded.courseRev, loaded.stored, '.ppen'),
@@ -2717,6 +2784,22 @@ export default function App() {
   // Avspillingen fra «Se sporene» ligger bare i minnet og synkes ikke.
   const synkKode = loaded?.stored.avspilling ? null : (loaded?.stored.shareCode ?? null)
   const synkCourseRev = loaded?.stored.courseRevId ?? null
+
+  /** Rapportene til karttegneren på serveren, se lib/kartrapport.ts. Bare når løpet er delt. */
+  const personnavnRef = useRef<string | undefined>(undefined)
+  personnavnRef.current = person ? displayName(person) : undefined
+  const rapportlager = useMemo<Rapportlager | undefined>(
+    () =>
+      synkKode
+        ? {
+            hent: () => hentKartrapporter(server, synkKode),
+            lagre: (rapport, forrige) =>
+              lagreKartrapport(server, synkKode, rapport, forrige, personnavnRef.current),
+            slett: (id) => slettKartrapport(server, synkKode, id),
+          }
+        : undefined,
+    [server, synkKode],
+  )
   const synkMapRev = loaded?.stored.mapRevId ?? null
 
   // Arrangementet som er åpent, for synken: kommer det en georeferering fra en
@@ -2863,6 +2946,50 @@ export default function App() {
     }
   }, [synkKode, adapter, kjørSynk])
 
+  // Hvem som ellers er inne i arrangementet, og om de har noe ulagret eller
+  // usendt. Se lib/tilstede.ts. Ikke for en gjest: de andre skal ikke se
+  // gjestene, og gjesten ikke laget.
+  const lesTilstand = useCallback<Tilstandsleser>(async () => {
+    const åpnet = loadedRef.current
+    if (!åpnet) return { ulagretKart: 0, ulagretLøyper: false, usendt: 0 }
+    const id = åpnet.stored.id
+    const [kart, løyper] = await Promise.all([
+      db.getMeta<{ rev: string; utkast: Kartutkast }>(`kartutkast:${id}`),
+      db.getMeta<{ rev: string; utkast: Løypeutkast }>(`løypeutkast:${id}`),
+    ])
+    const ulagretKart =
+      kart && kart.rev === åpnet.stored.mapRevId
+        ? kart.utkast.nye.length +
+          Object.keys(kart.utkast.endret).length +
+          kart.utkast.slettet.length
+        : 0
+    const ulagretLøyper = Boolean(
+      løyper &&
+        løyper.rev === åpnet.courseRev.id &&
+        erEndret(åpnet.courseRev.event, løyper.utkast.event),
+    )
+    const grep = sisteGrep.current
+    return {
+      ulagretKart,
+      ulagretLøyper,
+      usendt: pendingRef.current,
+      ...(grep ? { endret: { i: grep.i, forMs: Date.now() - grep.tid } } : {}),
+    }
+  }, [])
+  const { andre: andreInne, puls } = useTilstede(
+    server,
+    gjest ? null : synkKode,
+    enhetId,
+    person ? displayName(person) : (innlogget?.navn ?? 'Uten navn'),
+    område,
+    lesTilstand,
+  )
+  tilstedePuls.current = puls
+  // Et nytt arrangement begynner uten grep.
+  useEffect(() => {
+    sisteGrep.current = null
+  }, [synkId])
+
   // Hvem serveren kjenner enheten som. Uten `await` i oppstarten: appen skal
   // starte like godt uten dekning.
   useEffect(() => {
@@ -2926,6 +3053,36 @@ export default function App() {
       avbrutt = true
     }
   }, [klar, arrangementÅpent, innlogget, server, kartarkivRunde])
+
+  // Er et arrangement åpnet uten at arkivet er hentet (en lenke rett inn),
+  // hentes det én gang: originalen i «Sammenlign kart» er ofte derfra.
+  useEffect(() => {
+    if (!arrangementÅpent || !innlogget || kartarkiv) return
+    let avbrutt = false
+    hentKartarkiv(server)
+      .then((svar) => {
+        if (!avbrutt) setKartarkiv(svar)
+      })
+      .catch(() => {})
+    return () => {
+      avbrutt = true
+    }
+  }, [arrangementÅpent, innlogget, kartarkiv, server])
+
+  /** Kartfilene fra arkivet som er hentet, så de ikke hentes på nytt for hver rute og rapport. */
+  const arkivfiler = useRef(new Map<string, Promise<ArrayBuffer>>())
+  const hentArkivfil = useCallback(
+    (id: string) => {
+      let p = arkivfiler.current.get(id)
+      if (!p) {
+        p = hentFraKartarkiv(server, id)
+        arkivfiler.current.set(id, p)
+        p.catch(() => arkivfiler.current.delete(id))
+      }
+      return p
+    },
+    [server],
+  )
 
   /**
    * Deler arrangementet: laster opp kart og løyper, og gir tilbake nøkkelen.
@@ -3502,7 +3659,8 @@ export default function App() {
       // igjen, den har ingen plass i fila.
       const lagret = loaded.stored.paatrykk
       const medPåtrykk: EventData = {
-        ...mål,
+        // Navnet på arrangementet blir tittelen i fila, se `medArrangementsnavn`.
+        ...medArrangementsnavn(mål, loaded.stored.title),
         ...(lagret?.utskriftsmålestokk ? { printScale: lagret.utskriftsmålestokk } : {}),
         ...(lagret?.modus ? { symbolstørrelse: lagret.modus } : {}),
         ...(lagret?.norm ? { kartnorm: lagret.norm } : {}),
@@ -3756,6 +3914,13 @@ export default function App() {
     () => kjenteTagger(statuses.values(), oppgaver.map((o) => o.tagg)),
     [statuses, oppgaver],
   )
+
+  /** Postene med taggen «Meldepost», som kvalitetskontrollen holder opp mot gaflingene. */
+  const meldeposter = useMemo(() => {
+    const ut = new Set<string>()
+    for (const s of statuses.values()) if (harTagg(taggerPå(s), 'Meldepost')) ut.add(s.controlId)
+    return ut
+  }, [statuses])
 
   /** Huker en oppgave av på den valgte posten, eller av igjen. */
   const avkryss = useCallback(
@@ -4078,6 +4243,56 @@ export default function App() {
   // Hvor mørkt kartet er, så postnumrene holder seg unna det mørkeste — det
   // samme PDF-en regner med. Bildekart har ingen trykkfarger å regne fra.
   const mørkekart = useMørkekart(kartRaster || loaded?.mapData.bilder ? undefined : kartRevId)
+
+  // Klubbens utskriftsinnstillinger, som oppsettveiviseren tilbyr ved siden
+  // av normen (lib/trykk/klubbutskrift.ts).
+  const klubbprofil = useKlubbprofil()
+  const klubbutskrift = useMemo<Klubbutskrift[]>(() => klubbprofil?.utskrift ?? [], [klubbprofil])
+  const velgUtskrift = useCallback(
+    async (valg: string | 'norm') => {
+      if (!loaded) return
+      const lilla = loaded.courseRev.event.blandLilla === false ? 'over' : 'under'
+      const fra = loaded.stored.utskriftsutgaver ?? INGEN_UTGAVER
+      if (valg === 'norm') {
+        lagreUtskriftsutgaver(medNormen(fra, lilla))
+        lagrePaatrykkoppsett(NORMPAATRYKK)
+        return
+      }
+      const k = klubbutskrift.find((u) => u.navn === valg)
+      if (!k) throw new Error(`Fant ikke «${valg}» i klubbprofilen.`)
+      // Norges forslag til ISOM 2030 regnes av symbolene i kartet.
+      let symboler: Kartsymbol[] = []
+      if (k.isom2030Norge && kartRevId && !kartRaster && !loaded.mapData.bilder) {
+        const { workerMotor } = await import('./lib/trykk/utskriftMotor')
+        const motor = workerMotor(async () => {
+          const kart = await db.getMap(kartRevId)
+          if (!kart) throw new Error('Fant ikke kartfila for arrangementet.')
+          return kart.buffer
+        }, kartRaster)
+        try {
+          symboler = (await motor.kartsymboler?.()) ?? []
+        } finally {
+          motor.avslutt()
+        }
+      }
+      lagreUtskriftsutgaver(medKlubbutskrift(fra, k, symboler, lilla))
+      lagrePaatrykkoppsett(klubbpaatrykk(k))
+    },
+    [loaded, klubbutskrift, kartRevId, kartRaster, lagreUtskriftsutgaver, lagrePaatrykkoppsett],
+  )
+
+  /**
+   * Løpstypen fra oppsettveiviseren (lib/lopstype.ts): trinnene og streng
+   * modus, som laget deler, og utskriften.
+   */
+  const velgLøpstype = useCallback(
+    async (type: Løpstype, utskrift: string | 'norm') => {
+      await velgUtskrift(utskrift)
+      await lagreInnstilling({ ...trinnFor(type), trinnoppsettUsendt: true })
+      if (loaded?.stored.shareCode) void kjørSynk()
+    },
+    [velgUtskrift, lagreInnstilling, loaded?.stored.shareCode, kjørSynk],
+  )
   useEffect(() => {
     if (!klokkeoppsett || !georef || !delingskode || !kartRevId) return
     if (klokkekartJobber.current) return
@@ -5460,6 +5675,61 @@ export default function App() {
     () => (loaded ? loaded.revisions.filter((r): r is MapRevision => r.kind === 'kart') : []),
     [loaded],
   )
+  /**
+   * Originalene «Sammenlign kart» kan holde kartet opp mot, utenom
+   * kartversjonene: filene fra disken som er åpnet før (lib/originalfiler.ts)
+   * og kartene i kartarkivet, først de arrangementet bygger på.
+   */
+  const sammenligningsoriginaler = (): Sammenligningskilde[] => {
+    const filer = husketeOriginaler().map(({ kart, buffer }) => ({
+      id: `husket:${kartId(kart)}`,
+      navn: kart.navn,
+      merknad: 'Fra disken',
+      hent: () => lesKartfil(buffer),
+      fil: async () => buffer,
+      rapportkart: kart,
+    }))
+    const brukt = new Set(alleKartversjoner.flatMap((r) => (r.arkivkart ? [r.arkivkart] : [])))
+    const vektor = /\.(ocd|omap|xmap)$/i
+    const arkiv = (kartarkiv?.kart ?? [])
+      .filter((a) => vektor.test(a.filnavn))
+      .sort((a, b) => Number(brukt.has(b.id)) - Number(brukt.has(a.id)))
+      .map((a) => ({ id: a.id, navn: a.navn }))
+    // Et kart arrangementet bygger på, som ikke står i lista (lista er ikke hentet).
+    for (const id of brukt) {
+      if (!arkiv.some((a) => a.id === id)) arkiv.unshift({ id, navn: 'Originalen i kartarkivet' })
+    }
+    return [
+      ...filer,
+      ...arkiv.map((a) => ({
+        id: `arkiv:${a.id}`,
+        navn: a.navn,
+        merknad: brukt.has(a.id) ? 'Kartarkivet, kartet bygger på det' : 'Kartarkivet',
+        hent: async () => lesKartfil(await hentArkivfil(a.id)),
+        fil: () => hentArkivfil(a.id),
+        rapportkart: { arkivId: a.id, navn: a.navn },
+      })),
+    ]
+  }
+
+  /** «Sammenlign kart» fra en lagret rapport: kartet i bruk mot originalen i rapporten. */
+  const sammenlignForRapport = (rapport: Kartrapport) => {
+    if (!loaded) return
+    const kilder = sammenligningsoriginaler()
+    const ider = new Set(kilder.map((k) => k.id))
+    const original = originaler(rapport)
+      .map((k) => (k.arkivId ? `arkiv:${k.arkivId}` : `husket:${kartId(k)}`))
+      .find((id) => ider.has(id))
+    const versjon = rapport.poster
+      .flatMap((p) => [p.etterKart.revId, p.førKart.revId])
+      .find((id) => id && id !== loaded.stored.mapRevId && loaded.nedlastbare.has(id))
+    setKartrapporter(null)
+    setSammenligning({
+      venstre: loaded.stored.mapRevId,
+      høyre: original ?? versjon ?? loaded.stored.mapRevId,
+    })
+  }
+
   const redigerteKart = useMemo(
     () => alleKartversjoner.filter((r) => Boolean(r.endringer)),
     [alleKartversjoner],
@@ -5476,6 +5746,11 @@ export default function App() {
       arkivkart: gjeldendeKartversjon?.kind === 'kart' ? (gjeldendeKartversjon.arkivkart ?? null) : null,
     }),
     [server, gjeldendeKartversjon],
+  )
+  /** Klubbens logoer og sponsorene fra arrangørsystemet i logobanken, se `lib/klubblogoer.ts`. */
+  const logokobling = useMemo(
+    () => ({ config: server, kode: synkKode }),
+    [server, synkKode],
   )
   const fletteKilder = useMemo(
     () =>
@@ -5660,6 +5935,9 @@ export default function App() {
               <ImportView
                 slipp={slipp}
                 existing={events}
+                hentStatuser={db.getStatuses}
+                hentPostIder={hentPostIder}
+                oppdaterStatuser={oppdaterStatuser}
                 person={person}
                 onEditName={() =>
                   innlogget ? setInnlogging(true) : setRedigererNavn(true)
@@ -5981,6 +6259,18 @@ export default function App() {
             ariaLabel: 'Kartendringer til karttegneren',
             onClick: () => setKartendringer(true),
           },
+        ]
+      : []),
+    ...(rapportlager && moduler.has('kart')
+      ? [
+          {
+            id: 'kartrapporter',
+            ikon: FileStack,
+            navn: 'Rapporter til karttegneren',
+            hjelp: 'Rapportene laget har lagret på serveren: rett kommentarene, legg til forskjeller og lag filene på nytt',
+            ariaLabel: 'Rapporter til karttegneren',
+            onClick: () => setKartrapporter({}),
+          } satisfies Verktoy,
         ]
       : []),
     ...(!moduler.has('kart')
@@ -6784,6 +7074,9 @@ export default function App() {
    * hører til ett område — løypevelgeren og kart/liste-vekslingen under
    * feltarbeidet — legges inn mellom dem.
    */
+  /** Andre som kan komme i veien for det som gjøres i området. Se lib/tilstede.ts. */
+  const iVeien = iVeienTekst(andreInne, område)
+
   const toppbar = (midt: ReactNode, sist: ReactNode) => (
     <div className="toppbar">
         <button
@@ -6812,6 +7105,7 @@ export default function App() {
           <span className="tittel">{loaded.stored.title}</span>
           <ChevronDown className="tittelpil" aria-hidden="true" />
         </button>
+        <TilstedeKnapp andre={andreInne} />
         {/* Den som bare har innsyn, skal se det uten å prøve seg fram: trykkene
             på postene gjør ingenting, og da må det stå hvorfor. */}
         {delt && tilgang?.styrt && !kanFøre && (
@@ -6927,6 +7221,18 @@ export default function App() {
           <button
             className="lukk"
             onClick={() => merkSett(ventendeMerker[0].id)}
+            aria-label="Lukk beskjeden"
+          >
+            <X aria-hidden="true" />
+          </button>
+        </p>
+      )}
+      {iVeien && iVeien !== lukketIVeien && (
+        <p className="versjonslinje tilstedelinje" role="status">
+          <span>{iVeien}</span>
+          <button
+            className="lukk"
+            onClick={() => setLukketIVeien(iVeien)}
             aria-label="Lukk beskjeden"
           >
             <X aria-hidden="true" />
@@ -7170,6 +7476,26 @@ export default function App() {
       </div>
     )
   })()
+  /** Valgene i Kartpåtrykk: i venstre rute i Utskrift, og i dialogen der ruta ikke finnes. */
+  const kartpåtrykkKilde: KartpaatrykkKilde | null = event
+    ? {
+        paatrykk,
+        paatrykkFraFil: event.printScale,
+        symbolstørrelseFraFil: event.symbolstørrelse,
+        kartnormFraFil: event.kartnorm,
+        størrelserFraFil: event.symbolforhold,
+        løypefilnavn: loaded.courseRev.fileName,
+        onEndrePaatrykk: (neste) =>
+          lagrePaatrykk(Object.keys(neste).length > 0 ? (neste as StoredEvent['paatrykk']) : undefined),
+        onNullstillPaatrykk: () => lagrePaatrykk(undefined),
+        løyper: event.courses.map((c) => ({
+          id: c.id,
+          navn: c.name,
+          ...(c.utskrift?.målestokk ? { målestokk: c.utskrift.målestokk } : {}),
+        })),
+        onEndrePaatrykkLøype: lagrePaatrykkLøype,
+      }
+    : null
   if (avspillingsside) return publikumsflate
 
   return (
@@ -7218,9 +7544,11 @@ export default function App() {
             meny={iLøypelegger && !bredSkjerm && menyverktoy.length > 0 ? menyknapp : null}
             åpneOppsett={åpneOppsett}
             åpneRapport={åpneRapport}
+            meldeposter={meldeposter}
             opptatt={!iLøypelegger || dialogOver}
             overstyrt={loaded.stored.paatrykk}
             onPaatrykk={åpnePaatrykkInnstilling}
+            kartpåtrykk={kartpåtrykkKilde ?? undefined}
             onKartopplysninger={() => setKartopplysninger(true)}
             versjoner={{
               merke: versjonsmerke,
@@ -7234,6 +7562,7 @@ export default function App() {
             fargejustering={loaded.stored.kartfarger}
             fargeoppsett={loaded.stored.kartfargeoppsett}
             klubbfarger={klubbfargekobling}
+            logokobling={logokobling}
             onFargejustering={lagreKartfarger}
             utskriftsprofiler={loaded.stored.utskriftsprofiler}
             utskriftsutgaver={loaded.stored.utskriftsutgaver}
@@ -7871,6 +8200,10 @@ export default function App() {
           treningskart={treningskart}
           onTreningskart={spesialkartValgt === null ? settTreningskart : undefined}
           moduler={moduler}
+          klubbutskrift={klubbutskrift}
+          utskriftValgt={valgtUtskrift(loaded.stored.utskriftsutgaver, klubbutskrift)}
+          løpstype={løpstypeFor(loaded.stored)}
+          onVelgLøpstype={kan('løyper') ? velgLøpstype : undefined}
           onStegEndret={(steg) =>
             setVeiviser((v) => (v ? { ...v, steg } : null))
           }
@@ -7966,6 +8299,29 @@ export default function App() {
         />
       )}
 
+      {kartrapporter && rapportlager && (
+        <KartrapportDialog
+          lager={rapportlager}
+          redigerteKart={redigerteKart}
+          kartversjoner={alleKartversjoner}
+          gjeldendeRevId={loaded.stored.mapRevId}
+          hentKart={async (revId) => {
+            const rad = await db.getMap(revId)
+            if (rad) return rad.buffer
+            const rev = await db.getRevision(revId)
+            if (!rev || !synkKode) return undefined
+            await hentFilTilRevisjon(server, synkKode, rev)
+            return (await db.getMap(revId))?.buffer
+          }}
+          hentArkivkart={hentArkivfil}
+          georef={georef}
+          event={loaded.stored}
+          åpneId={kartrapporter.åpne}
+          onSammenlign={sammenlignForRapport}
+          onClose={() => setKartrapporter(null)}
+        />
+      )}
+
       {sammenligning && (
         <Kartsammenligning
           kilder={[
@@ -7977,6 +8333,7 @@ export default function App() {
                     merknad: 'Ikke tatt i bruk',
                     hent: () => lesKartfil(sammenligning.ny!.buffer),
                     fil: async () => sammenligning.ny!.buffer,
+                    rapportkart: filkart(sammenligning.ny.fileName, sammenligning.ny.buffer.byteLength),
                   },
                 ]
               : []),
@@ -7998,8 +8355,15 @@ export default function App() {
                   if (!rad) throw new Error(`Kartfila for v${r.n} ligger ikke på denne enheten.`)
                   return rad.buffer
                 },
+                rapportkart: { revId: r.id, navn: `v${r.n} · ${r.fileName}` },
               })),
+            ...sammenligningsoriginaler(),
           ]}
+          rapportlager={rapportlager}
+          onÅpneRapport={(id) => {
+            setSammenligning(null)
+            setKartrapporter({ åpne: id })
+          }}
           venstre={sammenligning.venstre}
           høyre={sammenligning.høyre}
           lesFil={async (fil) => lesKartfil(await fil.arrayBuffer())}
@@ -8276,6 +8640,7 @@ export default function App() {
         <RapportDialog
           tittel={loaded.stored.title}
           event={utskriftsEvent}
+          meldeposter={meldeposter}
           // Et funn peker på en post eller en løype. Posten vises i kartet
           // under feltarbeidet, der postpanelet er.
           onHoppTil={({ postId, løypeId }) => {
@@ -8332,27 +8697,8 @@ export default function App() {
             controls.map((c) => statuses.get(c.id)?.state ?? 'planlagt'),
           )}
           onEndreSteg={(neste) => lagreTrinnoppsett({ steg: neste })}
-          paatrykk={paatrykk}
-          paatrykkFraFil={event!.printScale}
-          symbolstørrelseFraFil={event!.symbolstørrelse}
-          kartnormFraFil={event!.kartnorm}
-          størrelserFraFil={event!.symbolforhold}
-          løypefilnavn={loaded.courseRev.fileName}
-          onEndrePaatrykk={(neste) =>
-            lagrePaatrykk(
-              Object.keys(neste).length > 0
-                ? (neste as StoredEvent['paatrykk'])
-                : undefined,
-            )
-          }
-          onNullstillPaatrykk={() => lagrePaatrykk(undefined)}
-          løyper={event!.courses.map((c) => ({
-            id: c.id,
-            navn: c.name,
-            ...(c.utskrift?.målestokk ? { målestokk: c.utskrift.målestokk } : {}),
-          }))}
+          {...kartpåtrykkKilde!}
           startløype={innstillinger === 'paatrykk' ? paatrykkStartløype : null}
-          onEndrePaatrykkLøype={lagrePaatrykkLøype}
           calPoints={calPoints}
           mapScale={event!.mapScale}
           georefFraKart={georefFromMap(loaded.mapData.crs)}

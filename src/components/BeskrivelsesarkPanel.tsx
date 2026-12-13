@@ -157,7 +157,7 @@ export const BeskrivelsesarkPanel = memo(function BeskrivelsesarkPanel({
     ? sumPoeng > 0
       ? `${sumPoeng} p`
       : `${vanligePoster.length} poster`
-    : `${(visLengdeM / 1000).toFixed(1)} km`
+    : `${(visLengdeM / 1000).toFixed(1).replace(".", ",")} km`
   return (
     <div className="iof-ark-wrap">
       <table className="iof-ark" aria-label={`Postbeskrivelse for ${løypeTittel}`}>

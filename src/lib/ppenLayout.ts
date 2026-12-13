@@ -15,7 +15,7 @@ import type { Kartinfo } from './kartinfo'
 import { forLøype, type Paatrykk } from './kartnorm'
 import { gjeldendeArkplass } from './trykk/utskriftsvalg'
 import { layoutmålestokk, layoutPåArket } from './layoutPaArket'
-import { ALLE_POSTER, erstattTekstmakroer, iVisningen, objekterIVisningen } from './layoutverktoy'
+import { ALLE_POSTER, erstattTekstmakroer, iVisningen, MAKRO, objekterIVisningen } from './layoutverktoy'
 import { parsePpen, skrivLøyperPpen } from './ppen'
 import type { EventData, Kartobjekt } from './types'
 
@@ -69,7 +69,7 @@ export function layoutPerLøype(event: EventData, k: PpenLayoutKontekst): EventD
       const tekst =
         o.tekst === undefined || o.art !== 'tekst'
           ? o.tekst
-          : o.tekst.replace(/\$\((\w+)\)/g, (hele, navn: string) =>
+          : o.tekst.replace(MAKRO, (hele, navn: string) =>
               PURPLE_PEN_MAKROER.has(navn)
                 ? hele
                 : erstattTekstmakroer(hele, {

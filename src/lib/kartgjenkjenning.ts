@@ -1153,7 +1153,7 @@ function kolonneCRef(r: Retning): string {
 }
 
 /** Henter alle objektindekser hvis omsluttende boks overlapper søkesirkelen. */
-function hentNære(indeks: Kartindeks, x: number, y: number, radius: number): number[] {
+export function hentNære(indeks: Kartindeks, x: number, y: number, radius: number): number[] {
   const qMinX = x - radius
   const qMinY = y - radius
   const qMaxX = x + radius

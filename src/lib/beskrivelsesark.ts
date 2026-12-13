@@ -7,7 +7,14 @@ import {
   stilBrukerSekvens,
 } from './etikett'
 import { symbolSvg } from './iofSymbols'
-import { harGafling, variantLøype } from './gafling'
+import {
+  alleVarianterVisning,
+  GREINFARGER,
+  harGafling,
+  løypestruktur,
+  variantLøype,
+  type Strukturledd,
+} from './gafling'
 import { delvisning } from './loypedeler'
 import { beskrivPost, merkeradEtter, postrad, type Spesialrad } from './merking'
 import type { Beskrivelsesmodus, Control, Course, DescriptionBox, EventData } from './types'
@@ -34,6 +41,61 @@ export interface Beskrivelsesark {
 }
 
 const RUTE = 100
+/** Kilometer med én desimal og desimalkomma, som i `$(CourseLength)`. */
+const km = (m: number) => (m / 1000).toFixed(1).replace('.', ',')
+
+/**
+ * Oversikten over alle gaflingene: postene i den rekkefølgen løypestrukturen
+ * har dem, greinene etter hverandre med en linje foran hver («Grein A»,
+ * «Sløyfe B», og «Alle variantene» der de møtes), og numrene hver post har i variantene — de samme som står ved
+ * ringen på kartet. Radene bygges som for en vanlig løype med postene på
+ * rekke, så mål, merking og beskrivelser tegnes av den samme koden.
+ */
+function gaflingsoversikt(event: EventData, løype: Course) {
+  const visning = alleVarianterVisning(event, løype)
+  const ider: string[] = []
+  const greinFør = new Map<number, { tekst: string; farge?: string }[]>()
+  const sistIGrein = new Set<number>()
+  const linje = (tekst: string, farge?: string) => {
+    const ny = { tekst, ...(farge ? { farge } : {}) }
+    const l = greinFør.get(ider.length)
+    if (l) l.push(ny)
+    else greinFør.set(ider.length, [ny])
+  }
+  const gå = (ledd: Strukturledd[]) => {
+    ledd.forEach((l, plass) => {
+      if (l.slag === 'post') {
+        ider.push(l.postId)
+        return
+      }
+      // Streken over den første greina skiller den fra posten gaflingen går fra.
+      if (ider.length > 0) sistIGrein.add(ider.length - 1)
+      for (const [gi, g] of l.greiner.entries()) {
+        const navn = `${l.type === 'sløyfe' ? 'Sløyfe' : 'Grein'} ${g.bokstav}`
+        // Fargen greina har på kartet, se `greinfarger`.
+        const farge = GREINFARGER[gi % GREINFARGER.length]!.hex
+        if (g.innhold.length === 0) {
+          linje(`${navn}: ingen poster`, farge)
+          continue
+        }
+        linje(navn, farge)
+        gå(g.innhold)
+        sistIGrein.add(ider.length - 1)
+      }
+      // Der greinene møtes, og løypa går videre for alle.
+      if (plass < ledd.length - 1) linje('Alle variantene')
+    })
+  }
+  gå(løypestruktur(løype))
+  const flat: Course = {
+    ...løype,
+    controlIds: ider,
+    førsteLedd: undefined,
+    ledd: undefined,
+    kartbytter: undefined,
+  }
+  return { løype: flat, numre: visning.sekvens, lengde: visning.lengdeSpenn, greinFør, sistIGrein }
+}
 const KOLONNER: DescriptionBox[] = ['C', 'D', 'E', 'F', 'G', 'H']
 /** Mellomrommet mellom to spalter, i ruter. */
 const SPALTEROM = 0.5
@@ -64,8 +126,11 @@ export function beskrivelsesark(
   spalter = 1,
   valg?: { modus?: Beskrivelsesmodus; del?: number | null; variant?: string | null },
 ): Beskrivelsesark {
-  const løype =
-    løypeInn && valg?.variant && harGafling(løypeInn)
+  // En gaflet løype uten valgt variant: oversikten over alle gaflingene.
+  const oversikt = løypeInn && !valg?.variant && harGafling(løypeInn) ? gaflingsoversikt(event, løypeInn) : null
+  const løype = oversikt
+    ? oversikt.løype
+    : løypeInn && valg?.variant && harGafling(løypeInn)
       ? variantLøype(event, løypeInn, valg.variant)
       : løypeInn
   const modus: Beskrivelsesmodus =
@@ -92,8 +157,9 @@ export function beskrivelsesark(
     fet = true,
     anker: 'middle' | 'start' = 'middle',
     kursiv = false,
+    farge?: string,
   ) =>
-    `<text x="${x}" y="${RUTE / 2}" text-anchor="${anker}" dominant-baseline="central" font-size="${størrelse}" font-weight="${fet ? 700 : 400}"${kursiv ? ' font-style="italic"' : ''} font-family="Arial, Helvetica, sans-serif">${xml(t)}</text>`
+    `<text x="${x}" y="${RUTE / 2}" text-anchor="${anker}" dominant-baseline="central" font-size="${størrelse}" font-weight="${fet ? 700 : 400}"${kursiv ? ' font-style="italic"' : ''}${farge ? ` fill="${farge}"` : ''} font-family="Arial, Helvetica, sans-serif">${xml(t)}</text>`
   const loddrett = (x: number, tykk = false) =>
     `<line x1="${x}" y1="0" x2="${x}" y2="${RUTE}" stroke="#000" stroke-width="${tykk ? 5 : 1.5}"/>`
 
@@ -117,21 +183,27 @@ export function beskrivelsesark(
   const visSekvens = stilBrukerSekvens(stil)
   const sumPoeng = erPoeng ? poengsum(løype, new Map(event.controls.map((c) => [c.id, c]))) : 0
   const poengKol = erPoeng ? (løype?.poengkolonne ?? (visSekvens ? 'H' : 'A')) : undefined
+  // Navnet er løypas eget, uten variantkoden: på postbeskrivelsen skal ingen
+  // kunne lese hvem som har samme gafling. Koden settes der man vil ha den,
+  // med $(Variation) i en tekst på arket.
+  const navn = løype ? (event.courses.find((c) => c.id === løype.id)?.name ?? løype.name) : ''
   const løypeTittel =
     løype && delInfo && visning && visning.antallDeler > 1
-      ? `${løype.name} (${delInfo.del + 1}/${visning.antallDeler})`
-      : løype?.name ?? ''
+      ? `${navn} (${delInfo.del + 1}/${visning.antallDeler})`
+      : navn
   const visLengdeM = delInfo && visning && visning.antallDeler > 1 ? delInfo.lengdeM : løype?.lengthM ?? 0
   const midtMeta = erPoeng
     ? sumPoeng > 0
       ? `${sumPoeng} p`
       : `${poster.filter((c) => c.kind === 'normal').length} poster`
-    : `${(visLengdeM / 1000).toFixed(1)} km`
+    : oversikt && oversikt.lengde.maksM - oversikt.lengde.minM >= 50
+      ? `${km(oversikt.lengde.minM)}–${km(oversikt.lengde.maksM)} km`
+      : `${km(visLengdeM)} km`
   rader.push({
     deler: løype
       ? [
           tekst((3 / 16) * bredde, kort(løypeTittel, Math.round(spalteRuter * 1.4)), 46),
-          tekst((9 / 16) * bredde, midtMeta, 46),
+          tekst((9 / 16) * bredde, midtMeta, midtMeta.length > 8 ? 34 : 46),
           tekst((7 / 8) * bredde, løype.climbM ? `${løype.climbM} m` : '', 46),
           loddrett((3 / 8) * bredde, true),
           loddrett((6 / 8) * bredde, true),
@@ -141,9 +213,9 @@ export function beskrivelsesark(
   })
 
   const tekstlinjer = løype?.tekstlinjer ?? []
-  const leggTilTekstlinje = (t: string, tykkUnder = false) => {
+  const leggTilTekstlinje = (t: string, tykkUnder = false, farge?: string) => {
     rader.push({
-      deler: [tekst(bredde / 2, kort(t, Math.round(spalteRuter * 4)), 38, true, 'middle', true)],
+      deler: [tekst(bredde / 2, kort(t, Math.round(spalteRuter * 4)), 38, true, 'middle', true, farge)],
       tykkUnder,
     })
   }
@@ -179,6 +251,7 @@ export function beskrivelsesark(
     if (post.kind === 'map-issue') return
 
     const løypeIndeks = fraIndeks + i
+    for (const l of oversikt?.greinFør.get(i) ?? []) leggTilTekstlinje(l.tekst, false, l.farge)
     const erKartbytteStart = i === 0 && Boolean(delInfo?.starterPåKartbyttePost)
     const erSeparatBytteStart = i === 0 && post.kind === 'map-exchange'
 
@@ -222,10 +295,13 @@ export function beskrivelsesark(
               ? String(p)
               : ''
             : løype && visSekvens
-              ? String(nr)
+              ? oversikt
+                ? (oversikt.numre.get(post.id) ?? []).join('/')
+                : String(nr)
               : ''
         const kolB = poengKol === 'B' && p !== undefined ? String(p) : (post.code ?? '')
-        if (kolA) deler.push(tekst(RUTE / 2, kolA))
+        // «5/8/11» for en post variantene har på ulike nummer: som på kartet.
+        if (kolA) deler.push(tekst(RUTE / 2, kolA, kolA.length > 2 ? Math.max(20, Math.round(150 / kolA.length)) : 52))
         if (modus === 'tekst') {
           deler.push(tekst(1.75 * RUTE, kolB, 46, false))
         } else {
@@ -289,7 +365,10 @@ export function beskrivelsesark(
     }
 
     // Hver tredje strek er tykk, så øyet finner raden igjen i fart.
-    const tykkUnder = (i + 1) % 3 === 0 || i === poster.length - 1
+    // I oversikten skiller de tykke strekene greinene fra hverandre.
+    const tykkUnder = oversikt
+      ? oversikt.sistIGrein.has(i) || i === poster.length - 1
+      : (i + 1) % 3 === 0 || i === poster.length - 1
     // Kartbytte lagt på denne vanlige posten (i hel løype eller på siste post i Del 1).
     const byttePåDenne = !erKartbytteStart ? kartbyttePerPlass.get(løypeIndeks) : undefined
     // Er løypa merket videre fra posten (innenfor denne delen), står det i en rad under.
