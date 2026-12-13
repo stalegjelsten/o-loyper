@@ -339,6 +339,7 @@ function eksempel(tekst: string): string {
   return tekst
     .replace(/\$\(CourseName\)/g, 'Lang')
     .replace(/\$\(CourseLength\)/g, '5,2')
+    .replace(/\$\(CutLength(?::[^()]*)?\)/g, '3,8')
     .replace(/\$\(CourseClimb\)/g, '180')
     .replace(/\$\(PrintScale\)/g, '1:10 000')
     .replace(/\$\(EventTitle\)/g, 'Arrangement')

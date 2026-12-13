@@ -827,12 +827,15 @@ export function KlasserDialog({
   plan,
   gjør,
   onVelgLøype,
+  onNivåer,
   onLukk,
 }: {
   utkast: Løypeutkast
   plan?: Klasseplan | null
   gjør: (u: Løypeutkast) => void
   onVelgLøype: (id: string) => void
+  /** Åpner «Løypenivåer», guiden til N1–A. */
+  onNivåer?: () => void
   onLukk: () => void
 }) {
   const arrangørsystem = useArrangørsystem()
@@ -860,6 +863,14 @@ export function KlasserDialog({
           onClick={(e) => e.stopPropagation()}
         >
           <h2>Klasser og løyper</h2>
+          {onNivåer && (
+            <p className="hjelp">
+              Hvilke klasser passer på N-, C-, B- og A-nivå?{' '}
+              <button type="button" className="lenkeknapp" onClick={onNivåer}>
+                Løypenivåer
+              </button>
+            </p>
+          )}
 
           {oversikt ? (
             <>

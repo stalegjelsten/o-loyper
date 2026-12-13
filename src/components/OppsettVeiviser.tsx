@@ -11,6 +11,7 @@ import {
   Lock,
   Map as MapIcon,
   Plus,
+  Printer,
   Route,
   ShieldCheck,
   Trash2,
@@ -27,9 +28,13 @@ import { målestokkTekst } from '../lib/kartnorm'
 import { crsLabel } from '../lib/ocadGeoref'
 import type { Course, Georef, ProjectedGeoref } from '../lib/types'
 import type { Modul } from '../lib/moduler'
+import type { Klubbutskrift } from '../lib/klubbprofilformat'
+import type { Løpstype } from '../lib/lopstype'
+import { klubbutskriftDetaljer } from '../lib/trykk/klubbutskrift'
 
 export type VeiviserSteg =
   | 'kart'
+  | 'lopstype'
   | 'georef'
   | 'utsnitt'
   | 'kartinfo'
@@ -44,6 +49,7 @@ interface StegDef {
 
 const ALLE_STEG: StegDef[] = [
   { id: 'kart', kort: 'Kart', tittel: 'Kart og grunndata' },
+  { id: 'lopstype', kort: 'Løpet', tittel: 'Hva slags løp?' },
   { id: 'georef', kort: 'Georef', tittel: 'Georeferering' },
   { id: 'utsnitt', kort: 'Utsnitt', tittel: 'Velg kartutsnitt' },
   { id: 'kartinfo', kort: 'Kartinfo', tittel: 'Opplysninger om kartet' },
@@ -83,6 +89,18 @@ function formaterMålM(mål: { bredde: number; høyde: number }): string {
       ? `${(m / 1000).toFixed(1).replace('.', ',')} km`
       : `${Math.round(m)} m`
   return `${fmt(mål.bredde)} × ${fmt(mål.høyde)}`
+}
+
+/** Hva klubbens utskriftsinnstillinger gjør, når profilen ikke beskriver dem selv. */
+export function klubbutskriftTekst(k: Klubbutskrift): string {
+  const deler: string[] = []
+  if (k.modus === 'utskrift') deler.push('ringer og nummer i normens millimeter uansett målestokk')
+  else if (k.modus === 'kart') deler.push('ringer og nummer som i kartets egen målestokk')
+  if (k.strek !== null || k.perGruppe) deler.push('tynnere streker i noen symbolgrupper')
+  if (k.isom2030Norge) deler.push('stup og skrenter etter Norges forslag til ISOM 2030')
+  if (deler.length === 0) return 'Som normen.'
+  const tekst = deler.join(', ')
+  return `${tekst[0]!.toUpperCase()}${tekst.slice(1)}.`
 }
 
 export interface OppsettVeiviserProps {
@@ -127,6 +145,20 @@ export interface OppsettVeiviserProps {
    * veiviseren slutter i Poster; uten Postutsetting slutter den i Løyper.
    */
   moduler?: ReadonlySet<Modul>
+  /**
+   * Utskriftsinnstillingene klubben har lagt i profilen
+   * (`Klubbprofil.utskrift`), som en trening eller et nærløp kan bruke.
+   */
+  klubbutskrift?: readonly Klubbutskrift[]
+  /** Utskriften som står nå: navnet på klubbens innstillinger, `'norm'`, eller `null` for noe annet. */
+  utskriftValgt?: string | 'norm' | null
+  /** Løpstypen trinnene og streng modus svarer til nå (`løpstypeFor` i lib/lopstype.ts). */
+  løpstype?: Løpstype
+  /**
+   * Tar i bruk løpstypen: trinnene, streng modus og utskriften (navnet på
+   * klubbens innstillinger, eller normen). Uten den er steget «Løpet» borte.
+   */
+  onVelgLøpstype?: (type: Løpstype, utskrift: string | 'norm') => Promise<void>
   onStegEndret?: (steg: VeiviserSteg) => void
   onEndreArrangement: () => void
   onByttKart: () => void
@@ -179,6 +211,10 @@ export function OppsettVeiviser({
   treningskart = false,
   onTreningskart,
   moduler,
+  klubbutskrift = [],
+  utskriftValgt = null,
+  løpstype = 'konkurranse',
+  onVelgLøpstype,
   onStegEndret,
   onEndreArrangement,
   onByttKart,
@@ -214,7 +250,8 @@ export function OppsettVeiviser({
       !(s.id === 'georef' && iOrden.georef) &&
       !(s.id === 'synk' && iOrden.synk) &&
       (s.id !== 'kartinfo' || medKartinfo) &&
-      (s.id !== 'loyper' || (medLøyper && !iOrden.løyper)),
+      (s.id !== 'loyper' || (medLøyper && !iOrden.løyper)) &&
+      (s.id !== 'lopstype' || Boolean(onVelgLøpstype)),
   )
   const [steg, setStegIntern] = useState<VeiviserSteg>(() => {
     // Er steget den skulle åpne på, hoppet over, går den til det neste (eller
@@ -251,6 +288,22 @@ export function OppsettVeiviser({
   const [nyeLøyper, setNyeLøyper] = useState<Array<{ name: string; classesText: string }>>([])
   const [nyttNavn, setNyttNavn] = useState('')
   const [nyeKlasser, setNyeKlasser] = useState('')
+
+  // Løpet: et løp etter normen, eller en trening eller et nærløp. En trening
+  // får klubbens standard for utskriften foreslått; valget tas i bruk når man
+  // går videre.
+  const [type, setType] = useState<Løpstype>(løpstype)
+  const [treningsutskrift, setTreningsutskrift] = useState<string | 'norm'>(() =>
+    utskriftValgt && utskriftValgt !== 'norm' && klubbutskrift.some((k) => k.navn === utskriftValgt)
+      ? utskriftValgt
+      : (klubbutskrift.find((k) => k.standard)?.navn ?? 'norm'),
+  )
+  const utskriftsnavn = (v: string | 'norm' | null) =>
+    v === 'norm' ? 'Som normen (ren forstørrelse)' : v ?? 'Egne innstillinger fra Utskrift'
+  const løpstypeTekst =
+    type === 'trening'
+      ? `Trening eller nærløp${klubbutskrift.length > 0 ? ` · ${treningsutskrift === 'norm' ? 'utskrift som normen' : treningsutskrift}` : ''}`
+      : 'Løp der normen skal følges'
 
   // Steg 6: Valg for synk (kun relevant når innlogget og ikke allerede på server)
   const [synkValg, setSynkValg] = useState<'server' | 'enhet'>(() =>
@@ -307,10 +360,27 @@ export function OppsettVeiviser({
     }
   }
 
+  const lagreLøpstypeHvisEndret = async (): Promise<boolean> => {
+    const utskrift = type === 'trening' ? treningsutskrift : 'norm'
+    if (!onVelgLøpstype || (type === løpstype && (type === 'konkurranse' || utskrift === utskriftValgt))) return true
+    setLagrer(true)
+    setFeil(null)
+    try {
+      await onVelgLøpstype(type, utskrift)
+      return true
+    } catch (err) {
+      setFeil(err instanceof Error ? err.message : 'Kunne ikke ta i bruk valget for løpet.')
+      return false
+    } finally {
+      setLagrer(false)
+    }
+  }
+
   const gåTilSteg = async (mål: VeiviserSteg) => {
     if (lagrer || synkFramdrift) return
     if (steg === 'kartinfo' && !(await lagreKartinfoHvisEndret())) return
     if (steg === 'loyper' && !(await lagreNyeLøyperHvisNoen())) return
+    if (steg === 'lopstype' && !(await lagreLøpstypeHvisEndret())) return
     settSteg(mål)
   }
 
@@ -339,6 +409,7 @@ export function OppsettVeiviser({
     setFeil(null)
     if (steg === 'kartinfo' && !(await lagreKartinfoHvisEndret())) return
     if (steg === 'loyper' && !(await lagreNyeLøyperHvisNoen())) return
+    if (steg === 'lopstype' && !(await lagreLøpstypeHvisEndret())) return
 
     // Utfør valgt synkronisering fra steg 6 når brukeren er innlogget og ikke allerede har synk på.
     if (steg === 'synk' && innlogget && !deltPåServer && vert) {
@@ -381,6 +452,8 @@ export function OppsettVeiviser({
         return harKartinfo ? 'ok' : 'tom'
       case 'loyper':
         return harLøyper ? 'ok' : 'tom'
+      case 'lopstype':
+        return 'ok'
       case 'synk':
         return deltPåServer ? 'ok' : 'tom'
     }
@@ -877,6 +950,125 @@ export function OppsettVeiviser({
             </div>
           )}
 
+          {steg === 'lopstype' && (
+            <div className="veiviser-bolk">
+              <p>
+                Er dette et løp der kartnormen skal følges, eller en trening eller et nærløp der det
+                ikke er så viktig?
+              </p>
+              <div className="veiviser-valg" role="radiogroup" aria-label="Hva slags løp">
+                <label className={`veiviser-valgkort ${type === 'konkurranse' ? 'valgt' : ''}`}>
+                  <input
+                    type="radio"
+                    name="lopstype"
+                    checked={type === 'konkurranse'}
+                    onChange={() => setType('konkurranse')}
+                    disabled={låst}
+                  />
+                  <ShieldCheck aria-hidden="true" />
+                  <span>
+                    <strong>Løp der normen skal følges</strong>
+                    <small>
+                      Kartet skrives ut som normen sier — alt forstørres like mye fra kartets
+                      målestokk
+                      {medPoster
+                        ? ' — og postene går gjennom alle trinnene i utsettingen, med streng modus (koden tastes ved posten)'
+                        : ''}
+                      .
+                    </small>
+                  </span>
+                </label>
+                <label className={`veiviser-valgkort ${type === 'trening' ? 'valgt' : ''}`}>
+                  <input
+                    type="radio"
+                    name="lopstype"
+                    checked={type === 'trening'}
+                    onChange={() => setType('trening')}
+                    disabled={låst}
+                  />
+                  <Route aria-hidden="true" />
+                  <span>
+                    <strong>Trening eller nærløp</strong>
+                    <small>
+                      Normen er ikke så viktig.
+                      {medPoster
+                        ? ' Postene får bare trinnene «Satt ut» og «Hentet inn», og streng modus (koden tastes ved posten) og krav om at en annen kontrollerer slås av.'
+                        : ''}
+                      {klubbutskrift.length > 0 ? ' Kartet kan skrives ut med klubbens utskriftsinnstillinger.' : ''}
+                    </small>
+                  </span>
+                </label>
+              </div>
+              {type === 'trening' && klubbutskrift.length > 0 && (
+                <>
+                  <h3>Utskrift</h3>
+                  <div className="veiviser-valg" role="radiogroup" aria-label="Utskriftsinnstillinger">
+                    {klubbutskrift.map((k) => (
+                      <label
+                        key={k.navn}
+                        className={`veiviser-valgkort ${treningsutskrift === k.navn ? 'valgt' : ''}`}
+                      >
+                        <input
+                          type="radio"
+                          name="utskrift-valg"
+                          checked={treningsutskrift === k.navn}
+                          onChange={() => setTreningsutskrift(k.navn)}
+                          disabled={låst}
+                        />
+                        <Printer aria-hidden="true" />
+                        <span>
+                          <strong>
+                            {k.navn}
+                            {k.standard ? ' (klubbens standard)' : ''}
+                          </strong>
+                          <small>{k.beskrivelse ?? klubbutskriftTekst(k)}</small>
+                        </span>
+                      </label>
+                    ))}
+                    <label className={`veiviser-valgkort ${treningsutskrift === 'norm' ? 'valgt' : ''}`}>
+                      <input
+                        type="radio"
+                        name="utskrift-valg"
+                        checked={treningsutskrift === 'norm'}
+                        onChange={() => setTreningsutskrift('norm')}
+                        disabled={låst}
+                      />
+                      <Printer aria-hidden="true" />
+                      <span>
+                        <strong>{utskriftsnavn('norm')}</strong>
+                        <small>Alt forstørres like mye fra kartets målestokk.</small>
+                      </span>
+                    </label>
+                  </div>
+                  {(() => {
+                    const k = klubbutskrift.find((u) => u.navn === treningsutskrift)
+                    if (!k) return null
+                    return (
+                      <div className="veiviser-detaljer">
+                        <h4>Dette gjør «{k.navn}» med utskriften</h4>
+                        <ul>
+                          {klubbutskriftDetaljer(k, mapScale).map((linje) => (
+                            <li key={linje}>{linje}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )
+                  })()}
+                </>
+              )}
+              {type === 'konkurranse' && løpstype === 'konkurranse' && utskriftValgt === null && (
+                <p className="hjelp">
+                  Utskriften har egne innstillinger fra før. De blir stående.
+                </p>
+              )}
+              <p className="hjelp">
+                Alt kan endres senere:
+                {medPoster ? ' trinnene og streng modus i «Trinn og sjekklister» i Poster,' : ''} utskriften
+                under «Trykk» i <strong>Utskrift</strong>.
+              </p>
+            </div>
+          )}
+
           {steg === 'synk' && (
             <div className="veiviser-bolk">
               <div className="veiviser-oppsummering">
@@ -943,6 +1135,19 @@ export function OppsettVeiviser({
                       </>,
                     )}
                   </li>
+                  )}
+                  {harSteg('lopstype') && (
+                    <li>
+                      {oppsummeringsrad(
+                        'lopstype',
+                        <>
+                          <Printer size={16} aria-hidden="true" />
+                          <span>
+                            <strong>Løpet:</strong> {løpstypeTekst}
+                          </span>
+                        </>,
+                      )}
+                    </li>
                   )}
                 </ul>
               </div>

@@ -23,7 +23,49 @@ describe('klubbprofilen', () => {
       merke: null,
       nordpil: { navn: 'p.png', format: 'png', data: 'x', forhold: 2 },
       logoer: [],
+      utskrift: [],
     })
+  })
+
+  it('leser klubbens utskriftsinnstillinger, med høyst én standard', () => {
+    const p = lesKlubbprofil({
+      kortnavn: 'HOK',
+      utskrift: [
+        {
+          navn: 'Klubbstandard',
+          standard: true,
+          modus: 'utskrift',
+          strek: 1.25,
+          grupper: ['terreng', 'stein', 'tull'],
+          perGruppe: { stein: 1.1, vann: 9 },
+          isom2030Norge: true,
+        },
+        { navn: 'Klubbstandard' },
+        { navn: 'Ren', standard: true, modus: 'tull', strek: 0.1 },
+        { beskrivelse: 'uten navn' },
+      ],
+    })
+    expect(p?.utskrift).toEqual([
+      {
+        navn: 'Klubbstandard',
+        beskrivelse: null,
+        standard: true,
+        modus: 'utskrift',
+        strek: 1.25,
+        grupper: ['terreng', 'stein'],
+        perGruppe: { stein: 1.1 },
+        isom2030Norge: true,
+      },
+      {
+        navn: 'Ren',
+        beskrivelse: null,
+        standard: false,
+        modus: 'forstørret',
+        strek: null,
+        grupper: ['terreng', 'vegetasjon', 'vann'],
+        isom2030Norge: false,
+      },
+    ])
   })
 
   it('gir arkmalene navnet, fargene og bildene', () => {

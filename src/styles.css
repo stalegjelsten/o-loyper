@@ -7140,6 +7140,26 @@ ol.velkomst-deler li::before {
   line-height: 1.4;
 }
 
+.veiviser-detaljer {
+  margin-top: var(--rom-2);
+  padding: var(--rom-3);
+  border-radius: 10px;
+  background: var(--bg-2);
+}
+
+.veiviser-detaljer h4 {
+  margin: 0 0 var(--rom-1);
+}
+
+.veiviser-detaljer ul {
+  margin: 0;
+  padding-left: 1.2em;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-1);
+  line-height: 1.4;
+}
+
 .veiviser-personvern {
   display: flex;
   align-items: flex-start;
@@ -7754,6 +7774,60 @@ ol.velkomst-deler li::before {
 }
 
 /* Toppfelt for tilbakevendende brukere: profil til venstre, handlinger til høyre. */
+/* Forslaget om å legge appen på telefonen (Installforslag.tsx). */
+.installforslag {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--rom-3);
+  padding: var(--rom-3);
+  border: 1px solid var(--kant);
+  border-left: 4px solid var(--lilla-mork);
+  border-radius: 10px;
+  background: var(--bg-2);
+}
+
+.installforslag-ikon {
+  flex: none;
+  width: 1.6rem;
+  height: 1.6rem;
+  color: var(--lilla-mork);
+}
+
+.installforslag-tekst {
+  flex: 1;
+  min-width: 0;
+}
+
+.installforslag-tekst p {
+  margin: var(--rom-1) 0 0;
+  font-size: 0.9rem;
+  color: var(--tekst-svak);
+}
+
+.installforslag-del {
+  width: 1em;
+  height: 1em;
+  vertical-align: -0.12em;
+}
+
+.installforslag-knapper {
+  display: flex;
+  gap: var(--rom-2);
+  margin-top: var(--rom-3);
+}
+
+.installforslag-lukk {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--tekst-svak);
+}
+
 .start-topp {
   display: flex;
   flex-wrap: wrap;
@@ -8338,6 +8412,75 @@ ol.velkomst-deler li::before {
 .lopskort-merke.lokalt {
   background: var(--bg-3);
   color: var(--tekst-svak);
+}
+
+.lopskort-status {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--tekst-svak);
+}
+
+.lopskort-status-tekst {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.lopskort-status-tekst .lucide {
+  flex: 0 0 auto;
+  width: 0.9rem;
+  height: 0.9rem;
+}
+
+.lopskort-status.tone-ok {
+  color: var(--gronn);
+}
+
+.lopskort-status.tone-advarsel {
+  color: var(--gul);
+}
+
+.lopskort-status.tone-fare {
+  color: var(--raud);
+  font-weight: 600;
+}
+
+.lopskort-status-problem {
+  padding: 0.04rem 0.42rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--raud) 12%, transparent);
+  color: var(--raud);
+  font-size: 0.73rem;
+  font-weight: 600;
+}
+
+.lopskort-status-linje {
+  display: block;
+  height: 4px;
+  max-width: 12rem;
+  border-radius: 999px;
+  background: var(--bg-3);
+  overflow: hidden;
+}
+
+.lopskort-status-linje > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--lilla);
+}
+
+.lopskort-status.tone-advarsel .lopskort-status-linje > span {
+  background: var(--gul);
+}
+
+/* Et tidligere løp med poster ute skal ikke tones ned med resten av kortet. */
+.lopskort.tidligere:has(.tone-fare) {
+  opacity: 1;
 }
 
 .lopskort-pil {
@@ -8963,6 +9106,27 @@ ol.velkomst-deler li::before {
 .klokkelop-rull {
   overflow-x: auto;
 }
+.klokkelop-poeng {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.9rem;
+  margin: 0.4rem 0 0.2rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--kant);
+  border-radius: 6px;
+}
+
+.klokkelop-poeng label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.klokkelop-poeng input {
+  width: 4.5rem;
+}
+
 .klokkelop-tabell {
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
@@ -10302,6 +10466,93 @@ a.knapp {
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Det som står i ruta, beholder høyden sin, så ruta ruller: uten dette
+   krympes lista (som klipper for de runde hjørnene) til den får plass, og da
+   er det ingenting å rulle. Detaljruta fyller ruta og ruller selv. */
+.kartarkiv-rute > * {
+  flex-shrink: 0;
+}
+
+.kartarkiv-rute > .kartarkiv-detalj {
+  flex-shrink: 1;
+}
+
+/* «Liste» | «Kart» og veien fra kartet til det som er valgt: bare på smal skjerm. */
+.kartarkiv-flatevalg,
+.kartarkiv-tilvalgt {
+  display: none;
+}
+
+/* På smal skjerm får oversiktskartet og ruta hele flaten hver for seg. Den
+   som ikke vises, ligger skjult under (ikke `display: none`), så kartet har
+   en størrelse å tegne seg i og står der når man bytter. */
+@media (max-width: 899px) {
+  .kartarkiv-topp {
+    gap: var(--rom-2);
+  }
+
+  .kartarkiv-topp .kartarkivvelger-søk {
+    flex: 1 1 100%;
+    order: 1;
+  }
+
+  .kartarkiv-flatevalg {
+    display: flex;
+    flex: 1 1 100%;
+    order: 2;
+  }
+
+  .kartarkiv-flatevalg button {
+    flex: 1;
+    justify-content: center;
+    text-align: center;
+  }
+
+  .kartarkiv-flatevalg button[aria-pressed='true'] {
+    background: var(--lilla-mork);
+    color: #fff;
+    font-weight: 600;
+  }
+
+  .kartarkiv-innhold {
+    position: relative;
+  }
+
+  .kartarkiv-innhold > .kartarkiv-venstre,
+  .kartarkiv-innhold > .kartarkiv-rute {
+    position: absolute;
+    inset: 0;
+    min-height: 0;
+  }
+
+  .kartarkiv-innhold.flate-rute > .kartarkiv-venstre,
+  .kartarkiv-innhold.flate-kart > .kartarkiv-rute {
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .kartarkiv-tilvalgt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--rom-2);
+    font-weight: 600;
+    text-align: left;
+  }
+
+  .kartarkiv-tilvalgt span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .kartarkiv-tilvalgt svg {
+    flex: none;
+  }
 }
 
 @media (min-width: 900px) {
@@ -10709,6 +10960,17 @@ a.knapp {
 
 /* «Andre klubbers kart» i kartarkivet og velgeren (AndreKlubber.tsx): en
    vanlig knapp, fylt når den er på, som utskriftsknappen. */
+.andre-klubber {
+  min-height: 0;
+  padding: var(--rom-1) var(--rom-3);
+  font-size: 0.85rem;
+}
+
+.andre-klubber svg {
+  width: 1rem;
+  height: 1rem;
+}
+
 .andre-klubber small {
   color: var(--tekst-svak);
   font-size: 0.8em;
@@ -10943,4 +11205,771 @@ a.knapp {
   height: 100%;
   border: 0;
   background: var(--bg);
+}
+
+/* Forslagene til klipp: tallet og knappene for å bruke eller forkaste dem. */
+.klippforslag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rom-2);
+  color: var(--tekst-svak);
+  font-variant-numeric: tabular-nums;
+}
+
+/* «Løypenivåer» i Løyper (`Nivaguide.tsx`): nivåene i fargene de har i
+   terminlistene, så N, C, B og A kjennes igjen. */
+.dialog.nivaguide {
+  max-width: 44rem;
+}
+
+.nivaguide {
+  --niva: var(--kant);
+}
+
+.nivaguide .niva-grønn {
+  --niva: #2e9a3e;
+}
+
+.nivaguide .niva-blå {
+  --niva: #1f8fd6;
+}
+
+.nivaguide .niva-rød {
+  --niva: #d32f2f;
+}
+
+.nivaguide .niva-svart {
+  --niva: #1b1b1f;
+}
+
+.nivaguide-valg {
+  margin: var(--rom-2) 0;
+}
+
+.nivaguide-valg .nivabrikke {
+  min-width: 3rem;
+  font-weight: 700;
+  border-left: 0.35rem solid var(--niva);
+}
+
+.nivaguide-valg .nivabrikke[aria-pressed='true'] {
+  background: var(--niva);
+  border-color: var(--niva);
+  color: #fff;
+}
+
+.nivaguide-nivå {
+  border-left: 0.35rem solid var(--niva);
+  padding-left: var(--rom-3);
+}
+
+.nivaguide-nivå h3 {
+  margin: 0 0 var(--rom-1);
+  font-size: 1.05rem;
+}
+
+.nivaguide-nivå h4 {
+  margin: var(--rom-3) 0 var(--rom-1);
+  font-size: 0.92rem;
+}
+
+.nivaguide-nivå ul {
+  margin: 0;
+  padding-left: 1.2rem;
+}
+
+.nivaguide-nivå li + li {
+  margin-top: 0.2rem;
+}
+
+/* Svart forsvinner mot den mørke bunnen. */
+@media (prefers-color-scheme: dark) {
+  .nivaguide .niva-svart {
+    --niva: #8a8a96;
+  }
+}
+
+/* Klubbens logoer og sponsorene i logobanken. */
+.logobank-overskrift {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--rom-2);
+}
+
+.logobank-undertittel {
+  margin: var(--rom-2) 0 var(--rom-1);
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--tekst-svak);
+}
+
+.logobank-del {
+  top: auto;
+  bottom: var(--rom-0);
+}
+
+.logobank-ny {
+  display: flex;
+  gap: var(--rom-2);
+  margin-top: var(--rom-2);
+}
+
+.logobank-styr {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--rom-1);
+}
+
+.logobank-styr li {
+  display: grid;
+  grid-template-columns: 3rem 1fr auto auto;
+  align-items: center;
+  gap: var(--rom-2);
+}
+
+.logobank-styr img {
+  width: 3rem;
+  height: 2rem;
+  object-fit: contain;
+  background: #fff;
+  border-radius: 4px;
+}
+
+.logobank-merke {
+  font-size: 0.7rem;
+  padding: 0 var(--rom-1);
+  border-radius: 4px;
+  background: var(--bg-2);
+  color: var(--tekst);
+}
+
+.logobank-ute .logobank-bilde {
+  opacity: 0.55;
+}
+
+/* Greinene i en gafling, i panelet for posten den går fra. */
+.greinliste {
+  list-style: none;
+  margin: 0.25rem 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.greinliste li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.greinliste-navn {
+  font-weight: 600;
+  min-width: 1.2rem;
+}
+.greinliste-poster {
+  flex: 1;
+  min-width: 0;
+}
+
+.maksvarianter {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.4rem 0;
+}
+.maksvarianter label {
+  margin: 0;
+}
+.maksvarianter input {
+  width: 5.5rem;
+}
+
+/* Gaflinger i postlista (Strukturliste): et tre nedover. Stammen er postene
+   alle variantene løper; en gafling deler seg i greiner, innrykket og med hver
+   sin farge, til de møtes igjen. Mellom radene står plassene der en post kan
+   settes inn, og den som gjelder, er merket. */
+.postliste.struktur {
+  --greinfarge: var(--lilla-mork);
+  --tre-akse: 1.375rem; /* midten av merket på raden */
+  padding: 0.2rem 0;
+}
+.postliste.struktur .postrad {
+  border-bottom: 0;
+}
+.postliste.struktur:not(.poeng) .postrad .postrad-merke::before,
+.postliste.struktur:not(.poeng) .postrad .postrad-merke::after {
+  content: none;
+}
+/* Linja nedover: hver rad og hver plass tegner sitt stykke av den. */
+.postliste.struktur .postrad::before,
+.treplass::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--tre-akse);
+  width: 2px;
+  transform: translateX(-50%);
+  background: color-mix(in srgb, var(--greinfarge) 45%, transparent);
+  pointer-events: none;
+}
+.postliste.struktur > .postrad:first-child::before {
+  top: 50%;
+}
+.postliste.struktur > .postrad:last-child::before {
+  bottom: 50%;
+}
+.postliste.struktur .postrad-merke {
+  background: color-mix(in srgb, var(--greinfarge) 16%, var(--bg));
+  color: var(--greinfarge);
+}
+.postliste.struktur .postrad-merke.spesial {
+  background: var(--bg);
+}
+.postliste.struktur .postrad[aria-current='true'] {
+  box-shadow: inset 3px 0 0 var(--greinfarge);
+}
+
+.treplass {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: 100%;
+  min-height: 1rem;
+  padding: 0 var(--rom-2) 0 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--greinfarge);
+  font-size: 0.74rem;
+  line-height: 1;
+  text-align: left;
+  cursor: pointer;
+}
+.treplass-merke {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 0.95rem;
+  height: 0.95rem;
+  margin-left: calc(var(--tre-akse) - 0.475rem);
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1.5px solid color-mix(in srgb, var(--greinfarge) 55%, transparent);
+  color: var(--greinfarge);
+}
+.treplass-merke svg {
+  width: 0.65rem;
+  height: 0.65rem;
+}
+.treplass-tekst {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.treplass:hover,
+.treplass:focus-visible {
+  background: color-mix(in srgb, var(--greinfarge) 10%, transparent);
+}
+.treplass.fast {
+  min-height: 1.6rem;
+  font-weight: 500;
+}
+/* Plassene mellom radene er stille til man peker på dem. */
+@media (hover: hover) and (pointer: fine) {
+  .treplass:not(.fast):not(.her) .treplass-merke,
+  .treplass:not(.fast):not(.her) .treplass-tekst {
+    opacity: 0;
+  }
+  .treplass:not(.fast):not(.her):hover .treplass-merke,
+  .treplass:not(.fast):not(.her):hover .treplass-tekst,
+  .treplass:not(.fast):not(.her):focus-visible .treplass-merke,
+  .treplass:not(.fast):not(.her):focus-visible .treplass-tekst {
+    opacity: 1;
+  }
+}
+@media not ((hover: hover) and (pointer: fine)) {
+  .treplass:not(.fast):not(.her) {
+    min-height: 1.5rem;
+    opacity: 0.6;
+  }
+}
+/* Der neste post kommer. */
+.treplass.her {
+  min-height: 1.9rem;
+  margin: 2px 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--greinfarge) 12%, transparent);
+  box-shadow:
+    inset 0 1.5px 0 color-mix(in srgb, var(--greinfarge) 55%, transparent),
+    inset 0 -1.5px 0 color-mix(in srgb, var(--greinfarge) 55%, transparent);
+}
+.treplass.her .treplass-merke {
+  border-color: var(--greinfarge);
+}
+.treplass.her.setter {
+  background: var(--greinfarge);
+  color: white;
+  box-shadow: none;
+}
+.treplass.her.setter .treplass-merke {
+  background: white;
+  border-color: white;
+  color: var(--greinfarge);
+}
+.treplass.her.setter::before {
+  background: color-mix(in srgb, white 55%, transparent);
+}
+
+/* Gaflingen: en ramme som henger på stammen, med greinene under hverandre. */
+.gaffel {
+  position: relative;
+  margin: 0 var(--rom-2) 0 var(--tre-akse);
+  border-left: 2px solid color-mix(in srgb, var(--greinfarge) 45%, transparent);
+}
+.gaffel-hode,
+.gaffel-fot {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0 0.3rem 0.6rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.gaffel-hode svg {
+  flex: 0 0 auto;
+  width: 0.95rem;
+  height: 0.95rem;
+  color: var(--greinfarge);
+}
+.gaffel-navn {
+  flex: 1;
+  min-width: 0;
+}
+.gaffel-hode button.liten {
+  min-height: 0;
+  padding: 0.1rem 0.4rem;
+  font-size: 0.72rem;
+}
+.gaffel-fot {
+  font-weight: 500;
+  color: var(--tekst-svak);
+}
+.gaffelgrein {
+  position: relative;
+  margin: 0 0 0.3rem 0.7rem;
+  border: 1px solid color-mix(in srgb, var(--greinfarge) 40%, var(--kant));
+  border-left: 3px solid var(--greinfarge);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: color-mix(in srgb, var(--greinfarge) 4%, var(--bg));
+}
+/* Kvisten fra gaflingen inn til greina. */
+.gaffelgrein::before {
+  content: '';
+  position: absolute;
+  top: 0.95rem;
+  left: calc(-0.7rem - 3px);
+  width: 0.7rem;
+  height: 2px;
+  background: color-mix(in srgb, var(--lilla-mork) 45%, transparent);
+}
+/* De samme fargene som på kartet med alle gaflingene: GREINFARGER i gafling.ts. */
+.gaffelgrein.grein-0 {
+  --greinfarge: #c62828;
+}
+.gaffelgrein.grein-1 {
+  --greinfarge: #1f3a93;
+}
+.gaffelgrein.grein-2 {
+  --greinfarge: #b4530a;
+}
+.gaffelgrein.grein-3 {
+  --greinfarge: #1b7f47;
+}
+@media (prefers-color-scheme: dark) {
+  .postliste.struktur {
+    --greinfarge: #d58fe6;
+  }
+  .gaffelgrein.grein-0 {
+    --greinfarge: #f28b82;
+  }
+  .gaffelgrein.grein-1 {
+    --greinfarge: #6db8f2;
+  }
+  .gaffelgrein.grein-2 {
+    --greinfarge: #f0a25c;
+  }
+  .gaffelgrein.grein-3 {
+    --greinfarge: #6fd09a;
+  }
+  .treplass.her.setter {
+    color: #16161d;
+  }
+}
+/* En gafling inne i en grein følger greinas farge i ramma si. */
+.gaffelgrein.utenfor {
+  opacity: 0.5;
+}
+.gaffelgrein-hode {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.3rem 0.5rem;
+  background: color-mix(in srgb, var(--greinfarge) 10%, transparent);
+}
+.gaffelgrein-bokstav {
+  display: grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 999px;
+  background: var(--greinfarge);
+  color: var(--bg);
+  font-weight: 700;
+  font-size: 0.78rem;
+}
+.gaffelgrein-navn {
+  font-weight: 600;
+  font-size: 0.82rem;
+}
+.gaffelgrein-vei {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+  font-size: 0.74rem;
+  color: var(--tekst-svak);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Lengdene med kutting i panelet for en kutting: per farge og i kombinasjon. */
+.kuttlengder table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9em;
+}
+.kuttlengder caption {
+  text-align: left;
+  font-weight: 600;
+  padding-bottom: 4px;
+}
+.kuttlengder th,
+.kuttlengder td {
+  padding: 3px 4px;
+  text-align: left;
+  font-weight: normal;
+  border-top: 1px solid var(--kant);
+}
+.kuttlengder tr.valgt th {
+  font-weight: 600;
+}
+.kuttlengder .tall {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.kuttlengder .spart {
+  opacity: 0.7;
+}
+.kuttlengder .advarsel {
+  color: #b00020;
+}
+.kuttlengder code {
+  font-size: 0.85em;
+}
+.kuttprikker {
+  display: inline-flex;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.kuttprikker span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1px solid rgb(0 0 0 / 0.25);
+}
+.kuttprikker span + span {
+  margin-left: -3px;
+}
+
+/* «Fila er klar» på iPhone og iPad, når delingsarket trenger et nytt trykk
+   (`visLagrelinje` i lib/eksport.ts). Ligger over alt, også dialogene. */
+.lagrelinje {
+  position: fixed;
+  left: var(--rom-3);
+  right: var(--rom-3);
+  bottom: calc(var(--rom-3) + var(--bunn));
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+  padding: var(--rom-3);
+  border-radius: 12px;
+  border: 1px solid var(--kant);
+  background: var(--bg);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.35);
+}
+
+.lagrelinje span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.9rem;
+}
+
+.lagrelinje button {
+  flex: none;
+}
+
+/* --- Rapporter til karttegneren på serveren (KartrapportDialog, lib/kartrapport.ts) --- */
+.kartrapport-rapporter {
+  list-style: none;
+  margin: 0 0 var(--rom-3);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-2);
+}
+
+.kartrapport-rapporter li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: var(--rom-2);
+  border: 1px solid var(--kant);
+  border-radius: 8px;
+}
+
+.kartrapport-rapporter small,
+.kartrapport-hva small,
+.kartrapport-versjon small,
+.kartrapport-fil small {
+  display: block;
+  opacity: 0.75;
+  font-size: 0.8rem;
+}
+
+.kartrapport-tilbake {
+  align-self: flex-start;
+  margin-bottom: var(--rom-2);
+}
+
+.kartrapport-navn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-1);
+}
+
+.kartrapport-navn input {
+  font: inherit;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.kartrapport-status {
+  min-height: 1.2em;
+  margin: var(--rom-1) 0 var(--rom-2);
+}
+
+.kartrapport-poster {
+  list-style: none;
+  margin: 0 0 var(--rom-3);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-2);
+  counter-reset: post;
+}
+
+.kartrapport-poster li {
+  counter-increment: post;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-1);
+  padding: var(--rom-2);
+  border: 1px solid var(--kant);
+  border-radius: 8px;
+}
+
+.kartrapport-topp {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+}
+
+.kartrapport-topp::before {
+  content: counter(post);
+  font-weight: 700;
+  min-width: 1.5em;
+}
+
+.kartrapport-topp button {
+  padding: 4px;
+  min-width: 0;
+  background: none;
+  border: none;
+  display: inline-flex;
+}
+
+.kartrapport-topp button:disabled {
+  opacity: 0.3;
+}
+
+.kartrapport-hva {
+  flex: 1;
+  min-width: 0;
+}
+
+.kartrapport-slag {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.kartrapport-slag.ny {
+  background: #00b33c;
+}
+
+.kartrapport-slag.slettet {
+  background: #e5002b;
+}
+
+.kartrapport-slag.endret {
+  background: #ff8a00;
+}
+
+.kartrapport-slag.retting {
+  background: #7a3cc7;
+}
+
+.kartrapport-poster textarea {
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+.kartrapport-legg-til {
+  margin-bottom: var(--rom-3);
+}
+
+.kartrapport-legg-til summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: var(--rom-2);
+}
+
+.kartrapport-versjon,
+.kartrapport-fil {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rom-2);
+  padding: var(--rom-1) 0;
+}
+
+.kartrapport-filer {
+  margin-bottom: var(--rom-3);
+}
+
+.kartrapport-fil input {
+  max-width: 55%;
+}
+
+/* --- Hvem som er inne (`TilstedeKnapp`, lib/tilstede.ts) ----------------- */
+
+.tilstede {
+  position: relative;
+  flex: none;
+}
+
+.toppbar .tilstedeknapp {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 var(--rom-2);
+}
+
+.tilstede-liste {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 50;
+  width: min(320px, 90vw);
+  padding: var(--rom-2) var(--rom-3);
+  background: var(--bg);
+  color: var(--tekst);
+  border: 1px solid var(--kant);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+}
+
+.tilstede-liste h3 {
+  margin: 0 0 var(--rom-2);
+  font-size: 0.95rem;
+}
+
+.tilstede-liste ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tilstede-liste li {
+  display: flex;
+  flex-direction: column;
+  padding: var(--rom-1) 0;
+  border-top: 1px solid var(--kant);
+  font-size: 0.85rem;
+}
+
+.tilstede-liste li:first-child {
+  border-top: 0;
+}
+
+.tilstede-navn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+
+.tilstede-prikk {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tekst-svak);
+}
+
+.tilstede-prikk.inne {
+  background: var(--gronn);
+}
+
+.tilstede-hva {
+  color: var(--tekst-svak);
+  padding-left: 14px;
+}
+
+.tilstede-utestående {
+  color: var(--gul);
+  padding-left: 14px;
+}
+
+.tilstede-forklaring {
+  margin: var(--rom-2) 0 0;
+  font-size: 0.75rem;
+  color: var(--tekst-svak);
 }

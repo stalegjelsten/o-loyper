@@ -1,8 +1,14 @@
 import { Check, Link, RefreshCw, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import {
+  besøksrekkefølge,
   DAGER_STANDARD,
+  erPoengløp,
+  GRENSE_STANDARD_MIN,
   type Løpsløype,
+  MAKSTID_STANDARD_MIN,
+  minuttTekst,
+  poengregler,
   OPPLASTINGER,
   type Opplasting,
   RADIUS_STANDARD,
@@ -25,7 +31,19 @@ import {
   settVisningFra,
   slettKlokkeløp,
 } from '../lib/server'
+import { erPoengløype, poengsum } from '../lib/etikett'
 import type { Course } from '../lib/types'
+
+/** Reglene verten setter for en poengløype i løpet, i minutter. */
+interface Poengvalg {
+  makstid: number
+  /** Tomt: den minste postverdien. */
+  trekk: number | null
+  /** `null`: ingen grense. */
+  grense: number | null
+}
+
+const POENGVALG_STANDARD: Poengvalg = { makstid: MAKSTID_STANDARD_MIN, trekk: null, grense: GRENSE_STANDARD_MIN }
 
 export interface KlokkelopDialogProps {
   config: ServerConfig
@@ -96,6 +114,8 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onCl
     visningFra: string
     opplasting: Opplasting
     offentlig: boolean
+    /** Reglene for hver poengløype, på løype-id. */
+    poeng: Record<string, Poengvalg>
   } | null>(null)
   const [feil, setFeil] = useState<string | null>(null)
   const [jobber, setJobber] = useState(false)
@@ -135,6 +155,7 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onCl
             visningFra: '',
             opplasting: 'klubb',
             offentlig: false,
+            poeng: {},
           })
         } else {
           setÅpen(svar[0].id)
@@ -172,7 +193,17 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onCl
     jobb(async () => {
       if (!nytt) return
       const valgte = løyper.filter((l) => nytt.valgte.has(l.id))
-      const bygget = valgte.map((l) => ({ navn: l.name, løype: lagLøype(l) }))
+      const bygget = valgte.map((l) => {
+        const løype = lagLøype(l)
+        if (!løype?.poeng) return { navn: l.name, løype }
+        const valg = nytt.poeng[l.id] ?? POENGVALG_STANDARD
+        const regler = poengregler(løype.poeng.verdier, {
+          makstid: valg.makstid * 60,
+          ...(valg.trekk !== null ? { trekk: valg.trekk } : {}),
+          grense: valg.grense,
+        })
+        return { navn: l.name, løype: { ...løype, poeng: regler } }
+      })
       const uten = bygget.filter((b) => !b.løype).map((b) => b.navn)
       const med = bygget.flatMap((b) => (b.løype ? [b.løype] : []))
       if (med.length === 0) {
@@ -224,7 +255,8 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onCl
           Lag et løp, og gi løperne koden. De taster den i klokkeappen («Løp en løype» i menyen,
           eller START før klokka er koblet), velger løype på klokka og løper. Tida starter i
           starttrekanten og stopper i mål, og klokka stempler posten når den er innenfor
-          radiusen, i rekkefølgen løypa har. Vil ikke GPS-en, stempler løperen for hånd med LAP
+          radiusen, i rekkefølgen løypa har (i en poengløype i den rekkefølgen løperen vil, innen
+          makstida). Vil ikke GPS-en, stempler løperen for hånd med LAP
           og så START. Ingen trenger å logge
           inn, og navnet på resultatet er det som står i klokkeappens innstillinger i Garmin
           Connect.
@@ -404,8 +436,64 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onCl
                     }}
                   />
                   {l.name}
+                  {erPoengløype(l) && <span className="hjelp"> · poengløype, {poengsum(l)} p</span>}
                 </label>
               ))}
+              {løyper
+                .filter((l) => erPoengløype(l) && nytt.valgte.has(l.id))
+                .map((l) => {
+                  const valg = nytt.poeng[l.id] ?? POENGVALG_STANDARD
+                  const sett = (endring: Partial<Poengvalg>) =>
+                    setNytt({ ...nytt, poeng: { ...nytt.poeng, [l.id]: { ...valg, ...endring } } })
+                  const minste = Math.min(...Object.values(l.poeng ?? {}).filter((p) => p > 0), Infinity)
+                  return (
+                    <div key={`poeng-${l.id}`} className="klokkelop-poeng" data-omvisning="klokkelop-poeng">
+                      <strong>{l.name}</strong>
+                      <label>
+                        Makstid
+                        <input
+                          type="number"
+                          min={5}
+                          max={600}
+                          value={valg.makstid}
+                          onChange={(e) => sett({ makstid: Math.max(1, Number(e.target.value) || MAKSTID_STANDARD_MIN) })}
+                        />
+                        min
+                      </label>
+                      <label>
+                        Trekk
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder={String(Number.isFinite(minste) ? minste : 1)}
+                          value={valg.trekk ?? ''}
+                          onChange={(e) => sett({ trekk: e.target.value === '' ? null : Math.max(0, Number(e.target.value)) })}
+                        />
+                        p per påbegynte minutt over
+                      </label>
+                      <label>
+                        Teller ikke etter
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="ingen grense"
+                          value={valg.grense ?? ''}
+                          onChange={(e) => sett({ grense: e.target.value === '' ? null : Math.max(0, Number(e.target.value)) })}
+                        />
+                        min over
+                      </label>
+                    </div>
+                  )
+                })}
+              {løyper.some((l) => erPoengløype(l) && nytt.valgte.has(l.id)) && (
+                <p className="hjelp">
+                  Poengløyper løpes som poengorientering: klokka stempler postene i den rekkefølgen
+                  løperen vil, og viser hvor lang tid som er igjen. Poengene er de som står på postene
+                  i løypa. Den som kommer for sent i mål, får trukket poeng for hvert påbegynte minutt
+                  (tomt: den minste postverdien), og over grensen teller ikke resultatet. Flest poeng
+                  vinner; ved likt vinner den raskeste.
+                </p>
+              )}
             </fieldset>
             <div className="felt">
               <label htmlFor="klokkelop-radius">Stempler innenfor</label>
@@ -517,6 +605,7 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onCl
                     visningFra: '',
                     opplasting: 'klubb',
                     offentlig: true,
+                    poeng: {},
                   })
                 }
               >
@@ -655,8 +744,19 @@ function Resultater({ løp }: { løp: KlokkeløpMedResultater }) {
         regnet av et spor lastet opp på resultatsida, og «brikke» er brikketidene fra Eventor.
       </p>
       {resultatgrupper(løp.løyper, medBrikketider(løp.resultater)).map(({ løype, klasse, navn, resultater }) => {
-        const tabell = sammenlign(resultater)
+        const tabell = sammenlign(resultater, løype)
         const poster = stemplingsposter(løype)
+        if (erPoengløp(løype)) {
+          return (
+            <Poengresultater
+              key={`${løype.id}|${klasse ?? ''}`}
+              løype={løype}
+              klasse={klasse}
+              navn={navn}
+              tabell={tabell}
+            />
+          )
+        }
         return (
           <section key={`${løype.id}|${klasse ?? ''}`}>
             <h4>
@@ -740,5 +840,94 @@ function Resultater({ løp }: { løp: KlokkeløpMedResultater }) {
         )
       })}
     </div>
+  )
+}
+
+/** Resultatene i en poengløype: poengene, trekket og når hver post ble tatt. */
+function Poengresultater({
+  løype,
+  klasse,
+  navn,
+  tabell,
+}: {
+  løype: Løpsløype & { poeng: NonNullable<Løpsløype['poeng']> }
+  klasse: string | null
+  navn: string
+  tabell: ReturnType<typeof sammenlign>
+}) {
+  const poster = stemplingsposter(løype)
+  const regler = løype.poeng
+  return (
+    <section>
+      <h4>
+        {navn}{' '}
+        <span className="hjelp">
+          · {klasse && klasse !== løype.navn ? `${løype.navn} · ` : ''}poengløype · makstid{' '}
+          {minuttTekst(regler.makstid)} · −{regler.trekk} p per påbegynte minutt over
+          {regler.grense !== null ? ` · teller ikke over ${regler.grense} min` : ''}
+        </span>
+      </h4>
+      {tabell.length === 0 ? (
+        <p className="hjelp">Ingen har løpt den ennå.</p>
+      ) : (
+        <div className="klokkelop-rull">
+          <table className="klokkelop-tabell">
+            <thead>
+              <tr>
+                <th />
+                <th scope="col">Navn</th>
+                <th scope="col">Poeng</th>
+                <th scope="col">Tid</th>
+                {poster.map((p, n) => (
+                  <th key={n} scope="col">
+                    {p[3] === 'm' ? 'Mål' : p[0]}
+                    <small>{p[3] === 'm' ? '' : `${regler.verdier[n] ?? 0} p`}</small>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {tabell.map((s) => {
+                const p = s.poeng!
+                const rekke = besøksrekkefølge(s.resultat)
+                return (
+                  <tr key={s.resultat.id}>
+                    <td>
+                      {s.plass !== null
+                        ? `${s.plass}.`
+                        : s.status === 'underveis'
+                          ? 'ute'
+                          : p.forSent
+                            ? 'for sent'
+                            : 'ikke i mål'}
+                    </td>
+                    <th scope="row">
+                      {s.resultat.navn}
+                      {s.resultat.klubb && <small>{s.resultat.klubb}</small>}
+                    </th>
+                    <td className="sum">
+                      {s.status === 'underveis' ? `${p.poeng} …` : p.sum}
+                      {p.trekk > 0 && <small>{`${p.poeng} − ${p.trekk}`}</small>}
+                    </td>
+                    <td className="sum">
+                      {p.tid !== null ? tidTekst(p.tid) : '–'}
+                      {p.over > 0 && <small>+{tidTekst(p.over)} over</small>}
+                    </td>
+                    {s.resultat.tider.map((t, k) => (
+                      <td key={k} className={t === null ? 'tom' : undefined}>
+                        {t === null ? '–' : poster[k]?.[3] === 'm' ? '' : `${rekke.indexOf(k) + 1}.`}
+                        {s.resultat.manuelle.includes(k) ? '*' : ''}
+                        {s.strekk[k]?.hjelp ? '†' : ''}
+                        {t !== null && <small>{tidTekst(t)}</small>}
+                      </td>
+                    ))}
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   )
 }

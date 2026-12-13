@@ -725,7 +725,7 @@ describe('tegnLøype: annet påtrykk og layout', () => {
       { minX: 142.5, minY: 35, maxX: 182.5, maxY: 50 },
     ])
     const tekst = tekster(lag(FARGE_ARKSVART)).map((t) => t.linjer[0])
-    expect(tekst).toEqual(expect.arrayContaining(['Testløp', 'A', '1.4 km', '1', '31', '2', '32']))
+    expect(tekst).toEqual(expect.arrayContaining(['Testløp', 'A', '1,4 km', '1', '31', '2', '32']))
   })
 
   it('tegner doble linjer som to parallelle streker uten advarsel', () => {
@@ -888,7 +888,7 @@ describe('kutting', () => {
         symboler: [{ id: '90', art: 'kutt', punkter: [{ x: 0, y: 0 }, { x: 30, y: 30 }], løyper: ['1'] }],
       }),
     )
-    const blå = farger.find((f) => f.navn === 'Layout 1,0.5,0,0')!
+    const blå = farger.find((f) => f.navn === 'Kutting 1,0.5,0,0')!
     expect(blå.cmyk).toEqual([1, 0.5, 0, 0])
     const [kutt] = streker(liste.lag.get(blå.nummer) ?? [])
     expect(kutt).toBeDefined()
@@ -899,13 +899,45 @@ describe('kutting', () => {
     expect(streker(lilla).length).toBeGreaterThan(0)
   })
 
+  it('trykker kuttet som løypetrykket: under strekene, blandet eller over', () => {
+    const event = arrangement({
+      symboler: [{ id: '90', art: 'kutt', punkter: [{ x: 0, y: 0 }, { x: 30, y: 30 }], løyper: ['1'] }],
+    })
+    for (const lilla of ['under', 'blandet', 'over'] as const) {
+      const { farger } = tegn(event, { lilla })
+      const kutt = farger.find((f) => f.navn === 'Kutting 1,0.5,0,0')!
+      const lillaFarge = farger.find((f) => f.nummer === FARGE_LILLA)!
+      // Rett over den lilla, så de ligger likt mot kartet.
+      expect(kutt.orden, lilla).toBeLessThan(lillaFarge.orden)
+      expect(kutt.orden, lilla).toBeGreaterThan(lillaFarge.orden - 0.01)
+      expect(kutt.blandes, lilla).toBe(lillaFarge.blandes)
+    }
+  })
+
+  it('tegner kuttet en gang til oppå et hvitt felt, når lilla ligger under strekene', () => {
+    const felt: Kartobjekt = {
+      id: '1',
+      art: 'whiteout',
+      punkter: [{ x: 10, y: 5 }, { x: 20, y: 5 }, { x: 20, y: 25 }, { x: 10, y: 25 }],
+    }
+    const { farger, lag } = tegn(
+      arrangement({
+        objekter: [felt],
+        symboler: [{ id: '90', art: 'kutt', punkter: [{ x: 0, y: 0 }, { x: 30, y: 30 }], løyper: ['1'] }],
+      }),
+    )
+    const over = farger.find((f) => f.navn === 'Kutting 1,0.5,0,0 over hvite felt')!
+    expect(over.orden).toBeLessThan(farger.find((f) => f.nummer === FARGE_DEKKHVIT)!.orden)
+    expect(lag(over.nummer)).toHaveLength(1)
+  })
+
   it('tegner ikke kuttet i løyper det ikke hører til', () => {
     const { farger } = tegn(
       arrangement({
         symboler: [{ id: '90', art: 'kutt', punkter: [{ x: 0, y: 0 }, { x: 30, y: 30 }], løyper: ['2'] }],
       }),
     )
-    expect(farger.some((f) => f.navn.startsWith('Layout'))).toBe(false)
+    expect(farger.some((f) => f.navn.startsWith('Kutting'))).toBe(false)
   })
 })
 
@@ -916,7 +948,7 @@ it('tegner ikke kuttingen når alle postene skrives ut', () => {
     }),
     { løype: null },
   )
-  expect(farger.some((f) => f.navn.startsWith('Layout'))).toBe(false)
+  expect(farger.some((f) => f.navn.startsWith('Kutting'))).toBe(false)
 })
 
 describe('tegnLøype: godkjenningsmerket', () => {

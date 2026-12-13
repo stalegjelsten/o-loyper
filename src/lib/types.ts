@@ -439,6 +439,12 @@ export interface Course {
   ledd?: Løypeledd[]
   /** Skjul variantkoden på kartet (`<name hide-variations-on-map="true">`). */
   skjulVarianterPåKart?: boolean
+  /**
+   * Høyst så mange varianter av en gaflet løype (`<name layout-max-variations>`):
+   * mange gaflinger gir fort hundrevis, og ingen trenger så mange ulike kart.
+   * Uten tak brukes alle (`alleVarianter` i lib/gafling.ts velger ut).
+   */
+  maksVarianter?: number
   /** Stafettinnstillinger (`<relay>` og `<relay-branch>`). */
   stafett?: StafettOppsett
   /** Løypeart: utelatt / `'normal'` for vanlig løype, `'poeng'` for poengløype (Score-O). */

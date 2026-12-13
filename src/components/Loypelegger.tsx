@@ -1,4 +1,14 @@
-import { KUTTFARGE, kuttfarge, kuttinfo, postVed as postIKutt, utenDoble, type Kuttinfo } from '../lib/kutting'
+import {
+  KUTTFARGE,
+  kuttfarge,
+  kuttinfo,
+  kuttmakro,
+  kuttoversikt,
+  postVed as postIKutt,
+  utenDoble,
+  type Kuttinfo,
+  type Kuttoversikt,
+} from '../lib/kutting'
 import { tilKartobjekter, type Arkramme } from '../lib/kartoppsett'
 import { formarkIKartet, sirkelradius, type Kartform } from '../lib/trykk/dreining'
 import { kanLagresIOcad } from '../lib/ocadKonvertering'
@@ -11,6 +21,7 @@ import { lesStreng, skrivStreng } from '../lib/lagring'
 
 const Utskriftsmodus = lazyNamed(() => import('./Utskriftsmodus'), 'Utskriftsmodus')
 import type { Arbeidsvisning } from './Utskriftsmodus'
+import { Kartpaatrykkvalg, type KartpaatrykkKilde } from './Kartpaatrykkvalg'
 const KartoppsettDialog = lazyNamed(() => import('./KartoppsettDialog'), 'KartoppsettDialog')
 const RapportDialog = lazyNamed(() => import('./RapportDialog'), 'RapportDialog')
 const EkteStorrelseDialog = lazyNamed(() => import('./EkteStorrelseDialog'), 'EkteStorrelseDialog')
@@ -18,6 +29,7 @@ const BeskrivelsesPdfDialog = lazyNamed(() => import('./LoypeleggerDialoger'), '
 const OmnummererDialog = lazyNamed(() => import('./LoypeleggerDialoger'), 'OmnummererDialog')
 const StafettDialog = lazyNamed(() => import('./LoypeleggerDialoger'), 'StafettDialog')
 const KlasserDialog = lazyNamed(() => import('./LoypeleggerDialoger'), 'KlasserDialog')
+const NivaguideDialog = lazyNamed(() => import('./Nivaguide'), 'NivaguideDialog')
 const Utseendedialog = lazyNamed(() => import('./LoypeleggerDialoger'), 'Utseendedialog')
 const LogobankDialog = lazyNamed(() => import('./LogobankDialog'), 'LogobankDialog')
 import { bilderIArrangementet, leggILogobanken, type Logo } from '../lib/logobank'
@@ -58,7 +70,10 @@ import {
   RotateCw,
   Ruler,
   Scissors,
+  Sparkles,
   Spline,
+  ArrowRight,
+  GitFork,
   Split,
   Route,
   Trash2,
@@ -94,9 +109,19 @@ import {
 import { KIND_LABEL } from '../lib/control'
 import { beskrivPost } from '../lib/merking'
 import { foreslaBeskrivelse, type Kartindeks } from '../lib/kartgjenkjenning'
-import { legOppslag, projiser } from '../lib/legs'
+import {
+  baneutsnitt,
+  foreslåRingklipp,
+  foreslåStrekklipp,
+  forslagVed,
+  sideforskjøvet,
+  strekkforslagVed,
+} from '../lib/klippforslag'
+import { ringklippSomTegnes } from '../lib/ringklipp'
+import { legNøkkel, legOppslag, projiser } from '../lib/legs'
 import { kryssluftKartMm, radiusKartMm, ringVisningsskala, strekkuttKartMm } from '../lib/postsymbol'
 import { buerForNyeGjennomganger } from '../lib/buerundt'
+import { oversiktsstrekk } from '../lib/gaflingsoversikt'
 import { VANLIGE_MALESTOKKER, forLøype, kartMm, målestokkTekst, normmål } from '../lib/kartnorm'
 import { langsLinja } from '../lib/kartsymboler'
 import { BeskrivelsesarkPanel } from './BeskrivelsesarkPanel'
@@ -117,6 +142,17 @@ import {
   alleVarianterVisning,
   greinBokstaver,
   harGafling,
+  innsettingssted,
+  type Innsettingspunkt,
+  kanLageDiamant,
+  løypestruktur,
+  punktEtterPost,
+  punktFinnes,
+  sammePunkt,
+  sisteLeddIGrein,
+  standardpunkt,
+  type Strukturledd,
+  variantantall,
   variantLøype,
 } from '../lib/gafling'
 import {
@@ -165,7 +201,8 @@ import {
 import { omrissFraSvg, omrissIKartet, plasserOmriss } from '../lib/trykk/formmaske'
 import type { Utskriftsutgaver } from '../lib/trykk/utgaver'
 import type { Klasseplan } from '../lib/utkast'
-import { planMotLøypene } from '../lib/planavvik'
+import { klasserILøype, planMotLøypene } from '../lib/planavvik'
+import { nivåFra } from '../lib/loypeniva'
 import {
   filtrerteLedige,
   harRegistervalg,
@@ -222,6 +259,7 @@ import {
   flyttTilPlass,
   flyttPost,
   innsettingsplass,
+  lagDiamant,
   lagGafling,
   leggTilGrein,
   leggTilPost,
@@ -233,7 +271,10 @@ import {
   settInnILøype,
   gjentaplasser,
   taMedIgjen,
-  settInnIVariant,
+  settInnVedInnsettingspunkt,
+  settMaksVarianter,
+  lagGaflingFraLedd,
+  taUtLedd,
   settKode,
   settMerking,
   settMålmerking,
@@ -248,10 +289,12 @@ import {
   settKartutdelingPåStrekk,
   settNummerplass,
   settPostPoeng,
+  settPoengEtterKode,
   slettLøype,
   dupliserLøype,
   flyttLøype,
   ledigLøypenavn,
+  medArrangementsnavn,
   velgDel,
   velgLøype,
   slettPost,
@@ -264,6 +307,7 @@ import type { Map as MapLibreMap } from 'maplibre-gl'
 import { mmToSynth, synthToMm } from '../lib/geo'
 import type { Fargejustering, Fargeoppsett } from '../lib/fargejustering'
 import type { Klubbfargekobling } from '../lib/klubbfarger'
+import type { Logokobling } from './LogobankDialog'
 import {
   LAYOUTFARGER,
   TEKSTMAKROER,
@@ -328,6 +372,8 @@ import type {
   Merking,
   Punkt,
   Rasterplassering,
+  Ringklipp,
+  Strekklipp,
   Utskrift,
 } from '../lib/types'
 
@@ -396,6 +442,8 @@ export interface LoypeleggerProps {
   onFargejustering?: (justering: Fargejustering | undefined, oppsett: Fargeoppsett[]) => void
   /** Klubbens fargeoppsett, se `lib/klubbfarger.ts`. */
   klubbfarger?: Klubbfargekobling
+  /** Klubbens logoer og sponsorene fra arrangørsystemet i logobanken. */
+  logokobling?: Logokobling
   /** De gamle utskriftsoppsettene (`StoredEvent.utskriftsprofiler`), som gjøres om til utgaver. */
   utskriftsprofiler?: Utskriftsprofiler
   /** Utgavene og utskriftsinnstillingene (`StoredEvent.utskriftsutgaver`). */
@@ -462,6 +510,8 @@ export interface LoypeleggerProps {
    * men rapportene skal lese utkastet, og det er her utkastet er.
    */
   åpneRapport?: number
+  /** Postene med taggen «Meldepost», til kvalitetskontrollen. */
+  meldeposter?: ReadonlySet<string>
   /**
    * En dialog fra appen rundt ligger over løypeleggeren — versjonene, delingen
    * eller menyen bak tittelen — eller løypeleggeren står skjult bak et annet
@@ -479,9 +529,14 @@ export interface LoypeleggerProps {
     norm?: Kartnorm
     størrelser?: Symbolstørrelser
   }
-  /** Åpner «Kartpåtrykk», det ene stedet målestokk, norm og størrelse settes. */
-  /** Åpner «Kartpåtrykk», på løypa som er åpen. */
+  /** Åpner dialogen «Kartpåtrykk», på løypa som er åpen: der venstre rute i Utskrift ikke finnes. */
   onPaatrykk?: (løypeId?: string | null) => void
+  /**
+   * Valgene i Kartpåtrykk. Med dem står påtrykket i «Trykk og symboler» i
+   * venstre rute i Utskrift, ved siden av trykket og symbolene, når
+   * forhåndsvisningen er åpen.
+   */
+  kartpåtrykk?: KartpaatrykkKilde
   /** Åpner «Kartopplysninger», som har hjemmet sitt i Kart og trykkes på arket. */
   onKartopplysninger?: () => void
   /**
@@ -880,6 +935,8 @@ function medDrag(
   beskrivelsesKolonner?: (kolonner: number) => number,
   /** Objektene som er valgt sammen, når flere er valgt. */
   flervalg: readonly string[] = [],
+  /** Banen et strekk tegnes med, når den ikke er den lagrede, se `vistBane`. */
+  strekketsBane: (event: EventData, fraId: string, tilId: string) => Punkt[] = strekkbane,
 ): Løypeutkast {
   const [slag, a, b, c, d] = håndtak.split('|')
   /** Et punkt rettet inn mot naboene sine når Shift holdes nede. */
@@ -905,7 +962,7 @@ function medDrag(
     return flyttRingklippEnde(utkast, a!, Number(b), c as 'fra' | 'til', vinkel, d || null)
   }
   if (slag === 'sk') {
-    const bane = strekkbane(utkast.event, a!, b!)
+    const bane = strekketsBane(utkast.event, a!, b!)
     if (bane.length < 2) return utkast
     return flyttStrekklippEnde(utkast, a!, b!, Number(c), d as 'fra' | 'til', projiser(bane, p).langs)
   }
@@ -1182,6 +1239,7 @@ export const Loypelegger = memo(function Loypelegger({
   fargeoppsett,
   onFargejustering,
   klubbfarger,
+  logokobling,
   utskriftsprofiler,
   utskriftsutgaver,
   onUtskriftsutgaver,
@@ -1218,9 +1276,11 @@ export const Loypelegger = memo(function Loypelegger({
   meny,
   åpneOppsett = 0,
   åpneRapport = 0,
+  meldeposter,
   opptatt = false,
   overstyrt,
   onPaatrykk,
+  kartpåtrykk,
   onKartopplysninger,
   versjoner,
 }: LoypeleggerProps) {
@@ -1246,7 +1306,14 @@ export const Loypelegger = memo(function Loypelegger({
     steg: [start],
     i: 0,
   })
-  const utkast = historie.steg[historie.i]!
+  const utkastRå = historie.steg[historie.i]!
+  // Navnet på arrangementet er tittelen, også i et utkast fra før navnet ble
+  // byttet: postbeskrivelsen og $(EventTitle) viser det, og det skrives inn
+  // i løypefila når en versjon lagres.
+  const utkast = useMemo(() => {
+    const event = medArrangementsnavn(utkastRå.event, tittel)
+    return event === utkastRå.event ? utkastRå : { ...utkastRå, event }
+  }, [utkastRå, tittel])
   const event = utkast.event
   /**
    * Korridor hører til treningskart, og står ikke i paletten (og har ingen
@@ -1276,11 +1343,21 @@ export const Loypelegger = memo(function Loypelegger({
   /** Kartutdeling: før start (`map-issue`) eller midt på et strekk (`map-issue-middle`). */
   const [kartutdelingForm, setKartutdelingForm] = useState<'før-start' | 'på-strekk'>('før-start')
   const [valgtId, setValgtId] = useState<string | null>(null)
+  /**
+   * Innsettingspunktet brukeren har pekt ut i en gaflet løype (en plass i
+   * treet, eller en rad i det), og posten som var valgt da. Det gjelder så
+   * lenge den samme posten er valgt; ellers følger punktet den valgte posten.
+   */
+  const [utpekt, setUtpekt] = useState<{ punkt: Innsettingspunkt; valgt: string | null } | null>(null)
+  /** Teksten det neste tekstobjektet får, når en ferdig tekstblokk (variantkoden) skal settes ut. */
+  const [nesteTekst, setNesteTekst] = useState<string | null>(null)
   const [verktøy, setVerktøy] = useState<Verktøy>(
     modus === 'løyper' && start.event.controls.length === 0 ? 'post' : 'velg',
   )
   /** Fanen på telefon. `'utskrift'` er forhåndsvisningen i området Utskrift. */
   const [visning, setVisning] = useState<'kart' | 'liste' | 'utskrift'>('kart')
+  /** Banen strekkene tegnes med, til draget som regnes før den er klar i tegningen, se `vistBane`. */
+  const vistBaneRef = useRef<(ev: EventData, fraId: string, tilId: string) => Punkt[]>(strekkbane)
   const [drag, setDrag] = useState<{
     id: string
     x: number
@@ -1442,6 +1519,26 @@ export const Loypelegger = memo(function Loypelegger({
   }, [åpneOppsett])
   /** Om dialogen for utseende (norm, størrelser, målestokk) er åpen. */
   const [utseendeÅpen, setUtseendeÅpen] = useState(false)
+  /**
+   * Kartpåtrykk: i venstre rute når forhåndsvisningen står ved siden av
+   * kartet, ellers i dialogen.
+   */
+  const [tilPåtrykket, setTilPåtrykket] = useState(0)
+  const åpnePåtrykk =
+    åpenForhånd && kartpåtrykk
+      ? () => {
+          setUtseendeÅpen(false)
+          setArbeidsvisning('trykk')
+          setTilPåtrykket((n) => n + 1)
+        }
+      : onPaatrykk
+        ? () => onPaatrykk(løype?.id ?? null)
+        : undefined
+  // Påtrykket står i «Trykk og symboler»: ruta rulles til det når det ble bedt om.
+  useEffect(() => {
+    if (tilPåtrykket === 0 || !arbeidsMål) return
+    arbeidsMål.querySelector('[data-omvisning="kartpaatrykk"]')?.scrollIntoView({ block: 'start' })
+  }, [tilPåtrykket, arbeidsMål])
   /** Om dialogen for omnummerering av postkoder er åpen. */
   const [omnummererÅpen, setOmnummererÅpen] = useState(false)
   /** Valgt pakke/posttype fra utstyrsregisteret for forslag til nye postkoder. */
@@ -1459,6 +1556,8 @@ export const Loypelegger = memo(function Loypelegger({
   /** Om dialogen for stafettoppsett og gaflingsvarianter er åpen. */
   const [stafettÅpen, setStafettÅpen] = useState(false)
   const [klasserÅpen, setKlasserÅpen] = useState(false)
+  /** Om «Løypenivåer», guiden til nivåene N1–A, er åpen. */
+  const [nivåerÅpen, setNivåerÅpen] = useState(false)
   /** Om dialogen for rapporter og løypeanalyse er åpen. */
   const [rapportÅpen, setRapportÅpen] = useState(false)
   // Bare en økning etter monteringen åpner: telleren står igjen i appen, og
@@ -1561,6 +1660,22 @@ export const Loypelegger = memo(function Loypelegger({
   const [peker, setPeker] = useState<Punkt | null>(null)
   /** Saksa som dras over en ring eller et strekk, før klippet settes. */
   const [strøk, setStrøk] = useState<Strøk | null>(null)
+  /**
+   * Klippene kartet foreslår for ringene (per post) og strekkene, til de tas
+   * i bruk eller forkastes. Tomt betyr at det er sett etter uten å finne noe.
+   */
+  const [klippforslag, setKlippforslagRå] = useState<Klippforslag | null>(null)
+  /**
+   * Forslagene brukeren har trykket på og vil ha med (`forslagsnøkkel`).
+   * Ingen er valgt til å begynne med: kartet foreslår mer enn noen vil klippe.
+   */
+  const [klippValgt, setKlippValgt] = useState<ReadonlySet<string>>(INGEN_VALGT)
+  const setKlippforslag = useCallback((f: Klippforslag | null) => {
+    setKlippforslagRå(f)
+    setKlippValgt(INGEN_VALGT)
+  }, [])
+  /** Om forslagene også skal ta stier, bekker og gjerder som krysser ringen. */
+  const [klippLinjer, setKlippLinjer] = useState(false)
   /** Skrapepenselen: bredden i meter i terrenget, og om den skraper fram eller visker ut. */
   const [penselM, setPenselM] = useState(STANDARD_PENSEL_M)
   const [penselVisker, setPenselVisker] = useState(false)
@@ -1823,6 +1938,9 @@ export const Loypelegger = memo(function Loypelegger({
     }
   }
 
+  // Forslagene til klipp hører til løypa og saksa de ble laget med.
+  useEffect(() => setKlippforslag(null), [verktøy, løypeId, setKlippforslag])
+
   // Bytte mellom Løyper og Layout nullstiller pågående tegning, valg og
   // verktøy, men beholder kartutsnittet, valgt løype og angre-historikken.
   const forrigeModus = useRef(modus)
@@ -1898,7 +2016,7 @@ export const Loypelegger = memo(function Loypelegger({
   const vist = useMemo(
     () =>
       drag
-        ? medDrag(visUtkast, drag.id, drag, valgtId, valgtObjektId, drag.shift, beskrivelsesKolonner, flervalg)
+        ? medDrag(visUtkast, drag.id, drag, valgtId, valgtObjektId, drag.shift, beskrivelsesKolonner, flervalg, (ev, a, b) => vistBaneRef.current(ev, a, b))
             .event
         : visUtkast.event,
     [visUtkast, drag, valgtId, valgtObjektId, beskrivelsesKolonner, flervalg],
@@ -1944,6 +2062,40 @@ export const Loypelegger = memo(function Loypelegger({
   // --- Det kartet tegner ---
   const erGaflet = Boolean(løype && harGafling(løype))
   const gafletAlle = Boolean(erGaflet && !gyldigVariant)
+  /**
+   * Der neste post går inn i en gaflet løype. Kartet (trykket og de stiplede
+   * strekkene), meldingen og treet i postlista leser alle dette ene punktet,
+   * så det som vises, er det som skjer: plassen som er pekt ut, ellers etter
+   * posten som er valgt, ellers foran målet — felles for variantene.
+   */
+  const innsettingspunkt = useMemo<Innsettingspunkt | null>(() => {
+    if (!løype || !erGaflet) return null
+    if (utpekt && utpekt.valgt === valgtId && punktFinnes(løype, utpekt.punkt)) return utpekt.punkt
+    const variant = gyldigVariant ? varianterRå.find((v) => v.kode === gyldigVariant) : null
+    return (
+      (valgtId ? punktEtterPost(vist, løype, valgtId, variant) : null) ?? standardpunkt(vist, løype)
+    )
+  }, [løype, erGaflet, utpekt, valgtId, gyldigVariant, varianterRå, vist])
+  const innsettingsted = useMemo(
+    () => (løype && innsettingspunkt ? innsettingssted(løype, innsettingspunkt) : null),
+    [løype, innsettingspunkt],
+  )
+  /** Hvor neste post havner i den gaflede løypa, sagt med ord — i en grein eller felles. */
+  const innsettingstekst = useMemo(() => {
+    if (!innsettingsted || !innsettingspunkt) return null
+    const navn = (id: string | undefined) => {
+      const c = id ? perId.get(id) : undefined
+      return c?.kind === 'start' ? 'starten' : c?.kind === 'finish' ? 'målet' : (c?.code ?? 'posten')
+    }
+    const g = innsettingsted.grein
+    const hvor = g ? `i ${g.type === 'sløyfe' ? 'sløyfe' : 'grein'} ${g.bokstav}` : null
+    if (innsettingspunkt.slag === 'etterGafling') {
+      return `Neste post kommer etter gaflingen, foran ${navn(innsettingsted.til)}${hvor ? ` (${hvor})` : ' — felles for alle variantene'}`
+    }
+    return hvor
+      ? `Neste post kommer ${hvor}, etter ${navn(innsettingsted.fra[0])}`
+      : `Neste post kommer etter ${navn(innsettingsted.fra[0])}, felles for alle variantene`
+  }, [innsettingsted, innsettingspunkt, perId])
   const effektivLøype = useMemo(
     () => (løype && gyldigVariant && erGaflet ? variantLøype(vist, løype, gyldigVariant) : løype),
     [vist, løype, gyldigVariant, erGaflet],
@@ -1987,10 +2139,51 @@ export const Loypelegger = memo(function Loypelegger({
   const strekkPar = alleVar?.strekkPar
   const kartbytteStartId = aktivDelVisning?.kartbytteStartId ?? null
   const ekstraMål = aktivDelVisning?.ekstraMål ?? null
-  const strekk = useMemo(
+  const lagredeStrekk = useMemo(
     () => (løype ? legOppslag(vist.legs ?? [], løype.id) : INGEN_STREKK),
     [vist, løype],
   )
+  // I Utskrift står oversikten over alle gaflingene som på arket: strekk som
+  // går gjennom andre poster eller oppå hverandre, er buet (gaflingsoversikt.ts).
+  // I Løyper står strekkene slik de er lagt, så de kan knekkes for hånd.
+  const strekk = useMemo(
+    () =>
+      erLayoutModus && alleVar
+        ? oversiktsstrekk(alleVar.poster, alleVar.strekkPar, lagredeStrekk, {
+            fri: (c) =>
+              strekkuttKartMm(c.kind, aktivtPaatrykk) + kartMm(normmål(aktivtPaatrykk).strek, aktivtPaatrykk) / 2,
+          })
+        : lagredeStrekk,
+    [erLayoutModus, alleVar, lagredeStrekk, aktivtPaatrykk],
+  )
+  /**
+   * Strekkene som vises: alle i en gaflet løype når alle variantene står
+   * framme, ellers de i varianten som er valgt. `løype.controlIds` er bare den
+   * første varianten, så alt som leter etter et strekk i kartet — saksa,
+   * knekk, bue, merking og klippforslagene — går over disse.
+   */
+  const vistePar = useMemo<(readonly [string, string])[]>(() => {
+    const ider = (effektivLøype ?? løype)?.controlIds ?? []
+    const alle = alleVar
+      ? alleVar.strekkPar.map((s) => [s.fromId, s.toId] as const)
+      : ider.slice(1).map((til, i) => [ider[i]!, til] as const)
+    const sett = new Set<string>()
+    return alle.filter(([fra, til]) => fra !== til && !sett.has(`${fra}|${til}`) && Boolean(sett.add(`${fra}|${til}`)))
+  }, [alleVar, effektivLøype, løype])
+  /**
+   * Banen et strekk tegnes med: den lagrede, eller buen oversikten over
+   * gaflingene har lagt det i. Klipp måles langs den som vises.
+   */
+  const vistBane = (ev: EventData, fraId: string, tilId: string): Punkt[] => {
+    const lagret = strekkbane(ev, fraId, tilId)
+    const nøkkel = legNøkkel(fraId, tilId)
+    const tegnet = strekk.get(nøkkel)
+    if (!tegnet || tegnet === lagredeStrekk.get(nøkkel) || lagret.length < 2) return lagret
+    return [lagret[0]!, ...tegnet.bends, lagret[lagret.length - 1]!]
+  }
+  vistBaneRef.current = vistBane
+  const finnStrekk = (p: Punkt) =>
+    løype ? nærmesteStrekk(event, løype, p, { par: vistePar, bane: (fra, til) => vistBane(event, fra, til) }) : null
   /** Hva kuttet som er valgt, gjør med løypa: postene det hopper over og lengden. */
   const valgtKutt = useMemo(
     () =>
@@ -1998,6 +2191,14 @@ export const Loypelegger = memo(function Loypelegger({
         ? kuttinfo(valgtSymbol, løype, perId, (c) => c, () => ringradius, aktivtPaatrykk.kartmålestokk, vist.legs ?? [])
         : null,
     [valgtSymbol, løype, perId, ringradius, aktivtPaatrykk.kartmålestokk, vist.legs],
+  )
+  /** Lengdene med kuttingene i løypa, per farge og i kombinasjon, når en kutting er valgt. */
+  const kuttlengder = useMemo(
+    () =>
+      valgtSymbol?.art === 'kutt' && løype
+        ? kuttoversikt(vist, løype, aktivtPaatrykk.kartmålestokk, () => ringradius)
+        : null,
+    [valgtSymbol, løype, vist, ringradius, aktivtPaatrykk.kartmålestokk],
   )
   const symboler = useMemo(
     () => symbolerFor(vist, løype?.id ?? null, gyldigDel),
@@ -2105,16 +2306,21 @@ export const Loypelegger = memo(function Loypelegger({
     [nummerplasser],
   )
   /**
-   * Nummeret til en post i løypa kan dras rett fra kartet med musa, i både
-   * Løyper og Utskrift, uten å velge posten og gripe håndtaket først. Samme
-   * håndtak som når posten er valgt, så flyttingen lagres og angres likt.
+   * Nummeret til en post i løypa dras med musa rett i tallet, i både Løyper
+   * og Utskrift — men bare når posten er valgt, som i Purple Pen: et trykk i
+   * ringen først. Ellers ville tallet, som står tett ved ringen, fanget draget
+   * hver gang man ville panorere kartet ved en post.
    */
   const nummerhåndtak = useCallback(
     (postId: string) =>
-      løype && verktøy === 'velg' && flervalg.length === 0 && nummerplasser?.has(postId)
+      løype &&
+      verktøy === 'velg' &&
+      flervalg.length === 0 &&
+      postId === valgt?.id &&
+      nummerplasser?.has(postId)
         ? `nr|${løype.id}|${postId}`
         : null,
-    [løype, verktøy, flervalg.length, nummerplasser],
+    [løype, verktøy, flervalg.length, valgt?.id, nummerplasser],
   )
 
   /**
@@ -2133,12 +2339,7 @@ export const Loypelegger = memo(function Loypelegger({
   const håndtak = useMemo<DragHandle[]>(() => {
     if (verktøy === 'knekk' && løype) {
       const ut: DragHandle[] = []
-      const sett = new Set<string>()
-      for (let i = 1; i < løype.controlIds.length; i++) {
-        const fra = løype.controlIds[i - 1]!
-        const til = løype.controlIds[i]!
-        if (sett.has(`${fra}|${til}`)) continue
-        sett.add(`${fra}|${til}`)
+      for (const [fra, til] of vistePar) {
         strekkbane(vist, fra, til)
           .slice(1, -1)
           .forEach((punkt, nr) =>
@@ -2168,15 +2369,10 @@ export const Loypelegger = memo(function Loypelegger({
         })
       }
       if (!løype) return ut
-      const sett = new Set<string>()
-      for (let i = 1; i < løype.controlIds.length; i++) {
-        const fra = løype.controlIds[i - 1]!
-        const til = løype.controlIds[i]!
-        if (sett.has(`${fra}|${til}`)) continue
-        sett.add(`${fra}|${til}`)
+      for (const [fra, til] of vistePar) {
         const leg = (vist.legs ?? []).find((l) => !l.courseId && l.fromId === fra && l.toId === til)
         if (!leg?.klipp?.length) continue
-        const bane = strekkbane(vist, fra, til)
+        const bane = vistBane(vist, fra, til)
         leg.klipp.forEach((k, nr) => {
           ut.push(
             { id: `sk|${fra}|${til}|${nr}|fra`, point: punktLangs(bane, k.fra), etikett: 'klipp' },
@@ -2384,7 +2580,19 @@ export const Loypelegger = memo(function Loypelegger({
     const p = treff ? { x: treff.x, y: treff.y } : peker
     let fra: Control | undefined
     let til: Control | undefined
-    if (løype) {
+    /** Etter en gafling kommer strekket fra den siste posten i hver grein. */
+    let fraFlere: Control[] = []
+    const mellom = slag === 'normal' || slag === 'crossing-point' || slag === 'map-exchange'
+    if (løype && erGaflet && mellom) {
+      // I en gaflet løype er det innsettingspunktet som gjelder, ikke plassen
+      // i den første varianten: ellers pekte strekkene mot målet.
+      const poster = (innsettingsted?.fra ?? [])
+        .map((id) => perId.get(id))
+        .filter((c): c is Control => Boolean(c))
+      fra = poster[0]
+      fraFlere = poster.slice(1)
+      til = innsettingsted?.til ? perId.get(innsettingsted.til) : undefined
+    } else if (løype) {
       const poster = løype.controlIds
         .map((id) => perId.get(id))
         .filter((c): c is Control => Boolean(c))
@@ -2410,12 +2618,13 @@ export const Loypelegger = memo(function Loypelegger({
       }
     }
     // En post som allerede står rett før eller etter, blir ikke satt inn igjen.
-    if (treff && (treff.id === fra?.id || treff.id === til?.id)) {
+    if (treff && (treff.id === fra?.id || treff.id === til?.id || fraFlere.some((c) => c.id === treff.id))) {
       fra = undefined
       til = undefined
+      fraFlere = []
     }
-    return { slag, p, treff, fra, til }
-  }, [plasserer, peker, verktøy, event, aktivtPaatrykk, løype, perId, valgtId])
+    return { slag, p, treff, fra, til, fraFlere }
+  }, [plasserer, peker, verktøy, event, aktivtPaatrykk, løype, perId, valgtId, erGaflet, innsettingsted])
 
   /** Det som følger pekeren: formen som tegnes, eller posten som settes. */
   const skisse = useMemo<Kartobjekt[]>(() => {
@@ -2460,7 +2669,7 @@ export const Loypelegger = memo(function Loypelegger({
       return ut
     }
     if (innsetting) {
-      const { slag, p, fra, til } = innsetting
+      const { slag, p, fra, til, fraFlere } = innsetting
       const r = radiusKartMm(slag, aktivtPaatrykk)
       const ut: Kartobjekt[] = []
       const sirkel = (radius: number) =>
@@ -2500,13 +2709,59 @@ export const Loypelegger = memo(function Loypelegger({
         const linje = strekk(fra, radiusKartMm(fra.kind, aktivtPaatrykk), p, r)
         if (linje) ut.push(strek('skisse-fra', linje, true))
       }
+      fraFlere.forEach((c, i) => {
+        const linje = strekk(c, radiusKartMm(c.kind, aktivtPaatrykk), p, r)
+        if (linje) ut.push(strek(`skisse-fra-${i}`, linje, true))
+      })
       if (til) {
         const linje = strekk(til, radiusKartMm(til.kind, aktivtPaatrykk), p, r)
         if (linje) ut.push(strek('skisse-til', linje.reverse(), true))
       }
       return ut
     }
-    if (strøk) return [strek('strøk', strøkbane(strøk, event, ringradius), false, '0,1,1,0', 0.6)]
+    if (verktøy === 'klipp' && (strøk || klippforslag)) {
+      const ut: Kartobjekt[] = []
+      // Forslagene står i rødt like utenfor ringen, som ligger over kartet
+      // og ville skjult dem — og så synes det ringen dekker, til de er brukt.
+      // Stiplet er et forslag; hel og fylt med buer er valgt.
+      for (const [id, liste] of klippforslag?.ringer ?? []) {
+        const post = event.controls.find((c) => c.id === id)
+        if (!post) continue
+        liste.forEach((k, i) => {
+          // En klamme: to buer med ender, så den synes mot kartet i enhver zoom.
+          const ytre = bue(post, ringradius * 1.32, k.fra, k.til - k.fra)
+          const indre = bue(post, ringradius * 1.14, k.fra, k.til - k.fra).reverse()
+          const valgt = klippValgt.has(forslagsnøkkel(id, i))
+          ut.push(strek(`klippforslag-${id}-${i}`, [...ytre, ...indre, ytre[0]!], !valgt, FORSLAGSFARGE))
+          if (valgt) {
+            for (const [n, r] of [1.2, 1.26].entries()) {
+              ut.push(strek(`klippforslag-${id}-${i}-${n}`, bue(post, ringradius * r, k.fra, k.til - k.fra), false, FORSLAGSFARGE))
+            }
+          }
+        })
+      }
+      // Langs et strekk er forslaget en ramme rundt biten som klippes.
+      const side = ringradius * 0.22
+      ;(klippforslag?.strekk ?? []).forEach((f, j) => {
+        const bane = vistBane(event, f.fraId, f.tilId)
+        f.klipp.forEach((k, i) => {
+          const midt = baneutsnitt(bane, k.fra, k.fra + k.lengde)
+          if (midt.length < 2) return
+          const venstre = sideforskjøvet(midt, side)
+          const høyre = sideforskjøvet(midt, -side).reverse()
+          const valgt = klippValgt.has(strekknøkkelFor(j, i))
+          ut.push(strek(`strekkforslag-${j}-${i}`, [...venstre, ...høyre, venstre[0]!], !valgt, FORSLAGSFARGE))
+          if (valgt) {
+            for (const [n, d] of [side / 3, -side / 3].entries()) {
+              ut.push(strek(`strekkforslag-${j}-${i}-${n}`, sideforskjøvet(midt, d), false, FORSLAGSFARGE))
+            }
+          }
+        })
+      })
+      if (strøk) ut.push(strek('strøk', strøkbane(strøk, event, ringradius, vistBane), false, '0,1,1,0', 0.6))
+      return ut
+    }
+    if (strøk) return [strek('strøk', strøkbane(strøk, event, ringradius, vistBane), false, '0,1,1,0', 0.6)]
     if (tegner.length === 0) return []
     if (verktøy === 'linjal' || verktøy === 'areal') return []
     // Det som tegnes, vises stiplet til det er ferdig — med pekeren som neste
@@ -2576,7 +2831,7 @@ export const Loypelegger = memo(function Loypelegger({
     return [
       strek('tegner', punkter, true, stil?.farge ?? (verktøy === 'kutt' ? KUTTFARGE : 'purple'), Math.max(0.35, stil?.bredde ?? 0.35)),
     ]
-  }, [innsetting, aktivtPaatrykk, tegner, verktøy, peker, toHjørner, linjestil, rammestil, ellipsestil, strøk, event, ringradius, fortsetter, penselM, penselVisker, penselbane])
+  }, [innsetting, aktivtPaatrykk, tegner, verktøy, peker, toHjørner, linjestil, rammestil, ellipsestil, strøk, klippforslag, klippValgt, event, ringradius, fortsetter, penselM, penselVisker, penselbane])
 
   /**
    * Arket løypa skrives ut på i gjeldende målestokk, stiplet hele tiden: det
@@ -3217,11 +3472,12 @@ export const Loypelegger = memo(function Loypelegger({
     } else if (v === 'tekst') {
       nyttObjekt({
         art: 'tekst',
-        punkter: [p, { x: p.x + 45 * tilKartMm, y: p.y - 7 * tilKartMm }],
-        tekst: 'Tekst',
+        punkter: [p, { x: p.x + (nesteTekst ? 18 : 45) * tilKartMm, y: p.y - 7 * tilKartMm }],
+        tekst: nesteTekst ?? 'Tekst',
         farge: 'purple',
-        skrift: { navn: 'Arial', fet: true, kursiv: false, høyde: 4 },
+        skrift: { navn: 'Arial', fet: true, kursiv: false, høyde: nesteTekst ? 6 : 4 },
       })
+      setNesteTekst(null)
     } else if (v === 'bilde') {
       if (!bilde) return
       // Et godkjenningsmerke legges ut i størrelsen det har i kretsens fil.
@@ -3246,9 +3502,7 @@ export const Loypelegger = memo(function Loypelegger({
   const trykkKnekk = (p: Punkt) => {
     if (!løype) return
     // Et trykk på en knekk tar den bort; et trykk ellers lager en ny.
-    for (let i = 1; i < løype.controlIds.length; i++) {
-      const fra = løype.controlIds[i - 1]!
-      const til = løype.controlIds[i]!
+    for (const [fra, til] of vistePar) {
       const nr = strekkbane(event, fra, til)
         .slice(1, -1)
         .findIndex((k) => Math.hypot(k.x - p.x, k.y - p.y) < ringradius * 0.6)
@@ -3257,7 +3511,7 @@ export const Loypelegger = memo(function Loypelegger({
         return
       }
     }
-    const treff = nærmesteStrekk(event, løype, p)
+    const treff = finnStrekk(p)
     if (treff) gjør(leggTilKnekk(utkast, treff.fraId, treff.tilId, p))
   }
 
@@ -3274,16 +3528,14 @@ export const Loypelegger = memo(function Loypelegger({
       .filter(({ d }) => d < ringradius * 1.4)
       .sort((a, b) => a.d - b.d)[0]?.c
     if (!post) {
-      const treff = nærmesteStrekk(event, løype, p)
+      const treff = finnStrekk(p)
       if (treff && treff.avstand < ringradius) gjør(rettUtStrekk(utkast, treff.fraId, treff.tilId))
       return
     }
     // Like langt unna ringen som strekket ellers holder seg ved endene.
     const radius = strekkuttKartMm(post.kind, aktivtPaatrykk)
     const par = new Map<string, [string, string]>()
-    for (let i = 1; i < løype.controlIds.length; i++) {
-      const fra = løype.controlIds[i - 1]!
-      const til = løype.controlIds[i]!
+    for (const [fra, til] of vistePar) {
       if (fra === post.id || til === post.id || fra === til) continue
       const ender = [perId.get(fra), perId.get(til)]
       if (ender.some((e) => !e || Math.hypot(e.x - post.x, e.y - post.y) < 0.01)) continue
@@ -3300,7 +3552,7 @@ export const Loypelegger = memo(function Loypelegger({
   /** Merker strekket som trykkes, eller tar merkinga bort — etter valget i verktøyet. */
   const trykkMerk = (p: Punkt) => {
     if (!løype) return
-    const treff = nærmesteStrekk(event, løype, p)
+    const treff = finnStrekk(p)
     if (!treff || treff.avstand > ringradius * 2) return
     gjør(settMerking(utkast, treff.fraId, treff.tilId, merkevalg, treff.punkt))
   }
@@ -3327,7 +3579,7 @@ export const Loypelegger = memo(function Loypelegger({
       return true
     }
     if (!løype) return false
-    const treff = nærmesteStrekk(event, løype, p)
+    const treff = finnStrekk(p)
     if (!treff || treff.avstand >= ringradius) return false
     setStrøk({ slag: 'strekk', fraId: treff.fraId, tilId: treff.tilId, a: treff.langs, b: treff.langs })
     return true
@@ -3343,7 +3595,7 @@ export const Loypelegger = memo(function Loypelegger({
         const d = ((((v - s.siste) % 360) + 540) % 360) - 180
         return { ...s, siste: v, sveip: s.sveip + d }
       }
-      const bane = strekkbane(event, s.fraId, s.tilId)
+      const bane = vistBane(event, s.fraId, s.tilId)
       return bane.length < 2 ? s : { ...s, b: projiser(bane, p).langs }
     })
   const strøkSlutt = (p: Punkt, dratt: boolean) => {
@@ -3354,15 +3606,106 @@ export const Loypelegger = memo(function Loypelegger({
     else gjør(leggTilStrekklipp(utkast, s.fraId, s.tilId, s.a, s.b))
   }
 
+  /** Tallet på forslag som står i kartet nå. */
+  const antallKlippforslag = klippforslag
+    ? [...klippforslag.ringer.values()].reduce((n, liste) => n + liste.length, 0) +
+      klippforslag.strekk.reduce((n, f) => n + f.klipp.length, 0)
+    : 0
+
+  /**
+   * Ser etter hva ringene i løypa dekker i kartet, og viser klippene det gir
+   * som forslag. Ingenting klippes før «Bruk».
+   */
+  const foreslåKlipp = () => {
+    const indeks = mapData.indeks
+    if (!indeks) return
+    const strek = kartMm(normmål(aktivtPaatrykk).strek, aktivtPaatrykk)
+    const finnes = ringklippSomTegnes(iLøypa, løype, normradius)
+    const funn = new Map<string, Ringklipp[]>()
+    for (const c of iLøypa) {
+      if (c.kind !== 'normal' || funn.has(c.id)) continue
+      const liste = foreslåRingklipp(indeks, c, normradius, { strek, linjer: klippLinjer, finnes: finnes.get(c.id) })
+      if (liste.length > 0) funn.set(c.id, liste)
+    }
+    // Strekkene hører til en løype: punktene under streken, og linjene langs den.
+    const strekk: Strekkforslag[] = []
+    for (const [fraId, tilId] of løype ? vistePar : []) {
+      const fra = perId.get(fraId)
+      const til = perId.get(tilId)
+      if (!fra || !til) continue
+      const klipp = foreslåStrekklipp(indeks, vistBane(event, fraId, tilId), {
+        strek,
+        fraKutt: strekkuttKartMm(fra.kind, aktivtPaatrykk),
+        tilKutt: strekkuttKartMm(til.kind, aktivtPaatrykk),
+        finnes: (event.legs ?? []).find((l) => !l.courseId && l.fromId === fraId && l.toId === tilId)?.klipp,
+      })
+      if (klipp.length > 0) strekk.push({ fraId, tilId, klipp })
+    }
+    setKlippforslag({ ringer: funn, strekk })
+  }
+
+  const velgAlleKlippforslag = () => {
+    const alle = new Set<string>()
+    for (const [id, liste] of klippforslag?.ringer ?? []) liste.forEach((_, i) => alle.add(forslagsnøkkel(id, i)))
+    ;(klippforslag?.strekk ?? []).forEach((f, j) => f.klipp.forEach((_, i) => alle.add(strekknøkkelFor(j, i))))
+    setKlippValgt(alle)
+  }
+
+  /** Klipper ringene etter forslagene som er valgt, som ett grep. */
+  const brukKlippforslag = () => {
+    let neste = utkast
+    for (const [id, liste] of klippforslag?.ringer ?? []) {
+      liste.forEach((k, i) => {
+        if (!klippValgt.has(forslagsnøkkel(id, i))) return
+        neste = leggTilRingklipp(neste, id, k.fra, k.til - k.fra, klippLøypeId)
+      })
+    }
+    ;(klippforslag?.strekk ?? []).forEach((f, j) =>
+      f.klipp.forEach((k, i) => {
+        if (!klippValgt.has(strekknøkkelFor(j, i))) return
+        neste = leggTilStrekklipp(neste, f.fraId, f.tilId, k.fra, k.fra + k.lengde)
+      }),
+    )
+    setKlippforslag(null)
+    gjør(neste)
+  }
+
   const trykkKlipp = (p: Punkt) => {
     // Ringen først: et trykk på selve ringen klipper den der.
     const ved = ringVed(p)
+    // Et trykk på et forslag velger det, og et til tar det ut igjen.
+    const veksle = (nøkkel: string) =>
+      setKlippValgt((før) => {
+        const ny = new Set(før)
+        if (!ny.delete(nøkkel)) ny.add(nøkkel)
+        return ny
+      })
+    const forslag = ved ? klippforslag?.ringer.get(ved.id) : undefined
+    if (ved && forslag) {
+      const i = forslagVed(forslag, vinkelTil(ved, p))
+      if (i >= 0) {
+        veksle(forslagsnøkkel(ved.id, i))
+        return
+      }
+    }
+    // Så forslagene langs strekket, der trykket ikke traff en ring.
+    if (!ved && løype && klippforslag && klippforslag.strekk.length > 0) {
+      const treff = finnStrekk(p)
+      if (treff && treff.avstand < ringradius * 0.45) {
+        const j = klippforslag.strekk.findIndex((f) => f.fraId === treff.fraId && f.tilId === treff.tilId)
+        const i = j < 0 ? -1 : strekkforslagVed(klippforslag.strekk[j]!.klipp, treff.langs)
+        if (i >= 0) {
+          veksle(strekknøkkelFor(j, i))
+          return
+        }
+      }
+    }
     if (ved) {
       gjør(vekslRingklipp(utkast, ved.id, vinkelTil(ved, p), undefined, klippLøypeId))
       return
     }
     if (!løype) return
-    const treff = nærmesteStrekk(event, løype, p)
+    const treff = finnStrekk(p)
     if (treff && treff.avstand < ringradius) {
       gjør(
         vekslStrekklipp(utkast, treff.fraId, treff.tilId, treff.langs, normradius * 1.2),
@@ -3393,7 +3736,7 @@ export const Loypelegger = memo(function Loypelegger({
     if (verktøy === 'merk') return trykkMerk({ x, y })
     if (verktøy === 'kartutdeling' && kartutdelingForm === 'på-strekk') {
       if (!løype) return
-      const treff = nærmesteStrekk(event, løype, { x, y })
+      const treff = finnStrekk({ x, y })
       if (!treff || treff.avstand >= ringradius * 1.5) return
       const eksisterende = (event.legs ?? []).find(
         (l) => !l.courseId && l.fromId === treff.fraId && l.toId === treff.tilId,
@@ -3417,6 +3760,18 @@ export const Loypelegger = memo(function Loypelegger({
       p,
       radiusKartMm(slag, aktivtPaatrykk),
     )
+    // Et trykk på starten eller målet med «Sett post» velger den. Ellers ble det
+    // en ny post oppå starttrekanten, og gaflingen fra starten var ikke å finne.
+    if (!treff && slag === 'normal') {
+      const endepunkt =
+        postVed(event.controls.filter((c) => c.kind === 'start'), p, radiusKartMm('start', aktivtPaatrykk)) ??
+        postVed(event.controls.filter((c) => c.kind === 'finish'), p, radiusKartMm('finish', aktivtPaatrykk))
+      if (endepunkt) {
+        setVerktøy('velg')
+        setValgtId(endepunkt.id)
+        return
+      }
+    }
 
     /** Setter en ny post og forhåndsutfyller beste beskrivelsesforslag for vanlige poster. */
     const nyPost = (kind: ControlKind, punkt: Punkt) => {
@@ -3446,26 +3801,17 @@ export const Loypelegger = memo(function Loypelegger({
 
     const mellom = slag === 'normal' || slag === 'crossing-point' || slag === 'map-exchange'
     if (erGaflet && mellom) {
-      const målVariant = gyldigVariant ?? varianterRå[0]?.kode
-      if (!målVariant) return
-      const vObj = varianterRå.find((v) => v.kode === målVariant)
-      if (!vObj) return
-      const valgtPlass = valgtId ? vObj.controlIds.lastIndexOf(valgtId) : -1
-      // Sett inn etter valgt post i varianten, eller før mål dersom ingen er valgt.
-      const sisteFørMål =
-        perId.get(vObj.controlIds.at(-1) ?? '')?.kind === 'finish'
-          ? Math.max(0, vObj.controlIds.length - 2)
-          : Math.max(0, vObj.controlIds.length - 1)
-      const etter = valgtPlass >= 0 ? valgtPlass : sisteFørMål
-      if (treff) {
-        gjør(settInnIVariant(utkast, løype.id, målVariant, treff.id, etter))
-        setValgtId(treff.id)
-        return
-      }
-      const ny = leggTilPost(utkast, slag, p, register, registerFilter)
-      const satt = settInnIVariant(ny.utkast, løype.id, målVariant, ny.id, etter)
-      gjør(satt)
-      setValgtId(ny.id)
+      if (!innsettingspunkt) return
+      const ny = treff ? null : nyPost(slag, p)
+      const postId = treff?.id ?? ny!.id
+      const satt = settInnVedInnsettingspunkt(ny?.utkast ?? utkast, løype.id, innsettingspunkt, postId)
+      // Posten står alt rett foran eller etter: da er det ingenting å sette inn.
+      if (!satt.leddId) return
+      gjør(satt.utkast)
+      // Neste post kommer etter den som nettopp ble satt, i den samme greina.
+      setValgtId(postId)
+      setUtpekt({ punkt: { slag: 'etter', ledd: satt.leddId }, valgt: postId })
+      visVariantMed(satt.utkast, satt.leddId)
       return
     }
     const valgtPlass = valgtId && mellom ? løype.controlIds.lastIndexOf(valgtId) : -1
@@ -3500,6 +3846,28 @@ export const Loypelegger = memo(function Loypelegger({
     // Bare utkastets egne endringer skal flytte verktøyet, ikke et drag.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [løype?.controlIds.join(), verktøy])
+
+  /**
+   * Viser en variant som løper leddet, når varianten som er valgt, ikke gjør
+   * det — ellers ville posten som settes i en annen grein, ikke synes.
+   */
+  const visVariantMed = (u: Løypeutkast, leddId: string) => {
+    if (!gyldigVariant) return
+    const l = u.event.courses.find((c) => c.id === løypeId)
+    const varianter = l ? alleVarianter(u.event, l) : []
+    if (varianter.find((v) => v.kode === gyldigVariant)?.leddIder.includes(leddId)) return
+    setAktivVariant(varianter.find((v) => v.leddIder.includes(leddId))?.kode ?? null)
+  }
+
+  /** En plass i treet er pekt ut: neste post som settes i kartet, går inn der. */
+  const settInnHer = (punkt: Innsettingspunkt) => {
+    setAktivDel(null)
+    setValgtId(null)
+    setUtpekt({ punkt, valgt: null })
+    visVariantMed(utkast, punkt.ledd)
+    setVerktøy('post')
+    setVisning('kart')
+  }
 
   const byttLøype = (id: string) => {
     if (id === 'ny') {
@@ -3637,7 +4005,11 @@ export const Loypelegger = memo(function Loypelegger({
               ? 'Trykk på strekket der merkinga inn mot posten begynner'
               : 'Trykk på strekket som ikke skal være merket'
       : verktøy === 'klipp'
-        ? løype
+        ? klippforslag
+          ? antallKlippforslag > 0
+            ? `${antallKlippforslag} forslag til klipp står som stiplede røde rammer der ringene og strekkene dekker noe i kartet. Trykk på dem du vil ha med, og «Klipp» for å klippe der`
+            : 'Ingen forslag: ringene og strekkene dekker ingen detaljer appen kjenner igjen i kartet'
+          : løype
           ? ringklippGjelder === 'løypa'
             ? `Dra langs ringen eller strekket over det som skal klippes. Ringklipp gjelder bare ${løype.name}. Dra i ankrene for å endre et klipp, trykk på det for å ta det bort`
             : 'Dra langs ringen eller strekket over det som skal klippes. Ringklipp gjelder alle løyper. Dra i ankrene for å endre et klipp, trykk på det for å ta det bort'
@@ -3674,7 +4046,9 @@ export const Loypelegger = memo(function Loypelegger({
           : 'Posten står alt her i løypa'
       : verktøy === 'post'
         ? løype
-          ? fortsetterFra
+          ? innsettingstekst
+            ? `${innsettingstekst} — trykk der den skal stå, eller på en post som finnes`
+            : fortsetterFra
             ? `Neste post kommer etter ${fortsetterFra} — trykk der den skal stå, eller på en post som finnes`
             : 'Trykk der neste post skal stå — eller på en post som finnes'
           : 'Trykk der posten skal stå'
@@ -3688,13 +4062,17 @@ export const Loypelegger = memo(function Loypelegger({
               : 'Trykk der kartutdelinga skal stå'
         : verktøy === 'kartbytte'
           ? løype
-            ? fortsetterFra
+            ? innsettingstekst
+              ? `${innsettingstekst.replace('Neste post', 'Kartbyttepunktet')} — deler løypa i Del 1 og Del 2`
+              : fortsetterFra
               ? `Kartbyttepunktet kommer etter ${fortsetterFra} — deler løypa i Del 1 og Del 2`
               : 'Trykk der kartbyttepunktet skal stå — deler løypa i Del 1 og Del 2'
             : 'Trykk der kartbyttepunktet skal stå'
         : verktøy === 'kryssing'
           ? løype
-            ? fortsetterFra
+            ? innsettingstekst
+              ? `${innsettingstekst.replace('Neste post', 'Kryssingspunktet')} — trykk der løperne må krysse`
+              : fortsetterFra
               ? `Kryssingspunktet kommer etter ${fortsetterFra} — trykk der løperne må krysse`
               : 'Trykk der løperne må krysse — punktet kommer med i løypa'
             : 'Trykk der løperne må krysse'
@@ -3724,6 +4102,27 @@ export const Loypelegger = memo(function Loypelegger({
       gjør(slettObjekter(utkast, flervalg))
       setValgtObjektId(null)
     } else if (valgt && !erLayoutModus) {
+      // Inne i en løype tas posten bare ut av den (som «Ta ut av …» i
+      // postpanelet), og blir stående i kartet og i de andre løypene. Den
+      // slettes helt bare fra Alle poster, eller når den ikke er i løypa.
+      if (løype) {
+        // Vises alle variantene, gjelder den første som løper posten: ellers
+        // ble en post i en annen grein slettet helt, som om den ikke var i løypa.
+        const kode = erGaflet
+          ? (gyldigVariant ?? varianterRå.find((v) => v.controlIds.includes(valgt.id))?.kode ?? null)
+          : null
+        const aktiv = kode ? variantLøype(utkast.event, løype, kode) : løype
+        const plass = aktiv.controlIds.lastIndexOf(valgt.id)
+        if (plass >= 0) {
+          gjør(
+            kode
+              ? fjernFraVariant(utkast, løype.id, kode, plass)
+              : fjernFraLøype(utkast, løype.id, plass),
+          )
+          setValgtId(null)
+          return
+        }
+      }
       if (!bekreftSlettPost(antallLøyper.get(valgt.id) ?? 0)) return
       gjør(slettPost(utkast, valgt.id))
       setValgtId(null)
@@ -4038,7 +4437,7 @@ export const Loypelegger = memo(function Loypelegger({
     // En åpen dialog eier tastaturet.
     if (
       lagrer || skriverUt || utseendeÅpen || omnummererÅpen || beskrivelserÅpen ||
-      stafettÅpen || klasserÅpen || oppsettÅpen || rapportÅpen || opptatt || kalibrerer
+      stafettÅpen || klasserÅpen || nivåerÅpen || oppsettÅpen || rapportÅpen || opptatt || kalibrerer
     ) return
     // Det samme gjelder dialoger andre åpner, som symbolvelgeren fra postarket:
     // ellers tok Escape både velgeren og posten under den.
@@ -4527,6 +4926,9 @@ export const Loypelegger = memo(function Loypelegger({
       påtrykk={onPaatrykkoppsett ? påtrykkoppsett : undefined}
       onPåtrykk={onPaatrykkoppsett}
       onKartpåtrykk={onPaatrykk ? () => onPaatrykk(løype?.id ?? null) : undefined}
+      kartpåtrykk={
+        kartpåtrykk ? <Kartpaatrykkvalg key={løype?.id ?? ''} {...kartpåtrykk} startløype={løype?.id ?? null} /> : undefined
+      }
       treningskart={treningskart}
       onTreningskart={onTreningskart}
       skjulTreningskart={skjulTreningskart}
@@ -4655,7 +5057,7 @@ export const Loypelegger = memo(function Loypelegger({
           const uten = punktSluppetPåNabo(id, { x, y })
           if (uten) return gjør(uten)
           const { p } = snappRef.current(id, { x, y })
-          gjør(medDrag(visUtkast, id, p, valgtId, valgtObjektId, shift.current, beskrivelsesKolonner, flervalg))
+          gjør(medDrag(visUtkast, id, p, valgtId, valgtObjektId, shift.current, beskrivelsesKolonner, flervalg, vistBane))
         }}
         ownPosition={null}
         onPickPoint={
@@ -4872,7 +5274,7 @@ export const Loypelegger = memo(function Loypelegger({
       </div>
       {(verktøy === 'whiteout' ||
         verktøy === 'kartform' ||
-        (verktøy === 'klipp' && løype) ||
+        verktøy === 'klipp' ||
         verktøy === 'merk' ||
         verktøy === 'kartutdeling' ||
         verktøy === 'forbudt-rute' ||
@@ -4913,15 +5315,75 @@ export const Loypelegger = memo(function Loypelegger({
               <Route aria-hidden="true" /> Langs løypa
             </button>
           ) : verktøy === 'klipp' ? (
-            <Valgknapper
-              navn="Ringklipp gjelder"
-              verdi={ringklippGjelder}
-              valg={[
-                ['løypa', 'Denne løypa'],
-                ['alle', 'Alle løyper'],
-              ]}
-              onChange={setRingklippGjelder}
-            />
+            <>
+            {løype && (
+              <Valgknapper
+                navn="Ringklipp gjelder"
+                verdi={ringklippGjelder}
+                valg={[
+                  ['løypa', 'Denne løypa'],
+                  ['alle', 'Alle løyper'],
+                ]}
+                onChange={setRingklippGjelder}
+              />
+            )}
+            {klippforslag ? (
+              <span className="klippforslag">
+                <span>
+                  {antallKlippforslag === 0
+                    ? 'Ingen forslag'
+                    : `${klippValgt.size} av ${antallKlippforslag} valgt`}
+                </span>
+                {antallKlippforslag > 0 && (
+                  <button
+                    type="button"
+                    className="primar"
+                    onClick={brukKlippforslag}
+                    disabled={klippValgt.size === 0}
+                    title={klippValgt.size === 0 ? 'Trykk på forslagene du vil ha med, i kartet' : undefined}
+                  >
+                    {klippValgt.size > 0 ? `Klipp ${klippValgt.size}` : 'Klipp'}
+                  </button>
+                )}
+                {antallKlippforslag > 0 && klippValgt.size < antallKlippforslag && (
+                  <button type="button" onClick={velgAlleKlippforslag}>
+                    Velg alle
+                  </button>
+                )}
+                <button type="button" onClick={() => setKlippforslag(null)}>
+                  {antallKlippforslag > 0 ? 'Forkast' : 'Lukk'}
+                </button>
+              </span>
+            ) : (
+              <>
+              <button
+                type="button"
+                onClick={foreslåKlipp}
+                disabled={!mapData.indeks}
+                title={
+                  mapData.indeks
+                    ? løype
+                      ? 'Finn det ringene og strekkene dekker i kartet, og foreslå klipp der'
+                      : 'Finn det ringene dekker i kartet, og foreslå klipp der. Strekkene er med inne i en løype'
+                    : 'Bare for OCAD- og Mapper-kart: et bildekart har ingen detaljer å kjenne igjen'
+                }
+                data-omvisning="foreslå-klipp"
+              >
+                <Sparkles aria-hidden="true" /> Foreslå klipp
+              </button>
+              {mapData.indeks && (
+                <label className="klippforslag" title="Tar også med stier, bekker og gjerder som krysser en ring. Langs et strekk er de alltid med">
+                  <input
+                    type="checkbox"
+                    checked={klippLinjer}
+                    onChange={(e) => setKlippLinjer(e.target.checked)}
+                  />
+                  Også stier og bekker
+                </label>
+              )}
+              </>
+            )}
+            </>
           ) : verktøy === 'merk' ? (
             <Valgknapper navn="Merket" verdi={merkevalg} valg={MERKEVALG} onChange={setMerkevalg} />
           ) : verktøy === 'kartutdeling' ? (
@@ -5067,6 +5529,7 @@ export const Loypelegger = memo(function Loypelegger({
           velgFlere={velgFlere}
           onVelgFlere={() => setVelgFlere((v) => !v)}
           kutt={valgtKutt}
+          kuttlengder={kuttlengder}
           onFortsett={
             valgtSymbol.id &&
             (valgtSymbol.art === 'forbudt-grense' || valgtSymbol.art === 'kryssingsseksjon')
@@ -5104,6 +5567,7 @@ export const Loypelegger = memo(function Loypelegger({
           løype={løype}
           variant={gyldigVariant}
           onVelgVariant={setAktivVariant}
+          onLeggIGrein={settInnHer}
           antallLøyper={antallLøyper.get(valgt.id) ?? 0}
           kartindeks={mapData.indeks}
           flyttes={drag?.id === 'post'}
@@ -5221,8 +5685,18 @@ export const Loypelegger = memo(function Loypelegger({
           }}
           onKartoppsett={() => setOppsettÅpen(true)}
           onUtseende={() => setUtseendeÅpen(true)}
-          onPaatrykk={onPaatrykk ? () => onPaatrykk(løype?.id ?? null) : undefined}
+          onPaatrykk={åpnePåtrykk}
           onKartopplysninger={onKartopplysninger}
+          onVariantblokk={
+            løype && harGafling(løype)
+              ? () => {
+                  setNesteTekst('$(Variation)')
+                  setVerktøy('tekst')
+                  setVisning('kart')
+                }
+              : undefined
+          }
+          venterPåVariantblokk={nesteTekst !== null && verktøy === 'tekst'}
           medUtskrift={visForhånd}
         />
       ) : løype ? (
@@ -5248,11 +5722,19 @@ export const Loypelegger = memo(function Loypelegger({
           valgtId={valgtId}
           utkast={utkast}
           gjør={gjør}
-          onVelg={(id) => {
+          onVelg={(id, leddId) => {
             setValgtId(id)
+            // En rad i treet er en bestemt plass: neste post kommer etter den,
+            // også når posten står flere steder i løypa.
+            if (leddId && perId.get(id)?.kind !== 'finish') {
+              setUtpekt({ punkt: { slag: 'etter', ledd: leddId }, valgt: id })
+            }
             setVerktøy('velg')
             setVisning('kart')
           }}
+          innsettingspunkt={innsettingspunkt}
+          setter={verktøy === 'post' || verktøy === 'kryssing' || verktøy === 'kartbytte'}
+          onLeggIGrein={settInnHer}
           onDupliser={() => dupliser(løype.id)}
           onSlett={() => slett(løype.id)}
           onGåTilLayout={onGåTilLayout}
@@ -5353,6 +5835,11 @@ export const Loypelegger = memo(function Loypelegger({
             ? 'Klassene i hver løype, og klasseplanen fra arrangørsystemet'
             : 'Klassene som går hver løype',
           onClick: () => setKlasserÅpen(true),
+        },
+        {
+          navn: 'Løypenivåer',
+          title: 'Hva som kjennetegner en løype på N-, C-, B- og A-nivå, og tips til løypeleggeren',
+          onClick: () => setNivåerÅpen(true),
         },
         {
           navn: 'Rapporter',
@@ -5719,6 +6206,7 @@ export const Loypelegger = memo(function Loypelegger({
                 velgFlere={velgFlere}
                 onVelgFlere={() => setVelgFlere((v) => !v)}
                 kutt={valgtKutt}
+                kuttlengder={kuttlengder}
                 onFortsett={
                   valgtSymbol.id &&
                   (valgtSymbol.art === 'forbudt-grense' || valgtSymbol.art === 'kryssingsseksjon')
@@ -5756,6 +6244,7 @@ export const Loypelegger = memo(function Loypelegger({
                 løype={løype}
                 variant={gyldigVariant}
                 onVelgVariant={setAktivVariant}
+                onLeggIGrein={settInnHer}
                 antallLøyper={antallLøyper.get(valgt.id) ?? 0}
                 kartindeks={mapData.indeks}
                 flyttes={drag?.id === 'post'}
@@ -5847,6 +6336,7 @@ export const Loypelegger = memo(function Loypelegger({
           <RapportDialog
             tittel={tittel}
             event={event}
+            meldeposter={meldeposter}
             onHoppTil={({ postId, løypeId: målLøype, variant }) => {
               if (målLøype) {
                 setLøypeId(målLøype)
@@ -5873,6 +6363,7 @@ export const Loypelegger = memo(function Loypelegger({
           <LogobankDialog
             objekter={utkast.event.objekter}
             kartinfo={kartinfo}
+            kobling={logokobling}
             onVelg={(logo) => {
               setLogobankÅpen(false)
               setBilde(logo)
@@ -5907,7 +6398,7 @@ export const Loypelegger = memo(function Loypelegger({
           paatrykk={aktivtPaatrykk}
           standardSkala={standardSkala}
           gjør={gjør}
-          onPaatrykk={onPaatrykk ? () => onPaatrykk(løype?.id ?? null) : undefined}
+          onPaatrykk={åpnePåtrykk}
           onLukk={() => setUtseendeÅpen(false)}
         />
       )}
@@ -5934,7 +6425,23 @@ export const Loypelegger = memo(function Loypelegger({
           plan={plan}
           gjør={gjør}
           onVelgLøype={byttLøype}
+          onNivåer={() => setNivåerÅpen(true)}
           onLukk={() => setKlasserÅpen(false)}
+        />
+      )}
+      {nivåerÅpen && (
+        <NivaguideDialog
+          start={
+            løype
+              ? nivåFra([
+                  plan?.courses.find((p) => p.name.trim().toLowerCase() === løype.name.trim().toLowerCase())?.level,
+                  løype.name,
+                  ...klasserILøype(løype),
+                ])
+              : null
+          }
+          løypenavn={løype?.name ?? null}
+          onLukk={() => setNivåerÅpen(false)}
         />
       )}
       {stafettÅpen && løype && harGafling(løype) && (
@@ -6002,6 +6509,7 @@ export const Loypelegger = memo(function Loypelegger({
                               })}
                             >
                               <span>Ta ut av løypa</span>
+                              <kbd>⌫</kbd>
                             </button>
                           </>
                         ) : (
@@ -6042,7 +6550,7 @@ export const Loypelegger = memo(function Loypelegger({
                       })}
                     >
                       <span>Slett post …</span>
-                      <kbd>⌫</kbd>
+                      {!iAktivLøype && <kbd>⌫</kbd>}
                     </button>
                   </>
                 )
@@ -6346,8 +6854,9 @@ export const Loypelegger = memo(function Loypelegger({
 function Postpanel({
   post,
   løype,
-  variant,
+  variant: valgtVariant,
   onVelgVariant,
+  onLeggIGrein,
   antallLøyper,
   kartindeks,
   flyttes = false,
@@ -6359,6 +6868,8 @@ function Postpanel({
   løype: EventData['courses'][number] | null
   variant: string | null
   onVelgVariant: (v: string | null) => void
+  /** Setter ut poster i en grein av gaflingen, fra plassen `etter` i varianten. */
+  onLeggIGrein: (punkt: Innsettingspunkt) => void
   antallLøyper: number
   kartindeks?: Kartindeks
   /**
@@ -6372,6 +6883,17 @@ function Postpanel({
   onLukk: () => void
 }) {
   const erGaflet = Boolean(løype && harGafling(løype))
+  /**
+   * Varianten panelet regner plassen i. Vises alle variantene, er det den
+   * første som løper posten: en post i grein B er med i løypa, selv om den
+   * første varianten ikke har den.
+   */
+  const variant = useMemo(() => {
+    if (!løype || !erGaflet) return null
+    if (valgtVariant) return valgtVariant
+    const alle = alleVarianter(utkast.event, løype)
+    return (alle.find((v) => v.controlIds.includes(post.id)) ?? alle[0])?.kode ?? null
+  }, [løype, erGaflet, valgtVariant, utkast.event, post.id])
   const aktivLøype =
     løype && variant && erGaflet ? variantLøype(utkast.event, løype, variant) : løype
   const plass = aktivLøype ? aktivLøype.controlIds.lastIndexOf(post.id) : -1
@@ -6384,7 +6906,7 @@ function Postpanel({
    * valgt, eller den første når alle vises.
    */
   const gjentaVariant =
-    løype && erGaflet ? (variant ?? alleVarianter(utkast.event, løype)[0]?.kode ?? null) : null
+    løype && erGaflet ? variant : null
   const plasser = useMemo(
     () =>
       løype && post.kind === 'normal' && plass >= 0 && !erPoengløype(løype) && (!erGaflet || gjentaVariant)
@@ -6396,6 +6918,29 @@ function Postpanel({
   const [gjentaEtter, setGjentaEtter] = useState<number | null>(null)
   const valgtPlass = plasser.find((p) => p.etter === gjentaEtter) ?? plasser.at(-1)
   const bokstaver = useMemo(() => (løype ? greinBokstaver(løype) : new Map<string, string>()), [løype])
+  const kodeFor = (postId: string | undefined) => {
+    const c = utkast.event.controls.find((k) => k.id === postId)
+    return c?.kind === 'start' ? 'Start' : c?.kind === 'finish' ? 'Mål' : (c?.code ?? '?')
+  }
+  /**
+   * Greinene i gaflingen som går fra posten: postene i hver, og plassen i en
+   * variant der neste post i greina skal inn (etter den siste i greina).
+   */
+  const greiner = useMemo(() => {
+    const g = splitLedd?.gafling
+    if (!løype?.ledd || !g) return []
+    const perLedd = new Map(løype.ledd.map((l) => [l.id, l]))
+    const hoder = g.type === 'sløyfe' ? g.greiner.slice(1) : g.greiner
+    return hoder.map((hode) => {
+      const poster: (string | undefined)[] = []
+      let p = perLedd.get(hode)?.neste
+      while (p && p !== g.sluttLedd && poster.length < 500) {
+        poster.push(perLedd.get(p)?.postId)
+        p = perLedd.get(p)?.neste
+      }
+      return { bokstav: bokstaver.get(hode) ?? '?', poster, etter: sisteLeddIGrein(løype, hode, g.sluttLedd) }
+    })
+  }, [splitLedd, løype, utkast.event, bokstaver])
   const dobbel = utkast.event.controls.some(
     (c) => c.id !== post.id && c.kind === 'normal' && post.code && c.code === post.code,
   )
@@ -6409,6 +6954,16 @@ function Postpanel({
         ? foreslaBeskrivelse(kartindeks, { x: forslagX, y: forslagY })
         : [],
     [kartindeks, post.kind, forslagX, forslagY],
+  )
+  /** Posten valgene for en diamant er åpne for, så de lukkes når en annen post velges. */
+  const [diamantFor, setDiamantFor] = useState<string | null>(null)
+  const diamant = diamantFor === post.id
+  const [diamantX, setDiamantX] = useState('')
+  const [diamantY, setDiamantY] = useState('')
+  /** Posten diamanten møtes på igjen: neste post i løypa (eller varianten). */
+  const diamantSlutt = plass >= 0 ? aktivLøype?.controlIds[plass + 1] : undefined
+  const kanDiamant = Boolean(
+    løype && plass >= 0 && !erPoengløype(løype) && kanLageDiamant(utkast.event, løype, plass, variant),
   )
   const [bytter, setBytter] = useState(false)
   const [byttTil, setByttTil] = useState('')
@@ -6657,7 +7212,7 @@ function Postpanel({
               </option>
             ))}
           </select>
-          {erGaflet && !variant && (
+          {erGaflet && !valgtVariant && (
             <p className="hjelp">
               Plassene er fra variant {gjentaVariant}. Velg en annen variant øverst for å sette
               posten inn i en bestemt grein eller sløyfe.
@@ -6683,16 +7238,42 @@ function Postpanel({
         <div className="felt">
           {splitLedd?.gafling ? (
             <>
-              <label>
-                {splitLedd.gafling.type === 'sløyfe'
-                  ? `Sommerfugl (${splitLedd.gafling.greiner.length - 1} sløyfer: ${splitLedd.gafling.greiner
-                      .slice(1)
-                      .map((id) => bokstaver.get(id) ?? '?')
-                      .join(', ')})`
-                  : `Gafling (${splitLedd.gafling.greiner.length} greiner: ${splitLedd.gafling.greiner
-                      .map((id) => bokstaver.get(id) ?? '?')
-                      .join(', ')})`}
-              </label>
+              {(() => {
+                const g = splitLedd.gafling
+                const fra = kodeFor(post.id)
+                const til = kodeFor(løype.ledd?.find((l) => l.id === g.sluttLedd)?.postId)
+                return (
+                  <>
+                    <label>
+                      {g.type === 'sløyfe'
+                        ? `Sommerfugl på ${fra} (${greiner.length} sløyfer)`
+                        : `Gafling fra ${fra} til ${til} (${greiner.length} greiner)`}
+                    </label>
+                    <ul className="greinliste">
+                      {greiner.map((gr) => (
+                        <li key={gr.bokstav}>
+                          <span className="greinliste-navn">{gr.bokstav}</span>
+                          <span className="greinliste-poster">
+                            {[fra, ...gr.poster.map(kodeFor), g.type === 'sløyfe' ? fra : til].join(' – ')}
+                            {gr.poster.length === 0 && <em> (tom)</em>}
+                          </span>
+                          <button
+                            onClick={() => onLeggIGrein({ slag: 'etter', ledd: gr.etter })}
+                            title={`Sett ut poster i ${g.type === 'sløyfe' ? 'sløyfe' : 'grein'} ${gr.bokstav}: de kommer etter den siste som står der`}
+                          >
+                            Legg poster i {gr.bokstav}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="hjelp">
+                      Trykk «Legg poster i …» og sett ut postene i kartet: de kommer i den{' '}
+                      {g.type === 'sløyfe' ? 'sløyfa' : 'greina'}, i den rekkefølgen du trykker.
+                      Postlista viser hele treet, med merket «Neste post kommer her».
+                    </p>
+                  </>
+                )
+              })()}
               <div className="knapperad">
                 <button onClick={() => gjør(leggTilGrein(utkast, løype.id, splitLedd.id))}>
                   + {splitLedd.gafling.type === 'sløyfe' ? 'Sløyfe' : 'Grein'}
@@ -6738,10 +7319,106 @@ function Postpanel({
                     + Sommerfugl (2 sløyfer)
                   </button>
                 )}
+                {kanDiamant && !diamant && (
+                  <button
+                    onClick={() => {
+                      setDiamantFor(post.id)
+                      setDiamantX('')
+                      setDiamantY('')
+                    }}
+                    title="To varianter med de samme strekkene: fra denne posten til neste og tilbake, via to poster du velger"
+                  >
+                    + Diamant
+                  </button>
+                )}
               </div>
+              {kanDiamant && diamant && (() => {
+                const kodeFor = (id: string | undefined) =>
+                  utkast.event.controls.find((c) => c.id === id)?.code ?? '?'
+                const a = post.code ?? '?'
+                const b = kodeFor(diamantSlutt)
+                const valg = andrePoster.filter((c) => c.id !== diamantSlutt)
+                const x = kodeFor(diamantX || undefined)
+                const y = kodeFor(diamantY || undefined)
+                const klar = Boolean(diamantX && diamantY && diamantX !== diamantY)
+                return (
+                  <div className="felt diamantvalg">
+                    <p className="hjelp">
+                      Diamant fra {a} til {b}: løperne tar {a}–{b}, {b}–X–{a} og {a}–Y–{b} i hver sin
+                      rekkefølge, så begge variantene har de samme strekkene.
+                    </p>
+                    <label>
+                      Posten fra {b} tilbake til {a} (X)
+                      <select value={diamantX} onChange={(e) => setDiamantX(e.target.value)}>
+                        <option value="">Velg post</option>
+                        {valg.map((c) => (
+                          <option key={c.id} value={c.id} disabled={c.id === diamantY}>
+                            {c.code ?? c.id}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Posten fra {a} til {b} på den andre veien (Y)
+                      <select value={diamantY} onChange={(e) => setDiamantY(e.target.value)}>
+                        <option value="">Velg post</option>
+                        {valg.map((c) => (
+                          <option key={c.id} value={c.id} disabled={c.id === diamantX}>
+                            {c.code ?? c.id}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {klar && (
+                      <p className="hjelp">
+                        A: {a}–{b}–{x}–{a}–{y}–{b}
+                        <br />
+                        B: {a}–{y}–{b}–{x}–{a}–{b}
+                      </p>
+                    )}
+                    <div className="knapperad">
+                      <button onClick={() => setDiamantFor(null)}>Avbryt</button>
+                      <button
+                        className="primar"
+                        disabled={!klar}
+                        onClick={() => {
+                          const neste = lagDiamant(utkast, løype!.id, plass, diamantX, diamantY, variant)
+                          gjør(neste)
+                          setDiamantFor(null)
+                          const nyLøype = neste.event.courses.find((c) => c.id === løype!.id)
+                          const nyVar = nyLøype ? alleVarianter(neste.event, nyLøype) : []
+                          if (nyVar.length >= 1) onVelgVariant(nyVar[0]!.kode)
+                        }}
+                      >
+                        Lag diamant
+                      </button>
+                    </div>
+                  </div>
+                )
+              })()}
             </>
           )}
         </div>
+      )}
+      {løype && (post.kind === 'normal' || post.kind === 'start') && !erPoengløype(løype) && (
+        plass < 0 ? (
+          <p className="hjelp">
+            {post.kind === 'start' ? 'Starten' : 'Posten'} er ikke med i{' '}
+            {erGaflet && variant ? `${løype.name} ${variant}` : løype.name}. Trykk på den med «
+            {post.kind === 'start' ? 'Sett start' : 'Sett post'}» for å ta den med, så kan du gafle fra
+            den.
+          </p>
+        ) : plass === (aktivLøype?.controlIds.length ?? 0) - 1 ? (
+          <p className="hjelp">
+            En gafling går fra denne posten og møtes igjen på neste post i løypa. Sett ut neste post
+            først, så kommer valget her.
+          </p>
+        ) : null
+      )}
+      {!løype && (post.kind === 'normal' || post.kind === 'start') && (
+        <p className="hjelp">
+          Velg en løype øverst for å gafle løypa eller lage en sommerfugl eller diamant fra denne posten.
+        </p>
       )}
 
       <div className="knapperad løypelegger-postknapper">
@@ -7618,6 +8295,112 @@ export function Flervalgpanel({
   )
 }
 
+/** Meter som «3,8 km», eller «850 m» under en kilometer. */
+function kmTekst(m: number): string {
+  return m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`
+}
+
+/**
+ * Lengdene løypa får med kuttingene: hver farge for seg (alle kuttene i den
+ * fargen er én kortere løype) og fargene i kombinasjon. Plassholderen bak
+ * hver rad skriver lengden på arket; et trykk kopierer den.
+ */
+function Kuttlengder({ oversikt, valgt }: { oversikt: Kuttoversikt; valgt: string }) {
+  const [kopiert, setKopiert] = useState<string | null>(null)
+  const kopier = async (makro: string) => {
+    try {
+      await navigator.clipboard.writeText(makro)
+      setKopiert(makro)
+    } catch {
+      setKopiert(null)
+    }
+  }
+  const rader = [
+    ...oversikt.grupper.map((g) => ({
+      farger: [g.farge],
+      navn: g.navn,
+      lengdeM: g.lengdeM,
+      spartM: g.spartM,
+      antall: g.kutt.length,
+    })),
+    ...oversikt.kombinasjoner.map((k) => ({ ...k, antall: 0 })),
+  ]
+  return (
+    <div className="kuttlengder">
+      <table>
+        <caption>Lengder med kutting</caption>
+        <tbody>
+          <tr>
+            <th scope="row">Uten kutting</th>
+            <td className="tall">{kmTekst(oversikt.helM)}</td>
+            <td />
+            <td />
+          </tr>
+          {rader.map((r) => {
+            const makro = kuttmakro(r.navn, r.farger)
+            return (
+              <tr
+                key={r.farger.join('|')}
+                className={r.farger.length === 1 && r.farger[0] === valgt ? 'valgt' : undefined}
+              >
+                <th scope="row">
+                  <span className="kuttprikker" aria-hidden="true">
+                    {r.farger.map((f) => (
+                      <span key={f} style={{ background: objektfarge(f) }} />
+                    ))}
+                  </span>
+                  {r.navn}
+                  {r.antall > 1 ? ` (${r.antall} kutt)` : ''}
+                </th>
+                {r.lengdeM === null ? (
+                  <td colSpan={2} className="advarsel">
+                    Overlapper
+                  </td>
+                ) : (
+                  <>
+                    <td className="tall">{kmTekst(r.lengdeM)}</td>
+                    <td className="tall spart">−{kmTekst(r.spartM)}</td>
+                  </>
+                )}
+                <td>
+                  {r.lengdeM !== null && (
+                    <button
+                      type="button"
+                      className="lenkeknapp"
+                      title={`Kopier ${makro}, og lim den inn i en tekst i Utskrift`}
+                      onClick={() => void kopier(makro)}
+                    >
+                      <code>{kopiert === makro ? 'Kopiert' : makro}</code>
+                    </button>
+                  )}
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+      {rader.some((r) => r.lengdeM === null) && (
+        <p className="hjelp">
+          «Overlapper»: to kutt går over noe av den samme løypa, så ingen kan løpe dem sammen.
+        </p>
+      )}
+      {oversikt.grupper.length > 5 && (
+        <p className="hjelp">Kombinasjonene er bare regnet for de fem første fargene.</p>
+      )}
+      {oversikt.uregnet > 0 && (
+        <p className="hjelp">
+          {oversikt.uregnet === 1 ? 'Ett kutt' : `${oversikt.uregnet} kutt`} har ikke begge endene i
+          en post i løypa og er ikke regnet med.
+        </p>
+      )}
+      <p className="hjelp">
+        Kuttene i samme farge er én kortere løype. Trykk på plassholderen for å kopiere den, og lim
+        den inn i en tekst i Utskrift for å skrive lengden på arket.
+      </p>
+    </div>
+  )
+}
+
 function Symbolpanel({
   symbol,
   løype,
@@ -7629,6 +8412,7 @@ function Symbolpanel({
   onVelgFlere,
   onFortsett,
   kutt,
+  kuttlengder,
 }: {
   symbol: Kartsymbol
   løype: EventData['courses'][number] | null
@@ -7642,6 +8426,8 @@ function Symbolpanel({
   onFortsett?: (ende: 'start' | 'slutt') => void
   /** For et kutt: postene det går mellom og lengden, når begge endene står i en post i løypa. */
   kutt?: Kuttinfo | null
+  /** Lengdene med kuttingene i løypa, per farge og i kombinasjon. */
+  kuttlengder?: Kuttoversikt | null
 }) {
   const id = symbol.id!
   const postnavn = (c: Control) =>
@@ -7667,13 +8453,16 @@ function Symbolpanel({
       {symbol.art === 'kutt' && (
         <>
           {kutt ? (
+            <>
             <p className="hjelp">
               Fra {postnavn(kutt.fra.post)} til {postnavn(kutt.til.post)}
               {kutt.hopperOver.length > 0
                 ? `, forbi ${kutt.hopperOver.length === 1 ? postnavn(kutt.hopperOver[0]!) : `${kutt.hopperOver.length} poster`}`
                 : ''}
-              . Linja er {kutt.lengdeM} m, og løypa med kuttingen {kutt.løypelengdeM} m.
+              . Linja er {kutt.lengdeM} m.
             </p>
+            {kuttlengder && <Kuttlengder oversikt={kuttlengder} valgt={kuttfarge(symbol)} />}
+            </>
           ) : (
             <p className="hjelp">
               Begge endene av kuttingen bør stå i en post i løypa, så linja stopper ved ringen
@@ -8013,6 +8802,228 @@ function antallPoster(event: EventData, ider: string[]): number {
   return ider.filter((id) => vanlige.has(id)).length
 }
 
+/**
+ * Postlista for en gaflet løype, som et tre nedover: stammen er postene alle
+ * variantene løper, og en gafling eller sommerfugl deler seg i greiner som
+ * står innrykket under posten de går fra, hver med fargen og bokstaven sin,
+ * til de møtes igjen.
+ *
+ * Mellom radene står plassene der en post kan settes inn. Den ene som
+ * gjelder nå (`punkt`), er merket «Neste post kommer her», så det synes før
+ * man trykker i kartet om posten havner i en grein eller blir felles. Et
+ * trykk på en plass peker den ut og velger postverktøyet.
+ */
+function Strukturliste({
+  løype,
+  aktiv,
+  valgtId,
+  utkast,
+  gjør,
+  punkt,
+  setter,
+  onVelg,
+  onSettInnHer,
+  onVelgVariant,
+}: {
+  løype: EventData['courses'][number]
+  /** Varianten som er valgt øverst; greinene den ikke løper, er tonet ned. */
+  aktiv: ReturnType<typeof alleVarianter>[number] | null
+  valgtId: string | null
+  utkast: Løypeutkast
+  gjør: (u: Løypeutkast) => void
+  /** Der neste post går inn. */
+  punkt: Innsettingspunkt | null
+  /** Om et verktøy som setter poster, er valgt: da er merket fylt. */
+  setter: boolean
+  onVelg: (id: string, leddId?: string) => void
+  onSettInnHer: (punkt: Innsettingspunkt) => void
+  onVelgVariant: (v: string | null) => void
+}) {
+  const struktur = useMemo(() => løypestruktur(løype), [løype])
+  const perId = useMemo(() => new Map(utkast.event.controls.map((c) => [c.id, c])), [utkast.event.controls])
+  const perLedd = useMemo(() => new Map((løype.ledd ?? []).map((l) => [l.id, l])), [løype.ledd])
+  const kode = (postId: string | undefined) => {
+    const c = postId ? perId.get(postId) : undefined
+    return c?.kind === 'start' ? 'Start' : c?.kind === 'finish' ? 'Mål' : (c?.code ?? '?')
+  }
+  const aktiveLedd = useMemo(() => new Set(aktiv?.leddIder ?? []), [aktiv])
+
+  /** En plass mellom radene. `fast` er teksten som alltid står der (sist i en grein, en tom grein). */
+  const plass = (p: Innsettingspunkt, hvor: string, fast?: string) => {
+    const her = sammePunkt(punkt, p)
+    return (
+      <button
+        key={`p-${p.slag}-${p.ledd}`}
+        type="button"
+        className={`treplass${her ? ' her' : ''}${her && setter ? ' setter' : ''}${fast ? ' fast' : ''}`}
+        onClick={() => onSettInnHer(p)}
+        title={her ? `Neste post du setter ut, kommer ${hvor}` : `Sett ut neste post ${hvor}`}
+      >
+        <span className="treplass-merke" aria-hidden="true">
+          {her ? <ArrowRight /> : <Plus />}
+        </span>
+        <span className="treplass-tekst">
+          {her ? 'Neste post kommer her' : (fast ?? 'Sett inn post her')}
+        </span>
+      </button>
+    )
+  }
+
+  const rad = (ledd: Extract<Strukturledd, { slag: 'post' }>) => {
+    const c = perId.get(ledd.postId)
+    if (!c) return null
+    const vanlig = c.kind === 'normal'
+    const node = perLedd.get(ledd.leddId)
+    const navn = vanlig ? `post ${c.code ?? ''}` : KIND_LABEL[c.kind].toLowerCase()
+    const SpesialIkon =
+      c.kind === 'start'
+        ? IkonStart
+        : c.kind === 'finish'
+          ? IkonMål
+          : c.kind === 'map-issue'
+            ? IkonKartutdeling
+            : c.kind === 'map-exchange'
+              ? IkonKartbytte
+              : c.kind === 'crossing-point'
+                ? IkonKryssing
+                : null
+    return (
+      <div key={`r-${ledd.leddId}`} className={`postrad${vanlig ? '' : ' spesial'}`} aria-current={c.id === valgtId}>
+        <button className="postrad-knapp" onClick={() => onVelg(c.id, ledd.leddId)}>
+          <span className={`postrad-merke${vanlig ? '' : ' spesial'}`} aria-hidden="true">
+            {SpesialIkon ? <SpesialIkon aria-hidden="true" /> : '·'}
+          </span>
+          <span className="postrad-info">
+            <span className="postrad-tittel">
+              <strong>{vanlig ? (c.code ?? 'uten kode') : KIND_LABEL[c.kind]}</strong>
+            </span>
+            {c.kind !== 'start' && (
+              <span className="postrad-besk">{beskrivPost(utkast.event, c) || 'Uten beskrivelse'}</span>
+            )}
+          </span>
+        </button>
+        {node && !node.gafling && (
+          <div className="postrad-hoyre">
+            <div className="postrad-handlinger">
+              {(vanlig || c.kind === 'start') && node.neste && (
+                <button
+                  onClick={() => gjør(lagGaflingFraLedd(utkast, løype.id, ledd.leddId, 'gafling', 2))}
+                  aria-label={`Gafling fra ${navn}`}
+                  title={`Gafling fra ${vanlig ? (c.code ?? 'posten') : 'starten'}: to greiner som møtes på neste post. Sommerfugl og diamant finner du i panelet for posten.`}
+                >
+                  <GitFork aria-hidden="true" />
+                </button>
+              )}
+              <button
+                onClick={() => gjør(taUtLedd(utkast, løype.id, ledd.leddId))}
+                aria-label={`Ta ${navn} ut av løypa her`}
+                title="Ta ut av løypa på denne plassen — posten blir stående i kartet"
+                className="ta-ut"
+              >
+                Ta ut
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const tegn = (
+    ledd: Strukturledd[],
+    grein: { bokstav: string; ord: string } | null,
+  ): ReactNode[] => {
+    const ut: ReactNode[] = []
+    ledd.forEach((l, i) => {
+      const sist = i === ledd.length - 1
+      const fast = grein && sist ? `Post i ${grein.ord} ${grein.bokstav}` : undefined
+      const iGreina = grein ? `i ${grein.ord} ${grein.bokstav}` : 'felles for alle variantene'
+      if (l.slag === 'post') {
+        ut.push(rad(l))
+        if (perId.get(l.postId)?.kind === 'finish') return
+        // Etter posten en gafling går fra, står plassene i greinene.
+        const neste = ledd[i + 1]
+        if (neste?.slag === 'gafling' && neste.fraLedd === l.leddId) return
+        ut.push(plass({ slag: 'etter', ledd: l.leddId }, `etter ${kode(l.postId)}, ${iGreina}`, fast))
+        return
+      }
+      const fra = kode(perLedd.get(l.fraLedd)?.postId)
+      const til = kode(perLedd.get(l.sluttLedd)?.postId)
+      const sløyfe = l.type === 'sløyfe'
+      const ord = sløyfe ? 'sløyfe' : 'grein'
+      ut.push(
+        <div key={`g-${l.fraLedd}`} className="gaffel">
+          <div className="gaffel-hode">
+            <GitFork aria-hidden="true" />
+            <span className="gaffel-navn">
+              {sløyfe ? `Sommerfugl på ${fra}` : `Gafling fra ${fra}`}
+            </span>
+            {l.greiner.length < 4 && (
+              <button
+                className="liten"
+                onClick={() => gjør(leggTilGrein(utkast, løype.id, l.fraLedd))}
+                title={`Legg til en ${ord} (opptil fire)`}
+              >
+                + {sløyfe ? 'Sløyfe' : 'Grein'}
+              </button>
+            )}
+            <button
+              className="liten fare"
+              onClick={() => {
+                gjør(fjernGafling(utkast, løype.id, l.fraLedd))
+                onVelgVariant(null)
+              }}
+              title={`Fjern ${sløyfe ? 'sommerfuglen' : 'gaflingen'}: bare ${ord} ${l.greiner[0]?.bokstav ?? 'A'} blir stående`}
+            >
+              Fjern
+            </button>
+          </div>
+          {l.greiner.map((g, gi) => {
+            const utenfor = aktiveLedd.size > 0 && !aktiveLedd.has(g.hode)
+            const navn = { bokstav: g.bokstav, ord }
+            const først: Innsettingspunkt = { slag: 'etter', ledd: g.hode }
+            return (
+              <div key={g.hode} className={`gaffelgrein grein-${gi % 4}${utenfor ? ' utenfor' : ''}`}>
+                <div className="gaffelgrein-hode">
+                  <span className="gaffelgrein-bokstav">{g.bokstav}</span>
+                  <span className="gaffelgrein-navn">
+                    {sløyfe ? 'Sløyfe' : 'Grein'} {g.bokstav}
+                  </span>
+                  <span className="gaffelgrein-vei">
+                    {[fra, ...g.innhold.flatMap((x) => (x.slag === 'post' ? [kode(x.postId)] : [])), sløyfe ? fra : til].join(' – ')}
+                  </span>
+                </div>
+                <div className="gaffelgrein-poster">
+                  {g.innhold.length === 0
+                    ? plass(først, `i ${ord} ${g.bokstav}`, 'Tom — sett ut poster her')
+                    : [plass(først, `først i ${ord} ${g.bokstav}`), ...tegn(g.innhold, navn)]}
+                </div>
+              </div>
+            )
+          })}
+          <div className="gaffel-fot">
+            {sløyfe ? `Videre fra ${fra} når sløyfene er løpt` : `Greinene møtes på ${til}`}
+          </div>
+        </div>,
+      )
+      ut.push(
+        plass(
+          sløyfe ? { slag: 'etter', ledd: l.fraLedd } : { slag: 'etterGafling', ledd: l.fraLedd },
+          `etter ${sløyfe ? 'sommerfuglen' : 'gaflingen'}, ${iGreina}`,
+          fast,
+        ),
+      )
+    })
+    return ut
+  }
+
+  return (
+    <div className="postliste struktur" data-omvisning="gaffeltre">
+      {tegn(struktur, null)}
+    </div>
+  )
+}
+
 /** Løypas navn, klasser og stigning, og postene i rekkefølge. */
 function Løypeskjema({
   løype,
@@ -8031,6 +9042,9 @@ function Løypeskjema({
   utkast,
   gjør,
   onVelg,
+  innsettingspunkt,
+  setter,
+  onLeggIGrein,
   onDupliser,
   onSlett,
   onGåTilLayout,
@@ -8050,7 +9064,13 @@ function Løypeskjema({
   valgtId: string | null
   utkast: Løypeutkast
   gjør: (u: Løypeutkast) => void
-  onVelg: (id: string) => void
+  /** `leddId` følger med fra treet i en gaflet løype: raden er en bestemt plass. */
+  onVelg: (id: string, leddId?: string) => void
+  /** Der neste post går inn i en gaflet løype, og om et verktøy som setter poster, er valgt. */
+  innsettingspunkt: Innsettingspunkt | null
+  setter: boolean
+  /** Peker ut plassen neste post skal inn på, og velger postverktøyet. */
+  onLeggIGrein: (punkt: Innsettingspunkt) => void
   onDupliser: () => void
   onSlett: () => void
   onGåTilLayout?: () => void
@@ -8066,6 +9086,7 @@ function Løypeskjema({
   sisteOnVelg.current = onVelg
   const velgFraArket = useCallback((id: string) => sisteOnVelg.current(id), [])
   const erGaflet = varianter.length > 0
+  const antall = useMemo(() => variantantall(løype), [løype])
   const erPoeng = erPoengløype(løype)
   const stil = effektivNummereringsstil(løype)
   const viserSekvens = stilBrukerSekvens(stil)
@@ -8275,6 +9296,32 @@ function Løypeskjema({
               </select>
             </div>
           )}
+          {erPoeng && (
+            <div className="felt" data-omvisning="poeng-etter-kode">
+              <label htmlFor="poeng-etter-kode">Poeng etter koden</label>
+              <div className="knapperad">
+                <button
+                  id="poeng-etter-kode"
+                  type="button"
+                  title="Tierssifferet i koden gir poengene: 31–39 gir 3 poeng, 41–49 gir 4"
+                  onClick={() => gjør(settPoengEtterKode(utkast, løype.id, 1))}
+                >
+                  31 → 3 p
+                </button>
+                <button
+                  type="button"
+                  title="Tierssifferet i koden gir poengene i tiere: 31–39 gir 30 poeng, 41–49 gir 40"
+                  onClick={() => gjør(settPoengEtterKode(utkast, løype.id, 10))}
+                >
+                  31 → 30 p
+                </button>
+              </div>
+              <p className="hjelp">
+                Hver post kan også få egne poeng under «Poeng i …» når den er valgt. Makstid og trekk
+                for å komme for sent settes når løpet lages i «Løp med klokka».
+              </p>
+            </div>
+          )}
         </div>
       )}
       <div className="løypelegger-tall">
@@ -8329,6 +9376,7 @@ function Løypeskjema({
         <div className="felt">
           <label>
             Varianter ({varianter.length}
+            {antall.mulige > varianter.length ? ` av ${antall.mulige}${antall.flere ? '+' : ''}` : ''}
             {løype.stafett?.lag ? ` · stafett ${løype.stafett.lag} lag` : ''})
           </label>
           {varianter.length <= 8 ? (
@@ -8360,15 +9408,45 @@ function Løypeskjema({
               ))}
             </select>
           )}
+          <div className="maksvarianter">
+            <label htmlFor="maks-varianter">Høyst antall varianter</label>
+            <input
+              id="maks-varianter"
+              key={løype.maksVarianter ?? 'alle'}
+              type="number"
+              min={1}
+              max={512}
+              inputMode="numeric"
+              placeholder="Alle"
+              defaultValue={løype.maksVarianter ?? ''}
+              onBlur={(e) => {
+                const n = Number(e.target.value)
+                const ny = n >= 1 ? Math.min(512, Math.floor(n)) : undefined
+                if (ny === løype.maksVarianter) return
+                gjør(settMaksVarianter(utkast, løype.id, ny))
+                // Varianten som var valgt, er kanskje ikke med lenger.
+                onVelgVariant(null)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+              }}
+            />
+          </div>
+          {antall.mulige > varianter.length && (
+            <p className="hjelp">
+              Løypa kan gi {antall.mulige}
+              {antall.flere ? ' eller flere' : ''} varianter; {varianter.length} brukes, valgt så
+              greinene kommer med like ofte. Utskriften, stafettfordelingen og eksporten bruker bare dem.
+            </p>
+          )}
           <div className="knapperad">
             <button onClick={onStafett}>Stafett &amp; fordeling …</button>
           </div>
-          {variant === null && (
-            <p className="hjelp">
-              Velg en variant (f.eks. {varianter[0]?.kode}) for å sette inn eller fjerne poster i
-              en bestemt grein.
-            </p>
-          )}
+          <p className="hjelp">
+            {variant === null
+              ? 'Kartet viser alle variantene. Velg én for å se bare den.'
+              : `Kartet viser variant ${variant}. Treet under viser alltid hele løypa.`}
+          </p>
         </div>
       )}
 
@@ -8459,6 +9537,19 @@ function Løypeskjema({
               trykk der starten er, så <IkonPost className="i-tekst" aria-label="postverktøyet" /> for
               hver post, og <IkonMål className="i-tekst" aria-label="målverktøyet" /> for målet til slutt.
             </p>
+          ) : erGaflet ? (
+            <Strukturliste
+              løype={løype}
+              aktiv={aktivVariantInfo ?? null}
+              valgtId={valgtId}
+              utkast={utkast}
+              gjør={gjør}
+              punkt={innsettingspunkt}
+              setter={setter}
+              onVelg={onVelg}
+              onSettInnHer={onLeggIGrein}
+              onVelgVariant={onVelgVariant}
+            />
           ) : (
             <div className={`postliste${erPoeng ? ' poeng' : ''}`}>
               {poster.map((c, i) => {
@@ -8600,6 +9691,18 @@ function Løypeskjema({
                         </span>
                       )}
                       <div className="postrad-handlinger">
+                        {(vanlig || c.kind === 'start') && !erGaflet && !erPoeng && i < poster.length - 1 && (
+                          <button
+                            onClick={() => {
+                              gjør(lagGafling(utkast, løype.id, i, 'gafling', 2))
+                              onVelgVariant(null)
+                            }}
+                            aria-label={`Gafling fra ${vanlig ? `post ${c.code ?? ''}` : 'starten'}`}
+                            title={`Gafling fra ${vanlig ? (c.code ?? 'posten') : 'starten'}: to greiner som møtes på neste post. Sommerfugl og diamant finner du i panelet for posten.`}
+                          >
+                            <GitFork aria-hidden="true" />
+                          </button>
+                        )}
                         {vanlig && !erGaflet && (
                           <>
                             <button
@@ -8718,6 +9821,8 @@ function Layoutpanel({
   onUtseende,
   onPaatrykk,
   onKartopplysninger,
+  onVariantblokk,
+  venterPåVariantblokk = false,
   medUtskrift = false,
 }: {
   løype: EventData['courses'][number] | null
@@ -8737,6 +9842,12 @@ function Layoutpanel({
   onPaatrykk?: () => void
   /** «Kartopplysninger» har hjemmet sitt i Kart; her er veien dit. */
   onKartopplysninger?: () => void
+  /**
+   * Løypa er gaflet: setter ut variantkoden som en tekst (`$(Variation)`) der
+   * det trykkes i kartet. Postbeskrivelsen viser aldri koden.
+   */
+  onVariantblokk?: () => void
+  venterPåVariantblokk?: boolean
   /**
    * Utskriftsvalgene står i samme spalte: løype, ark, målestokk og plassering
    * står da over, og her står bare det som ligger på arket.
@@ -8834,7 +9945,23 @@ function Layoutpanel({
             Kartopplysninger …
           </button>
         )}
+        {onVariantblokk && (
+          <button
+            onClick={onVariantblokk}
+            aria-pressed={venterPåVariantblokk}
+            title="Setter ut en tekst med variantkoden (A, B, AB …) der du trykker i kartet. Postbeskrivelsen viser ikke koden."
+          >
+            Variantkode på arket …
+          </button>
+        )}
       </div>
+      {onVariantblokk && (
+        <p className="hjelp">
+          {venterPåVariantblokk
+            ? 'Trykk i kartet der variantkoden skal stå. Den blir en vanlig tekst du kan flytte og gi annen skrift.'
+            : 'Løypa er gaflet. Variantkoden står ikke i postbeskrivelsen: sett den ut som en egen tekst der du vil ha den, eller skriv $(Variation) i en tekst.'}
+        </p>
+      )}
 
       <Foldbolk nøkkel="utskrift.objekter" tittel="Objekter på arket" antall={objekter.length}>
         {objekter.length === 0 ? (
@@ -9239,7 +10366,7 @@ const LØYPE_HURTIGTASTER: Tastegruppe[] = [
       ['Høyreklikk', 'Hurtigmeny for post, påtrykk eller kart'],
       [`${MOD}D`, 'Dupliser valgt påtrykk'],
       [`${MOD}C  ·  ${MOD}V`, 'Kopier og lim inn påtrykk ved pekeren'],
-      ['⌫  ·  Delete', 'Slett'],
+      ['⌫  ·  Delete', 'Slett (en post i løypa tas bare ut av den)'],
       ['1  ·  2  ·  3', 'Bruk et forslag til postbeskrivelse'],
       ['Esc', 'Fjern valget'],
     ],
@@ -9335,13 +10462,55 @@ type Strøk =
     }
   | { slag: 'strekk'; fraId: string; tilId: string; a: number; b: number }
 
+const INGEN_VALGT: ReadonlySet<string> = new Set()
+
+/** Forslagene til klipp langs ett strekk. */
+interface Strekkforslag {
+  fraId: string
+  tilId: string
+  klipp: Strekklipp[]
+}
+
+/** Det kartet foreslår å klippe: buer i ringene per post, og biter av strekkene. */
+interface Klippforslag {
+  ringer: Map<string, Ringklipp[]>
+  strekk: Strekkforslag[]
+}
+
+/** Nøkkelen til forslag nummer `i` i strekk nummer `j`, ved siden av `forslagsnøkkel`. */
+function strekknøkkelFor(j: number, i: number): string {
+  return `\u0000strekk|${j}|${i}`
+}
+
+/** Nøkkelen til forslag nummer `i` for en post, til å huske hvilke som er valgt. */
+function forslagsnøkkel(postId: string, i: number): string {
+  return `${postId}|${i}`
+}
+
+/** Fargen forslagene til klipp tegnes i (CMYK): rødt, som ikke finnes i et o-kart. */
+const FORSLAGSFARGE = '0,1,1,0'
+
+/** En bue av ringen rundt posten, fra `fra` og `sveip` grader videre. */
+function bue(post: Punkt, radius: number, fra: number, sveip: number): Punkt[] {
+  const n = Math.max(2, Math.ceil(Math.abs(sveip) / 5) + 1)
+  return Array.from({ length: n }, (_, i) => {
+    const v = ((fra + (sveip * i) / (n - 1)) * Math.PI) / 180
+    return { x: post.x + radius * Math.cos(v), y: post.y + radius * Math.sin(v) }
+  })
+}
+
 /** Retningen fra posten til punktet, i grader slik ringklippene regnes. */
 function vinkelTil(post: Punkt, p: Punkt): number {
   return (Math.atan2(p.y - post.y, p.x - post.x) * 180) / Math.PI
 }
 
 /** Linja saksa er dratt over: en bue av ringen, eller en bit av strekket. */
-function strøkbane(s: Strøk, event: EventData, ringradius: number): Punkt[] {
+function strøkbane(
+  s: Strøk,
+  event: EventData,
+  ringradius: number,
+  strekketsBane: (event: EventData, fraId: string, tilId: string) => Punkt[] = strekkbane,
+): Punkt[] {
   if (s.slag === 'ring') {
     const post = event.controls.find((c) => c.id === s.postId)
     if (!post) return []
@@ -9351,7 +10520,7 @@ function strøkbane(s: Strøk, event: EventData, ringradius: number): Punkt[] {
       return { x: post.x + ringradius * Math.cos(v), y: post.y + ringradius * Math.sin(v) }
     })
   }
-  const bane = strekkbane(event, s.fraId, s.tilId)
+  const bane = strekketsBane(event, s.fraId, s.tilId)
   const fra = Math.min(s.a, s.b)
   const til = Math.max(s.a, s.b)
   const ut: Punkt[] = []

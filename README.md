@@ -112,6 +112,14 @@ docker compose cp klubbprofil o-loyper:/data/
 Bildene står også i logobanken i Utskrift. Uten profil er ramma svart og
 tittelfeltet uten bilder.
 
+Sponsorene og andre logoer klubben vil ha for hånden, legges enklest inn i
+appen: «Klubbens logoer» i logobanken (bildeverktøyet i Utskrift), for en
+administrator eller alle med det felles passordet. De lagres i databasen og
+står i logobanken på alle enhetene. Med koblingen til arrangørsystemet på
+(`ARRANGORSYSTEM=på`) står også sponsorene fra arrangørsystemet der: til
+arrangørklubbene når løpet er koblet til et arrangement der, ellers til alle
+klubbene der.
+
 ### Oppgradering og sikkerhetskopi
 
 ```sh

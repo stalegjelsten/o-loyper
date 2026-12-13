@@ -15,12 +15,18 @@ import { ALLE_POSTER, flyttHvittFelt, flyttILaget, kartfaste, objekterIVisningen
 import {
   allePostIderILøype,
   alleVarianter,
+  harGafling,
   byttUtPostIGraf,
   fjernFraVariantGraf,
   fjernGaflingFraLøype,
   leggTilGreinIGafling,
+  opprettDiamant,
   opprettGafling,
   settInnIVariantGraf,
+  settInnVedPunkt,
+  fjernLedd,
+  gaflFraLedd,
+  type Innsettingspunkt,
   slettPostFraGraf,
 } from './gafling'
 import { erNormensStørrelser } from './kartnorm'
@@ -856,6 +862,27 @@ export function settPostPoeng(
   })
 }
 
+/**
+ * Poengene i en poengløype etter postkodene, slik det ofte gjøres i
+ * poengorientering: tierssifferet gir poengene, så 31–39 gir 3 poeng og
+ * 41–49 gir 4 (`gange` 10: 30 og 40). Poster uten en kode som tall over 9
+ * står som de var.
+ */
+export function settPoengEtterKode(utkast: Løypeutkast, løypeId: string, gange: 1 | 10): Løypeutkast {
+  const påId = new Map(utkast.event.controls.map((c) => [c.id, c]))
+  return endreLøypa(utkast, løypeId, (l) => {
+    const neste = { ...(l.poeng ?? {}) }
+    for (const id of l.controlIds) {
+      const c = påId.get(id)
+      if (!c || c.kind !== 'normal') continue
+      const kode = Number(c.code)
+      if (!Number.isInteger(kode) || kode < 10) continue
+      neste[id] = Math.floor(kode / 10) * gange
+    }
+    return { ...l, poeng: neste }
+  })
+}
+
 /** Legger en egen tekstlinje i postbeskrivelsen for løypa. */
 export function leggTilTekstlinje(
   utkast: Løypeutkast,
@@ -1171,8 +1198,98 @@ export function settNummerplass(
   })
 }
 
-/** Tar posten på en bestemt plass ut av løypa. Posten selv blir stående. */
+/** Strekkene en løype har, som `legNøkkel`, i alle variantene når den er gaflet. */
+function strekkILøype(event: EventData, l: Course): Set<string> {
+  const rekker = harGafling(l) ? alleVarianter(event, l).map((v) => v.controlIds) : [l.controlIds]
+  const ut = new Set<string>()
+  for (const ider of rekker) {
+    for (let i = 1; i < ider.length; i++) ut.add(legNøkkel(ider[i - 1]!, ider[i]!))
+  }
+  return ut
+}
+
+/**
+ * Rydder etter at en post er tatt ut av en løype. Strekkene inn til og ut fra
+ * posten finnes ikke lenger i løypa, så knekk, bue, merking og klipp på dem
+ * (`event.legs`) tas bort: strekket som hører til løypa, og et felles strekk
+ * (uten `courseId`, som Purple Pen) når ingen annen løype har det. Er posten
+ * ikke lenger med i løypa i det hele tatt, tas også det løypa hadde på
+ * posten: klipp i ringen, flyttet nummer, poeng og tekstlinjer. Postens egne
+ * ringklipp (`Control.ringklipp`) gjelder alle løyper og blir stående.
+ */
+function ryddEtterUttak(
+  før: Løypeutkast,
+  etter: Løypeutkast,
+  løypeId: string,
+  postId: string,
+): Løypeutkast {
+  if (etter === før) return etter
+  const gammel = før.event.courses.find((l) => l.id === løypeId)
+  const ny = etter.event.courses.find((l) => l.id === løypeId)
+  if (!gammel || !ny) return etter
+
+  let courses = etter.event.courses
+  if (!allePostIderILøype(ny).includes(postId)) {
+    const { nummerplass, ringklipp, poeng, tekstlinjer, ...resten } = ny
+    const uten = <T,>(r: Record<string, T> | undefined) => {
+      if (!r || !(postId in r)) return r
+      const kopi = { ...r }
+      delete kopi[postId]
+      return Object.keys(kopi).length > 0 ? kopi : undefined
+    }
+    const nyNummer = uten(nummerplass)
+    const nyKlipp = uten(ringklipp)
+    const nyPoeng = uten(poeng)
+    const nyTekst = tekstlinjer?.filter((t) => t.postId !== postId)
+    const ryddet: Course = {
+      ...resten,
+      ...(nyNummer ? { nummerplass: nyNummer } : {}),
+      ...(nyKlipp ? { ringklipp: nyKlipp } : {}),
+      ...(nyPoeng ? { poeng: nyPoeng } : {}),
+      ...(nyTekst?.length ? { tekstlinjer: nyTekst } : {}),
+    }
+    courses = courses.map((l) => (l === ny ? ryddet : l))
+  }
+
+  let legs = etter.event.legs
+  if (legs?.length) {
+    const borte = strekkILøype(før.event, gammel)
+    for (const n of strekkILøype(etter.event, ny)) borte.delete(n)
+    if (borte.size > 0) {
+      const iAndre = new Set<string>()
+      for (const l of courses) {
+        if (l.id === løypeId) continue
+        for (const n of strekkILøype(etter.event, l)) if (borte.has(n)) iAndre.add(n)
+      }
+      const filtrert = legs.filter((s) => {
+        const n = legNøkkel(s.fromId, s.toId)
+        if (!borte.has(n)) return true
+        if (s.courseId) return s.courseId !== løypeId
+        return iAndre.has(n)
+      })
+      if (filtrert.length !== legs.length) legs = filtrert
+    }
+  }
+
+  if (courses === etter.event.courses && legs === etter.event.legs) return etter
+  return med(etter, { ...etter.event, courses, ...(legs ? { legs } : {}) })
+}
+
+/**
+ * Tar posten på en bestemt plass ut av løypa. Posten selv blir stående, men
+ * det løypa hadde på strekkene og ringen til posten, ryddes (`ryddEtterUttak`).
+ */
 export function fjernFraLøype(
+  utkast: Løypeutkast,
+  løypeId: string,
+  plass: number,
+): Løypeutkast {
+  const postId = utkast.event.courses.find((l) => l.id === løypeId)?.controlIds[plass]
+  const etter = fjernFraLøypeRå(utkast, løypeId, plass)
+  return postId ? ryddEtterUttak(utkast, etter, løypeId, postId) : etter
+}
+
+function fjernFraLøypeRå(
   utkast: Løypeutkast,
   løypeId: string,
   plass: number,
@@ -1304,6 +1421,21 @@ export function lagGafling(
   )
 }
 
+/**
+ * Lager en diamant fra posten på `plass` til neste post, med postene `x` og
+ * `y` (`opprettDiamant`): to varianter med de samme strekkene.
+ */
+export function lagDiamant(
+  utkast: Løypeutkast,
+  løypeId: string,
+  plass: number,
+  x: string,
+  y: string,
+  variantKode?: string | null,
+): Løypeutkast {
+  return endreLøypa(utkast, løypeId, (l) => opprettDiamant(utkast.event, l, plass, x, y, variantKode))
+}
+
 /** Legger en ekstra grein eller sløyfe til en eksisterende gafling. */
 export function leggTilGrein(
   utkast: Løypeutkast,
@@ -1320,6 +1452,44 @@ export function fjernGafling(
   splitLeddId: string,
 ): Løypeutkast {
   return endreLøypa(utkast, løypeId, (l) => fjernGaflingFraLøype(l, splitLeddId))
+}
+
+/** Gafler fra et ledd i en løype som alt er gaflet (`gaflFraLedd`). */
+export function lagGaflingFraLedd(
+  utkast: Løypeutkast,
+  løypeId: string,
+  leddId: string,
+  type: 'gafling' | 'sløyfe',
+  antallGreiner = 2,
+): Løypeutkast {
+  return endreLøypa(utkast, løypeId, (l) => gaflFraLedd(l, leddId, type, antallGreiner))
+}
+
+/**
+ * Setter en post inn på innsettingspunktet i en gaflet løype. `leddId` er
+ * leddet den fikk, eller `null` når ingenting ble satt inn.
+ */
+export function settInnVedInnsettingspunkt(
+  utkast: Løypeutkast,
+  løypeId: string,
+  punkt: Innsettingspunkt,
+  postIdInn: string,
+): { utkast: Løypeutkast; leddId: string | null } {
+  let leddId: string | null = null
+  const neste = endreLøypa(utkast, løypeId, (l) => {
+    const satt = settInnVedPunkt(l, punkt, postIdInn)
+    if (!satt) return l
+    leddId = satt.leddId
+    return satt.løype
+  })
+  return { utkast: neste, leddId }
+}
+
+/** Tar ett ledd ut av en gaflet løype, og rydder etter posten som i `fjernFraLøype`. */
+export function taUtLedd(utkast: Løypeutkast, løypeId: string, leddId: string): Løypeutkast {
+  const postId = utkast.event.courses.find((l) => l.id === løypeId)?.ledd?.find((l) => l.id === leddId)?.postId
+  const etter = endreLøypa(utkast, løypeId, (l) => fjernLedd(l, leddId))
+  return postId ? ryddEtterUttak(utkast, etter, løypeId, postId) : etter
 }
 
 /** Setter inn en post på en valgt variant av en gaflet løype. */
@@ -1389,9 +1559,14 @@ export function fjernFraVariant(
   variantKode: string,
   indeks: number,
 ): Løypeutkast {
-  return endreLøypa(utkast, løypeId, (l) =>
+  const løype = utkast.event.courses.find((l) => l.id === løypeId)
+  const postId = løype
+    ? alleVarianter(utkast.event, løype).find((v) => v.kode === variantKode)?.controlIds[indeks]
+    : undefined
+  const etter = endreLøypa(utkast, løypeId, (l) =>
     fjernFraVariantGraf(utkast.event, l, variantKode, indeks),
   )
+  return postId ? ryddEtterUttak(utkast, etter, løypeId, postId) : etter
 }
 
 /** Lagrer eller fjerner stafettinnstillinger (`<relay>` og `<relay-branch>`) for løypa. */
@@ -1416,6 +1591,20 @@ export function settSkjulVarianterPåKart(
   return endreLøypa(utkast, løypeId, (l) => {
     const { skjulVarianterPåKart: _g, ...resten } = l
     return skjul ? { ...resten, skjulVarianterPåKart: true } : resten
+  })
+}
+
+/** Setter eller fjerner taket på antall varianter av en gaflet løype (`Course.maksVarianter`). */
+export function settMaksVarianter(
+  utkast: Løypeutkast,
+  løypeId: string,
+  maks: number | undefined,
+): Løypeutkast {
+  return endreLøypa(utkast, løypeId, (l) => {
+    const ny = maks && maks >= 1 ? Math.floor(maks) : undefined
+    if ((l.maksVarianter ?? undefined) === ny) return l
+    const { maksVarianter: _g, ...resten } = l
+    return ny ? { ...resten, maksVarianter: ny } : resten
   })
 }
 
@@ -1579,7 +1768,18 @@ function objekterLikt(a: Kartobjekt[] | undefined, b: Kartobjekt[] | undefined):
   return true
 }
 
-/** Om utkastet sier noe annet enn løypa det startet fra. */
+/**
+ * Løypene med navnet på arrangementet som tittel. Navnet settes i appen
+ * («Navn og dato»), og det er det postbeskrivelsen og `$(EventTitle)` skal
+ * vise, ikke tittelen løypefila hadde da den kom inn. Den skrives inn i fila
+ * neste gang en versjon lagres. Et tomt navn lar tittelen stå.
+ */
+export function medArrangementsnavn(event: EventData, navn: string | undefined): EventData {
+  const tittel = navn?.trim()
+  return !tittel || tittel === event.title ? event : { ...event, title: tittel }
+}
+
+/** Om utkastet sier noe annet enn løypa det startet fra. Tittelen teller ikke. */
 export function erEndret(før: EventData, etter: EventData): boolean {
   if (før === etter) return false
   if (før.mapScale !== etter.mapScale) return true
@@ -1618,6 +1818,7 @@ export function erEndret(før: EventData, etter: EventData): boolean {
           l.ledd ?? [],
           l.stafett ?? null,
           Boolean(l.skjulVarianterPåKart),
+          l.maksVarianter ?? 0,
           l.art ?? 'normal',
           l.nummereringsstil ?? 'sekvens',
           l.førstePostnummer ?? 1,
@@ -1736,11 +1937,19 @@ export function strekkbane(event: EventData, fraId: string, tilId: string): Punk
   return [{ x: fra.x, y: fra.y }, ...(leg?.bends ?? []), { x: til.x, y: til.y }]
 }
 
-/** Strekket i løypa som går nærmest punktet, og hvor på det. */
+/**
+ * Strekket i løypa som går nærmest punktet, og hvor på det.
+ *
+ * `løype.controlIds` er bare den første varianten av en gaflet løype. Den som
+ * viser en annen variant, eller alle, gir strekkene som vises (`par`) — ellers
+ * finnes ikke strekkene i de andre greinene — og banen de tegnes med, når den
+ * ikke er den som er lagret (`bane`, som buene i oversikten over gaflingene).
+ */
 export function nærmesteStrekk(
   event: EventData,
   løype: Course,
   p: Punkt,
+  vist?: { par?: readonly (readonly [string, string])[]; bane?: (fraId: string, tilId: string) => Punkt[] },
 ): { fraId: string; tilId: string; avstand: number; langs: number; ledd: number; punkt: Punkt } | null {
   const perId = new Map(event.controls.map((c) => [c.id, c]))
   const legPerPar = new Map<string, Leg>()
@@ -1749,9 +1958,8 @@ export function nærmesteStrekk(
   }
   let best: ReturnType<typeof nærmesteStrekk> = null
   const sett = new Set<string>()
-  for (let i = 1; i < løype.controlIds.length; i++) {
-    const fraId = løype.controlIds[i - 1]!
-    const tilId = løype.controlIds[i]!
+  const par = vist?.par ?? løype.controlIds.slice(1).map((til, i) => [løype.controlIds[i]!, til] as const)
+  for (const [fraId, tilId] of par) {
     const n = legNøkkel(fraId, tilId)
     if (sett.has(n)) continue
     sett.add(n)
@@ -1759,7 +1967,8 @@ export function nærmesteStrekk(
     const til = perId.get(tilId)
     if (!fra || !til) continue
     const leg = legPerPar.get(n)
-    const bane = [{ x: fra.x, y: fra.y }, ...(leg?.bends ?? []), { x: til.x, y: til.y }]
+    const bane = vist?.bane?.(fraId, tilId) ?? [{ x: fra.x, y: fra.y }, ...(leg?.bends ?? []), { x: til.x, y: til.y }]
+    if (bane.length < 2) continue
     const treff = projiser(bane, p)
     if (!best || treff.avstand < best.avstand) best = { fraId, tilId, ...treff }
   }

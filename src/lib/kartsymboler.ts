@@ -29,6 +29,19 @@ export const PPEN_SYMBOL: Record<string, KartsymbolArt> = {
 /** Fargen et nytt kutt får: blått, i Purple Pens CMYK («c,m,y,k»), se lib/kutting.ts. */
 export const KUTTFARGE = '1,0.5,0,0'
 
+/** Fargene layout og kutting kan velge mellom, som Purple Pen-farger. */
+export const LAYOUTFARGER: { farge: string; navn: string }[] = [
+  { farge: 'purple', navn: 'Løypefarge' },
+  { farge: 'black', navn: 'Svart' },
+  { farge: '1,0.5,0,0', navn: 'Blå' },
+  { farge: '0,1,1,0', navn: 'Rød' },
+  { farge: '0.76,0,0.91,0', navn: 'Grønn' },
+  { farge: '0,0.56,1,0.18', navn: 'Brun' },
+  { farge: '0,0.5,1,0', navn: 'Oransje' },
+  { farge: '0,0,0,0.5', navn: 'Grå' },
+  { farge: '0,0,0,0', navn: 'Hvit' },
+]
+
 /** OCADs symboltyper. */
 export type OcadGeometri = 'punkt' | 'linje' | 'flate'
 

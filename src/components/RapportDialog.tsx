@@ -39,6 +39,8 @@ export interface RapportDialogProps {
   tittel: string
   event: EventData
   startFane?: RapportFane
+  /** Postene med taggen «Meldepost», til sjekken av meldepost på gaflet post. */
+  meldeposter?: ReadonlySet<string>
   onHoppTil: (mål: RapportHopp) => void
   onLukk: () => void
 }
@@ -63,6 +65,7 @@ export function RapportDialog({
   tittel,
   event,
   startFane = 'audit',
+  meldeposter,
   onHoppTil,
   onLukk,
 }: RapportDialogProps) {
@@ -73,7 +76,7 @@ export function RapportDialog({
   const [deltakere, setDeltakere] = useState<Record<string, number>>({})
   const [visUbrukte, setVisUbrukte] = useState(false)
 
-  const funn = useMemo(() => kvalitetskontroll(event), [event])
+  const funn = useMemo(() => kvalitetskontroll(event, { meldeposter }), [event, meldeposter])
   const oversikt = useMemo(() => løypeoversikt(event), [event])
   const belastning = useMemo(() => belastningsrapport(event, deltakere), [event, deltakere])
   const matrise = useMemo(

@@ -41,6 +41,17 @@ export type RapportKart = OcadKart | OmapKart
 import { skrivPdfArk, tekstbredde, type Pdfark, type Pdfside } from './pdfSkriver'
 import { ENDE_RUND, HJØRNE_GJÆRET, HJØRNE_RUNDT, Tegneliste, type Farge } from './tegneliste'
 
+/** Fra før-kartets hundredels millimeter til etter-kartets, se `etterRom`. */
+export interface Etterrom {
+  punkt: (x: number, y: number) => [number, number]
+  skala: number
+}
+
+export interface Rutenavn {
+  før: string
+  etter: string
+}
+
 export interface KartendringsPdfValg {
   /** Arrangementet eller kartet rapporten gjelder. */
   tittel: string
@@ -70,9 +81,12 @@ export interface KartendringsPdfValg {
    * millimeter, og hvor mange etter-millimeter én før-millimeter er. Etter-
    * ruta tegnes da rundt det samme stedet i etter-kartet.
    */
-  etterRom?: { punkt: (x: number, y: number) => [number, number]; skala: number }
-  /** «Før» og «Etter» over rutene, f.eks. filnavnene. */
-  rutenavn?: { før: string; etter: string }
+  etterRom?: Etterrom | ((p: Endringspost) => Etterrom | undefined)
+  /**
+   * «Før» og «Etter» over rutene, f.eks. filnavnene. Som funksjon når postene
+   * kommer fra ulike kart (en lagret rapport, lib/kartrapport.ts).
+   */
+  rutenavn?: Rutenavn | ((p: Endringspost) => Rutenavn)
 }
 
 /** A4 stående, i millimeter. */
@@ -229,7 +243,7 @@ export function endringsrute(
   let objekter = delene(p).map((d) => (tilstand === 'før' ? (d.før ?? d.etter) : (d.etter ?? d.før))!)
   let rute = utsnitt
   let fRute = f
-  const rom = valg.etterRom
+  const rom = typeof valg.etterRom === 'function' ? valg.etterRom(p) : valg.etterRom
   if (tilstand === 'etter' && rom) {
     const [cx, cy] = rom.punkt(
       ((utsnitt.minX + utsnitt.maxX) / 2) * 100,
@@ -389,7 +403,8 @@ export async function kartendringsPdf(valg: KartendringsPdfValg): Promise<Uint8A
     const y = topp - 23 - RUTE
     ;(['før', 'etter'] as const).forEach((tilstand, j) => {
       const x = MARG + j * (ARK.bredde - 2 * MARG - RUTE)
-      const overskrift = tilstand === 'før' ? (valg.rutenavn?.før ?? 'Før') : (valg.rutenavn?.etter ?? 'Etter')
+      const navn = typeof valg.rutenavn === 'function' ? valg.rutenavn(p) : valg.rutenavn
+      const overskrift = tilstand === 'før' ? (navn?.før ?? 'Før') : (navn?.etter ?? 'Etter')
       tekst(liste, SVART, x, topp - 21, 3, overskrift, true)
       const { felt } = endringsrute(p, tilstand, valg, x, y)
       ark.felt.push(felt)

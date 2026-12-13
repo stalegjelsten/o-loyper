@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { kuttinfo, kuttlengdeM, kuttlinje, postVed, KUTTFARGE } from './kutting'
+import { kuttinfo, kuttlengdeM, kuttlinje, kuttmakro, kuttoversikt, postVed, KUTTFARGE } from './kutting'
+import { erstattTekstmakroer } from './layoutverktoy'
 import { leggTilSymbol, startUtkast } from './loypelegging'
 import { parsePpen, skrivLøyperPpen } from './ppen'
 import type { Control } from './types'
@@ -92,6 +93,8 @@ describe('kuttinfo', () => {
     expect(info.lengdeM).toBe(141)
     // Hele løypa er 400 m; 31–32–33 (200 m) blir 141 m.
     expect(info.løypelengdeM).toBe(400 - 200 + 141)
+    expect(info.helM).toBe(400)
+    expect(info.spartM).toBe(200 - 141)
   })
 
   it('godtar et kutt tegnet baklengs', () => {
@@ -169,5 +172,82 @@ describe('bare i løypa', () => {
     }
     expect(symbolerFor(medKutt, null).map((s) => s.id)).toEqual(['91'])
     expect(symbolerFor(medKutt, event.courses[0]!.id).map((s) => s.id)).toEqual(['90', '91'])
+  })
+})
+
+describe('kuttoversikt', () => {
+  // 1:10 000 og 100 m mellom postene: hele løypa er 400 m.
+  const løype = { ...event.courses[0]!, lengthM: 400 }
+  const kutt = (id: string, fra: Control, til: Control, farge?: string) => ({
+    id,
+    art: 'kutt' as const,
+    punkter: [pos(fra), pos(til)],
+    løyper: [løype.id],
+    ...(farge ? { farge } : {}),
+  })
+  const mål = event.controls.find((c) => c.kind === 'finish')!
+  // Blå hopper over 31, grønn over 33, og rød over 32 — rød overlapper begge.
+  const medKutt = {
+    ...event,
+    symboler: [
+      kutt('1', start, kode('32')),
+      kutt('2', kode('32'), mål, '0.76,0,0.91,0'),
+      kutt('3', kode('31'), kode('33'), '0,1,1,0'),
+    ],
+  }
+  const spart = 200 - 141
+
+  it('regner hver farge for seg, i fargelistas rekkefølge', () => {
+    const o = kuttoversikt(medKutt, løype)
+    expect(o.helM).toBe(400)
+    expect(o.grupper.map((g) => [g.navn, g.lengdeM])).toEqual([
+      ['Blå', 400 - spart],
+      ['Rød', 400 - spart],
+      ['Grønn', 400 - spart],
+    ])
+  })
+
+  it('regner kombinasjonene, og merker dem der kuttene overlapper', () => {
+    const o = kuttoversikt(medKutt, løype)
+    expect(o.kombinasjoner.map((k) => [k.navn, k.lengdeM])).toEqual([
+      ['Blå+Rød', null],
+      ['Blå+Grønn', 400 - 2 * spart],
+      ['Rød+Grønn', null],
+      ['Blå+Rød+Grønn', null],
+    ])
+  })
+
+  it('tar kuttene i samme farge som én løype', () => {
+    const blå = { ...event, symboler: [kutt('1', start, kode('32')), kutt('2', kode('32'), mål)] }
+    const o = kuttoversikt(blå, løype)
+    expect(o.grupper).toHaveLength(1)
+    expect(o.grupper[0]!.kutt).toHaveLength(2)
+    expect(o.grupper[0]!.lengdeM).toBe(400 - 2 * spart)
+    expect(o.kombinasjoner).toEqual([])
+    const overlapp = { ...event, symboler: [kutt('1', start, kode('32')), kutt('2', kode('31'), kode('33'))] }
+    expect(kuttoversikt(overlapp, løype).grupper[0]!.lengdeM).toBeNull()
+  })
+
+  it('teller kutt som ikke står i poster i løypa', () => {
+    const løst = { ...event, symboler: [{ ...kutt('1', start, kode('32')), punkter: [{ x: 50, y: 50 }, { x: 60, y: 60 }] }] }
+    expect(kuttoversikt(løst, løype)).toMatchObject({ grupper: [], uregnet: 1 })
+  })
+
+  it('fyller ut $(CutLength) for blå, en farge og en kombinasjon', () => {
+    const tekst = (e: typeof event, valg = '') =>
+      erstattTekstmakroer(`$(CutLength${valg})`, { event: e, løype: { ...løype, lengthM: 4000 }, utskriftsmålestokk: 10000 })
+    // 4000 m i fila; hvert kutt sparer 59 m.
+    expect(tekst(medKutt)).toBe('3,9')
+    expect(tekst(medKutt, ':grønn')).toBe('3,9')
+    expect(tekst(medKutt, ':Blå+Grønn')).toBe('3,9')
+    expect(tekst(medKutt, ':Blå+Rød')).toBe('')
+    expect(tekst(medKutt, ':Oransje')).toBe('')
+    // Uten blå kutting er det lengden uten.
+    expect(tekst(event)).toBe('4,0')
+  })
+
+  it('gir plassholderen for en gruppe eller kombinasjon', () => {
+    expect(kuttmakro('Blå', [KUTTFARGE])).toBe('$(CutLength)')
+    expect(kuttmakro('Blå+Grønn', [KUTTFARGE, '0.76,0,0.91,0'])).toBe('$(CutLength:Blå+Grønn)')
   })
 })

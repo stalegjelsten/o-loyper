@@ -275,6 +275,12 @@ export interface UtskriftsmodusProps {
   /** Åpner Kartpåtrykk, der symbolstørrelsen og normen settes. */
   onKartpåtrykk?: () => void
   /**
+   * Valgene i Kartpåtrykk. Med dem står påtrykket som en bolk i «Trykk og
+   * symboler» i venstre rute, ved siden av trykket og symbolene, og
+   * «Kartpåtrykk …» åpner ikke dialogen (`onKartpåtrykk`) der.
+   */
+  kartpåtrykk?: ReactNode
+  /**
    * Om valgene for treningskart står framme (`lib/treningskart.ts`). Uten
    * `onTreningskart` vises de alltid; det som er i bruk, vises uansett.
    */
@@ -507,6 +513,7 @@ export function Utskriftsmodus({
   påtrykk,
   onPåtrykk,
   onKartpåtrykk,
+  kartpåtrykk,
   treningskart = false,
   onTreningskart,
   skjulTreningskart = false,
@@ -631,13 +638,17 @@ export function Utskriftsmodus({
         if (harGafling(l)) {
           const varianter = alleVarianter(event, l)
           if (varianter.length > 0) {
-            return varianter.flatMap((v) => {
-              const vl = variantLøype(event, l, v.kode)
-              const deler = løypedeler(event, vl)
-              return deler.length > 1
-                ? deler.map((d) => nøkkel(l.id, d.del, v.kode))
-                : [nøkkel(l.id, null, v.kode)]
-            })
+            // Først oversikten med alle gaflingene på ett kart, så variantene.
+            return [
+              nøkkel(l.id),
+              ...varianter.flatMap((v) => {
+                const vl = variantLøype(event, l, v.kode)
+                const deler = løypedeler(event, vl)
+                return deler.length > 1
+                  ? deler.map((d) => nøkkel(l.id, d.del, v.kode))
+                  : [nøkkel(l.id, null, v.kode)]
+              }),
+            ]
           }
         }
         const deler = løypedeler(event, l)
@@ -685,19 +696,30 @@ export function Utskriftsmodus({
     // Bare ved åpning.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  /**
+   * Oversikten over alle gaflingene i en løype: løypa uten variant. Den er
+   * til løypeleggeren og kontrolløren, ikke til løperne, så den krysses
+   * aldri av uten at brukeren ber om det.
+   */
+  const erOversikt = (n: string) => {
+    const r = parseNøkkel(n)
+    return r.løypeId !== null && r.variant === null && harGafling(event.courses.find((l) => l.id === r.løypeId))
+  }
   /** Alt som kan krysses av: hver løype fulgt av utgavene sine. */
   const nøkler = useMemo(() => medUtgavenøkler(basisnøkler, utg), [basisnøkler, utg])
   /** Løypa (variant, del) som er valgt utenfor, og hvilke som da krysses av. */
   const startFor = (id: string | null, vr: string | null, d: number | null) => {
     const startLøype = event.courses.find((l) => l.id === id) ?? null
     const startVarianter = startLøype && harGafling(startLøype) ? alleVarianter(event, startLøype) : []
+    // Uten variant er det oversikten over alle gaflingene som vises.
     const startVariant =
-      startVarianter.length > 0
+      startVarianter.length > 0 && vr
         ? (startVarianter.find((v) => v.kode === vr)?.kode ?? startVarianter[0]!.kode)
         : null
     const startEffektiv =
       startLøype && startVariant ? variantLøype(event, startLøype, startVariant) : startLøype
-    const startDeler = startEffektiv ? løypedeler(event, startEffektiv) : []
+    const oversikt = startVarianter.length > 0 && !startVariant
+    const startDeler = startEffektiv && !oversikt ? løypedeler(event, startEffektiv) : []
     const start = !startLøype
       ? ''
       : startDeler.length > 1
@@ -709,7 +731,7 @@ export function Utskriftsmodus({
         : nøkkel(startLøype.id, null, startVariant)
     const startValgte =
       startLøype && startVarianter.length > 0
-        ? new Set(basisnøkler.filter((n) => parseNøkkel(n).løypeId === startLøype.id))
+        ? new Set(basisnøkler.filter((n) => parseNøkkel(n).løypeId === startLøype.id && !erOversikt(n)))
         : startLøype && startDeler.length > 1
           ? new Set(startDeler.map((dl) => nøkkel(startLøype.id, dl.del)))
           : new Set([start])
@@ -1691,7 +1713,7 @@ export function Utskriftsmodus({
         ut.set(n, n)
         continue
       }
-      const baseNavn = vr ? `${løype.name} ${vr}` : løype.name
+      const baseNavn = vr ? `${løype.name} ${vr}` : harGafling(løype) ? `${løype.name} – alle gaflinger` : løype.name
       if (d === null) {
         ut.set(n, baseNavn)
         continue
@@ -2616,7 +2638,7 @@ export function Utskriftsmodus({
           <button
             className="liten"
             disabled={jobber}
-            onClick={() => setValgte(new Set(basisnøkler.filter((n) => n !== '' || event.courses.length === 0)))}
+            onClick={() => setValgte(new Set(basisnøkler.filter((n) => (n !== '' || event.courses.length === 0) && !erOversikt(n))))}
           >
             Alle løyper
           </button>
@@ -3295,7 +3317,7 @@ export function Utskriftsmodus({
             )}
           </>
         )}
-        {onKartpåtrykk && (
+        {onKartpåtrykk && !(iVenstre && kartpåtrykk) && (
           <>
             <div className="knapperad">
               <button disabled={jobber} onClick={onKartpåtrykk}>
@@ -4143,9 +4165,31 @@ export function Utskriftsmodus({
   ]
     .filter(Boolean)
     .join(', ')
+  const påtrykkNorm = paatrykk.norm ?? normForMålestokk(paatrykk.kartmålestokk)
+  const påtrykksammendrag = [
+    påtrykkNorm === 'issprom' ? 'ISSprOM' : 'ISOM',
+    paatrykk.perLøype && Object.keys(paatrykk.perLøype).length > 0 ? 'egne per løype' : null,
+  ]
+    .filter(Boolean)
+    .join(', ')
+  /** Kartpåtrykket ved siden av trykket og symbolene, bare i venstre rute. */
+  const påtrykkbolk = kartpåtrykk ? (
+    <section className="utskrift-bolk kartpaatrykk" data-omvisning="kartpaatrykk" aria-label="Kartpåtrykk">
+      <h2>Kartpåtrykk</h2>
+      <p className="hjelp">
+        Postringer, streker og numre: normen, størrelsen og strekbredden, for alle løypene eller én
+        om gangen. Gjelder kartet i appen og utskriften.
+      </p>
+      {kartpåtrykk}
+    </section>
+  ) : null
   const arbeidsvisninger: { v: Arbeidsvisning; navn: string; sammendrag?: string }[] = [
     { v: 'layout', navn: 'Layout' },
-    { v: 'trykk', navn: harSymboler ? 'Trykk og symboler' : 'Trykk', sammendrag: trykksammendrag },
+    {
+      v: 'trykk',
+      navn: harSymboler ? 'Trykk og symboler' : 'Trykk',
+      sammendrag: kartpåtrykk ? `${trykksammendrag}; påtrykk ${påtrykksammendrag}` : trykksammendrag,
+    },
     ...(harTreningskart
       ? [
           {
@@ -4206,6 +4250,7 @@ export function Utskriftsmodus({
         {arbeidsvisning === 'trykk' && (
           <>
             {trykkbolk}
+            {påtrykkbolk}
             {nordlinjebolk}
             {symbolbolk}
           </>

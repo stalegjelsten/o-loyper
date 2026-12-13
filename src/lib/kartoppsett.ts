@@ -538,8 +538,8 @@ Objektarter ("art"):
 - "tekst": punkter = to motstående hjørner av tekstboksen. "tekst" er teksten
   (\\n for ny linje). "skrift": {"høyde": sifferhøyde i mm, "fet": true}. Uten
   høyde fyller teksten boksen. Plassholdere: $(EventTitle) arrangement,
-  $(EventDate) løpsdatoen, $(CourseName) løypenavn, $(CourseLength) lengde i km, $(CourseClimb)
-  stigning, $(PrintScale) målestokk, $(ClassList) klasser, $(MapInfo)
+  $(EventDate) løpsdatoen, $(CourseName) løypenavn, $(CourseLength) lengde i km, $(CutLength)
+  lengden med kuttingen i løypa, $(CourseClimb) stigning, $(PrintScale) målestokk, $(ClassList) klasser, $(MapInfo)
   kartnavn, år, ekvidistanse og karteier på én linje, $(MapBlock) det samme
   med målestokken over flere linjer, eller hver for seg
   $(MapName), $(MapPublished), $(MapRevised), $(MapContourInterval) og

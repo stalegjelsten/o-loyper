@@ -46,6 +46,20 @@ describe('finnNordlinjegitter', () => {
     expect(g.fase).toBeCloseTo(3)
   })
 
+  it('husker hvor kartets egne linjer går, med små kutt slått sammen', () => {
+    const linjer = [
+      linje({ x: 5, y: 0 }, { x: 5, y: 40 }),
+      linje({ x: 5, y: 45 }, { x: 5, y: 100 }),
+      linje({ x: 35, y: 0 }, { x: 35, y: 60 }),
+    ]
+    const g = finnNordlinjegitter(linjer, STIL)!
+    const rundet = g.kartlinjer!.linjer.map((l) => [Math.round(l.c), l.stykker.map(([a, b]) => [Math.round(a), Math.round(b)])])
+    expect(rundet).toEqual([
+      [5, [[0, 100]]],
+      [35, [[0, 60]]],
+    ])
+  })
+
   it('gir null med bare én linje', () => {
     expect(finnNordlinjegitter([linje({ x: 0, y: 0 }, { x: 0, y: 10 })], STIL)).toBeNull()
   })
@@ -175,6 +189,27 @@ describe('nordlinjerIFelter med en grense ut fra kartet', () => {
       [35, -3, 0],
       [35, 30, 33],
     ])
+  })
+})
+
+describe('nordlinjerIFelter der kartfila ikke har kart', () => {
+  it('regner ikke blankt papir uten kartets egne linjer som kart', () => {
+    // Et felt med nordlinjer over 0–40 × 20–40. Under det, fra y = 0 til 20,
+    // dekker ingenting, men kartet har bare linjer der fra y = 10 ved x = 5,
+    // og ingen ved x = 15. Uten kartlinjene ville begge gått 3 mm inn i feltet.
+    const g: Nordlinjegitter = {
+      retning: { x: 0, y: 1 },
+      avstand: 10,
+      fase: 5,
+      ...STIL,
+      kartlinjer: { avstand: 10, linjer: [{ c: 5, stykker: [[10, 21]] }, { c: 15, stykker: [[25, 40]] }] },
+    }
+    const felt = [{ x: 0, y: 20 }, { x: 40, y: 20 }, { x: 40, y: 40 }, { x: 0, y: 40 }]
+    const stykker = nordlinjerIFelter([{ ringer: [felt], kanter: [felt] }], [], g, 3)
+    const rundet = stykker.map(([p, q]) => [p.x, Math.round(p.y * 1000) / 1000, Math.round(q.y * 1000) / 1000])
+    // x = 5: kart til y = 20, 3 mm inn. x = 15: ingen kart utenfor feltet.
+    // x = 25 og 35 er nærmest linja ved 15 (innen én avstand) — heller ikke kart.
+    expect(rundet).toEqual([[5, 20, 23]])
   })
 })
 

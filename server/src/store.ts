@@ -288,6 +288,7 @@ export class Store implements Sporlagring {
     hentRevisjonerSlank: StatementSync
     hentRevisjonerMeta: StatementSync
     finnRevisjon: StatementSync
+    postIder: StatementSync
     revisjonEier: StatementSync
   }
 
@@ -393,6 +394,12 @@ export class Store implements Sporlagring {
         'select id, kind, n, at from revisions where event_id = ? order by kind, n',
       ),
       finnRevisjon: this.#db.prepare('select payload from revisions where id = ?'),
+      // Bare id-ene, så hele løypa ikke må parses for å telle statusene.
+      postIder: this.#db.prepare(
+        `select json_extract(p.value, '$.id') as id
+         from revisions r, json_each(r.payload, '$.event.controls') p
+         where r.id = ? and r.kind = 'løype'`,
+      ),
       revisjonEier: this.#db.prepare('select event_id from revisions where id = ?'),
     }
   }
@@ -969,6 +976,17 @@ export class Store implements Sporlagring {
   ): (Omit<Extract<Revision, { kind: 'løype' }>, 'event'> | Extract<Revision, { kind: 'kart' }>)[] {
     const rader = this.#stmt.hentRevisjonerSlank.all(eventId) as { payload: string }[]
     return rader.map((r) => JSON.parse(r.payload))
+  }
+
+  /**
+   * Id-ene til postene i en løypeversjon, eller `null` når versjonen ikke
+   * finnes her. Til opptellingen av statusene, se src/lib/lopsstatus.ts.
+   */
+  postIder(revisjonId: string): string[] | null {
+    if (!this.#stmt.finnRevisjon.get(revisjonId)) return null
+    return (this.#stmt.postIder.all(revisjonId) as { id: unknown }[])
+      .map((r) => r.id)
+      .filter((id): id is string => typeof id === 'string')
   }
 
   finnRevisjon(id: string): Revision | null {

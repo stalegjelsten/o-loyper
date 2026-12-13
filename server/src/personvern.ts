@@ -95,9 +95,10 @@ export function personvernside(o: Personvernoppsett): string {
     ${liste(innlogging)}
     <h3>I arrangementene</h3>
     ${liste([
-      'Navnet ditt står ved det du fører: status på postene, kommentarer, oppgaver og versjoner av løypene og kartet. Det er slik klubben ser hvem som gjorde hva.',
+      'Navnet ditt står ved det du fører: status på postene, kommentarer, oppgaver, versjoner av løypene og kartet, og den som sist lagret en rapport til karttegneren. Det er slik klubben ser hvem som gjorde hva.',
       'Det ligger så lenge arrangementet ligger. Kart- og løypefilene ryddes bort når arrangementet er et år gammelt; historikken står.',
       'Posisjonen din deles bare når du slår det på i appen, og bare med klubben i arrangementet. Sporet etter deg tas vare på i 12 timer.',
+      'Mens et delt arrangement er åpent, ser de andre i det navnet ditt, hvor i appen du er, og om du har endringer som ikke er lagret eller sendt. Det holdes bare i minnet på serveren, og er borte litt over et minutt etter at du gikk ut — eller etter 12 timer, hvis du gikk fra noe som ikke var lagret eller sendt.',
     ])}
     <h3>Løp med klokka</h3>
     ${liste([

@@ -2086,8 +2086,8 @@ export const MapView = memo(function MapView({
           if (performance.now() - sluppet < 400) return
           handlers.current.onSelect(control.id)
         })
-        // Nummeret dras rett fra kartet med musa (eller pennen), og en valgt
-        // post dras i ringen. En finger panorerer kartet som før: tallet står
+        // Nummeret til den valgte posten dras rett i tallet med musa (eller
+        // pennen), og en valgt post dras i ringen. En finger panorerer kartet som før: tallet står
         // tett ved ringen, og ville ellers fanget draget hver gang man tok i
         // kartet ved en post — med finger flyttes posten med knotten.
         el.addEventListener('pointerdown', (ev) => {

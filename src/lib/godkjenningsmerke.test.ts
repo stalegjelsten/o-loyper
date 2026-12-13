@@ -17,3 +17,12 @@ describe('godkjenningsmerket', () => {
     expect(svg).toContain('fill-rule="evenodd"')
   })
 })
+
+describe('Vest-Agder-merket', () => {
+  const vest = finnMerke('vest-agder')!
+
+  it('har kretsen og året på hver sin linje', () => {
+    expect(merketekster(vest, '2012').slice(-2).map((t) => t.linjer)).toEqual([['Vest-Agder'], ['o-krets 2012']])
+    expect(merketekster(vest, '2012').slice(0, -2).map((t) => t.linjer[0]).join('')).toBe('Gdkjentavo')
+  })
+})

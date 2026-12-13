@@ -28,6 +28,14 @@ export interface Nordlinjegitter {
   farge: number
   /** Fargen på skjermen, som CSS. */
   css: string
+  /**
+   * Hvor kartets egne linjer går: for hver linje i rutenettet (`c`, avstanden
+   * langs normalen) stykkene langs `retning` der fila har linja, med små kutt
+   * slått sammen. Gir hvor det er kart, siden et hvitt felt ellers bare vet
+   * hva det dekker — et blankt parti utenfor det kartlagte er ikke kart.
+   * Mangler når rutenettet er lest av en skravur.
+   */
+  kartlinjer?: { avstand: number; linjer: { c: number; stykker: [number, number][] }[] }
 }
 
 /**
@@ -129,7 +137,43 @@ export function finnNordlinjegitter(
   const avstand = nevner > 0 ? teller / nevner : median
   if (!(avstand > 1)) return null
   const fase = (((dSnitt - avstand * kSnitt) % avstand) + avstand) % avstand
-  return { retning, avstand, fase, ...stil }
+
+  // Hvor hver linje i rutenettet går, langs retningen.
+  const perLinje = new Map<number, [number, number][]>()
+  for (const l of linjer) {
+    if (l.length < 2) continue
+    const d = l.reduce((s, p) => s + p.x * normal.x + p.y * normal.y, 0) / l.length
+    const k = (d - fase) / avstand
+    if (Math.abs(k - Math.round(k)) >= SLINGRING) continue
+    const t = l.map((p) => p.x * retning.x + p.y * retning.y)
+    const stykker = perLinje.get(Math.round(k)) ?? []
+    stykker.push([Math.min(...t), Math.max(...t)])
+    perLinje.set(Math.round(k), stykker)
+  }
+  const kartlinjer = [...perLinje]
+    .sort((a, b) => a[0] - b[0])
+    .map(([k, stykker]) => ({ c: fase + k * avstand, stykker: forene(stykker, KUTT_MM) }))
+  return { retning, avstand, fase, ...stil, kartlinjer: { avstand, linjer: kartlinjer } }
+}
+
+/**
+ * Kutt i kartets egne linjer (ved tekst og detaljer) som er kortere enn
+ * dette, er ikke kanten av kartet.
+ */
+const KUTT_MM = 15
+
+/**
+ * Stykkene der kartet har linja `c` (fra den nærmeste av kartets egne linjer,
+ * så det virker også i et tettere rutenett), eller `null` når rutenettet ikke
+ * vet det. Lenger ut enn én avstand fra kartets ytterste linje er det ikke
+ * kart.
+ */
+function kartPåLinja(g: Nordlinjegitter, c: number): [number, number][] | null {
+  const kl = g.kartlinjer
+  if (!kl || kl.linjer.length === 0) return null
+  let nærmest = kl.linjer[0]!
+  for (const l of kl.linjer) if (Math.abs(l.c - c) < Math.abs(nærmest.c - c)) nærmest = l
+  return Math.abs(nærmest.c - c) <= kl.avstand + 1e-9 ? nærmest.stykker : []
 }
 
 type Ringer = readonly (readonly Punkt[])[]
@@ -198,7 +242,7 @@ export function nordlinjerIFelter(
     const ikke = forene(uten.flatMap((felt) => innenfor(felt.ringer, c, n, u)))
     if (nær !== undefined) {
       const hvitt = forene([...med, ...uten].flatMap((felt) => hvittPåLinja(felt, c, n, u)))
-      inne = snitt(inne, utFraKartet(hvitt, nær))
+      inne = snitt(inne, utFraKartet(hvitt, nær, kartPåLinja(g, c)))
     }
     if (ikke.length > 0) inne = trekkFra(inne, ikke)
     for (const [t0, t1] of inne) {
@@ -234,9 +278,10 @@ const GLIPP_MM = 0.3
 /**
  * Stykkene av en linje som ligger høyst `d` fra kartet langs linja: kartet er
  * det `hvitt` (de hvite feltene på linja, sammenslått og sortert) ikke
- * dekker, og hvert stykke av det strekkes `d` ut i hver ende.
+ * dekker, og der kartfila har linja (`egne`, når det er kjent), og hvert
+ * stykke av det strekkes `d` ut i hver ende.
  */
-function utFraKartet(hvitt: [number, number][], d: number): [number, number][] {
+function utFraKartet(hvitt: [number, number][], d: number, egne: [number, number][] | null): [number, number][] {
   const kart: [number, number][] = []
   let fra = -Infinity
   for (const [a, b] of hvitt) {
@@ -244,7 +289,8 @@ function utFraKartet(hvitt: [number, number][], d: number): [number, number][] {
     fra = b
   }
   kart.push([fra, Infinity])
-  return forene(kart.map(([a, b]) => [a - d, b + d]))
+  const der = egne ? snitt(kart, egne) : kart
+  return forene(der.map(([a, b]) => [a - d, b + d]))
 }
 
 /** Det to sammenslåtte, sorterte lister av stykker har felles. */
@@ -283,13 +329,13 @@ function innenfor(ringer: Ringer, c: number, n: Punkt, u: Punkt): [number, numbe
   return ut
 }
 
-/** Slår sammen stykker som overlapper, sortert. */
-function forene(stykker: [number, number][]): [number, number][] {
+/** Slår sammen stykker som overlapper (eller har glipper under `glipp`), sortert. */
+function forene(stykker: [number, number][], glipp = 0): [number, number][] {
   const sortert = stykker.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0])
   const ut: [number, number][] = []
   for (const [a, b] of sortert) {
     const siste = ut[ut.length - 1]
-    if (siste && a <= siste[1]) siste[1] = Math.max(siste[1], b)
+    if (siste && a <= siste[1] + glipp) siste[1] = Math.max(siste[1], b)
     else ut.push([a, b])
   }
   return ut

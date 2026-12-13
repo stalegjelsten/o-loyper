@@ -36,7 +36,8 @@ import {
 } from '../layoutverktoy'
 import { symbolgeometri } from '../kartsymboler'
 import { erPoengløype, postEtikettPåKart } from '../etikett'
-import { alleVarianterVisning, harGafling, variantLøype } from '../gafling'
+import { alleVarianterVisning, GREINFARGER, greinfarger, harGafling, variantLøype } from '../gafling'
+import { oversiktsstrekk } from '../gaflingsoversikt'
 import { kuttKryssinger, legNøkkel, legOppslag, strekkbiter } from '../legs'
 import {
   delvisning,
@@ -171,8 +172,12 @@ export const FARGE_LILLA_OVER = -106
 export const FARGE_LILLA_OVRE = -107
 /** Det hvite omrisset rundt postnumrene: over kartet og løypa, rett under tallene. */
 export const FARGE_NUMMEROMRISS = -108
+/** Linjene foran greinene i postbeskrivelsen med alle gaflingene: ett nummer per farge, herfra og nedover. */
+const FARGE_ARKGREIN = -110
 /** Nordlinjene oppå hvite felt som slipper dem gjennom. */
 const FARGE_NORDLINJER = -150
+/** Kuttingen får nummer herfra og nedover, ett per farge (og ett til over hvite felt). */
+const FARGE_KUTT = -160
 
 /**
  * Symbolene normen legger i øvre lilla, over kartets streker: kartutdeling
@@ -262,6 +267,40 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
     return nummer
   }
 
+  /**
+   * Fargen en kutting tegnes i. Kuttingen er løypepåtrykk, ikke layout: den
+   * trykkes som lilla — under kartets streker, blandet eller over, etter
+   * `lilla` — så en sti eller stein under linja synes gjennom den. Den ligger
+   * rett over den lilla. Med lilla under strekene tegnes den også oppå hvite
+   * felt, klippet til dem (`over`), som den lilla.
+   */
+  const kuttfarger = new Map<string, { nummer: number; over?: number }>()
+  const lillaOrden = farger.find((f) => f.nummer === FARGE_LILLA)!.orden
+  const kuttnummer = (farge: string): number => {
+    if (farge === 'purple' || farge === 'lower-purple') return FARGE_LILLA
+    const cmyk = farge === 'black' ? [0, 0, 0, 1] : farge.split(',').map(Number)
+    if (cmyk.length !== 4 || cmyk.some((v) => !Number.isFinite(v))) return FARGE_LILLA
+    const kjent = kuttfarger.get(farge)
+    if (kjent) return kjent.nummer
+    const n = kuttfarger.size
+    const c = cmyk.map((v) => Math.min(1, Math.max(0, v))) as Farge['cmyk']
+    const nummer = FARGE_KUTT - 2 * n
+    farger.push({
+      nummer,
+      navn: `Kutting ${farge}`,
+      cmyk: c,
+      orden: lillaOrden - 1e-4 - n * 1e-6,
+      ...(lilla === 'blandet' ? { blandes: true } : {}),
+    })
+    let over: number | undefined
+    if (lilla === 'under') {
+      over = nummer - 1
+      farger.push({ nummer: over, navn: `Kutting ${farge} over hvite felt`, cmyk: c, orden: øverst - 2 - 1e-4 - n * 1e-6 })
+    }
+    kuttfarger.set(farge, { nummer, ...(over !== undefined ? { over } : {}) })
+    return nummer
+  }
+
   // Tegnelista ordner etter farge, men en SVG tegnes i rekkefølgen den står i
   // fila: et hvitt felt oppå et rødt skal ligge over det. Hver flate og strek
   // får derfor sitt eget lag, i fila sin rekkefølge, mellom layout i egne
@@ -348,7 +387,21 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
   const poster = valg.strekk ? postene.slice(valg.strekk.fra, valg.strekk.til + 1) : postene
   const ekstraMål = valg.strekk ? undefined : visning?.ekstraMål
   const kartbytteStartId = visning?.kartbytteStartId ?? null
-  const legs = legOppslag(event.legs ?? [], løype?.id)
+  const lagredeStrekk = legOppslag(event.legs ?? [], løype?.id)
+  // Oversikten over alle gaflingene: strekk som går gjennom andre poster
+  // eller oppå hverandre, bues, se gaflingsoversikt.ts.
+  const legs = alleVar
+    ? oversiktsstrekk(alleVar.poster, alleVar.strekkPar, lagredeStrekk, {
+        fri: (c) => strekkuttKartMm(c.kind, paatrykk) + strek / 2,
+        posisjon,
+      })
+    : lagredeStrekk
+  // I oversikten har hver grein sin farge, trykt som den lilla (`kuttnummer`);
+  // det alle løper, er lilla.
+  const greiner = alleVar && løype ? greinfarger(løype) : null
+  const greinnummer = (plass: number | undefined, ellers: number) =>
+    plass === undefined ? ellers : kuttnummer(GREINFARGER[plass]!.cmyk)
+  const postfarge = (id: string, ellers = FARGE_LILLA) => greinnummer(greiner?.poster.get(id), ellers)
 
   const tegnTrekant = (p: Punkt, r: number, retningRad: number) => {
     const bane: Bane = []
@@ -477,7 +530,7 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
       const bane: Bane = []
       if (buer) for (const [fra, til] of buer) sirkelbue(p.x, p.y, r, fra, til, bane)
       else sirkel(p.x, p.y, r, bane)
-      liste.strek(FARGE_LILLA, bane, strek, ENDE_BUTT, HJØRNE_RUNDT)
+      liste.strek(postfarge(post.id), bane, strek, ENDE_BUTT, HJØRNE_RUNDT)
       if (post.id === kartbytteStartId) {
         const v = løype ? retningUtFraPost(poster, i, legs, posisjon) : null
         const retning = v !== null ? (v * Math.PI) / 180 : Math.PI / 2
@@ -496,7 +549,9 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
     (o) => o.art === 'korridor' && o.utenStrekk,
   )
   if (løype && !erPoeng && !valg.bareLayout && !utenStrekk) {
-    const hele: Bane = []
+    const heleLilla: Bane = []
+    // Strekkene i en grein, i greinas farge.
+    const iFarge = new Map<number, Bane>()
     const merkede: Bane = []
     const perPostId = new Map(poster.map((c) => [c.id, c]))
     const strekkPar = alleVar
@@ -517,7 +572,7 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
           paatrykk.kartmålestokk,
         )
         utgangsstrek(bane, strekkutt(fra.kind), vindu + forbi).forEach((q, j) =>
-          hele.push(j === 0 ? FLYTT : LINJE, q.x, q.y),
+          heleLilla.push(j === 0 ? FLYTT : LINJE, q.x, q.y),
         )
       }
     }
@@ -533,7 +588,15 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
           ),
         )
     // Krysser løypa seg selv, kuttes det seneste strekket, som på skjermen.
-    for (const biter of kuttKryssinger(alleStrekk, kryssluftKartMm(paatrykk))) {
+    kuttKryssinger(alleStrekk, kryssluftKartMm(paatrykk)).forEach((biter, nr) => {
+      const par = strekkPar[nr]
+      const grein = par && greiner?.strekk.get(legNøkkel(par[0].id, par[1].id))
+      let hele = heleLilla
+      if (grein !== undefined) {
+        const farge = greinnummer(grein, FARGE_LILLA)
+        hele = iFarge.get(farge) ?? []
+        iFarge.set(farge, hele)
+      }
       for (const bit of biter) {
         if (bit.punkter.length < 2) continue
         if (!bit.merket) {
@@ -566,8 +629,9 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
         if (m.hel) utdrag(p, 0, lengde, merkede)
         else for (const [a, b] of m.streker) utdrag(p, a, b, merkede)
       }
-    }
-    liste.strek(FARGE_LILLA, hele, strek, ENDE_BUTT, HJØRNE_RUNDT)
+    })
+    liste.strek(FARGE_LILLA, heleLilla, strek, ENDE_BUTT, HJØRNE_RUNDT)
+    for (const [farge, bane] of iFarge) liste.strek(farge, bane, strek, ENDE_BUTT, HJØRNE_RUNDT)
     // Merket rute er øvre lilla: stiene og gjerdene den følger, skal ikke
     // dekke den.
     liste.strek(øvre, merkede, strek, ENDE_BUTT, HJØRNE_RUNDT)
@@ -673,7 +737,7 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
       kursiv: false,
       juster: 'midt',
     }
-    liste.tekst(norm.nummerØverst ? øvre : FARGE_LILLA, nummertekst)
+    liste.tekst(postfarge(post.id, norm.nummerØverst ? øvre : FARGE_LILLA), nummertekst)
     // Omrisset er den samme teksten som kant, i hvitt under tallet: halve
     // streken ligger inne i sifrene og dekkes av lilla.
     if (omriss > 0) liste.tekst(FARGE_NUMMEROMRISS, { ...nummertekst, omriss })
@@ -697,7 +761,7 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
       // Kuttet stopper ved ringene, som strekkene, og har sin egen farge.
       const punkter = kuttlinje(symbol.punkter, poster, posisjon, (c) => strekkuttKartMm(c.kind, paatrykk))
       if (punkter.length < 2) continue
-      tegnSymbol(liste, mm, norm, objektfarge(kuttfarge(symbol)), { ...symbol, punkter })
+      tegnSymbol(liste, mm, norm, kuttnummer(kuttfarge(symbol)), { ...symbol, punkter })
       continue
     }
     tegnSymbol(liste, mm, norm, symbolfarge(symbol.art), symbol)
@@ -870,6 +934,13 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
       (p): p is Strek | Fyll | Tekst => p.t !== 'klipp' && p.t !== 'bilde',
     )
     for (const felt of hviteFelt) liste.klipp(FARGE_LILLA_OVER, felt, påtrykk)
+    for (const { nummer, over } of kuttfarger.values()) {
+      if (over === undefined) continue
+      const kutt = (liste.lag.get(nummer) ?? []).filter(
+        (p): p is Strek | Fyll | Tekst => p.t !== 'klipp' && p.t !== 'bilde',
+      )
+      for (const felt of hviteFelt) liste.klipp(over, felt, kutt)
+    }
   }
 
   // Et hvitt felt kan slippe nordlinjene gjennom. Linjene i kartfila er
@@ -1155,6 +1226,18 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
           liste,
           svart: FARGE_ARKSVART,
           hvit: FARGE_ARKHVIT,
+          // Linjene foran greinene står i greinas farge, som på kartet.
+          farge: (hex) => {
+            const i = GREINFARGER.findIndex((f) => f.hex === hex)
+            if (i < 0) return null
+            // Over den hvite bunnen i postbeskrivelsen, som det svarte.
+            const nummer = FARGE_ARKGREIN - i
+            if (!farger.some((f) => f.nummer === nummer)) {
+              const cmyk = GREINFARGER[i]!.cmyk.split(',').map(Number) as Farge['cmyk']
+              ny(nummer, `Postbeskrivelsen, grein ${GREINFARGER[i]!.navn}`, cmyk, 6)
+            }
+            return nummer
+          },
           x: a.x,
           y: a.y,
           skala: rute / 100,

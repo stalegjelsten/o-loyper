@@ -2243,8 +2243,36 @@ describe('klubbprofilen', () => {
     writeFileSync(join(profilmappe, 'klubbprofil.json'), JSON.stringify({ kortnavn: 'HOK', farger: ['#c52845'] }))
     const svar = await medOppsett({ klubbprofil: profilmappe }, '/api/klubbprofil')
     expect(svar.body).toEqual({
-      profil: { kortnavn: 'HOK', navn: null, farger: ['#c52845'], merke: null, nordpil: null, logoer: [] },
+      profil: { kortnavn: 'HOK', navn: null, farger: ['#c52845'], merke: null, nordpil: null, logoer: [], utskrift: [] },
     })
+  })
+})
+
+describe('klubbens logoer og sponsorene', () => {
+  it('lar alle med det felles passordet styre logoene', async () => {
+    const lagret = await be('POST', '/api/klubblogoer', { navn: 'Merket', slag: 'klubb', format: 'svg', data: 'PHN2Zz4=', forhold: 1 })
+    expect(lagret.status).toBe(201)
+    expect(lagret.body.kanStyre).toBe(true)
+    expect((await be('GET', '/api/klubblogoer')).body.logoer).toMatchObject([{ navn: 'Merket', slag: 'klubb' }])
+  })
+
+  it('gir sponsorene fra arrangørsystemet bare med koblingen på', async () => {
+    await lagArrangement()
+    expect((await be('GET', `/api/events/${KODE}/sponsorer`)).body).toBeNull()
+    const spurt: (string | null)[] = []
+    const sponsorer = async (eventId: string | null) => {
+      spurt.push(eventId)
+      return { sponsorer: [] }
+    }
+    expect((await medOppsett({ sponsorer }, `/api/events/${KODE}/sponsorer`)).body).toBeNull()
+    expect((await medOppsett({ sponsorer, arrangørsystem: true }, `/api/events/${KODE}/sponsorer`)).body).toEqual({
+      sponsorer: [],
+    })
+    expect(spurt).toEqual([EVENT_ID])
+    // Uten løp: alle klubbenes.
+    expect((await be('GET', '/api/sponsorer')).body).toBeNull()
+    expect((await medOppsett({ sponsorer, arrangørsystem: true }, '/api/sponsorer')).body).toEqual({ sponsorer: [] })
+    expect(spurt).toEqual([EVENT_ID, null])
   })
 })
 
@@ -3037,5 +3065,74 @@ describe('løpsspor', () => {
     await lagArrangement()
     const svar = await fetch(`${base}/api/events/${KODE}/lopsspor`)
     expect(svar.status).toBe(401)
+  })
+})
+
+describe('rapportene til karttegneren', () => {
+  const objekt = { nøkkel: 12, sym: 506000, type: 2, ang: 0, punkter: [{ x: 100, y: 200, xf: 0, yf: 0 }] }
+  const rapport = (endret = '2026-12-01T10:00:00.000Z') => ({
+    id: 'rapport-1',
+    navn: 'Kartendringer Sommercup',
+    opprettet: '2026-12-01T10:00:00.000Z',
+    endret,
+    poster: [
+      {
+        nøkkel: 'rev:v1|fil:Original.ocd:1234|borte:12:',
+        slag: 'slettet',
+        før: objekt,
+        kommentar: 'Stien er gjengrodd',
+        førKart: { revId: 'v1', navn: 'v1 · Kart.ocd' },
+        etterKart: { navn: 'Original.ocd', fil: { navn: 'Original.ocd', størrelse: 1234 } },
+        lagtTil: '2026-12-01T10:00:00.000Z',
+      },
+    ],
+  })
+
+  it('lagres, hentes, rettes og slettes', async () => {
+    await be('POST', '/api/events', { id: 'ev-rapp', shareCode: KODE, title: 'Sommercup 4', eventDate: '2026-08-01' })
+    expect((await be('GET', `/api/events/${KODE}/kartrapporter`)).body).toEqual([])
+
+    const ny = await be('PUT', `/api/events/${KODE}/kartrapporter/rapport-1`, { rapport: rapport(), av: 'Kari' })
+    expect(ny.status).toBe(200)
+    expect(ny.body.endretAv).toBe('Kari')
+    expect(ny.body.poster[0].etterKart.fil).toEqual({ navn: 'Original.ocd', størrelse: 1234 })
+
+    const liste = await be('GET', `/api/events/${KODE}/kartrapporter`)
+    expect(liste.body).toHaveLength(1)
+
+    const rettet = { ...ny.body, poster: [{ ...ny.body.poster[0], kommentar: 'Gjengrodd, fjern den' }] }
+    const lagret = await be('PUT', `/api/events/${KODE}/kartrapporter/rapport-1`, {
+      rapport: rettet,
+      forrige: ny.body.endret,
+    })
+    expect(lagret.status).toBe(200)
+    expect(lagret.body.poster[0].kommentar).toBe('Gjengrodd, fjern den')
+    expect(lagret.body.opprettet).toBe('2026-12-01T10:00:00.000Z')
+
+    expect((await be('DELETE', `/api/events/${KODE}/kartrapporter/rapport-1`)).status).toBe(200)
+    expect((await be('GET', `/api/events/${KODE}/kartrapporter`)).body).toEqual([])
+  })
+
+  it('avviser en lagring som bygger på en eldre utgave', async () => {
+    await be('POST', '/api/events', { id: 'ev-rapp', shareCode: KODE, title: 'Sommercup 4', eventDate: '2026-08-01' })
+    const ny = await be('PUT', `/api/events/${KODE}/kartrapporter/rapport-1`, { rapport: rapport() })
+    await be('PUT', `/api/events/${KODE}/kartrapporter/rapport-1`, { rapport: ny.body, forrige: ny.body.endret })
+    const gammel = await be('PUT', `/api/events/${KODE}/kartrapporter/rapport-1`, {
+      rapport: ny.body,
+      forrige: ny.body.endret,
+    })
+    expect(gammel.status).toBe(409)
+    expect(gammel.body.code).toBe('endret-av-andre')
+    // En ny rapport med en id som finnes, er heller ikke lov uten `forrige`.
+    expect((await be('PUT', `/api/events/${KODE}/kartrapporter/rapport-1`, { rapport: rapport() })).status).toBe(409)
+  })
+
+  it('avviser en rapport med feil form', async () => {
+    await be('POST', '/api/events', { id: 'ev-rapp', shareCode: KODE, title: 'Sommercup 4', eventDate: '2026-08-01' })
+    const sti = `/api/events/${KODE}/kartrapporter/rapport-1`
+    expect((await be('PUT', sti, { rapport: { ...rapport(), navn: ' ' } })).status).toBe(400)
+    expect((await be('PUT', sti, { rapport: { ...rapport(), id: 'annen' } })).status).toBe(400)
+    const uten = { ...rapport(), poster: [{ ...rapport().poster[0], før: undefined }] }
+    expect((await be('PUT', sti, { rapport: uten })).status).toBe(400)
   })
 })

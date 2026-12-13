@@ -521,6 +521,50 @@ describe('arrangementene følger brukeren', () => {
     expect(hans.body.arrangementer).toEqual([expect.objectContaining({ nivå: 'felt' })])
   })
 
+  it('teller utsettingen i arrangementene i lista', async () => {
+    await start(() => [prøvemåte])
+    const kari = await somBruker('kari')
+    await lagArrangement(kari)
+    // Uten poster er det ingenting å telle.
+    expect((await be(kari, 'GET', '/api/mine-arrangementer')).body.arrangementer[0].status).toBe(
+      undefined,
+    )
+
+    expect((await be(kari, 'PUT', `/api/events/${KODE}`, { controlCount: 4 })).status).toBe(200)
+    await be(kari, 'POST', `/api/events/${KODE}/status`, [
+      { controlId: 'a', state: 'utsatt', at: '2026-07-01T09:00:00.000Z' },
+      { controlId: 'b', state: 'innhentet', at: '2026-07-01T09:00:00.000Z' },
+      { controlId: 'c', state: 'problem', førProblem: 'utsatt', at: '2026-07-01T09:00:00.000Z' },
+    ])
+    const svar = await be(kari, 'GET', '/api/mine-arrangementer')
+    expect(svar.body.arrangementer[0].status).toEqual({
+      total: 4,
+      utsatt: 2,
+      ute: 2,
+      innhentet: 1,
+      problem: 1,
+      medInnhenting: true,
+    })
+
+    // Med en løypeversjon telles bare postene i den: statuser for poster som
+    // er tatt ut av løypefila, ligger igjen og skal ikke telle.
+    const rev = {
+      ...løype,
+      event: { controls: [{ id: 'a' }, { id: 'b' }] },
+    }
+    expect((await be(kari, 'POST', `/api/events/${KODE}/revisions`, rev)).status).toBe(201)
+    expect(
+      (await be(kari, 'PUT', `/api/events/${KODE}`, { courseRevId: løype.id })).status,
+    ).toBe(200)
+    const etter = await be(kari, 'GET', '/api/mine-arrangementer')
+    expect(etter.body.arrangementer[0].status).toMatchObject({
+      total: 2,
+      utsatt: 2,
+      ute: 1,
+      problem: 0,
+    })
+  })
+
   it('viser en administrator alt på serveren, men bare i superadmin-modus', async () => {
     // Et arrangement fra tida med felles passord: ingen eier, ingen i lista.
     await start((portvakt) => [passordmåte(portvakt), prøvemåte], false)
@@ -818,6 +862,33 @@ describe('kartarkivet', () => {
     expect((await be(medlem, 'DELETE', `/api/klubbfarger/${fid}`)).status).toBe(403)
     expect((await be(admin, 'DELETE', `/api/klubbfarger/${fid}`)).body.oppsett).toEqual([])
     expect((await be(admin, 'DELETE', `/api/klubbfarger/${fid}`)).status).toBe(404)
+  })
+
+  it('gir klubbens logoer til alle innloggede, og lar administratoren styre dem', async () => {
+    await start(() => [prøvemåte])
+    const admin = await somBruker('admin')
+    const medlem = await somBruker('kari')
+    const logo = { navn: 'Banken', slag: 'sponsor', format: 'png', data: 'iVBORw0KGgo=', forhold: 0.5 }
+
+    expect((await be(medlem, 'POST', '/api/klubblogoer', logo)).status).toBe(403)
+    expect((await be(admin, 'POST', '/api/klubblogoer', { ...logo, data: '' })).status).toBe(400)
+    expect((await be(admin, 'POST', '/api/klubblogoer', { ...logo, slag: 'ukjent' })).status).toBe(400)
+    const lagret = await be(admin, 'POST', '/api/klubblogoer', logo)
+    expect(lagret.status).toBe(201)
+    const id = lagret.body.id as string
+    expect(lagret.body.kanStyre).toBe(true)
+
+    const sett = await be(medlem, 'GET', '/api/klubblogoer')
+    expect(sett.body.kanStyre).toBe(false)
+    expect(sett.body.logoer).toMatchObject([{ id, ...logo }])
+
+    expect((await be(medlem, 'PUT', `/api/klubblogoer/${id}`, { navn: 'Mitt' })).status).toBe(403)
+    const endret = await be(admin, 'PUT', `/api/klubblogoer/${id}`, { navn: 'Sparebanken', slag: 'klubb' })
+    expect(endret.body.logoer[0]).toMatchObject({ navn: 'Sparebanken', slag: 'klubb', data: logo.data })
+
+    expect((await be(medlem, 'DELETE', `/api/klubblogoer/${id}`)).status).toBe(403)
+    expect((await be(admin, 'DELETE', `/api/klubblogoer/${id}`)).body.logoer).toEqual([])
+    expect((await be(admin, 'DELETE', `/api/klubblogoer/${id}`)).status).toBe(404)
   })
 
   it('tar kartopplysningene med ved opplastingen', async () => {

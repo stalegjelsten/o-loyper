@@ -3,19 +3,16 @@ import { ArkHank } from './Ark'
 import { useEffect, useRef, useState } from 'react'
 import { OppgaveSeksjon } from './OppgaveSeksjon'
 import { StegSeksjon } from './StegSeksjon'
-import { PaatrykkSeksjon } from './PaatrykkSeksjon'
+import { Kartpaatrykkvalg } from './Kartpaatrykkvalg'
 import { KalibreringSeksjon } from './KalibreringSeksjon'
 import type { Justeringsavvik } from '../lib/geo'
 import type { Avgrensning, Oppgave } from '../lib/oppgaver'
-import {
-  forLøype,
-  harEgetPaatrykk,
-  målestokkTekst,
-  type Kartnorm,
-  type Paatrykk,
-  type PaatrykkLøype,
-  type PaatrykkModus,
-  type Symbolstørrelser,
+import type {
+  Kartnorm,
+  Paatrykk,
+  PaatrykkLøype,
+  PaatrykkModus,
+  Symbolstørrelser,
 } from '../lib/kartnorm'
 import type {
   CalibrationPoint,
@@ -245,12 +242,6 @@ export function InnstillingerDialog({
     faner.includes(startfane) ? startfane : faner[0]!,
   )
   const kalibrering = useRef<HTMLHeadingElement | null>(null)
-  /** Løypa påtrykket stilles inn for, eller `null` for alle løypene. */
-  const [påtrykkLøype, settPåtrykkLøype] = useState<string | null>(
-    startløype && løyper.some((l) => l.id === startløype) ? startløype : null,
-  )
-  const valgtLøype = påtrykkLøype ? løyper.find((l) => l.id === påtrykkLøype) : undefined
-  const medEgne = løyper.filter((l) => harEgetPaatrykk(paatrykk, l.id))
   useEffect(() => {
     if (visKalibrering) kalibrering.current?.scrollIntoView({ block: 'start' })
     // Bare når panelet åpnes: man skal kunne rulle fritt etterpå.
@@ -339,85 +330,19 @@ export function InnstillingerDialog({
                   utgave av en løype kan tegnes med dem.
                 </p>
               )}
-              {onEndrePaatrykkLøype && løyper.length > 0 && (
-                <div className="felt">
-                  <label htmlFor="paatrykk-gjelder">Gjelder</label>
-                  <select
-                    id="paatrykk-gjelder"
-                    value={påtrykkLøype ?? ''}
-                    onChange={(e) => settPåtrykkLøype(e.target.value || null)}
-                  >
-                    <option value="">Alle løyper</option>
-                    {løyper.map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {l.navn}
-                        {l.målestokk ? ` (${målestokkTekst(l.målestokk)})` : ''}
-                        {harEgetPaatrykk(paatrykk, l.id) ? ' — egne innstillinger' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-              {valgtLøype && onEndrePaatrykkLøype ? (
-                (() => {
-                  const felles: Paatrykk = {
-                    ...paatrykk,
-                    utskriftsmålestokk: valgtLøype.målestokk ?? paatrykk.utskriftsmålestokk,
-                  }
-                  return (
-                    <PaatrykkSeksjon
-                      key={valgtLøype.id}
-                      paatrykk={forLøype(felles, valgtLøype.id)}
-                      størrelserFraFil={felles.størrelser}
-                      løype={{
-                        navn: valgtLøype.navn,
-                        felles,
-                        egenMålestokk: valgtLøype.målestokk !== undefined,
-                      }}
-                      onEndre={(neste) => {
-                        const { utskriftsmålestokk: _, ...egen } = neste
-                        onEndrePaatrykkLøype(
-                          valgtLøype.id,
-                          Object.keys(egen).length > 0 ? egen : undefined,
-                        )
-                      }}
-                      onReset={() => onEndrePaatrykkLøype(valgtLøype.id, undefined)}
-                    />
-                  )
-                })()
-              ) : (
-                <>
-                  <PaatrykkSeksjon
-                    key="alle"
-                    paatrykk={paatrykk}
-                    fraFil={paatrykkFraFil}
-                    modusFraFil={symbolstørrelseFraFil}
-                    normFraFil={kartnormFraFil}
-                    størrelserFraFil={størrelserFraFil}
-                    filnavn={løypefilnavn}
-                    onEndre={onEndrePaatrykk}
-                    onReset={onNullstillPaatrykk}
-                  />
-                  {onEndrePaatrykkLøype && medEgne.length > 0 && (
-                    <div className="hjelp">
-                      <p>
-                        {medEgne.length === 1 ? 'Én løype har' : `${medEgne.length} løyper har`}{' '}
-                        egne innstillinger, som går foran dette:{' '}
-                        {medEgne.map((l) => l.navn).join(', ')}.
-                      </p>
-                      <div className="knapperad">
-                        <button
-                          onClick={() => {
-                            for (const l of medEgne) onEndrePaatrykkLøype(l.id, undefined)
-                          }}
-                        >
-                          Bruk dette i alle løypene
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
+              <Kartpaatrykkvalg
+                paatrykk={paatrykk}
+                paatrykkFraFil={paatrykkFraFil}
+                symbolstørrelseFraFil={symbolstørrelseFraFil}
+                kartnormFraFil={kartnormFraFil}
+                størrelserFraFil={størrelserFraFil}
+                løypefilnavn={løypefilnavn}
+                onEndrePaatrykk={onEndrePaatrykk}
+                onNullstillPaatrykk={onNullstillPaatrykk}
+                løyper={løyper}
+                startløype={startløype}
+                onEndrePaatrykkLøype={onEndrePaatrykkLøype}
+              />
               </>)}
 
               {omfang !== 'utskrift' && (<>

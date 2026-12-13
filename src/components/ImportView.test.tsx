@@ -380,6 +380,81 @@ describe('arbeidsbordet for tilbakevendende brukere', () => {
     expect(await screen.findByText('nytt-kart.omap')).toBeInTheDocument()
   })
 
+  it('viser hvor langt utsettingen er kommet, og hva som står ute etter løpet', async () => {
+    oppsett({
+      existing: [
+        lagretLøp({ id: 'kommer', title: 'Kommer', eventDate: '2099-06-15', controlCount: 4 }),
+        lagretLøp({ id: 'vart', title: 'Har vært', eventDate: '2000-06-15', controlCount: 3 }),
+        lagretLøp({ id: 'kart', title: 'Bare kart', eventDate: '', kartprosjekt: true }),
+      ],
+      hentStatuser: vi.fn(async (id: string) =>
+        id === 'kommer'
+          ? [{ controlId: 'a', state: 'utsatt' as const }]
+          : [
+              { controlId: 'a', state: 'utsatt' as const },
+              { controlId: 'b', state: 'innhentet' as const },
+            ],
+      ),
+    })
+
+    expect(await screen.findByText('1 av 4 satt ut')).toBeInTheDocument()
+    expect(screen.getByRole('progressbar', { name: 'Satt ut' })).toHaveAttribute(
+      'aria-valuenow',
+      '25',
+    )
+    expect(await screen.findByText('1 post står ute')).toBeInTheDocument()
+  })
+
+  it('henter nyere statuser fra serveren for et delt løp', async () => {
+    // Enheten så sist at posten var satt ut; laget har hentet den inn siden.
+    let statuser: { controlId: string; state: 'utsatt' | 'innhentet' }[] = [
+      { controlId: 'a', state: 'utsatt' },
+    ]
+    const oppdaterStatuser = vi.fn(async () => {
+      statuser = [{ controlId: 'a', state: 'innhentet' }]
+      return true
+    })
+    oppsett({
+      existing: [
+        lagretLøp({ eventDate: '2000-06-15', controlCount: 1, shareCode: NØKKEL }),
+        lagretLøp({ id: 'lokalt', title: 'Bare her', eventDate: '2000-06-16', controlCount: 1 }),
+      ],
+      hentStatuser: vi.fn(async () => statuser),
+      oppdaterStatuser,
+    })
+
+    expect(await screen.findByText('Alt hentet inn')).toBeInTheDocument()
+    // Et løp som ikke er delt, har ingenting å hente.
+    expect(oppdaterStatuser).toHaveBeenCalledTimes(1)
+  })
+
+  it('viser statuslinja på kortene under «På serveren»', () => {
+    oppsett({
+      innlogget: true,
+      påServeren: [
+        {
+          id: 'fjernt',
+          shareCode: NØKKEL,
+          title: 'Nattcup',
+          eventDate: '2000-01-01',
+          updatedAt: '2000-01-01T00:00:00.000Z',
+          nivå: 'felt',
+          delt: true,
+          status: {
+            total: 10,
+            utsatt: 10,
+            ute: 3,
+            innhentet: 7,
+            problem: 0,
+            medInnhenting: true,
+          },
+        },
+      ],
+    })
+
+    expect(screen.getByText('3 poster står ute')).toBeInTheDocument()
+  })
+
   it('åpner opplastingsdialogen direkte for et ventende arrangement fra arrangørsystemet', () => {
     oppsett({
       venter: {

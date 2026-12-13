@@ -4,7 +4,15 @@ import {
   alleVarianter,
   alleVarianterVisning,
   greinBokstaver,
+  greinfarger,
   harGafling,
+  innsettingssted,
+  kanLageDiamant,
+  løypestruktur,
+  punktEtterPost,
+  sisteLeddIGrein,
+  standardpunkt,
+  variantantall,
   stafettFordeling,
   variantLøype,
 } from './gafling'
@@ -15,11 +23,16 @@ import {
   fjernFraVariant,
   gjentaplasser,
   fjernGafling,
+  lagDiamant,
   lagGafling,
   leggTilGrein,
   leggTilObjekt,
   leggTilPost,
+  nærmesteStrekk,
   settInnIVariant,
+  settInnVedInnsettingspunkt,
+  settMaksVarianter,
+  taUtLedd,
   settSkjulVarianterPåKart,
   settStafett,
   slettPost,
@@ -146,6 +159,84 @@ describe('gafling (fork) og sommerfugl (loop)', () => {
     expect(harGafling(u.event.courses[0])).toBe(false)
     expect(u.event.courses[0]!.ledd).toBeUndefined()
     expect(u.event.courses[0]!.controlIds).toEqual(['pp:1', 'pp:2', 'pp:3', 'pp:4', 'pp:5'])
+  })
+
+  it('lager en diamant: to varianter med de samme strekkene, som overlever .ppen', () => {
+    // 31 (pp:2) til 32 (pp:3), via 42 (pp:7, tilbake) og 41 (pp:6, den andre veien)
+    let u = startUtkast(parsePpen(GRUNNFIL))
+    expect(kanLageDiamant(u.event, u.event.courses[0]!, 1)).toBe(true)
+    // Ikke fra start, og ikke når neste post er målet
+    expect(kanLageDiamant(u.event, u.event.courses[0]!, 0)).toBe(false)
+    expect(kanLageDiamant(u.event, u.event.courses[0]!, 3)).toBe(false)
+
+    u = lagDiamant(u, '1', 1, 'pp:7', 'pp:6')
+    const [a, b] = alleVarianter(u.event, u.event.courses[0]!)
+    expect(a!.controlIds).toEqual(['pp:1', 'pp:2', 'pp:3', 'pp:7', 'pp:2', 'pp:6', 'pp:3', 'pp:4', 'pp:5'])
+    expect(b!.controlIds).toEqual(['pp:1', 'pp:2', 'pp:6', 'pp:3', 'pp:7', 'pp:2', 'pp:3', 'pp:4', 'pp:5'])
+    const strekk = (ids: string[]) => ids.slice(1).map((id, i) => `${ids[i]}>${id}`).sort()
+    expect(strekk(a!.controlIds)).toEqual(strekk(b!.controlIds))
+    expect(a!.lengdeM).toBeCloseTo(b!.lengdeM, 6)
+
+    const tilbake = parsePpen(skrivLøyperPpen(GRUNNFIL, u.event).text)
+    expect(alleVarianter(tilbake, tilbake.courses[0]!).map((v) => v.controlIds)).toEqual([
+      a!.controlIds,
+      b!.controlIds,
+    ])
+
+    // X og Y kan ikke være endepostene eller like, og en gaflet post gir ingen ny
+    const før = u.event.courses[0]
+    expect(lagDiamant(startUtkast(parsePpen(GRUNNFIL)), '1', 1, 'pp:3', 'pp:6').event.courses[0]!.ledd).toBeUndefined()
+    expect(lagDiamant(startUtkast(parsePpen(GRUNNFIL)), '1', 1, 'pp:6', 'pp:6').event.courses[0]!.ledd).toBeUndefined()
+    expect(lagDiamant(u, '1', 1, 'pp:9', 'pp:10', 'A').event.courses[0]).toEqual(før)
+  })
+
+  it('skriver utsnittet og arket til en løype med gafling', () => {
+    let u = startUtkast(parsePpen(GRUNNFIL))
+    u = lagDiamant(u, '1', 1, 'pp:7', 'pp:6')
+    const utskrift = {
+      målestokk: 7500,
+      område: { minX: -10.5, minY: -40, maxX: 130.25, maxY: 50 },
+      ark: { bredde: 297, høyde: 210 },
+    }
+    const event = {
+      ...u.event,
+      courses: u.event.courses.map((c) => ({ ...c, utskrift })),
+    }
+    const tilbake = parsePpen(skrivLøyperPpen(GRUNNFIL, event).text)
+    const løype = tilbake.courses[0]!
+    expect(løype.utskrift?.område).toEqual(utskrift.område)
+    expect(løype.utskrift?.målestokk).toBe(7500)
+    expect(løype.utskrift?.ark?.bredde).toBeCloseTo(297, 0)
+  })
+
+  it('gir løypa som struktur: gaflingen som én blokk med greinene sine', () => {
+    let u = startUtkast(parsePpen(GRUNNFIL))
+    u = lagGafling(u, '1', 1, 'gafling', 2)
+    u = settInnIVariant(u, '1', 'A', 'pp:6', 1)
+    u = settInnIVariant(u, '1', 'A', 'pp:8', 2)
+    u = settInnIVariant(u, '1', 'B', 'pp:7', 1)
+    // Sommerfugl på 32 (pp:3), etter gaflingen
+    const A = alleVarianter(u.event, u.event.courses[0]!)[0]!
+    u = lagGafling(u, '1', A.controlIds.indexOf('pp:3'), 'sløyfe', 2, 'A')
+    const enkel = (ledd: ReturnType<typeof løypestruktur>): unknown[] =>
+      ledd.map((l) =>
+        l.slag === 'post'
+          ? l.postId
+          : { [l.type]: l.greiner.map((g) => [g.bokstav, ...enkel(g.innhold)]) },
+      )
+    expect(enkel(løypestruktur(u.event.courses[0]!))).toEqual([
+      'pp:1',
+      'pp:2',
+      { gafling: [['A', 'pp:6', 'pp:8'], ['B', 'pp:7']] },
+      'pp:3',
+      { sløyfe: [['C'], ['D']] },
+      'pp:4',
+      'pp:5',
+    ])
+    // Uten gafling er det bare postene
+    expect(enkel(løypestruktur(startUtkast(parsePpen(GRUNNFIL)).event.courses[0]!))).toEqual([
+      'pp:1', 'pp:2', 'pp:3', 'pp:4', 'pp:5',
+    ])
   })
 
   it('tar en post med en gang til i en annen sløyfe av sommerfuglen', () => {
@@ -289,12 +380,13 @@ describe('stafettfordeling, postbeskrivelse, tegning og IOF XML 3.0', () => {
 
     // Postbeskrivelse per variant
     const arkA = beskrivelsesark(eventMedKlasse, løype, 1, { variant: 'A' })
-    expect(arkA.svg).toContain('H21 A')
+    // Variantkoden står ikke i postbeskrivelsen
+    expect(arkA.svg).not.toContain('H21 A')
     expect(arkA.svg).toContain('>41<')
     expect(arkA.svg).not.toContain('>42<')
 
     const arkB = beskrivelsesark(eventMedKlasse, løype, 1, { variant: 'B' })
-    expect(arkB.svg).toContain('H21 B')
+    expect(arkB.svg).not.toContain('H21 B')
     expect(arkB.svg).toContain('>42<')
     expect(arkB.svg).not.toContain('>41<')
 
@@ -330,5 +422,205 @@ describe('stafettfordeling, postbeskrivelse, tegning og IOF XML 3.0', () => {
     const v = alleVarianter(u.event, u.event.courses[0]!)
     expect(v.find((x) => x.kode === 'A')!.controlIds).not.toContain(ny.id)
     expect(v.find((x) => x.kode === 'B')!.controlIds).toContain(ny.id)
+  })
+  describe('innsettingspunktet', () => {
+    const gaflet = () => {
+      let u = lagGafling(startUtkast(parsePpen(GRUNNFIL)), '1', 1, 'gafling', 2)
+      u = settInnIVariant(u, '1', 'A', 'pp:6', 1)
+      return u
+    }
+    const løypa = (u: ReturnType<typeof gaflet>) => u.event.courses[0]!
+    const rekker = (u: ReturnType<typeof gaflet>) =>
+      Object.fromEntries(alleVarianter(u.event, løypa(u)).map((v) => [v.kode, v.controlIds.join(' ')]))
+
+    it('uten noe pekt ut går posten inn foran målet, felles for variantene', () => {
+      const u = gaflet()
+      const punkt = standardpunkt(u.event, løypa(u))!
+      const sted = innsettingssted(løypa(u), punkt)!
+      expect(sted).toEqual({ fra: ['pp:4'], til: 'pp:5', grein: null })
+      const satt = settInnVedInnsettingspunkt(u, '1', punkt, 'pp:9')
+      expect(satt.leddId).not.toBeNull()
+      expect(rekker(satt.utkast)).toEqual({
+        A: 'pp:1 pp:2 pp:6 pp:3 pp:4 pp:9 pp:5',
+        B: 'pp:1 pp:2 pp:3 pp:4 pp:9 pp:5',
+      })
+    })
+
+    it('en post valgt i grein B gir plassen i B, også når alle variantene vises', () => {
+      let u = gaflet()
+      u = settInnIVariant(u, '1', 'B', 'pp:7', 1)
+      const punkt = punktEtterPost(u.event, løypa(u), 'pp:7')!
+      expect(innsettingssted(løypa(u), punkt)).toEqual({
+        fra: ['pp:7'],
+        til: 'pp:3',
+        grein: { bokstav: 'B', type: 'gafling' },
+      })
+      const satt = settInnVedInnsettingspunkt(u, '1', punkt, 'pp:8')
+      expect(rekker(satt.utkast).B).toBe('pp:1 pp:2 pp:7 pp:8 pp:3 pp:4 pp:5')
+      expect(rekker(satt.utkast).A).toBe('pp:1 pp:2 pp:6 pp:3 pp:4 pp:5')
+      // Neste post kommer etter den som nettopp ble satt
+      const videre = settInnVedInnsettingspunkt(satt.utkast, '1', { slag: 'etter', ledd: satt.leddId! }, 'pp:9')
+      expect(rekker(videre.utkast).B).toBe('pp:1 pp:2 pp:7 pp:8 pp:9 pp:3 pp:4 pp:5')
+    })
+
+    it('en tom grein fylles fra hodet, og strekket går fra gaflingsposten til møteposten', () => {
+      const u = gaflet()
+      const g = løypa(u).ledd!.find((l) => l.gafling)!.gafling!
+      const hodeB = g.greiner[1]!
+      const ledd = sisteLeddIGrein(løypa(u), hodeB, g.sluttLedd)
+      expect(ledd).toBe(hodeB)
+      expect(innsettingssted(løypa(u), { slag: 'etter', ledd })).toEqual({
+        fra: ['pp:2'],
+        til: 'pp:3',
+        grein: { bokstav: 'B', type: 'gafling' },
+      })
+    })
+
+    it('etter gaflingen blir den nye posten den greinene møtes på', () => {
+      let u = gaflet()
+      u = settInnIVariant(u, '1', 'B', 'pp:7', 1)
+      const fra = løypa(u).ledd!.find((l) => l.gafling)!.gafling!.greiner[0]!
+      const punkt = { slag: 'etterGafling', ledd: fra } as const
+      expect(innsettingssted(løypa(u), punkt)).toEqual({ fra: ['pp:6', 'pp:7'], til: 'pp:3', grein: null })
+      const satt = settInnVedInnsettingspunkt(u, '1', punkt, 'pp:9')
+      expect(rekker(satt.utkast)).toEqual({
+        A: 'pp:1 pp:2 pp:6 pp:9 pp:3 pp:4 pp:5',
+        B: 'pp:1 pp:2 pp:7 pp:9 pp:3 pp:4 pp:5',
+      })
+      expect(løypestruktur(løypa(satt.utkast)).filter((l) => l.slag === 'post').map((l) => l.slag === 'post' && l.postId)).toEqual([
+        'pp:1', 'pp:2', 'pp:9', 'pp:3', 'pp:4', 'pp:5',
+      ])
+    })
+
+    it('en gafling som møtes på målet, har standardplassen etter gaflingen', () => {
+      // Start, 31, 32, 33, mål: gafling fra 33 til målet
+      const u = lagGafling(startUtkast(parsePpen(GRUNNFIL)), '1', 3, 'gafling', 2)
+      const punkt = standardpunkt(u.event, løypa(u))!
+      expect(punkt.slag).toBe('etterGafling')
+      const satt = settInnVedInnsettingspunkt(u, '1', punkt, 'pp:9')
+      expect(rekker(satt.utkast)).toEqual({
+        A: 'pp:1 pp:2 pp:3 pp:4 pp:9 pp:5',
+        B: 'pp:1 pp:2 pp:3 pp:4 pp:9 pp:5',
+      })
+    })
+
+    it('etter sommerfuglposten er etter sløyfene, og en sløyfe fylles fra hodet sitt', () => {
+      const u = lagGafling(startUtkast(parsePpen(GRUNNFIL)), '1', 2, 'sløyfe', 2)
+      const etterPosten = punktEtterPost(u.event, løypa(u), 'pp:3')!
+      expect(innsettingssted(løypa(u), etterPosten)).toEqual({ fra: ['pp:3'], til: 'pp:4', grein: null })
+      const g = løypa(u).ledd!.find((l) => l.gafling)!.gafling!
+      const iA = { slag: 'etter', ledd: sisteLeddIGrein(løypa(u), g.greiner[1]!, g.sluttLedd) } as const
+      expect(innsettingssted(løypa(u), iA)).toEqual({ fra: ['pp:3'], grein: { bokstav: 'A', type: 'sløyfe' } })
+      const satt = settInnVedInnsettingspunkt(u, '1', iA, 'pp:9')
+      expect(rekker(satt.utkast).AB).toBe('pp:1 pp:2 pp:3 pp:9 pp:3 pp:3 pp:4 pp:5')
+    })
+
+    it('setter ikke samme post inn ved siden av seg selv, og tar ut ett ledd', () => {
+      const u = gaflet()
+      const punkt = punktEtterPost(u.event, løypa(u), 'pp:6')!
+      expect(settInnVedInnsettingspunkt(u, '1', punkt, 'pp:6').leddId).toBeNull()
+      expect(settInnVedInnsettingspunkt(u, '1', punkt, 'pp:3').leddId).toBeNull()
+      const ute = taUtLedd(u, '1', punkt.ledd)
+      expect(harGafling(løypa(ute))).toBe(true)
+      expect(rekker(ute).A).toBe('pp:1 pp:2 pp:3 pp:4 pp:5')
+    })
+  })
+  describe('tak på antall varianter', () => {
+    // Tre gaflinger etter hverandre med to greiner hver: åtte varianter.
+    const treGaflinger = () => {
+      let u = startUtkast(parsePpen(GRUNNFIL))
+      for (const plass of [3, 2, 1]) u = lagGafling(u, '1', plass, 'gafling', 2)
+      return u
+    }
+
+    it('uten tak brukes alle, med tak et utvalg der hver grein kommer med like ofte', () => {
+      let u = treGaflinger()
+      expect(alleVarianter(u.event, u.event.courses[0]!)).toHaveLength(8)
+      u = settMaksVarianter(u, '1', 4)
+      const løype = u.event.courses[0]!
+      expect(variantantall(løype)).toEqual({ mulige: 8, brukt: 4, flere: false })
+      const koder = alleVarianter(u.event, løype).map((v) => v.kode)
+      expect(koder).toHaveLength(4)
+      const antall = new Map<string, number>()
+      for (const b of koder.join('')) antall.set(b, (antall.get(b) ?? 0) + 1)
+      expect([...antall.values()]).toEqual([2, 2, 2, 2, 2, 2])
+      // Taket kan tas bort igjen
+      u = settMaksVarianter(u, '1', undefined)
+      expect(u.event.courses[0]!.maksVarianter).toBeUndefined()
+      expect(alleVarianter(u.event, u.event.courses[0]!)).toHaveLength(8)
+    })
+
+    it('taket følger med i .ppen-fila', () => {
+      const u = settMaksVarianter(treGaflinger(), '1', 6)
+      const skrevet = skrivLøyperPpen(GRUNNFIL, u.event)
+      expect(skrevet.text).toContain('layout-max-variations="6"')
+      expect(parsePpen(skrevet.text).courses[0]!.maksVarianter).toBe(6)
+    })
+  })
+
+  it('greinene har hver sin farge, og det alle løper, har ingen', () => {
+    let u = lagGafling(startUtkast(parsePpen(GRUNNFIL)), '1', 1, 'gafling', 2)
+    u = settInnIVariant(u, '1', 'A', 'pp:6', 1)
+    u = settInnIVariant(u, '1', 'B', 'pp:7', 1)
+    const { poster, strekk } = greinfarger(u.event.courses[0]!)
+    expect([...poster]).toEqual([['pp:6', 0], ['pp:7', 1]])
+    // Strekket ut fra gaflingsposten og inn til der greinene møtes, er greinas.
+    expect(Object.fromEntries(strekk)).toEqual({
+      'pp:2\0pp:6': 0,
+      'pp:6\0pp:3': 0,
+      'pp:2\0pp:7': 1,
+      'pp:7\0pp:3': 1,
+    })
+  })
+
+  it('finner strekk i alle greinene, ikke bare i den første varianten', () => {
+    let u = lagGafling(startUtkast(parsePpen(GRUNNFIL)), '1', 1, 'gafling', 2)
+    u = settInnIVariant(u, '1', 'A', 'pp:6', 1)
+    u = settInnIVariant(u, '1', 'B', 'pp:7', 1)
+    const løype = u.event.courses[0]!
+    // Midt på strekket 31–42, som bare grein B har.
+    const p = { x: 30, y: -15 }
+    expect(nærmesteStrekk(u.event, løype, p)?.tilId).not.toBe('pp:7')
+    const par = alleVarianterVisning(u.event, løype).strekkPar.map((s) => [s.fromId, s.toId] as const)
+    const treff = nærmesteStrekk(u.event, løype, p, { par })!
+    expect([treff.fraId, treff.tilId]).toEqual(['pp:2', 'pp:7'])
+    expect(treff.avstand).toBeLessThan(0.01)
+    // Banen strekket tegnes med, går foran den lagrede.
+    const buet = nærmesteStrekk(u.event, løype, { x: 30, y: -25 }, {
+      par,
+      bane: (fra, til) => (til === 'pp:7' ? [{ x: 20, y: 0 }, { x: 30, y: -25 }, { x: 40, y: -30 }] : []),
+    })!
+    expect(buet.tilId).toBe('pp:7')
+    expect(buet.avstand).toBeLessThan(0.01)
+  })
+
+  it('postbeskrivelsen uten valgt variant viser alle gaflingene', () => {
+    let u = lagGafling(startUtkast(parsePpen(GRUNNFIL)), '1', 1, 'gafling', 2)
+    u = settInnIVariant(u, '1', 'A', 'pp:6', 1)
+    u = settInnIVariant(u, '1', 'B', 'pp:7', 1)
+    const ark = beskrivelsesark(u.event, u.event.courses[0]!, 1).svg
+    // Begge greinene, hver under sin linje, og så der de møtes.
+    const plass = ['>31<', '>Grein A<', '>41<', '>Grein B<', '>42<', '>Alle variantene<', '>32<', '>33<'].map((t) =>
+      ark.indexOf(t),
+    )
+    expect(plass.every((p) => p >= 0)).toBe(true)
+    expect([...plass].sort((x, y) => x - y)).toEqual(plass)
+    // 41 og 42 er begge post 2; 32 er post 3 for alle.
+    expect(ark.match(/>2</g)).toHaveLength(2)
+    expect(ark.match(/>3</g)).toHaveLength(1)
+    // En variant for seg har ingen slike linjer.
+    expect(beskrivelsesark(u.event, u.event.courses[0]!, 1, { variant: 'A' }).svg).not.toContain('Grein')
+  })
+
+  it('postbeskrivelsen har løypenavnet uten variantkoden', () => {
+    let u = lagGafling(startUtkast(parsePpen(GRUNNFIL)), '1', 1, 'gafling', 2)
+    u = settInnIVariant(u, '1', 'B', 'pp:7', 1)
+    const løype = u.event.courses[0]!
+    const ark = beskrivelsesark(u.event, løype, 1, { variant: 'B' })
+    expect(ark.svg).toContain('H21')
+    expect(ark.svg).not.toContain('H21 B')
+    // Også når løypa alt er gjort om til varianten, som i utskriften
+    const fraVariant = beskrivelsesark(u.event, variantLøype(u.event, løype, 'B'), 1, { variant: 'B' })
+    expect(fraVariant.svg).not.toContain('H21 B')
   })
 })

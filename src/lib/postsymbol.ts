@@ -263,8 +263,8 @@ export function ringSvg(opts: {
   /** Nummerets størrelse i forhold til normens, se `KODEANDEL`. 1 når utelatt. */
   nummerskala?: number
   /**
-   * Nummeret kan gripes og dras rett fra kartet, uten å velge posten først.
-   * Da fanger tallet trykk, se `nummerhåndtak` i MapView.
+   * Nummeret til den valgte posten kan gripes og dras rett i kartet. Da
+   * fanger tallet trykk, se `nummerhåndtak` i MapView.
    */
   nummerGrep?: boolean
   /**
