@@ -4,6 +4,7 @@ import type { Kartrapport } from './kartrapport'
 import type { Personverntreff, Personvernutvalg } from './personvern'
 import type { DelteUtgaver } from './trykk/delteUtgaver'
 import type { Arkivnorm, Kartarkivliste, Kartsynlighet, Arkivkart, Omriss } from './kartarkiv'
+import type { Eiendom, Grunneier, OffentligOmråde } from './grunneiere'
 import { fraBase64, lesLøpssporinfo, type Løpssporinfo, pakkUt } from './lopsspor'
 import type { Sporpunkt } from './sporfil'
 import type { Kartinfo } from './kartinfo'
@@ -17,6 +18,8 @@ import type { Postregister } from './postregister'
 import type { Klasseplan } from './utkast'
 import type { Annotation } from './annotations'
 import type { Klokkeoppsett } from './klokke'
+import type { Arkivkartinfo } from './arkivkart'
+import type { Engangsløype } from './engangsloype'
 import type { Klokkekart } from './klokkekart'
 import type { Oppgave } from './oppgaver'
 import type { DeltGeoref } from './georefsynk'
@@ -26,15 +29,19 @@ import type { CourseRevision, MapRevision, Revision } from './revisions'
 import type { ControlStatus } from './types'
 import type { DeltPosisjon, Loggspor, Posisjonsmelding } from './posisjon'
 import type {
+  Arrangementsrad,
   Bruker,
   Innloggingsvalg,
+  Brukerliste,
   Invitasjon,
   Lenkenivå,
-  Lokalbruker,
   Klubbmedlem,
   MinTilgang,
   MittArrangement,
+  Papirkurvrad,
   Passnøkkel,
+  Nivå,
+  Tilgangsforespørsel,
   Tilgangsliste,
   Tilgangsnivå,
 } from './tilgang'
@@ -117,45 +124,107 @@ export type SlankRevisjon = (Omit<CourseRevision, 'event'> | MapRevision) & {
   hasFile: boolean
 }
 
+/** Tidsfrist for vanlige JSON-kall, så hengende mobilnett ikke låser synken. */
+const STANDARD_TIMEOUT_MS = 30_000
+/** Tidsfrist for opplasting/nedlasting av kartfiler, vedlegg og spor. */
+const FIL_TIMEOUT_MS = 5 * 60_000
+/** Hvor lenge en strømmende overføring får stå stille før den avbrytes. */
+const STILLE_TIMEOUT_MS = 60_000
+
+/**
+ * Kombinerer eventuelt innsendt `AbortSignal` med en tidsfrist som ryddes opp
+ * når kallet er ferdig, så timere aldri lekker eller holder synk låst.
+ */
+function medTimeout(
+  ytre: AbortSignal | null | undefined,
+  ms: number,
+): { signal: AbortSignal; forny: () => void; rydd: () => void } {
+  const kontroller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const start = () => {
+    if (timer !== null) clearTimeout(timer)
+    timer = setTimeout(() => kontroller.abort(), ms)
+  }
+  const vedYtre = () => kontroller.abort()
+  if (ytre) {
+    if (ytre.aborted) kontroller.abort()
+    else ytre.addEventListener('abort', vedYtre, { once: true })
+  }
+  start()
+  return {
+    signal: kontroller.signal,
+    forny: start,
+    rydd: () => {
+      if (timer !== null) {
+        clearTimeout(timer)
+        timer = null
+      }
+      ytre?.removeEventListener('abort', vedYtre)
+    },
+  }
+}
+
 async function kall<T>(
   config: ServerConfig,
   sti: string,
   init?: RequestInit,
   /** Skal en avvisning be om passordet? Av for innloggingen selv. */
   varsleAvvisning = true,
+  timeoutMs?: number,
 ): Promise<T> {
   const adresse = `${config.url.replace(/\/$/, '')}${sti}`
+  const erBinær =
+    init?.body instanceof ArrayBuffer ||
+    (typeof Blob !== 'undefined' && init?.body instanceof Blob)
+  const frist = medTimeout(init?.signal, timeoutMs ?? (erBinær ? FIL_TIMEOUT_MS : STANDARD_TIMEOUT_MS))
 
-  let svar: Response
   try {
-    svar = await fetch(adresse, {
-      // Godkjenningen er en kapsel på vår egen opprinnelse, og `same-origin` er
-      // allerede standarden — den står her for å si det høyt, siden kallene
-      // ellers ville sluttet å virke uten et eneste synlig hint om hvorfor.
-      credentials: 'same-origin',
-      ...init,
-      headers: {
-        ...(init?.body && !(init.body instanceof ArrayBuffer)
-          ? { 'Content-Type': 'application/json' }
-          : {}),
-        ...init?.headers,
-      },
-    })
-  } catch {
-    // Typisk uten dekning, eller ved feil adresse.
-    throw new Error(
-      'Fikk ikke kontakt med serveren. Sjekk dekningen og at adressen er riktig.',
-    )
-  }
+    let svar: Response
+    try {
+      svar = await fetch(adresse, {
+        // Godkjenningen er en kapsel på vår egen opprinnelse, og `same-origin` er
+        // allerede standarden — den står her for å si det høyt, siden kallene
+        // ellers ville sluttet å virke uten et eneste synlig hint om hvorfor.
+        credentials: 'same-origin',
+        ...init,
+        signal: frist.signal,
+        headers: {
+          ...(init?.body && !erBinær
+            ? { 'Content-Type': 'application/json' }
+            : {}),
+          ...init?.headers,
+        },
+      })
+    } catch {
+      // Typisk uten dekning, tidsavbrudd eller ved feil adresse.
+      throw new Error(
+        'Fikk ikke kontakt med serveren. Sjekk dekningen og at adressen er riktig.',
+      )
+    }
 
-  if (!svar.ok) {
-    if (varsleAvvisning) meldAvvisning(svar.status, config)
-    throw await feil(svar)
+    if (!svar.ok) {
+      if (varsleAvvisning) meldAvvisning(svar.status, config)
+      throw await feil(svar)
+    }
+    // Kroppen er tom ved 204; ingen av kallene våre gjør det i dag, men en
+    // JSON-parsing som kaster på tom streng er en vond feil å lete etter.
+    let tekst: string
+    try {
+      tekst = await svar.text()
+    } catch {
+      throw new Error(
+        'Fikk ikke kontakt med serveren. Sjekk dekningen og at adressen er riktig.',
+      )
+    }
+    if (!tekst) return null as T
+    try {
+      return JSON.parse(tekst) as T
+    } catch {
+      throw new Error('Serveren ga et uventet svar (ikke JSON).')
+    }
+  } finally {
+    frist.rydd()
   }
-  // Kroppen er tom ved 204; ingen av kallene våre gjør det i dag, men en
-  // JSON-parsing som kaster på tom streng er en vond feil å lete etter.
-  const tekst = await svar.text()
-  return (tekst ? JSON.parse(tekst) : null) as T
 }
 
 /** Koden serveren bruker for «nøkkelen finnes ikke». Se server/src/api.ts. */
@@ -187,18 +256,20 @@ export class ServerFeil extends Error {
  * bare API-kallene går videre til serveren.
  */
 type Avvisningslytter = (config: ServerConfig) => void
-let avvisningslytter: Avvisningslytter | null = null
+const avvisningslyttere = new Set<Avvisningslytter>()
 
 /** Melder seg på beskjeden. Returnerer en funksjon som melder av igjen. */
 export function nårIkkeInnlogget(lytter: Avvisningslytter): () => void {
-  avvisningslytter = lytter
+  avvisningslyttere.add(lytter)
   return () => {
-    if (avvisningslytter === lytter) avvisningslytter = null
+    avvisningslyttere.delete(lytter)
   }
 }
 
 function meldAvvisning(status: number, config: ServerConfig) {
-  if (status === 401) avvisningslytter?.(config)
+  if (status === 401) {
+    for (const lytter of [...avvisningslyttere]) lytter(config)
+  }
 }
 
 async function feil(svar: Response): Promise<ServerFeil> {
@@ -224,6 +295,7 @@ async function feil(svar: Response): Promise<ServerFeil> {
   if (svar.status === 404) {
     return new ServerFeil(
       'Serveren svarte at adressen ikke finnes. Peker adressen på riktig sted?',
+      kode,
     )
   }
   if (svar.status === 413) {
@@ -474,6 +546,11 @@ export interface Økt {
    * ut om den står på i denne økta (ellers `null`). Se `settSuperadmin`.
    */
   superadmin: { kan: boolean; til: number | null }
+  /**
+   * Om kartfilene til kart fra kartarkivet kan lastes ned og lagres på
+   * enheten, se `Bruker.kartfiler` og `lib/kartfilrett.ts`.
+   */
+  kartfiler: boolean
 }
 
 /** Økta slik serveren ser den, eller `null` når serveren ikke svarer. */
@@ -491,6 +568,7 @@ export async function hentØkt(config: ServerConfig): Promise<Økt | null> {
         kan: svar?.superadmin?.kan === true,
         til: typeof svar?.superadmin?.til === 'number' ? svar.superadmin.til : null,
       },
+      kartfiler: svar?.kartfiler === true,
     }
   } catch {
     return null
@@ -510,15 +588,13 @@ export async function settSuperadmin(config: ServerConfig, på: boolean): Promis
   return svar?.til ?? null
 }
 
-// --- Lokale brukere ----------------------------------------------------------
+// --- Brukerne på tjenesten -----------------------------------------------------
 //
-// Se `server/src/lokale.ts`. Alt unntatt passordbyttet er for en administrator.
+// Se `server/src/ruter/brukere.ts`. Alt unntatt passordbyttet er for en
+// administrator. Rollene og kartarkivet gjelder alle brukerne; invitasjonene
+// og det å fjerne en bruker bare de lokale (`server/src/lokale.ts`).
 
-/** Brukerne på serveren og invitasjonene som ikke er brukt ennå. */
-export interface Brukerliste {
-  brukere: Lokalbruker[]
-  invitasjoner: Invitasjon[]
-}
+export type { Brukerliste }
 
 export function hentBrukere(config: ServerConfig): Promise<Brukerliste> {
   return kall(config, '/api/brukere')
@@ -531,7 +607,7 @@ export function hentBrukere(config: ServerConfig): Promise<Brukerliste> {
  */
 export function lagInvitasjon(
   config: ServerConfig,
-  valg: { rolle: Bruker['rolle'] } | { brukerId: string },
+  valg: { rolle: 'admin' | 'medlem' } | { brukerId: string },
 ): Promise<{ invitasjon: Invitasjon; kode: string }> {
   return kall(config, '/api/brukere/invitasjoner', {
     method: 'POST',
@@ -545,15 +621,115 @@ export function trekkInvitasjon(config: ServerConfig, id: string): Promise<Bruke
   })
 }
 
-export function settBrukerrolle(
+/** Gir eller tar administratorrollen, eller tilgangen til kartarkivet. */
+export function endreBruker(
   config: ServerConfig,
   id: string,
-  rolle: Bruker['rolle'],
+  endring: { rolle?: 'admin' | 'medlem'; kartarkiv?: boolean; kartfiler?: boolean },
 ): Promise<Brukerliste> {
   return kall(config, `/api/brukere/${encodeURIComponent(id)}`, {
     method: 'PUT',
-    body: JSON.stringify({ rolle }),
+    body: JSON.stringify(endring),
   })
+}
+
+/**
+ * Legger inn et medlem fra klubbens medlemsliste som ikke har logget inn ennå,
+ * så rollen og kartarkivet kan settes på forhånd.
+ */
+export function leggTilMedlem(config: ServerConfig, eksternId: string): Promise<Brukerliste> {
+  return kall(config, '/api/brukere', { method: 'POST', body: JSON.stringify({ eksternId }) })
+}
+
+// --- Administratorenes oversikt over arrangementene ---------------------------
+//
+// Se `server/src/ruter/tilgang.ts`: at arrangementene finnes og hvem som har
+// tilgang, aldri innholdet.
+
+/** Det en administrator ser i «Arrangementer på serveren». */
+export interface Arrangementsoversikt {
+  arrangementer: Arrangementsrad[]
+  /** Det som er slettet, og kan gjenopprettes til fristen er ute. */
+  papirkurv: Papirkurvrad[]
+  /** Om et arrangørsystem får beskjed når noe slettes. */
+  arrangørsystem: boolean
+}
+
+const lesOversikt = (svar: Partial<Arrangementsoversikt> | null): Arrangementsoversikt => ({
+  arrangementer: Array.isArray(svar?.arrangementer) ? svar.arrangementer : [],
+  papirkurv: Array.isArray(svar?.papirkurv) ? svar.papirkurv : [],
+  arrangørsystem: svar?.arrangørsystem === true,
+})
+
+const oversiktskall = async (
+  config: ServerConfig,
+  sti: string,
+  init?: RequestInit,
+): Promise<Arrangementsoversikt> =>
+  lesOversikt(await kall<Partial<Arrangementsoversikt>>(config, `/api/arrangementer${sti}`, init))
+
+export function hentArrangementsoversikt(config: ServerConfig): Promise<Arrangementsoversikt> {
+  return oversiktskall(config, '')
+}
+
+/** Ber eierne om tilgang til arrangementet. De får spørsmålet neste gang de er inne. */
+export function beOmTilgang(
+  config: ServerConfig,
+  id: string,
+  melding: string,
+): Promise<Arrangementsoversikt> {
+  return oversiktskall(config, `/${encodeURIComponent(id)}/foresporsel`, {
+    method: 'POST',
+    body: JSON.stringify({ melding }),
+  })
+}
+
+export function trekkForespørsel(config: ServerConfig, id: string): Promise<Arrangementsoversikt> {
+  return oversiktskall(config, `/${encodeURIComponent(id)}/foresporsel`, { method: 'DELETE' })
+}
+
+/**
+ * Sletter arrangementet: det legges i papirkurven på serveren, og kan
+ * gjenopprettes derfra til fristen er ute.
+ */
+export function slettArrangementPåServeren(
+  config: ServerConfig,
+  id: string,
+): Promise<Arrangementsoversikt> {
+  return oversiktskall(config, `/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+/** Tar arrangementet ut av papirkurven, slik det var. */
+export function gjenopprettArrangement(
+  config: ServerConfig,
+  id: string,
+): Promise<Arrangementsoversikt> {
+  return oversiktskall(config, `/${encodeURIComponent(id)}/gjenopprett`, { method: 'POST' })
+}
+
+/** Forespørslene om tilgang den som er inne, skal svare på som eier. */
+export async function hentForespørsler(config: ServerConfig): Promise<Tilgangsforespørsel[]> {
+  const svar = await kall<{ forespørsler?: Tilgangsforespørsel[] }>(
+    config,
+    '/api/tilgangsforesporsler',
+    undefined,
+    false,
+  )
+  return Array.isArray(svar?.forespørsler) ? svar.forespørsler : []
+}
+
+/** Gir tilgangen med nivået, eller avslår med `null`. */
+export async function svarPåForespørsel(
+  config: ServerConfig,
+  forespørsel: Pick<Tilgangsforespørsel, 'shareCode' | 'brukerId'>,
+  nivå: Nivå | null,
+): Promise<Tilgangsforespørsel[]> {
+  const svar = await kall<{ forespørsler: Tilgangsforespørsel[] }>(
+    config,
+    `/api/events/${encodeURIComponent(forespørsel.shareCode)}/tilgangsforesporsler/${encodeURIComponent(forespørsel.brukerId)}`,
+    { method: 'POST', body: JSON.stringify({ nivå }) },
+  )
+  return svar.forespørsler
 }
 
 export function fjernBruker(config: ServerConfig, id: string): Promise<Brukerliste> {
@@ -651,12 +827,33 @@ export function endreKartIArkiv(
     målestokk?: number | null
     /** Klubbens fargeoppsett som er anbefalt for kartet, se `lib/klubbfarger.ts`. */
     fargeoppsett?: string[]
+    /** Eiendommene og eierne, se `lib/grunneiere.ts`. */
+    grunneiere?: Grunneier[]
   },
 ): Promise<Kartarkivliste> {
   return kall<Kartarkivliste>(config, `/api/kartarkiv/${encodeURIComponent(id)}`, {
     method: 'PUT',
     body: JSON.stringify(felt),
   })
+}
+
+/**
+ * Eiendommene innenfor omrisset, fra Matrikkelen hos Kartverket (serveren
+ * spør, se `server/src/eiendommer.ts`).
+ */
+export function hentEiendommer(
+  config: ServerConfig,
+  omriss: Omriss,
+): Promise<{
+  eiendommer: Eiendom[]
+  avkortet: boolean
+  områder: OffentligOmråde[]
+  områdefeil: string[]
+}> {
+  return kall(config, '/api/kartarkiv/eiendommer', {
+    method: 'POST',
+    body: JSON.stringify({ omriss }),
+  }, true, 90_000)
 }
 
 /**
@@ -693,14 +890,21 @@ export async function hentFraKartarkiv(
   id: string,
 ): Promise<ArrayBuffer> {
   const adresse = `${config.url.replace(/\/$/, '')}/api/kartarkiv/${encodeURIComponent(id)}/fil`
-  const svar = await fetch(adresse, { credentials: 'same-origin' }).catch(() => {
-    throw new Error('Fikk ikke kontakt med serveren.')
-  })
-  if (!svar.ok) {
-    meldAvvisning(svar.status, config)
-    throw await feil(svar)
+  const frist = medTimeout(undefined, FIL_TIMEOUT_MS)
+  try {
+    const svar = await fetch(adresse, { credentials: 'same-origin', signal: frist.signal }).catch(() => {
+      throw new Error('Fikk ikke kontakt med serveren.')
+    })
+    if (!svar.ok) {
+      meldAvvisning(svar.status, config)
+      throw await feil(svar)
+    }
+    return await svar.arrayBuffer().catch(() => {
+      throw new Error('Fikk ikke kontakt med serveren.')
+    })
+  } finally {
+    frist.rydd()
   }
-  return svar.arrayBuffer()
 }
 
 // --- Passnøkler --------------------------------------------------------------
@@ -1136,6 +1340,106 @@ export async function sendKlokkekart(
   })
 }
 
+/** Koden serveren svarer med når arrangementet ikke har noe arkivkart. */
+export const INGEN_ARKIVKART = 'ingen-arkivkart'
+
+/**
+ * Merket til arkivkartet serveren har (`fv`), eller `null` når det ikke har
+ * noe. Se lib/arkivkart.ts.
+ */
+export async function hentArkivkartmerke(config: ServerConfig, kode: string): Promise<string | null> {
+  try {
+    const svar = await kall<{ fv?: unknown }>(
+      config,
+      `/api/events/${encodeURIComponent(kode)}/arkivkart`,
+    )
+    return typeof svar?.fv === 'string' ? svar.fv : null
+  } catch (feil) {
+    if (feil instanceof ServerFeil && feil.kode === INGEN_ARKIVKART) return null
+    throw feil
+  }
+}
+
+/** Laster opp arkivkartet, se lib/arkivkart.ts. */
+export async function sendArkivkart(
+  config: ServerConfig,
+  kode: string,
+  kart: Arkivkartinfo,
+  jpeg: Uint8Array,
+): Promise<void> {
+  let tekst = ''
+  for (let i = 0; i < jpeg.length; i += 0x8000) {
+    tekst += String.fromCharCode(...jpeg.subarray(i, i + 0x8000))
+  }
+  await kall(
+    config,
+    `/api/events/${encodeURIComponent(kode)}/arkivkart`,
+    {
+      method: 'PUT',
+      body: JSON.stringify({
+        fv: kart.fv,
+        bredde: kart.bredde,
+        hoyde: kart.høyde,
+        omrade: kart.område,
+        hjorner: kart.hjørner,
+        jpeg: btoa(tekst),
+      }),
+    },
+    true,
+    // Noen megabyte over mobilnettet: tiden en fil får, ikke et vanlig kall.
+    FIL_TIMEOUT_MS,
+  )
+}
+
+/** En engangsløype slik personen den er bestilt for, ser den. Se lib/engangsloype.ts. */
+export interface Engangsbestilling {
+  id: string
+  /** Kartet i kartarkivet. */
+  kart: string
+  tittel: string
+  /** Adressen kartarkivet vil ha personen tilbake til. */
+  tilbake: string
+  sendt: boolean
+}
+
+export function hentEngangsbestilling(config: ServerConfig, id: string): Promise<Engangsbestilling> {
+  return kall<Engangsbestilling>(config, `/api/engangsloyper/${encodeURIComponent(id)}`)
+}
+
+/**
+ * Laster opp bildet av én løype (eller hele kartet, `HELE_KARTET`) som rått
+ * JPEG. Gir størrelsen serveren leste av fila.
+ */
+export async function sendEngangsbilde(
+  config: ServerConfig,
+  id: string,
+  løype: string,
+  jpeg: Uint8Array,
+): Promise<{ bredde: number; hoyde: number }> {
+  return kall(
+    config,
+    `/api/engangsloyper/${encodeURIComponent(id)}/bilder/${encodeURIComponent(løype)}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: new Blob([jpeg as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' }),
+    },
+    true,
+    FIL_TIMEOUT_MS,
+  )
+}
+
+/**
+ * Sender løypene til kartarkivet, med bildene lastet opp først
+ * (`sendEngangsbilde`). Et nytt sending erstatter det forrige.
+ */
+export async function sendEngangsløyper(config: ServerConfig, id: string, løyper: Engangsløype[]): Promise<void> {
+  await kall(config, `/api/engangsloyper/${encodeURIComponent(id)}/loyper`, {
+    method: 'PUT',
+    body: JSON.stringify({ loyper: løyper }),
+  })
+}
+
 // --- Feltstatus ------------------------------------------------------------
 
 export async function hentStatuser(
@@ -1269,7 +1573,7 @@ export async function giLøpssporNavn(
   await kall(
     config,
     `/api/events/${encodeURIComponent(kode)}/lopsspor/${encodeURIComponent(id)}/navn`,
-    { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ navn }) },
+    { method: 'PUT', body: JSON.stringify({ navn }) },
   )
 }
 
@@ -1283,7 +1587,7 @@ export async function skjulLøpsspor(
   await kall(
     config,
     `/api/events/${encodeURIComponent(kode)}/lopsspor/${encodeURIComponent(id)}/skjult`,
-    { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ skjult }) },
+    { method: 'PUT', body: JSON.stringify({ skjult }) },
   )
 }
 
@@ -1372,7 +1676,7 @@ export async function sendAnnotasjoner(
 
 /** Adressen til et vedlegg på serveren, for `<img>` og `<audio>`. */
 export function vedleggsadresse(config: ServerConfig, kode: string, id: string): string {
-  return `${config.url.replace(/\/$/, '')}/api/events/${encodeURIComponent(kode)}/vedlegg/${id}`
+  return `${config.url.replace(/\/$/, '')}/api/events/${encodeURIComponent(kode)}/vedlegg/${encodeURIComponent(id)}`
 }
 
 /** Laster opp fila til et vedlegg. Kan gjentas: samme id er samme fil. */
@@ -1382,11 +1686,15 @@ export async function sendVedlegg(
   id: string,
   fil: Blob,
 ): Promise<void> {
-  await kall(config, `/api/events/${encodeURIComponent(kode)}/vedlegg/${id}`, {
-    method: 'PUT',
-    body: fil,
-    headers: { 'Content-Type': fil.type || 'application/octet-stream' },
-  })
+  await kall(
+    config,
+    `/api/events/${encodeURIComponent(kode)}/vedlegg/${encodeURIComponent(id)}`,
+    {
+      method: 'PUT',
+      body: fil,
+      headers: { 'Content-Type': fil.type || 'application/octet-stream' },
+    },
+  )
 }
 
 // --- Oppgaver --------------------------------------------------------------
@@ -1485,6 +1793,26 @@ export async function sendRevisjon(
 }
 
 /**
+ * Ber serveren la kartversjonen vise til fila til et kart i kartarkivet,
+ * framfor at fila lastes opp. `sha256` er av fila appen har: serveren
+ * lenker bare når den er lik arkivfila. Svarer om det ble gjort.
+ */
+export async function lenkTilKartarkiv(
+  config: ServerConfig,
+  kode: string,
+  revisjonId: string,
+  kart: string,
+  sha256: string,
+): Promise<boolean> {
+  const svar = await kall<{ lenket?: boolean }>(
+    config,
+    `/api/events/${encodeURIComponent(kode)}/revisions/${encodeURIComponent(revisjonId)}/arkivkart`,
+    { method: 'PUT', body: JSON.stringify({ kart, sha256 }) },
+  )
+  return svar?.lenket === true
+}
+
+/**
  * Hvor langt en filoverføring er kommet, som et tall mellom 0 og 1.
  *
  * `null` betyr at vi ikke vet: en nedlasting uten `content-length` kan ikke
@@ -1497,7 +1825,7 @@ function filadresse(
   kode: string,
   revisjonId: string,
 ): string {
-  return `${config.url.replace(/\/$/, '')}/api/events/${encodeURIComponent(kode)}/revisions/${revisjonId}/file`
+  return `${config.url.replace(/\/$/, '')}/api/events/${encodeURIComponent(kode)}/revisions/${encodeURIComponent(revisjonId)}/file`
 }
 
 /**
@@ -1524,17 +1852,49 @@ export function sendRevisjonsfil(
     xhr.open('PUT', filadresse(config, kode, revisjonId))
     xhr.setRequestHeader('Content-Type', 'application/octet-stream')
 
+    // Avbryt bare når opplastingen har stått helt stille: en stor kartfil på
+    // svakt mobilnett får bruke den tiden den trenger så lenge den flytter seg.
+    let stilleTimer: ReturnType<typeof setTimeout> | null = null
+    let tidsavbrutt = false
+    const rydd = () => {
+      if (stilleTimer !== null) {
+        clearTimeout(stilleTimer)
+        stilleTimer = null
+      }
+    }
+    const forny = () => {
+      rydd()
+      stilleTimer = setTimeout(() => {
+        tidsavbrutt = true
+        xhr.abort()
+      }, STILLE_TIMEOUT_MS)
+    }
+    forny()
+
     xhr.upload.onprogress = (e) => {
+      forny()
       framdrift?.(e.lengthComputable ? e.loaded / e.total : null, e.loaded)
     }
-    xhr.onerror = () =>
+    xhr.onerror = () => {
+      rydd()
       avvis(
         new Error(
           'Fikk ikke kontakt med serveren. Sjekk dekningen og at adressen er riktig.',
         ),
       )
-    xhr.onabort = () => avvis(new Error('Opplastingen ble avbrutt.'))
+    }
+    xhr.onabort = () => {
+      rydd()
+      avvis(
+        new Error(
+          tidsavbrutt
+            ? 'Opplastingen stoppet opp. Sjekk dekningen og prøv igjen.'
+            : 'Opplastingen ble avbrutt.',
+        ),
+      )
+    }
     xhr.onload = () => {
+      rydd()
       if (xhr.status >= 200 && xhr.status < 300) {
         løs()
         return
@@ -1579,39 +1939,56 @@ export async function hentRevisjonsfil(
   revisjonId: string,
   framdrift?: Framdrift,
 ): Promise<ArrayBuffer> {
-  const svar = await fetch(filadresse(config, kode, revisjonId), {
-    credentials: 'same-origin',
-  }).catch(() => {
-    throw new Error('Fikk ikke kontakt med serveren.')
-  })
-  if (!svar.ok) {
-    meldAvvisning(svar.status, config)
-    throw await feil(svar)
+  const frist = medTimeout(undefined, framdrift ? STILLE_TIMEOUT_MS : FIL_TIMEOUT_MS)
+  try {
+    const svar = await fetch(filadresse(config, kode, revisjonId), {
+      credentials: 'same-origin',
+      signal: frist.signal,
+    }).catch(() => {
+      throw new Error('Fikk ikke kontakt med serveren.')
+    })
+    if (!svar.ok) {
+      meldAvvisning(svar.status, config)
+      throw await feil(svar)
+    }
+    if (!svar.body || !framdrift) {
+      return await svar.arrayBuffer().catch(() => {
+        throw new Error('Fikk ikke kontakt med serveren.')
+      })
+    }
+
+    const oppgitt = Number(svar.headers.get('content-length'))
+    const total = Number.isFinite(oppgitt) && oppgitt > 0 ? oppgitt : null
+
+    const leser = svar.body.getReader()
+    const biter: Uint8Array[] = []
+    let lest = 0
+
+    try {
+      for (;;) {
+        const { done, value } = await leser.read()
+        if (done) break
+        frist.forny()
+        biter.push(value)
+        lest += value.byteLength
+        framdrift(total ? Math.min(lest / total, 1) : null, lest)
+      }
+    } catch {
+      throw new Error('Nedlastingen ble avbrutt. Sjekk dekningen og prøv igjen.')
+    } finally {
+      leser.releaseLock()
+    }
+
+    const samlet = new Uint8Array(lest)
+    let plass = 0
+    for (const bit of biter) {
+      samlet.set(bit, plass)
+      plass += bit.byteLength
+    }
+    return samlet.buffer
+  } finally {
+    frist.rydd()
   }
-  if (!svar.body || !framdrift) return svar.arrayBuffer()
-
-  const oppgitt = Number(svar.headers.get('content-length'))
-  const total = Number.isFinite(oppgitt) && oppgitt > 0 ? oppgitt : null
-
-  const leser = svar.body.getReader()
-  const biter: Uint8Array[] = []
-  let lest = 0
-
-  for (;;) {
-    const { done, value } = await leser.read()
-    if (done) break
-    biter.push(value)
-    lest += value.byteLength
-    framdrift(total ? Math.min(lest / total, 1) : null, lest)
-  }
-
-  const samlet = new Uint8Array(lest)
-  let plass = 0
-  for (const bit of biter) {
-    samlet.set(bit, plass)
-    plass += bit.byteLength
-  }
-  return samlet.buffer
 }
 
 /** Søker etter en løper på navnet eller Eventor-ID-en, se `lib/personvern.ts`. */

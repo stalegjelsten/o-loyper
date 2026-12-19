@@ -1,8 +1,10 @@
 // @vitest-environment node
 //
 // Lagringen trenger ekte disk og node:sqlite, ikke jsdom.
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import { Readable } from 'node:stream'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -363,6 +365,71 @@ describe('revisjoner og filer', () => {
   })
 })
 
+describe('kartversjoner som viser til kartarkivet', () => {
+  const ARKIV = '66666666-6666-4666-8666-666666666666'
+  const kart: MapRevision = {
+    id: '55555555-5555-4555-8555-555555555555',
+    eventId: '11111111-1111-4111-8111-111111111111',
+    kind: 'kart',
+    n: 1,
+    fileName: 'Vestheiene_2009.ocd',
+    at: '2026-07-01T10:00:00.000Z',
+    byteLength: 4,
+    arkivkart: ARKIV,
+  }
+
+  async function leggIArkivet(innhold: string) {
+    await store.skrivKartarkivfil(ARKIV, Readable.from([Buffer.from(innhold)]), 1000)
+  }
+
+  it('gir arkivfila som versjonens egen, uten en kopi', async () => {
+    const ev = arrangement()
+    await leggIArkivet('OCAD')
+    store.skrivRevisjon(ev.id, kart)
+    expect(store.harFil(kart.id)).toBe(false)
+
+    expect(await store.kartarkivfilSha256(ARKIV)).toBe(
+      createHash('sha256').update('OCAD').digest('hex'),
+    )
+    store.lenkTilKartarkiv(kart.id, ARKIV)
+    expect(store.harFil(kart.id)).toBe(true)
+    expect(store.lesFil(kart.id)?.toString()).toBe('OCAD')
+    expect(existsSync(join(mappe, 'files', kart.id))).toBe(false)
+  })
+
+  it('gir løpet en egen kopi før fila i arkivet byttes', async () => {
+    const ev = arrangement()
+    await leggIArkivet('OCAD')
+    store.skrivRevisjon(ev.id, kart)
+    store.lenkTilKartarkiv(kart.id, ARKIV)
+
+    await leggIArkivet('NYTT')
+    expect(store.erArkivlenket(kart.id)).toBe(false)
+    expect(store.lesFil(kart.id)?.toString()).toBe('OCAD')
+  })
+
+  it('gir løpet en egen kopi før kartet tas ut av arkivet', async () => {
+    const ev = arrangement()
+    await leggIArkivet('OCAD')
+    store.skrivRevisjon(ev.id, kart)
+    store.lenkTilKartarkiv(kart.id, ARKIV)
+
+    store.slettKartarkivfil(ARKIV)
+    expect(store.lesFil(kart.id)?.toString()).toBe('OCAD')
+  })
+
+  it('oppryddingen tar bare lenka, ikke fila i arkivet', async () => {
+    const ev = arrangement()
+    await leggIArkivet('OCAD')
+    store.skrivRevisjon(ev.id, kart)
+    store.lenkTilKartarkiv(kart.id, ARKIV)
+
+    store.slettFil(kart.id)
+    expect(store.harFil(kart.id)).toBe(false)
+    expect(store.kartarkivfilInfo(ARKIV)).not.toBeNull()
+  })
+})
+
 describe('automatisk opprydding', () => {
   const NÅ = new Date('2026-07-30T09:00:00.000Z')
   const ID = '77777777-7777-4777-8777-777777777777'
@@ -523,5 +590,25 @@ describe('loggspor', () => {
     // Henting etter et halvt døgn rydder e1 bort fra disken.
     expect(lager.hentSpor(ID, SPOR_MAKS_MS + 1)).toEqual([])
     expect(store.hentSporpunkter(-1)).toEqual([])
+  })
+})
+
+describe('ryddMidlertidigeFiler', () => {
+  it('sletter gamle rester etter avbrutte opplastinger, og bare dem', () => {
+    const uuid = '0f8fad5b-d9cb-469f-a165-70867728950e'
+    const arkiv = join(mappe, 'files', 'kartarkiv')
+    mkdirSync(arkiv, { recursive: true })
+    const gammel = join(arkiv, `${uuid}.tmp.${uuid}`)
+    const fersk = join(mappe, 'files', `rev.tmp.${uuid}`)
+    const vanlig = join(mappe, 'files', 'rev')
+    for (const fil of [gammel, fersk, vanlig]) writeFileSync(fil, 'x')
+    const iForgårs = new Date(Date.now() - 48 * 60 * 60 * 1000)
+    utimesSync(gammel, iForgårs, iForgårs)
+    utimesSync(vanlig, iForgårs, iForgårs)
+
+    expect(store.ryddMidlertidigeFiler()).toBe(1)
+    expect(existsSync(gammel)).toBe(false)
+    expect(existsSync(fersk)).toBe(true)
+    expect(existsSync(vanlig)).toBe(true)
   })
 })

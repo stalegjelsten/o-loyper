@@ -83,4 +83,12 @@ describe('lesPng', () => {
   it('gir null for det som ikke er en PNG', async () => {
     expect(await lesPng(new Uint8Array([1, 2, 3]))).toBeNull()
   })
+
+  it('avviser ugyldig bitdybde og gjør ikke hele bildet gjennomsiktig ved tom tRNS', async () => {
+    expect(await lesPng(png(1, 1, 0, 2, [[0, 1, 2, 3]]))).toBeNull()
+    expect(await lesPng(png(1, 1, 4, 2, [[0, 1, 2, 3]]))).toBeNull()
+    const p = await lesPng(png(1, 1, 8, 2, [[0, 10, 20, 30]], [['tRNS', []]]))
+    expect(p).not.toBeNull()
+    expect(p!.alfa).toBeUndefined()
+  })
 })

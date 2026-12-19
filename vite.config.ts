@@ -46,6 +46,8 @@ export default defineConfig({
     // kontekst. På en LAN-adresse betyr det HTTPS, også når man bare tester.
     basicSsl(),
     VitePWA({
+      // En ny versjon tar over med en gang og laster sida på nytt (sammen med
+      // `skipWaiting` under), uten å spørre: se UpdatePrompt.tsx.
       registerType: 'autoUpdate',
       // Vi registrerer selv i main.tsx, så en feilet registrering (typisk med
       // selvsignert sertifikat under testing) ikke blir en ubehandlet feil.

@@ -14,6 +14,11 @@ export interface AnnotationListProps {
   controlLabel?: (controlId: string) => string | undefined
   /** Kartets målestokk, så pillengden kan vises i meter terreng. */
   mapScale: number
+  /** Kommentaren som står åpen i panelet, merket i lista. */
+  valgt?: string
+  /** Om de løste tegnes i kartet. Uten `onVisLøsteIKartet` står ingen bryter. */
+  visLøsteIKartet?: boolean
+  onVisLøsteIKartet?: (vis: boolean) => void
   onSelect: (id: string) => void
 }
 
@@ -32,6 +37,9 @@ export function AnnotationList({
   annotations,
   controlLabel,
   mapScale,
+  valgt,
+  visLøsteIKartet,
+  onVisLøsteIKartet,
   onSelect,
 }: AnnotationListProps) {
   const notat = annotations.filter(erNotat)
@@ -60,6 +68,17 @@ export function AnnotationList({
         </div>
       </div>
 
+      {onVisLøsteIKartet && løste.length > 0 && (
+        <label className="avkryss">
+          <input
+            type="checkbox"
+            checked={!!visLøsteIKartet}
+            onChange={(e) => onVisLøsteIKartet(e.target.checked)}
+          />
+          Vis løste i kartet
+        </label>
+      )}
+
       {(
         [
           ['Åpne kommentarer', åpne],
@@ -85,6 +104,7 @@ export function AnnotationList({
                 <button
                   key={annotation.id}
                   className="rad"
+                  aria-current={annotation.id === valgt ? 'true' : undefined}
                   onClick={() => onSelect(annotation.id)}
                 >
                   <span

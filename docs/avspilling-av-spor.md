@@ -63,7 +63,7 @@ create table if not exists lopsspor (
   ellers når de er eldre enn `SPOR_LEVETID_DAGER` (i `.env`, med 180 dager
   som standard). Ryddingen kjøres når serveren starter, og så en gang i
   døgnet.
-- **Ruter i `api.ts`:**
+- **Ruter i `ruter/lopsspor.ts`:**
   - `GET /api/events/:kode/lopsspor` gir lista uten punktene (navn, løype,
     kilde, start, slutt, antall punkter). Retten er `visning`.
   - `GET /api/events/:kode/lopsspor/:id` gir punktene i full oppløsning.
@@ -194,7 +194,7 @@ Eksport.
 
 **Fase 1 er bygget** (desember 2026):
 - **Lagring:** `src/lib/lopsspor.ts` har formatet, base64 og GPX ut.
-  `server/src/lopsspor.ts` har tabellen, og rutene står i `api.ts`.
+  `server/src/lopsspor.ts` har tabellen, og rutene står i `ruter/lopsspor.ts`.
 - **Opplasting:** Når arrangementet er delt, går opplastingen i «Loggspor»
   (`SporDialog`, «Spor fra løpet») til serveren.
 - **Avspillingen:** `lib/avspilling.ts` og `components/Avspilling.tsx`.
@@ -330,7 +330,7 @@ Eksport.
   resultatsida mot `POST /api/lop/:kode/eventor`, som sjekker med
   `oppsett.eventorperson` og gir en kapsel, `lopsopplaster`, som bare
   gjelder opplastingen, holdt i minnet i tolv timer) eller `alle` (koden er
-  nok). `opplasterI` i `api.ts` avgjør. Den som slipper til, kan laste opp
+  nok). `opplasterI` i `ruter/klokkelop.ts` avgjør. Den som slipper til, kan laste opp
   for hvem som helst, så lenge løpet finnes. Navnefeltet foreslår navnene i resultatene og medlemmene i
   klubben (`/api/medlemmer`). Resultatet får `lastetOppAv`.
 - Fristen på sju dager etter koden (`FILER_DAGER_ETTER`, `tarImotFiler`)

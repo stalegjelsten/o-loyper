@@ -1,14 +1,20 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import {
+  type Arrangementsrad,
   type Bruker,
+  type Brukerrad,
   INGEN,
   type Lenkenivå,
   type MittArrangement,
+  type Nivå,
   type Passnøkkel,
   lesLenkenivå,
+  lesRolle,
   lesTilgangsnivå,
+  type Rolle,
   STANDARD_LENKENIVÅ,
+  type Tilgangsforespørsel,
   type Tilgangsnivå,
   type Tilgangsrad,
 } from '../../src/lib/tilgang.ts'
@@ -77,6 +83,16 @@ create table if not exists passnokler (
   sist_brukt   integer
 );
 
+-- En administrator som ber om å slippe inn i et arrangement hen ikke er med i.
+-- Eierne får spørsmålet neste gang de er inne, se «ruter/tilgang.ts».
+create table if not exists tilgangsforesporsler (
+  event_id  text not null references events (id) on delete cascade,
+  bruker_id text not null references brukere (id) on delete cascade,
+  melding   text not null,
+  opprettet integer not null,
+  primary key (event_id, bruker_id)
+);
+
 create index if not exists passnokler_by_bruker on passnokler (bruker_id);
 create index if not exists okter_by_bruker on okter (bruker_id);
 create index if not exists tilganger_by_bruker on tilganger (bruker_id);
@@ -106,7 +122,13 @@ export interface Innlogget {
   eksternId: string
   navn: string
   epost: string | null
-  rolle: Bruker['rolle']
+  /**
+   * Rollen kilden gir: `admin` for en med administratorrolle i klubben i
+   * Eventor, `superadmin` for dem verten har pekt ut. Det en administrator
+   * har gitt i appen (`admin_gitt`, `kartarkiv`), kommer i tillegg og røres
+   * ikke av innloggingen.
+   */
+  rolle: Rolle
 }
 
 /** En passnøkkel slik serveren trenger den for å sjekke en signatur. */
@@ -131,6 +153,7 @@ export class Brukerlager {
     settSuperadmin: StatementSync
     slettØkt: StatementSync
     slettØkter: StatementSync
+    slettAndreØkter: StatementSync
     ryddØkter: StatementSync
     nivå: StatementSync
     settNivå: StatementSync
@@ -151,6 +174,11 @@ export class Brukerlager {
     slettNøkkel: StatementSync
     mine: StatementSync
     alle: StatementSync
+    alleBrukere: StatementSync
+    settAdminGitt: StatementSync
+    settKartarkiv: StatementSync
+    settKartfiler: StatementSync
+    adminer: StatementSync
   }
 
   constructor(db: DatabaseSync, oppsett: { nå?: () => number } = {}) {
@@ -168,7 +196,36 @@ export class Brukerlager {
       db.exec('alter table okter add column superadmin_til integer')
     }
 
+    // Papirkurven (`Store.leggIPapirkurven`). Lageret lager kolonnene selv, men
+    // testene bygger av og til brukerlageret på en base uten dem.
+    if (!kolonner.some((k) => k.name === 'slettet')) {
+      db.exec('alter table events add column slettet integer')
+      db.exec('alter table events add column slettet_av text')
+    }
+    // Det en administrator har gitt brukeren i appen. `rolle` er det kilden
+    // sier og skrives over ved hver innlogging; disse to står.
+    const brukerkolonner = db.prepare('pragma table_info(brukere)').all() as { name: string }[]
+    if (!brukerkolonner.some((k) => k.name === 'admin_gitt')) {
+      db.exec('alter table brukere add column admin_gitt integer not null default 0')
+    }
+    if (!brukerkolonner.some((k) => k.name === 'kartarkiv')) {
+      db.exec('alter table brukere add column kartarkiv integer not null default 0')
+    }
+    // Om kartfilene i kartarkivet kan lastes ned (`Bruker.kartfiler`). Står
+    // på for alle fra før, så de som alt hadde kartarkivet, beholder det de
+    // kunne.
+    if (!brukerkolonner.some((k) => k.name === 'kartfiler')) {
+      db.exec('alter table brukere add column kartfiler integer not null default 1')
+    }
+
     this.#stmt = {
+      alleBrukere: db.prepare('select * from brukere order by navn collate nocase'),
+      settAdminGitt: db.prepare('update brukere set admin_gitt = ? where id = ?'),
+      settKartarkiv: db.prepare('update brukere set kartarkiv = ? where id = ?'),
+      settKartfiler: db.prepare('update brukere set kartfiler = ? where id = ?'),
+      adminer: db.prepare(
+        "select count(*) as n from brukere where rolle in ('admin', 'superadmin') or admin_gitt = 1",
+      ),
       finn: db.prepare('select * from brukere where kilde = ? and ekstern_id = ?'),
       finnPåId: db.prepare('select * from brukere where id = ?'),
       opprett: db.prepare(
@@ -188,6 +245,7 @@ export class Brukerlager {
       settSuperadmin: db.prepare('update okter set superadmin_til = ? where kode_hash = ?'),
       slettØkt: db.prepare('delete from okter where kode_hash = ?'),
       slettØkter: db.prepare('delete from okter where bruker_id = ?'),
+      slettAndreØkter: db.prepare('delete from okter where bruker_id = ? and kode_hash != ?'),
       ryddØkter: db.prepare('delete from okter where utloper <= ?'),
       nivå: db.prepare('select niva from tilganger where event_id = ? and bruker_id = ?'),
       settNivå: db.prepare(
@@ -226,12 +284,13 @@ export class Brukerlager {
       mine: db.prepare(
         `select e.id, e.share_code, e.title, e.event_date, e.updated_at, t.niva, e.lenkeniva
          from tilganger t join events e on e.id = t.event_id
-         where t.bruker_id = ? and t.niva != 'ingen'
+         where t.bruker_id = ? and t.niva != 'ingen' and e.slettet is null
          order by e.event_date desc, e.title collate nocase`,
       ),
       alle: db.prepare(
         `select e.id, e.share_code, e.title, e.event_date, e.updated_at, t.niva, e.lenkeniva
          from events e left join tilganger t on t.event_id = e.id and t.bruker_id = ?
+         where e.slettet is null
          order by e.event_date desc, e.title collate nocase`,
       ),
     }
@@ -242,8 +301,11 @@ export class Brukerlager {
   /**
    * Brukeren for en person som nettopp har logget inn, laget første gang.
    *
-   * Navnet og rollen skrives over hver gang: kilden er fasiten, og en som har
-   * fått eller mistet en rolle i klubben, skal ha den her fra neste innlogging.
+   * Navnet og rollen fra kilden skrives over hver gang: kilden er fasiten for
+   * dem, og en som har fått eller mistet en rolle i klubben, skal ha den her
+   * fra neste innlogging. Det en administrator har gitt i appen —
+   * administratorrollen og kartarkivet — står urørt, også for en som ble lagt
+   * inn før første innlogging (`ventPå`).
    */
   taImot(person: Innlogget): Bruker {
     const nå = this.#nå()
@@ -255,7 +317,7 @@ export class Brukerlager {
       // En som har byttet rolle, logges ut der hen ellers er inne: en gammel
       // økt skal ikke bære med seg en rolle som er tatt bort.
       if (rad.rolle !== person.rolle) this.#stmt.slettØkter.run(rad.id as string)
-      return { id: rad.id as string, navn: person.navn, rolle: person.rolle }
+      return tilBruker({ ...rad, navn: person.navn, rolle: person.rolle })
     }
     const id = randomUUID()
     this.#stmt.opprett.run(
@@ -268,7 +330,7 @@ export class Brukerlager {
       nå,
       nå,
     )
-    return { id, navn: person.navn, rolle: person.rolle }
+    return tilBruker({ id, navn: person.navn, rolle: person.rolle })
   }
 
   /**
@@ -285,7 +347,58 @@ export class Brukerlager {
     if (rad) return tilBruker(rad)
     const id = randomUUID()
     this.#stmt.opprett.run(id, kilde, eksternId, navn, null, 'medlem', this.#nå(), 0)
-    return { id, navn, rolle: 'medlem' }
+    return { id, navn, rolle: 'medlem', kartarkiv: false, kartfiler: false }
+  }
+
+  // --- Styre brukerne --------------------------------------------------------
+
+  /** Alle brukerne serveren kjenner, også dem som ikke har logget inn ennå. */
+  alleBrukere(): Brukerrad[] {
+    return (this.#stmt.alleBrukere.all() as Record<string, unknown>[]).map((rad) => ({
+      id: rad.id as string,
+      navn: rad.navn as string,
+      kilde: rad.kilde as string,
+      brukernavn: null,
+      rolle: tilBruker(rad).rolle,
+      fraKilde: lesRolle(rad.rolle),
+      kartarkiv: rad.kartarkiv === 1,
+      kartfiler: rad.kartfiler !== 0,
+      sistInne: (rad.sist_inne as number) || null,
+    }))
+  }
+
+  /**
+   * Gir eller tar administratorrollen en administrator har gitt i appen.
+   * Rollen kilden gir, røres ikke: den som er administrator i Eventor, er det
+   * her også.
+   */
+  settAdminGitt(brukerId: string, på: boolean) {
+    this.#stmt.settAdminGitt.run(på ? 1 : 0, brukerId)
+  }
+
+  /** Gir eller tar tilgangen til kartarkivet. */
+  settKartarkiv(brukerId: string, på: boolean) {
+    this.#stmt.settKartarkiv.run(på ? 1 : 0, brukerId)
+  }
+
+  /**
+   * Gir eller tar retten til å laste ned kartfilene i kartarkivet. Uten den
+   * kan brukeren legge løyper på kartene og skrive dem ut, men får ikke
+   * OCAD-fila, se `Bruker.kartfiler`.
+   */
+  settKartfiler(brukerId: string, på: boolean) {
+    this.#stmt.settKartfiler.run(på ? 1 : 0, brukerId)
+  }
+
+  /** Hvor mange som er administratorer eller superadministratorer, uansett kilde. */
+  antallAdminer(): number {
+    return (this.#stmt.adminer.get() as { n: number }).n
+  }
+
+  /** Id-en til brukeren med `eksternId` hos innloggingsmåten `kilde`, eller `null`. */
+  brukerIdFor(kilde: string, eksternId: string): string | null {
+    const rad = this.#stmt.finn.get(kilde, eksternId) as { id: string } | undefined
+    return rad?.id ?? null
   }
 
   finnBruker(id: string): Bruker | null {
@@ -303,12 +416,23 @@ export class Brukerlager {
     return rad ? rad.kilde : null
   }
 
+  /** Personen i Eventor bak brukeren, eller `null` for en som ikke kommer derfra. */
+  eventorPerson(id: string): string | null {
+    const rad = this.#stmt.finnPåId.get(id) as { kilde: string; ekstern_id: string } | undefined
+    return rad?.kilde === 'eventor' ? rad.ekstern_id : null
+  }
+
   sistInne(id: string): number | null {
     const rad = this.#stmt.sistInne.get(id) as { sist_inne: number } | undefined
     return rad ? rad.sist_inne : null
   }
 
   // --- Økter -----------------------------------------------------------------
+
+  /** Sletter øktene som er gått ut. Gir hvor mange. */
+  ryddØkter(): number {
+    return Number(this.#stmt.ryddØkter.run(this.#nå()).changes)
+  }
 
   /** Lager en økt, og gir koden som skal i kapselen. Den finnes bare der. */
   nyØkt(brukerId: string): string {
@@ -347,6 +471,12 @@ export class Brukerlager {
 
   slettØkt(kode: string) {
     this.#stmt.slettØkt.run(hash(kode))
+  }
+
+  /** Sletter alle økter for brukeren utenom den oppgitte (eller alle når `beholdKode` utelates). */
+  slettAndreØkter(brukerId: string, beholdKode?: string) {
+    if (beholdKode) this.#stmt.slettAndreØkter.run(brukerId, hash(beholdKode))
+    else this.#stmt.slettØkter.run(brukerId)
   }
 
   // --- Passnøkler -----------------------------------------------------------
@@ -499,6 +629,113 @@ export class Brukerlager {
     this.#stmt.settLenkenivå.run(nivå, eventId)
   }
 
+  // --- Oversikten og forespørslene til administratorene ------------------------
+
+  /** Tittelen på arrangementet, eller `null` når det ikke finnes eller er slettet. */
+  arrangementstittel(eventId: string): string | null {
+    const rad = this.#db
+      .prepare('select title from events where id = ? and slettet is null')
+      .get(eventId) as
+      | { title: string }
+      | undefined
+    return rad ? rad.title : null
+  }
+
+  /**
+   * Alle arrangementene på serveren, slik en administrator ser dem: at de
+   * finnes, og hvem som har tilgang. Ingenting av innholdet — og ikke
+   * delingsnøkkelen, som kunne sluppet hen inn gjennom delelenka.
+   */
+  arrangementsoversikt(brukerId: string): Arrangementsrad[] {
+    const bedt = new Set(
+      (
+        this.#db
+          .prepare('select event_id from tilgangsforesporsler where bruker_id = ?')
+          .all(brukerId) as { event_id: string }[]
+      ).map((rad) => rad.event_id),
+    )
+    const folk = new Map<string, Arrangementsrad['folk']>()
+    for (const rad of this.#db
+      .prepare(
+        `select t.event_id, t.bruker_id, t.niva, b.navn from tilganger t
+         join brukere b on b.id = t.bruker_id
+         where t.niva != 'ingen' order by b.navn collate nocase`,
+      )
+      .all() as { event_id: string; bruker_id: string; niva: string; navn: string }[]) {
+      const nivå = lesTilgangsnivå(rad.niva)
+      if (!nivå || nivå === INGEN) continue
+      const liste = folk.get(rad.event_id) ?? []
+      liste.push({ brukerId: rad.bruker_id, navn: rad.navn, nivå })
+      folk.set(rad.event_id, liste)
+    }
+    return (
+      this.#db
+        .prepare(
+          `select id, title, event_date, updated_at from events
+           where slettet is null
+           order by event_date desc, title collate nocase`,
+        )
+        .all() as { id: string; title: string; event_date: string; updated_at: string }[]
+    ).map((rad) => {
+      const med = folk.get(rad.id) ?? []
+      return {
+        id: rad.id,
+        title: rad.title,
+        eventDate: rad.event_date,
+        updatedAt: rad.updated_at,
+        folk: med,
+        nivå: (med.find((person) => person.brukerId === brukerId)?.nivå as Nivå | undefined) ?? null,
+        bedt: bedt.has(rad.id),
+      }
+    })
+  }
+
+  /** Legger inn, eller fornyer, en forespørsel om tilgang. */
+  beOmTilgang(eventId: string, brukerId: string, melding: string) {
+    this.#db
+      .prepare(
+        `insert into tilgangsforesporsler (event_id, bruker_id, melding, opprettet)
+         values (?, ?, ?, ?)
+         on conflict (event_id, bruker_id)
+         do update set melding = excluded.melding, opprettet = excluded.opprettet`,
+      )
+      .run(eventId, brukerId, melding, this.#nå())
+  }
+
+  /** Forespørslene i arrangementene brukeren eier — det hen skal svare på. */
+  forespørslerTil(brukerId: string): Tilgangsforespørsel[] {
+    return (
+      this.#db
+        .prepare(
+          `select f.event_id, f.bruker_id, f.melding, f.opprettet,
+                  e.share_code, e.title, e.event_date, b.navn
+           from tilgangsforesporsler f
+           join tilganger t on t.event_id = f.event_id and t.bruker_id = ? and t.niva = 'eier'
+           join events e on e.id = f.event_id and e.slettet is null
+           join brukere b on b.id = f.bruker_id
+           order by f.opprettet`,
+        )
+        .all(brukerId) as Record<string, unknown>[]
+    ).map((rad) => ({
+      shareCode: rad.share_code as string,
+      title: rad.title as string,
+      eventDate: rad.event_date as string,
+      brukerId: rad.bruker_id as string,
+      navn: rad.navn as string,
+      melding: rad.melding as string,
+      opprettet: rad.opprettet as number,
+    }))
+  }
+
+  /** Tar forespørselen bort. Sier om den fantes. */
+  fjernForespørsel(eventId: string, brukerId: string): boolean {
+    return (
+      this.#db
+        .prepare('delete from tilgangsforesporsler where event_id = ? and bruker_id = ?')
+        .run(eventId, brukerId).changes > 0
+    )
+  }
+
   /** Flere endringer som én: enten står hele lista, eller ingenting av den. */
   samlet<T>(arbeid: () => T): T {
     this.#db.exec('begin immediate')
@@ -528,11 +765,21 @@ export class Brukerlager {
   }
 }
 
+/**
+ * Brukeren slik resten av serveren og appen ser hen: rollen er den høyeste av
+ * det kilden gir og det en administrator har gitt, og en administrator ser
+ * alltid kartarkivet og kan laste ned kartfilene. Andre kan laste dem ned bare
+ * når de har kartarkivet og ikke er satt til bare å bruke kartene.
+ */
 function tilBruker(rad: Record<string, unknown>): Bruker {
+  const fraKilde = lesRolle(rad.rolle)
+  const rolle: Rolle = fraKilde === 'medlem' && rad.admin_gitt === 1 ? 'admin' : fraKilde
   return {
     id: rad.id as string,
     navn: rad.navn as string,
-    rolle: rad.rolle === 'admin' ? 'admin' : 'medlem',
+    rolle,
+    kartarkiv: rolle !== 'medlem' || rad.kartarkiv === 1,
+    kartfiler: rolle !== 'medlem' || (rad.kartarkiv === 1 && rad.kartfiler !== 0),
   }
 }
 

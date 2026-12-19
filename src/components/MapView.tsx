@@ -1,39 +1,30 @@
-import { ringklippSomTegnes } from '../lib/ringklipp'
 import {
   type Avspillingsklokke,
   type Avspillingsspor,
   type Avspillingsvalg,
-  dreieplan,
-  dreiningVed,
-  type Dreiesteg,
-  følgeutsnitt,
-  type Følgeutsnitt,
-  fartsbiter,
-  iSegmenter,
-  kortnavnene,
-  sporetVed,
-  stablLapper,
-  tidsmerker,
-  type Tidsmerke,
-  utsnitt as sporutsnitt,
-  vinkelsteg,
 } from '../lib/avspilling'
-import { sporVed, type Tidspunkt } from '../lib/lopsspor'
 import { bildetype, svgData } from '../lib/svgVektor'
 import { finnMerke, merkeSvg } from '../lib/godkjenningsmerke'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { spredKnotter, type Knott } from '../lib/knottspredning'
 import { useMellomrom } from '../lib/skjerm'
 import { kobleMidtknappPan } from './editorHooks'
+import { settKildedata } from './kartkilde'
+import {
+  glemPosisjonsmarkører,
+  ingenPosisjonsmarkører,
+  usePosisjonslag,
+  type Posisjonsmarkører,
+} from './kartlagPosisjon'
+import { AVSPILLING_POSTFARGE, labelFor, usePostlag, viserKode } from './kartlagPoster'
+import { useSporlag } from './kartlagSpor'
 import { Navigation2, RotateCcw, RotateCw, RulerDimensionLine } from 'lucide-react'
 import { dekketAvAvspillingen } from './Avspilling'
 import {
   Map as MapLibreMap,
   Marker,
-  MercatorCoordinate,
   type LayerSpecification,
   type MapMouseEvent,
-  type GeoJSONSource,
   type StyleSpecification,
 } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
@@ -75,13 +66,12 @@ import {
   tegnelag,
   tekstIBoksen,
 } from '../lib/layoutverktoy'
-import { visningskode } from '../lib/control'
 import { banelengde, kuttKryssinger, legNøkkel, strekkbiter, utsnitt } from '../lib/legs'
+import { PILARM_ANDEL, strekkpil } from '../lib/gaflingsoversikt'
 import {
   effektivtStrekk,
   kartutdelingerPåStrekk,
   løypeStrekkGeometri,
-  retningUtFraPost,
 } from '../lib/loypedeler'
 import {
   MERKET_MELLOMROM_MM,
@@ -92,12 +82,9 @@ import {
   normMmSomLinjebredde,
   normMmTilPiksler,
   normmål,
-  strekluft,
-  nummeromriss,
   type Paatrykk,
 } from '../lib/kartnorm'
 import {
-  NUMMERVINKLER,
   nummerLuft,
   KODEANDEL,
   nummerSkrift,
@@ -105,18 +92,13 @@ import {
   type PlassertNummer,
 } from '../lib/postnummer'
 import {
-  STATE_COLORS,
   radiusKartMm,
-  ringPiksler,
   strekkuttKartMm,
   kryssluftKartMm,
-  ringbuer,
-  ringSvg,
   ringVisningsskala,
   sannFraPost,
   vistFraPost,
 } from '../lib/postsymbol'
-import { målringklipp, SAMLET_GRENSE_MM, startVedMål } from '../lib/startmaal'
 import { symbolgeometri } from '../lib/kartsymboler'
 import { kuttfarge, kuttlinje } from '../lib/kutting'
 import type { Beskrivelsesark } from '../lib/beskrivelsesark'
@@ -178,34 +160,6 @@ const STREKK_MAKS_PX_PER_MM = 12
 /** Ett trykk på knappene som dreier kartet. */
 const DREIESTEG = 15
 
-/** Minste tid mellom to utgaver av linjene bak løperne i avspillingen; løperne selv tegnes for hvert bilde. */
-/**
- * Luften (andel av bredden og høyden på hver side) rundt strekkene i
- * utsnittet kartet står stille på mens en løper følges, og hvor nær kanten
- * (andel av halve bredden eller høyden fra midten) løperen kan komme før et
- * nytt utsnitt lages.
- */
-const FØLG_MARG = 0.1
-const FØLG_KANT = 0.92
-/** Kartet zoomes ikke så langt inn at det viser mindre enn så mange mm i høyden. */
-const FØLG_MIN_HØYDE_MM = 40
-/** Hvor lenge (ms, veggtid) kameraet bruker på å gli til et nytt utsnitt, mens tiden går og stoppet. */
-const FØLG_OVERGANG_MS = 2000
-const FØLG_OVERGANG_STOPPET_MS = 900
-/** Myk inn og ut. */
-const innOgUt = (x: number) => (x < 0.5 ? 4 * x * x * x : 1 - (-2 * x + 2) ** 3 / 2)
-
-/** Dreieplanen for et spor, regnet én gang per utgave av punktene og passeringene. */
-const dreieplaner = new WeakMap<readonly Tidspunkt[], { passeringer: unknown; plan: Dreiesteg[] }>()
-function planFor(spor: Avspillingsspor): Dreiesteg[] {
-  const husket = dreieplaner.get(spor.punkter)
-  if (husket && husket.passeringer === spor.passeringer) return husket.plan
-  const plan = dreieplan(spor)
-  dreieplaner.set(spor.punkter, { passeringer: spor.passeringer, plan })
-  return plan
-}
-
-const TEGNEPAUSE_MS = 100
 /** Sporet bak løperen i avspillingen: bredden (px), og hvor dekkende fargen og den mørke kanten er. */
 const SPOR_BREDDE = 6
 const SPOR_OPASITET = 0.75
@@ -218,34 +172,6 @@ const SPORKANT_OPASITET = 0.55
  */
 const TIDSMERKE_BILDE = 'avspilling-tidsmerke'
 
-/** Fargen på postringene og numrene som tegnes i kartet under avspillingen. */
-const AVSPILLING_POSTFARGE = '#b0009e'
-/** Skriftstørrelsen (CSS-piksler) postnumrene tegnes i som bilder; skaleres med zoomen. */
-const NUMMERBILDE_PX = 32
-
-/** Et postnummer som bilde til symbollaget, lilla med en tynn hvit kant. */
-function nummerbilde(tekst: string): ImageData {
-  const skala = 2
-  const font = `400 ${NUMMERBILDE_PX * skala}px system-ui, sans-serif`
-  const lerret = document.createElement('canvas')
-  const ctx = lerret.getContext('2d')!
-  ctx.font = font
-  const kant = NUMMERBILDE_PX * skala * 0.12
-  const b = Math.ceil(ctx.measureText(tekst).width + kant * 2 + 2)
-  const h = Math.ceil(NUMMERBILDE_PX * skala * 1.2 + kant * 2)
-  lerret.width = b
-  lerret.height = h
-  ctx.font = font
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  ctx.lineJoin = 'round'
-  ctx.lineWidth = kant * 2
-  ctx.strokeStyle = 'rgba(255,255,255,0.6)'
-  ctx.strokeText(tekst, b / 2, h / 2)
-  ctx.fillStyle = AVSPILLING_POSTFARGE
-  ctx.fillText(tekst, b / 2, h / 2)
-  return ctx.getImageData(0, 0, b, h)
-}
 const TIDSMERKE_BREDDE_PX = SPOR_BREDDE + 6
 const TIDSMERKE_TYKKELSE_PX = 1.5
 /** Bildet av streken, vannrett, i dobbel oppløsning; dreies med `icon-rotate`. */
@@ -683,34 +609,6 @@ export interface MapViewProps {
 }
 
 /**
- * Legger data i en kartkilde, og sørger for at de kommer på skjermen.
- *
- * Betingelsen er at kilden finnes, ikke at hele stilen er ferdig lastet.
- * `isStyleLoaded()` er falsk så lenge én eneste kilde jobber, og et drag i en
- * pil sender en oppdatering per fingerbevegelse — så kilden er nesten alltid
- * opptatt akkurat idet fingeren slippes. Ventet vi på stilen der, havnet vi i
- * `once('load')`, som aldri fyrer igjen etter at kartet først er lastet: den
- * siste plasseringen ble aldri satt, og pila ble stående på den gamle til noe
- * annet vekket kartet.
- *
- * Returnerer om kilden fantes, slik at kalleren kan vente på at kartet lastes
- * første gang.
- */
-function settKildedata(
-  map: MapLibreMap,
-  kilde: string,
-  data: GeoJSON.FeatureCollection,
-): boolean {
-  const src = map.getSource(kilde) as GeoJSONSource | undefined
-  if (!src) return false
-  src.setData(data)
-  // `setData` tegner normalt kartet på nytt selv. Kallet her koster én ramme,
-  // og gjør at resultatet står på skjermen uten at man må røre kartet først.
-  map.triggerRepaint()
-  return true
-}
-
-/**
  * Sjekker at nettleseren faktisk kan tegne kart før vi forsøker.
  *
  * MapLibre krever WebGL 2. Feiler oppstarten, kaster den midt i
@@ -724,6 +622,7 @@ function webglProblem(): string | null {
     if (!gl) {
       return 'Nettleseren støtter ikke WebGL 2, som kartet trenger for å tegnes. Prøv en nyere nettleser, eller slå av strømsparing.'
     }
+    gl.getExtension('WEBGL_lose_context')?.loseContext()
     return null
   } catch (err) {
     return `Kartet kunne ikke starte grafikken: ${
@@ -812,14 +711,8 @@ export const MapView = memo(function MapView({
   const annMarkersRef = useRef(new Map<string, Marker>())
   const handleMarkersRef = useRef(new Map<string, Marker>())
   const arrowStartMarkerRef = useRef<Marker | null>(null)
-  const ownMarkerRef = useRef<Marker | null>(null)
-  const nøyaktighetRef = useRef<Marker | null>(null)
-  const egenNøyaktighetRef = useRef<{
-    lngLat: [number, number]
-    kant: [number, number]
-    gammel: boolean
-  } | null>(null)
-  const lagMarkersRef = useRef<Map<string, Marker>>(new Map())
+  /** Markørene for egen posisjon og laget, se kartlagPosisjon.ts. */
+  const posisjonsmarkørerRef = useRef<Posisjonsmarkører>(ingenPosisjonsmarkører())
   const plukkModus = Boolean(onPickPoint)
   /** Midten av hvert postnummer i kartet, i kartmillimeter, til draget i nummeret. */
   const nummermidtRef = useRef(new Map<string, Point>())
@@ -1183,9 +1076,7 @@ export const MapView = memo(function MapView({
       handleMarkersRef.current.clear()
       objMarkersRef.current.clear()
       arrowStartMarkerRef.current = null
-      ownMarkerRef.current = null
-      nøyaktighetRef.current = null
-      lagMarkersRef.current.clear()
+      glemPosisjonsmarkører(posisjonsmarkørerRef.current)
       måleMarkersRef.current = []
       map.remove()
       mapRef.current = null
@@ -1418,8 +1309,21 @@ export const MapView = memo(function MapView({
           effektivtStrekk(fra, til, legs.get(legNøkkel(fra.id, til.id))),
         ),
       )
+      // Oversikten over alle gaflingene (strekkPar) har en pil på hvert
+      // strekk som viser hvilken vei det løpes, som på arket.
+      const pilarm = strekkPar ? kartMm(normmål(paatrykk).postring, paatrykk) * PILARM_ANDEL : 0
+      const linje = (punkter: { x: number; y: number }[]): GeoJSON.Feature => ({
+        type: 'Feature',
+        properties: {},
+        geometry: {
+          type: 'LineString',
+          coordinates: punkter.map((p) => mmToSynth(p.x, p.y, mapData.crs)),
+        },
+      })
       // Krysser løypa seg selv, kuttes det seneste strekket.
       for (const biter of kuttKryssinger(alleStrekk, kryssluftKartMm(paatrykk))) {
+        const pil = pilarm > 0 ? strekkpil(biter.map((b) => b.punkter), pilarm) : null
+        if (pil) hele.push(linje(pil))
         for (const bit of biter) {
           const feature: GeoJSON.Feature = {
             type: 'Feature',
@@ -2017,470 +1921,38 @@ export const MapView = memo(function MapView({
     nummerplass,
   ])
 
-  // --- Postringer ---
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map) return
-
-    const markers = markersRef.current
-    const løypeListe = ekstraMål && !controls.some((c) => c.id === ekstraMål.id)
-      ? [...controls, ekstraMål]
-      : controls
-    const iLøypa = new Set(løypeListe.map((c) => c.id))
-    const ekstra = ekstraPoster.filter((c) => !iLøypa.has(c.id))
-    const alle = ekstra.length > 0 ? [...løypeListe, ...ekstra] : løypeListe
-    const wanted = new Set(alle.map((c) => c.id))
-    const indeksPerId = showLegs
-      ? new Map(controls.map((c, i) => [c.id, i]))
-      : null
-    const zoom = map.getZoom()
-    const norm = normmål(paatrykk)
-    const perNormMm = kartMm(1, paatrykk)
-    // Postene i løypa (eller alle, i Alle poster) klippes der ringene møtes;
-    // de dempede postene utenfor løypa har bare sine egne klipp.
-    const ringklipp = ringklippSomTegnes(
-      løypeListe,
-      løypeklipp ? { ringklipp: løypeklipp } : null,
-      radiusKartMm('normal', paatrykk),
-      positionOf,
-    )
-    // Start og mål som går inn i hverandre: ett symbol der målet står når de
-    // står nesten på samme sted (starten beholder klikkflaten, så den kan
-    // velges og flyttes), ellers klippes målringene rundt trekanten.
-    const startTrekantR = kartMm(norm.start / Math.sqrt(3), paatrykk)
-    const vedMål = startVedMål(løypeListe, positionOf, {
-      samlet: kartMm(SAMLET_GRENSE_MM, paatrykk),
-      overlapp:
-        kartMm(norm.målYtre / 2 + norm.strek + strekluft(paatrykk), paatrykk) + startTrekantR,
-    })
-    const samletStart = new Set(vedMål.filter((v) => v.samlet).map((v) => v.startId))
-    const startVed = new Map(vedMål.map((v) => [v.målId, v]))
-    const perId = new Map(løypeListe.map((c) => [c.id, c]))
-
-    for (const [id, marker] of markers) {
-      if (!wanted.has(id)) {
-        marker.remove()
-        markers.delete(id)
-      }
-    }
-
-    for (const control of alle) {
-      const erEkstra = !iLøypa.has(control.id)
-      const pos = positionOf(control)
-      const lngLat = mmToSynth(pos.x, pos.y, mapData.crs)
-      const state = statuses.get(control.id)?.state ?? 'planlagt'
-      const selected = control.id === selectedId
-      // Posten flyttes med håndtaket, ikke ved å dra i ringen — men ringen
-      // viser at flyttingen pågår.
-      const draggable = selected && moveMode
-
-      let marker = markers.get(control.id)
-      if (!marker) {
-        const el = document.createElement('div')
-        el.className = 'postring'
-        // Klikket som kommer etter et drag i ringen eller tallet, er ikke et
-        // trykk på posten.
-        let sluppet = -Infinity
-        el.addEventListener('click', (ev) => {
-          ev.stopPropagation()
-          if (performance.now() - sluppet < 400) return
-          handlers.current.onSelect(control.id)
-        })
-        // Nummeret til den valgte posten dras rett i tallet med musa (eller
-        // pennen), og en valgt post dras i ringen. En finger panorerer kartet som før: tallet står
-        // tett ved ringen, og ville ellers fanget draget hver gang man tok i
-        // kartet ved en post — med finger flyttes posten med knotten.
-        el.addEventListener('pointerdown', (ev) => {
-          if (ev.pointerType === 'touch' || ev.button !== 0) return
-          if (!(ev.target instanceof Element)) return
-          const påTallet = Boolean(ev.target.closest('.postnummer-grep'))
-          const kart = mapRef.current
-          if (!kart) return
-          let id: string | null | undefined
-          let start: Point | undefined
-          if (påTallet) {
-            id = handlers.current.nummerhåndtak?.(control.id)
-            start = nummermidtRef.current.get(control.id)
-          } else {
-            const grep = ringgrepRef.current.get(control.id)
-            id = grep?.id
-            start = grep?.point
-          }
-          if (!id || !start) return
-          // Uten dette ville kartet panorert under draget: MapLibre ser bare
-          // musehendelsene, som ikke sendes når pekeren er tatt.
-          ev.preventDefault()
-          ev.stopPropagation()
-          const skala = påTallet
-            ? ringVisningsskala(control.kind, paatrykkRef.current, kart.getZoom())
-            : 1
-          ringdrag(
-            kart,
-            el,
-            ev,
-            id,
-            start,
-            påTallet ? 'drar-nummer' : 'drar-post',
-            () => {
-              sluppet = performance.now()
-            },
-            skala,
-          )
-        })
-        // Uten avrunding til hele piksler: ellers rister ringene mot kartet
-        // når det glir sakte, som når avspillingen følger en løper.
-        marker = new Marker({ element: el, draggable: false, subpixelPositioning: true })
-          .setLngLat(lngLat)
-          .addTo(map)
-        markers.set(control.id, marker)
-      } else {
-        marker.setLngLat(lngLat)
-      }
-
-      // Under kalibrering og tegning skal hvert klikk treffe kartet. Ellers
-      // ville en postring stjålet trykket — og det er nettopp ved en post man
-      // gjerne står når kartet skal kalibreres, og nettopp på en post pila
-      // oftest skal peke.
-      const el = marker.getElement()
-      el.classList.toggle('gjennomtrykk', plukkModus)
-      el.classList.toggle('flyttbar', !plukkModus && ringposter.has(control.id))
-      el.dataset.kind = control.kind
-      const huketAv = valgtePoster?.has(control.id) ?? false
-
-      const utenfor = erEkstra && !selected
-      el.classList.toggle('utenfor', utenfor)
-      el.classList.toggle('dempet', !utenfor && Boolean(selectedId) && !selected && !huketAv)
-
-      const plass = nummerplasser.get(control.id)
-      const skjultAvValg = Boolean(
-        selectedId && plass?.dekker.includes(selectedId),
-      )
-
-      const flyttet = nummerplass?.[control.id]
-      const midt = flyttet ?? plass?.midt
-      if (midt) nummermidtRef.current.set(control.id, { x: pos.x + midt.x, y: pos.y + midt.y })
-      else nummermidtRef.current.delete(control.id)
-      const nummerGrep = Boolean(midt && !plukkModus && nummerhåndtak?.(control.id))
-      const egenPlass = midt ? { x: midt.x / perNormMm, y: midt.y / perNormMm } : undefined
-      const nummerskala = viserKode(control, sequence, etiketter) ? KODEANDEL : 1
-      const erKartbytteStart = Boolean(kartbytteStartId && control.id === kartbytteStartId)
-      const ved = erEkstra ? undefined : startVed.get(control.id)
-      const startposten = ved ? perId.get(ved.startId) : undefined
-      const startOppå = ved?.samlet ? startposten : undefined
-      const indeksILøype = indeksPerId?.get(startposten?.id ?? control.id) ?? -1
-      const utRetning =
-        indeksILøype >= 0 ? retningUtFraPost(controls, indeksILøype, legs, positionOf) : null
-      let råRetning: number | undefined
-      if (control.orientation !== undefined) {
-        råRetning = control.orientation
-      } else if (control.kind === 'map-issue' && utRetning !== null) {
-        råRetning = (utRetning + 90) % 360
-      } else if (
-        (control.kind === 'start' ||
-          control.kind === 'map-exchange' ||
-          erKartbytteStart ||
-          startOppå) &&
-        utRetning !== null
-      ) {
-        råRetning = utRetning
-      }
-      const skjulSymbol =
-        (!erEkstra && samletStart.has(control.id)) ||
-        (control.kind === 'map-issue' &&
-          showLegs &&
-          !erEkstra &&
-          (control.kartutdelingPlass ?? 'start') !== 'start')
-      const opts = {
-        kind: control.kind,
-        retning:
-          råRetning !== undefined
-            ? // Som med papirnord opp: ringen dreies med kartet i CSS (`--kartdreining`).
-              skjermretning(map, pos, råRetning, mapData.crs) + papirnord(mapData.crs) - map.getBearing()
-            : undefined,
-        label:
-          skjultAvValg || erKartbytteStart
-            ? ''
-            : labelFor(control, sequence, statuses.get(control.id), etiketter),
-        labelVinkel: plass?.vinkel ?? NUMMERVINKLER[0],
-        labelPlass: egenPlass,
-        color: STATE_COLORS[state],
-        selected,
-        draggable,
-        ferdig: state === 'prøveløpt' || state === 'innhentet',
-        min: minePoster?.has(control.id) ?? false,
-        valgt: huketAv,
-        ringklipp: erEkstra ? control.ringklipp : ringklipp.get(control.id),
-        kartbytteStart: erKartbytteStart,
-        skjulSymbol,
-        startInni: Boolean(startOppå),
-        målklipp:
-          startposten && !ved?.samlet
-            ? målringklipp(
-                pos,
-                positionOf(startposten),
-                startposten.orientation ?? utRetning ?? 90,
-                {
-                  ytre: kartMm(norm.målYtre / 2, paatrykk),
-                  indre: kartMm(norm.målIndre / 2, paatrykk),
-                  trekantR: startTrekantR,
-                  avstand: kartMm(norm.strek + strekluft(paatrykk), paatrykk),
-                },
-              )
-            : undefined,
-        norm,
-        nummerskala,
-        nummerGrep,
-        nummeromriss: nummeromriss(paatrykk),
-        px: ringPiksler(control.kind, paatrykk, zoom),
-      }
-      const ringklippSig = opts.ringklipp
-        ? opts.ringklipp.map((k) => `${k.fra},${k.til}`).join(';')
-        : ''
-      const signatur = [
-        opts.kind,
-        opts.label,
-        opts.labelVinkel,
-        egenPlass ? `${egenPlass.x.toFixed(3)},${egenPlass.y.toFixed(3)}` : '',
-        opts.retning !== undefined ? Math.round(opts.retning) : '',
-        opts.color,
-        opts.selected,
-        opts.draggable,
-        opts.ferdig,
-        opts.min,
-        opts.valgt,
-        ringklippSig,
-        opts.kartbytteStart ? 1 : 0,
-        opts.skjulSymbol ? 1 : 0,
-        opts.startInni ? 1 : 0,
-        opts.målklipp
-          ? [...opts.målklipp.ytre, ...opts.målklipp.indre].map((k) => `${k.fra},${k.til}`).join(';')
-          : '',
-        opts.norm.norm,
-        opts.norm.postring,
-        opts.norm.strek,
-        opts.norm.nummer,
-        opts.norm.symbolskala,
-        opts.nummerskala,
-        opts.nummerGrep ? 1 : 0,
-        opts.nummeromriss,
-        opts.draggable ? Math.round(opts.px) : '',
-      ].join('|')
-
-      if (el.dataset.signatur !== signatur) {
-        el.dataset.signatur = signatur
-        el.innerHTML = ringSvg(opts)
-      } else {
-        const svg = el.firstElementChild as SVGElement | null
-        if (svg) {
-          svg.setAttribute('width', String(opts.px))
-          svg.setAttribute('height', String(opts.px))
-        }
-      }
-    }
-  }, [
-    controls,
-    ekstraPoster,
-    positionOf,
-    statuses,
-    sequence,
-    etiketter,
-    nummerplasser,
-    selectedId,
-    moveMode,
+  // --- Postringene ---
+  usePostlag(mapRef, {
     mapData,
     plukkModus,
-    paatrykk,
-    minePoster,
-    valgtePoster,
-    nummerplass,
-    løypeklipp,
-    kartbytteStartId,
-    ekstraMål,
-    showLegs,
-    legs,
-    nummerhåndtak,
-    ringposter,
-  ])
-
-  // --- Ringene dreies med kartet ---
-  //
-  // Postringene er elementer over kartet, tegnet med papirnord opp. Når kartet
-  // dreies (under avspillingen), dreies de med (`--kartdreining` i CSS), så
-  // nummeret står der det står i løypa, og tallet dreies tilbake så det står rett.
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map) return
-    const beholder = map.getContainer()
-    const sett = () => {
-      const d = vinkelsteg(papirnord(mapData.crs), map.getBearing())
-      beholder.style.setProperty('--kartdreining', `${(-d).toFixed(3)}deg`)
-    }
-    sett()
-    map.on('rotate', sett)
-    return () => {
-      map.off('rotate', sett)
-    }
-  }, [mapData])
-
-  // Under avspillingen tones ringene ned og blandes inn, så sporet synes.
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map) return
-    const beholder = map.getContainer()
-    beholder.classList.toggle('avspilles', Boolean(avspilling))
-    return () => {
-      beholder.classList.remove('avspilles')
-    }
-  }, [avspilling])
-
-  // --- Postringene i kartet under avspillingen ---
-  //
-  // Under avspillingen tegnes ringene og numrene som lag i kartet, under
-  // sporene, så sporet ligger over dem (elementene over kartet skjules,
-  // `.avspilles .postring`). De tegnes én gang, og koster ingenting mens tiden går.
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map) return
-    const features: GeoJSON.Feature[] = []
-    if (avspilling) {
-      const norm = normmål(paatrykk)
-      const løypeListe =
-        ekstraMål && !controls.some((c) => c.id === ekstraMål.id) ? [...controls, ekstraMål] : controls
-      const ringklipp = ringklippSomTegnes(
-        løypeListe,
-        løypeklipp ? { ringklipp: løypeklipp } : null,
-        radiusKartMm('normal', paatrykk),
-        positionOf,
-      )
-      const linje = (punkter: { x: number; y: number }[]) => {
-        features.push({
-          type: 'Feature',
-          properties: {},
-          geometry: { type: 'LineString', coordinates: punkter.map((p) => mmToSynth(p.x, p.y, mapData.crs)) },
-        })
-      }
-      const bue = (m: { x: number; y: number }, r: number, fra: number, til: number) => {
-        const n = Math.max(4, Math.ceil(((til - fra) / 360) * 64))
-        const punkter = []
-        for (let k = 0; k <= n; k++) {
-          const v = ((fra + ((til - fra) * k) / n) * Math.PI) / 180
-          punkter.push({ x: m.x + r * Math.cos(v), y: m.y + r * Math.sin(v) })
-        }
-        linje(punkter)
-      }
-      const ring = (m: { x: number; y: number }, r: number, klipp?: { fra: number; til: number }[]) => {
-        const buer = ringbuer(klipp ?? [])
-        if (!buer) bue(m, r, 0, 360)
-        else for (const [a, b] of buer) bue(m, r, a, b)
-      }
-      const trekant = (m: { x: number; y: number }, r: number, retning: number) => {
-        const punkter = [0, 120, 240, 0].map((a) => {
-          const v = ((retning + a) * Math.PI) / 180
-          return { x: m.x + r * Math.cos(v), y: m.y + r * Math.sin(v) }
-        })
-        linje(punkter)
-      }
-      const indeks = new Map(controls.map((c, i) => [c.id, i]))
-      for (const control of løypeListe) {
-        const pos = positionOf(control)
-        const erKartbytteStart = Boolean(kartbytteStartId && control.id === kartbytteStartId)
-        if (control.kind === 'start' || control.kind === 'map-exchange') {
-          const i = indeks.get(control.id) ?? -1
-          const ut = i >= 0 ? retningUtFraPost(controls, i, legs, positionOf) : null
-          trekant(pos, kartMm(norm.start / Math.sqrt(3), paatrykk), control.orientation ?? ut ?? 90)
-        } else if (control.kind === 'finish') {
-          ring(pos, kartMm(norm.målYtre / 2, paatrykk))
-          ring(pos, kartMm(norm.målIndre / 2, paatrykk))
-        } else if (control.kind !== 'crossing-point' && control.kind !== 'map-issue') {
-          ring(pos, radiusKartMm(control.kind, paatrykk), ringklipp.get(control.id) ?? control.ringklipp)
-        }
-        const label = erKartbytteStart ? '' : labelFor(control, sequence, statuses.get(control.id), etiketter)
-        const midt = nummerplass?.[control.id] ?? nummerplasser.get(control.id)?.midt
-        if (!label || !midt) continue
-        const bilde = `postnummer-${label}`
-        if (!map.hasImage(bilde)) map.addImage(bilde, nummerbilde(label), { pixelRatio: 2 })
-        features.push({
-          type: 'Feature',
-          properties: { bilde, skala: viserKode(control, sequence, etiketter) ? KODEANDEL : 1 },
-          geometry: { type: 'Point', coordinates: mmToSynth(pos.x + midt.x, pos.y + midt.y, mapData.crs) },
-        })
-      }
-    }
-    const sett = (): boolean => {
-      if (!map.getLayer('poster-avspilling-numre')) return false
-      const skrift = nummerSkrift(normmål(paatrykk).nummer)
-      const størrelse = (z: number) => normMmTilPiksler(skrift, paatrykk, z) / NUMMERBILDE_PX
-      map.setLayoutProperty('poster-avspilling-numre', 'icon-size', [
-        'interpolate',
-        ['exponential', 2],
-        ['zoom'],
-        10,
-        ['*', ['get', 'skala'], størrelse(10)],
-        22,
-        ['*', ['get', 'skala'], størrelse(22)],
-      ])
-      map.setPaintProperty(
-        'poster-avspilling-ringer',
-        'line-width',
-        normMmSomLinjebredde(normmål(paatrykk).strek, paatrykk),
-      )
-      return settKildedata(map, 'poster-avspilling', { type: 'FeatureCollection', features })
-    }
-    if (sett()) return
-    map.once('load', sett)
-    return () => {
-      map.off('load', sett)
-    }
-  }, [
-    avspilling,
-    controls,
-    ekstraMål,
-    positionOf,
-    paatrykk,
-    løypeklipp,
-    kartbytteStartId,
-    legs,
-    sequence,
-    statuses,
-    etiketter,
-    nummerplass,
     nummerplasser,
-    mapData,
-  ])
-
-  // --- Hold ringene i kartnormens størrelse mens man zoomer ---
-  //
-  // Ringen skal dekke det samme terrenget som på papir (75 m, 24 m i sprint), så den
-  // skaleres synkront på hver zoomendring (i samme ramme som MapLibres egen
-  // markørplassering) framfor å utsettes til neste animasjonsramme.
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map) return
-
-    const skaler = () => {
-      if (markersRef.current.size === 0) return
-      const zoom = map.getZoom()
-      for (const marker of markersRef.current.values()) {
-        const el = marker.getElement()
-        const svg = el.firstElementChild as SVGElement | null
-        if (!svg) continue
-        const px = ringPiksler(
-          (el.dataset.kind ?? 'normal') as Control['kind'],
-          paatrykk,
-          zoom,
-        )
-        svg.setAttribute('width', String(px))
-        svg.setAttribute('height', String(px))
-      }
-    }
-
-    map.on('zoom', skaler)
-    map.on('zoomend', skaler)
-    return () => {
-      map.off('zoom', skaler)
-      map.off('zoomend', skaler)
-    }
-  }, [mapData, paatrykk])
+    markersRef,
+    nummermidtRef,
+    handlers,
+    ringgrepRef,
+    paatrykkRef,
+    ringdrag,
+    paatrykk,
+    controls,
+    positionOf,
+    ekstraMål,
+    sequence,
+    løypeklipp,
+    kartbytteStartId,
+    etiketter,
+    statuses,
+    selectedId,
+    nummerplass,
+    legs,
+    avspilling,
+    showLegs,
+    valgtePoster,
+    ringposter,
+    nummerhåndtak,
+    moveMode,
+    minePoster,
+    ekstraPoster,
+  })
 
   // --- Flytt kartet til posten som velges ---
   //
@@ -2831,579 +2303,11 @@ export const MapView = memo(function MapView({
     }
   }, [mapData, spreKnotter, vistHåndtak])
 
-  // --- Egen posisjon ---
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map) return
-    const tegn = () => {
-      const info = egenNøyaktighetRef.current
-      const markør = nøyaktighetRef.current
-      if (!info || !markør) return
-      const sirkel = markør.getElement()
-      const a = map.project(info.lngLat)
-      const b = map.project(info.kant)
-      const radius = Math.hypot(b.x - a.x, b.y - a.y)
-      const vis = !info.gammel && Number.isFinite(radius) && radius > 12
-      sirkel.style.display = vis ? '' : 'none'
-      if (vis) {
-        sirkel.style.width = `${radius * 2}px`
-        sirkel.style.height = `${radius * 2}px`
-      }
-    }
-    map.on('zoom', tegn)
-    return () => {
-      map.off('zoom', tegn)
-    }
-  }, [mapData])
+  // --- Egen posisjon og laget ---
+  usePosisjonslag(mapRef, posisjonsmarkørerRef, { ownPosition, lagPosisjoner, mapData })
 
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map) return
-
-    if (!ownPosition) {
-      egenNøyaktighetRef.current = null
-      ownMarkerRef.current?.remove()
-      ownMarkerRef.current = null
-      nøyaktighetRef.current?.remove()
-      nøyaktighetRef.current = null
-      return
-    }
-
-    const lngLat = mmToSynth(ownPosition.x, ownPosition.y, mapData.crs)
-
-    // Sirkelen legges til først, så punktet havner oppå den.
-    if (!nøyaktighetRef.current) {
-      const el = document.createElement('div')
-      el.className = 'gps-noyaktighet'
-      el.setAttribute('aria-hidden', 'true')
-      nøyaktighetRef.current = new Marker({ element: el })
-        .setLngLat(lngLat)
-        .addTo(map)
-    } else {
-      nøyaktighetRef.current.setLngLat(lngLat)
-    }
-
-    if (!ownMarkerRef.current) {
-      const el = document.createElement('div')
-      el.className = 'gps-punkt'
-      ownMarkerRef.current = new Marker({ element: el })
-        .setLngLat(lngLat)
-        .addTo(map)
-    } else {
-      ownMarkerRef.current.setLngLat(lngLat)
-    }
-    const punkt = ownMarkerRef.current.getElement()
-    punkt.classList.toggle('gammel', Boolean(ownPosition.gammel))
-    punkt.setAttribute(
-      'aria-label',
-      ownPosition.gammel ? 'Din siste kjente posisjon' : 'Din posisjon',
-    )
-
-    const radiusMm = (ownPosition.accuracyM * 1000) / mapData.crs.scale
-    const kant = mmToSynth(ownPosition.x + radiusMm, ownPosition.y, mapData.crs)
-    const gammel = Boolean(ownPosition.gammel)
-    egenNøyaktighetRef.current = { lngLat, kant, gammel }
-    const sirkel = nøyaktighetRef.current.getElement()
-    const a = map.project(lngLat)
-    const b = map.project(kant)
-    const radius = Math.hypot(b.x - a.x, b.y - a.y)
-    const vis = !gammel && Number.isFinite(radius) && radius > 12
-    sirkel.style.display = vis ? '' : 'none'
-    if (vis) {
-      sirkel.style.width = `${radius * 2}px`
-      sirkel.style.height = `${radius * 2}px`
-    }
-  }, [ownPosition, mapData])
-
-  // --- Laget ---
-  //
-  // Én markør per enhet, med navnet under. Navnet står fast framfor å komme
-  // fram ved trykk: spørsmålet er «hvem er det der borte», og det skal kunne
-  // leses med et blikk, med hansker på.
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map) return
-    const finnes = lagMarkersRef.current
-    const nå = new Set<string>()
-    for (const p of lagPosisjoner ?? []) {
-      nå.add(p.id)
-      const lngLat = mmToSynth(p.x, p.y, mapData.crs)
-      let marker = finnes.get(p.id)
-      if (!marker) {
-        const el = document.createElement('div')
-        el.className = 'lag-punkt'
-        el.innerHTML =
-          '<span class="lag-prikk"></span><span class="lag-etikett"><strong></strong><small></small></span>'
-        marker = new Marker({ element: el, anchor: 'top' }).setLngLat(lngLat).addTo(map)
-        finnes.set(p.id, marker)
-      } else {
-        marker.setLngLat(lngLat)
-      }
-      const el = marker.getElement()
-      el.classList.toggle('gammel', p.gammel)
-      el.setAttribute('aria-label', `${p.navn}, ${p.undertekst}`)
-      const navn = el.querySelector('strong')
-      const under = el.querySelector('small')
-      if (navn && navn.textContent !== p.navn) navn.textContent = p.navn
-      if (under && under.textContent !== p.undertekst) under.textContent = p.undertekst
-    }
-    for (const [id, marker] of finnes) {
-      if (!nå.has(id)) {
-        marker.remove()
-        finnes.delete(id)
-      }
-    }
-  }, [lagPosisjoner, mapData])
-
-  // --- Loggsporene ---
-  //
-  // Et linjelag framfor markører: et spor kan ha tusenvis av punkter, og skal
-  // ligge under prikkene og postene, ikke oppå dem.
-  //
-  // Rekkefølgen navnelappene står i (`stablLapper`), husket utenfor
-  // effekten: den kjøres på nytt når valgene endres (som halen), og da
-  // skulle ikke lappene bytte plass.
-  const lappstabelRef = useRef<string[]>([])
-  // Tiden linjene i `spor` står ved, med sporene og starten de er tegnet
-  // med. Kjøres effekten på nytt med de samme sporene (som når halen
-  // endres), står linjene der fortsatt til de nye er tegnet, og biten ved
-  // løperen fortsetter fra dem: ellers lå hele halen i begge lagene et
-  // øyeblikk, og de gjennomsiktige strekene blafret mørkere.
-  const sporlagetRef = useRef<{ t: number; felles: boolean; spor: readonly Avspillingsspor[] } | null>(null)
-  useEffect(() => {
-    const map = mapRef.current
-    if (!map) return
-    const tegnet = (liste: readonly Kartspor[], hode: boolean): GeoJSON.FeatureCollection => {
-      const features: GeoJSON.Feature[] = []
-      for (const s of liste) {
-        // Én LineString per segment framfor en MultiLineString: filteret på
-        // geometritypen under skal ikke avhenge av hva MapLibre kaller den.
-        for (const seg of s.segmenter) {
-          if (seg.length < 2) continue
-          features.push({
-            type: 'Feature',
-            properties: { farge: s.farge, hode },
-            geometry: {
-              type: 'LineString',
-              coordinates: seg.map((p) => mmToSynth(p.x, p.y, mapData.crs)),
-            },
-          })
-        }
-        // Der sporet slutter, står en prikk: det er der hen var sist. Under
-        // avspillingen er det løperen, og prikken er større.
-        const sisteSeg = s.segmenter.at(-1)
-        const siste = sisteSeg?.at(-1)
-        if (siste) {
-          features.push({
-            type: 'Feature',
-            properties: { farge: s.farge, hode },
-            geometry: {
-              type: 'Point',
-              coordinates: mmToSynth(siste.x, siste.y, mapData.crs),
-            },
-          })
-        }
-      }
-      return { type: 'FeatureCollection', features }
-    }
-
-    if (avspilling) {
-      const { klokke, valg } = avspilling
-      // Navnet står ved hver løper, som i Livelox: en lapp i løperens farge,
-      // med navnet forkortet (`kortnavn`), så lappene ikke dekker kartet.
-      // Kartet har ingen skrifter (glyphs), så lappene er elementer over det.
-      const lapper = new Map<string, Marker>()
-      // Punktet det er felles start fra, når brukeren har pekt ut et.
-      let startmerke: Marker | null = null
-      if (valg.startpunkt && !valg.strekk) {
-        const el = document.createElement('div')
-        el.className = 'avspilling-startpunkt'
-        el.title = 'Fellesstart herfra'
-        startmerke = new Marker({ element: el })
-          .setLngLat(mmToSynth(valg.startpunkt.x, valg.startpunkt.y, mapData.crs))
-          .addTo(map)
-      }
-      const etterFart = valg.farge === 'fart'
-      const korte = kortnavnene(avspilling.spor)
-      const fulle = new Map(avspilling.spor.map((s) => [s.id, s.navn]))
-      // Står løperne samlet (felles start fra en post), skyves lappene ned
-      // under hverandre, så hvert navn kan leses (`stablLapper`). I
-      // skjermpiksler, så det virker også på et dreid kart.
-      // Størrelsen på lappene måles én gang: å lese den for hvert bilde
-      // ville tvunget nettleseren til å legge ut sida på nytt hver gang.
-      const størrelse = new Map<string, { bredde: number; høyde: number }>()
-      const ordneLapper = () => {
-        const bokser = [...lapper].map(([id, lapp]) => {
-          const p = map.project(lapp.getLngLat())
-          const str = størrelse.get(id) ?? { bredde: 30, høyde: 16 }
-          return { id, x: p.x + 10, y: p.y, ...str }
-        })
-        const dy = stablLapper(bokser, lappstabelRef.current)
-        lappstabelRef.current = [...dy.keys()]
-        for (const [id, lapp] of lapper) lapp.setOffset([10, dy.get(id) ?? 0])
-      }
-      map.on('move', ordneLapper)
-      // Avspillingen tegnes i to lag, så den går jevnt uten å sende alle
-      // sporene til MapLibre for hvert bilde:
-      //
-      // - `spor`: linjene bak løperne fram til `linjeT`, byttet høyst hvert
-      //   `TEGNEPAUSE_MS`, og først når forrige utgave står i kartet
-      //   (`isSourceLoaded`), så en treg telefon ikke får en kø av dem.
-      // - `spor-hode`: for hvert bilde biten fra der linjene står i kartet
-      //   (`tegnetT`) fram til løperen, og prikken. Det er få punkter.
-      //
-      // Biten begynner der linjene som alt står i kartet, slutter, ikke der
-      // de som er på vei slutter: da blir det aldri et hull ved løperen.
-      const absolutt = (punkter: readonly Tidspunkt[], t: number) => (valg.felles ? punkter[0].t + t : t)
-      // Streken står på tvers av sporet: vinkelen er retningen sporet går
-      // (med klokka fra nord i MapLibres rom), og bildet er vannrett.
-      const tidsmerke = (m: Tidsmerke, farge: string): GeoJSON.Feature => {
-        const her = mmToSynth(m.x, m.y, mapData.crs)
-        let vinkel = 0
-        const lengde = Math.hypot(m.dx, m.dy)
-        if (lengde > 0) {
-          const a = MercatorCoordinate.fromLngLat(her)
-          const b = MercatorCoordinate.fromLngLat(
-            mmToSynth(m.x + m.dx / lengde, m.y + m.dy / lengde, mapData.crs),
-          )
-          vinkel = (Math.atan2(b.x - a.x, -(b.y - a.y)) * 180) / Math.PI
-        }
-        return {
-          type: 'Feature',
-          properties: { farge, merke: true, vinkel },
-          geometry: { type: 'Point', coordinates: her },
-        }
-      }
-      let tegnetT: number | null = null
-      const arvet = sporlagetRef.current
-      const arvetT = arvet && arvet.spor === avspilling.spor && arvet.felles === valg.felles ? arvet.t : null
-      let ventendeT: number | null = null
-      let sistLinjer = -Infinity
-      const tegnLinjer = (t: number) => {
-        const liste = avspilling.spor.flatMap((s) => {
-          if (s.punkter.length === 0) return []
-          const punkter = sporetVed(s.punkter, t, valg)
-          return [{ s, punkter, segmenter: iSegmenter(punkter) }]
-        })
-        const data = tegnet(
-          liste.map(({ s, segmenter }) => ({ id: s.id, farge: s.farge, segmenter })),
-          true,
-        )
-        // Prikkene ved løperne står i `spor-hode`.
-        data.features = data.features.filter((f) => f.geometry.type !== 'Point')
-        // En liten prikk hvert 15. sekund (`TIDSMERKE_MS`): avstanden mellom
-        // dem viser farten underveis.
-        for (const { s, punkter } of liste) {
-          if (punkter.length < 2) continue
-          for (const m of tidsmerker(punkter, s.punkter[0].t, punkter[0].t, punkter[punkter.length - 1].t)) {
-            data.features.push(tidsmerke(m, s.farge))
-          }
-        }
-        if (etterFart) {
-          // Linja i fargen for farten, over linja i løperens farge: den samme
-          // linja ligger under, så et spor uten fart (uten meter) synes likevel.
-          for (const { s, punkter } of liste) {
-            if (!s.fartsskala) continue
-            for (const bit of fartsbiter(punkter, s.fartsskala)) {
-              data.features.push({
-                type: 'Feature',
-                properties: { farge: bit.farge, hode: true },
-                geometry: {
-                  type: 'LineString',
-                  coordinates: bit.punkter.map((p) => mmToSynth(p.x, p.y, mapData.crs)),
-                },
-              })
-            }
-          }
-        }
-        const ok = settKildedata(map, 'spor', data)
-        if (ok) {
-          ventendeT = t
-          sistLinjer = performance.now()
-        }
-        return ok
-      }
-      // Kameraet når en løper følges. Det panorerer ikke etter løperen, men
-      // står stille på et utsnitt med de neste strekkene (`følgeutsnitt`):
-      // zoomet så hele strekket synes når løperen tar fatt på det, flere
-      // strekk når de står i samme område, og dreid etter planen
-      // (`dreieplan`). Når løperen er gjennom strekkene, nær kanten, eller
-      // kartet skal dreies, glir kameraet til det neste utsnittet (midten,
-      // zoomen og dreiningen samlet). Zoomer brukeren selv, huskes forskjellen
-      // og legges på de neste utsnittene (`følgZoomRef`).
-      let utsnittNå: (Følgeutsnitt & { steg: number | null }) | null = null
-      let målZoom: number | null = null
-      let brukerZoomer = false
-      const følgZoom = følgZoomRef.current
-      if (følgZoom.følg !== valg.følg) {
-        følgZoom.følg = valg.følg ?? null
-        følgZoom.tillegg = 0
-      }
-      const vedZoomStart = (e: { originalEvent?: unknown }) => {
-        if (valg.følg && e.originalEvent) brukerZoomer = true
-      }
-      map.on('zoomstart', vedZoomStart)
-      const følgKamera = (
-        fulgt: { x: number; y: number },
-        fulgtSpor: Avspillingsspor | null,
-        t: number,
-      ) => {
-        if (brukerZoomer) {
-          brukerZoomer = false
-          if (målZoom !== null) følgZoom.tillegg += map.getZoom() - målZoom
-          utsnittNå = null
-        }
-        const dekket = dekketAvAvspillingen()
-        const beholder = map.getContainer()
-        const b = Math.max(1, beholder.clientWidth - dekket.høyre)
-        const h = Math.max(1, beholder.clientHeight - dekket.topp - dekket.bunn)
-        const midt = { x: beholder.clientWidth / 2, y: beholder.clientHeight / 2 }
-        const offset: [number, number] = [b / 2 - midt.x, dekket.topp + h / 2 - midt.y]
-        const løper = mmToSynth(fulgt.x, fulgt.y, mapData.crs)
-        // Hvordan kartets mm står på skjermen nå: piksler per mm, og hvilken
-        // vei i kartet som er opp.
-        const p0 = map.project(løper)
-        const pX = map.project(mmToSynth(fulgt.x + 1, fulgt.y, mapData.crs))
-        const pY = map.project(mmToSynth(fulgt.x, fulgt.y + 1, mapData.crs))
-        const a1 = { x: pX.x - p0.x, y: pX.y - p0.y }
-        const a2 = { x: pY.x - p0.x, y: pY.y - p0.y }
-        const det = a1.x * a2.y - a1.y * a2.x
-        const skala = Math.sqrt(Math.abs(det))
-        if (!(skala > 0)) return
-        // Skjermens opp (0, −1) i kartets mm.
-        let opp = { x: a2.x / det, y: -a1.x / det }
-
-        const b0 = map.getBearing()
-        let mål = b0
-        let steg: number | null = null
-        let stopp = Infinity
-        const tAbs = fulgtSpor ? absolutt(fulgtSpor.punkter, t) : t
-        if (valg.følgRetning !== false && fulgtSpor) {
-          const plan = planFor(fulgtSpor)
-          const nå = dreiningVed(plan, tAbs)
-          if (nå) {
-            steg = nå.i
-            stopp = plan[nå.i + 1]?.fra ?? Infinity
-            const til = map.project(mmToSynth(fulgt.x + nå.steg.dx, fulgt.y + nå.steg.dy, mapData.crs))
-            mål = b0 + (Math.atan2(til.x - p0.x, -(til.y - p0.y)) * 180) / Math.PI
-            opp = { x: nå.steg.dx, y: nå.steg.dy }
-          }
-        }
-        const lengde = Math.hypot(opp.x, opp.y)
-        if (!(lengde > 0)) return
-        opp = { x: opp.x / lengde, y: opp.y / lengde }
-
-        // Er løperen nær kanten av utsnittet, gjennom strekkene i det, eller
-        // skal kartet dreies, lages et nytt.
-        const nærKanten = (u: Følgeutsnitt) => {
-          const dx = fulgt.x - u.midt.x
-          const dy = fulgt.y - u.midt.y
-          const du = dx * opp.y - dy * opp.x
-          const dv = dx * opp.x + dy * opp.y
-          return Math.abs(du) * u.pxPerMm > (b / 2) * FØLG_KANT || Math.abs(dv) * u.pxPerMm > (h / 2) * FØLG_KANT
-        }
-        const nytt =
-          !utsnittNå ||
-          utsnittNå.steg !== steg ||
-          tAbs < utsnittNå.fra ||
-          tAbs > utsnittNå.til ||
-          nærKanten(utsnittNå)
-        if (!nytt) return
-        // Zoomet brukeren inn, er det som om kartet var så mye mindre.
-        const f = 2 ** følgZoom.tillegg
-        const u = fulgtSpor
-          ? følgeutsnitt(fulgtSpor, tAbs, stopp, opp, b / f, h / f, {
-              marg: FØLG_MARG,
-              minHøydeMm: FØLG_MIN_HØYDE_MM / f,
-            })
-          : { fra: tAbs, til: tAbs, midt: { x: fulgt.x, y: fulgt.y }, pxPerMm: skala / f }
-        utsnittNå = { ...u, pxPerMm: u.pxPerMm * f, steg }
-        målZoom = map.getZoom() + Math.log2(utsnittNå.pxPerMm / skala)
-        map.easeTo({
-          center: mmToSynth(utsnittNå.midt.x, utsnittNå.midt.y, mapData.crs),
-          zoom: målZoom,
-          bearing: b0 + vinkelsteg(b0, mål),
-          offset,
-          duration: klokke.spiller ? FØLG_OVERGANG_MS : FØLG_OVERGANG_STOPPET_MS,
-          easing: innOgUt,
-        })
-      }
-      const tegnHoder = (t: number) => {
-        const features: GeoJSON.Feature[] = []
-        const hoder: { id: string; farge: string; x: number; y: number }[] = []
-        for (const s of avspilling.spor) {
-          if (s.punkter.length === 0) continue
-          const til = absolutt(s.punkter, t)
-          if (til < s.punkter[0].t) continue
-          const slutt = Math.min(til, s.punkter[s.punkter.length - 1].t)
-          const linjerTil = tegnetT ?? arvetT
-          let fra = linjerTil === null ? s.punkter[0].t : absolutt(s.punkter, linjerTil)
-          if (valg.hale !== null) fra = Math.max(fra, slutt - valg.hale)
-          fra = Math.max(fra, s.punkter[0].t)
-          const bit = fra < slutt ? sporutsnitt(s.punkter, fra, slutt) : sporVed(s.punkter, slutt, 0).slice(-1)
-          const hode = bit.at(-1)
-          if (!hode) continue
-          hoder.push({ id: s.id, farge: s.farge, x: hode.x, y: hode.y })
-          for (const seg of iSegmenter(bit)) {
-            if (seg.length < 2) continue
-            features.push({
-              type: 'Feature',
-              properties: { farge: s.farge, hode: true },
-              geometry: { type: 'LineString', coordinates: seg.map((p) => mmToSynth(p.x, p.y, mapData.crs)) },
-            })
-          }
-          for (const m of tidsmerker(bit, s.punkter[0].t, fra, slutt)) features.push(tidsmerke(m, s.farge))
-          if (etterFart && s.fartsskala) {
-            for (const fb of fartsbiter(bit, s.fartsskala)) {
-              features.push({
-                type: 'Feature',
-                properties: { farge: fb.farge, hode: true },
-                geometry: { type: 'LineString', coordinates: fb.punkter.map((p) => mmToSynth(p.x, p.y, mapData.crs)) },
-              })
-            }
-          }
-          features.push({
-            type: 'Feature',
-            properties: { farge: s.farge, hode: true },
-            geometry: { type: 'Point', coordinates: mmToSynth(hode.x, hode.y, mapData.crs) },
-          })
-        }
-        const ok = settKildedata(map, 'spor-hode', { type: 'FeatureCollection', features })
-        // Kameraet for løperen som følges (`følgKamera`). Ikke mens kartet
-        // dreies eller zoomes (av brukeren, eller på vei til et utsnitt): en
-        // flytting herfra ville avbrutt det.
-        const fulgt = valg.følg ? hoder.find((h) => h.id === valg.følg) : null
-        const fulgtSpor = fulgt ? avspilling.spor.find((s) => s.id === fulgt.id) : null
-        if (
-          fulgt &&
-          !map.dragRotate.isActive() &&
-          !map.touchZoomRotate.isActive() &&
-          !map.isRotating() &&
-          !map.isZooming()
-        ) {
-          følgKamera(fulgt, fulgtSpor ?? null, t)
-        } else if (!fulgt) {
-          utsnittNå = null
-        }
-        const synlige = new Set(hoder.map((h) => h.id))
-        for (const [id, lapp] of lapper) {
-          if (!synlige.has(id)) {
-            lapp.remove()
-            lapper.delete(id)
-          }
-        }
-        for (const h of hoder) {
-          const [lng, lat] = mmToSynth(h.x, h.y, mapData.crs)
-          let lapp = lapper.get(h.id)
-          if (!lapp) {
-            const el = document.createElement('div')
-            el.className = 'avspilling-lapp'
-            el.textContent = korte.get(h.id) ?? ''
-            el.title = fulle.get(h.id) ?? ''
-            el.style.setProperty('--farge', h.farge)
-            if (avspilling.onFølg) {
-              // Et trykk på navnet lar kartet følge løperen, og et til slipper hen.
-              el.classList.add('trykkbar')
-              if (valg.følg === h.id) el.classList.add('følges')
-              el.title = `${fulle.get(h.id) ?? ''} – ${valg.følg === h.id ? 'slutt å følge' : 'la kartet følge løperen'}`
-              el.addEventListener('click', (e) => {
-                e.stopPropagation()
-                avspilling.onFølg?.(valg.følg === h.id ? null : h.id)
-              })
-            }
-            lapp = new Marker({ element: el, anchor: 'left', offset: [10, 0], subpixelPositioning: true }).setLngLat([lng, lat]).addTo(map)
-            lapper.set(h.id, lapp)
-            størrelse.set(h.id, { bredde: el.offsetWidth || 30, høyde: (el.offsetHeight || 15) + 1 })
-          } else {
-            lapp.setLngLat([lng, lat])
-          }
-        }
-        ordneLapper()
-        return ok
-      }
-      // Ett bilde: linjene byttes når det er tid og forrige utgave står,
-      // og biten ved løperen tegnes alltid. Mens tiden går, eller linjene er
-      // på vei, går det et nytt bilde neste gang skjermen tegnes.
-      //
-      // Det går aldri mer enn én løkke: et bilde som kalles direkte (når
-      // kartet er lastet, `vedLast`) mens et annet står i kø, avlyser det.
-      // Ellers ble den ene løkka foreldreløs, og fortsatte etter at effekten
-      // var ryddet med de gamle sporene — også løpere som var skjult — så de
-      // blinket inn og ut mot den nye løkka. `aktiv` stopper det som likevel
-      // står i kø når effekten er ryddet.
-      let ramme: number | null = null
-      let aktiv = true
-      const bilde = () => {
-        if (ramme !== null) cancelAnimationFrame(ramme)
-        ramme = null
-        if (!aktiv) return
-        if (ventendeT !== null && map.getSource('spor') && map.isSourceLoaded('spor')) {
-          tegnetT = ventendeT
-          sporlagetRef.current = { t: tegnetT, felles: valg.felles, spor: avspilling.spor }
-          ventendeT = null
-        }
-        const t = klokke.t
-        if (
-          ventendeT === null &&
-          tegnetT !== t &&
-          (!klokke.spiller || tegnetT === null || t < tegnetT || performance.now() - sistLinjer >= TEGNEPAUSE_MS)
-        ) {
-          tegnLinjer(t)
-        }
-        tegnHoder(t)
-        if (klokke.spiller || ventendeT !== null) ramme = requestAnimationFrame(bilde)
-      }
-      const tegn = () => {
-        if (!map.getSource('spor') || !map.getSource('spor-hode')) return false
-        bilde()
-        return true
-      }
-      const venter = !tegn()
-      const vedLast = () => {
-        tegn()
-      }
-      if (venter) map.once('load', vedLast)
-      const av = klokke.abonner(() => {
-        if (ramme === null) ramme = requestAnimationFrame(bilde)
-      })
-      // Drar brukeren kartet et annet sted, slippes løperen som følges.
-      const vedDrag = (e: { originalEvent?: unknown }) => {
-        if (valg.følg && e.originalEvent) avspilling.onFølg?.(null)
-      }
-      // Dreier brukeren kartet selv mens en løper følges, slås automatisk dreining av.
-      const vedRoter = (e: { originalEvent?: unknown }) => {
-        if (valg.følg && valg.følgRetning !== false && e.originalEvent) {
-          avspilling.onFølgRetning?.(false)
-        }
-      }
-      map.on('dragstart', vedDrag)
-      map.on('rotatestart', vedRoter)
-      return () => {
-        aktiv = false
-        av()
-        map.off('dragstart', vedDrag)
-        map.off('rotatestart', vedRoter)
-        map.off('zoomstart', vedZoomStart)
-        map.off('move', ordneLapper)
-        if (ramme !== null) cancelAnimationFrame(ramme)
-        if (venter) map.off('load', vedLast)
-        for (const lapp of lapper.values()) lapp.remove()
-        startmerke?.remove()
-        settKildedata(map, 'spor-hode', { type: 'FeatureCollection', features: [] })
-      }
-    }
-
-    sporlagetRef.current = null
-    const data = tegnet(spor ?? [], false)
-    const vedLast = () => {
-      settKildedata(map, 'spor', data)
-    }
-    const venter = !settKildedata(map, 'spor', data)
-    if (venter) map.once('load', vedLast)
-    return () => {
-      if (venter) map.off('load', vedLast)
-    }
-  }, [spor, avspilling, mapData])
+  // --- Loggsporene og avspillingen ---
+  useSporlag(mapRef, følgZoomRef, { spor, avspilling, mapData })
 
   // Slås målestokken på, er elementene nye og må fylles før kartet rører seg.
   useEffect(() => {
@@ -3499,12 +2403,11 @@ export const MapView = memo(function MapView({
     const venter = !(aOk && bOk)
     if (venter) map.once('load', vedLast)
 
-    // Etiketter på kartet: i flate-modus står arealet i tyngdepunktet; i
-    // linje-modus står lengden på hver etappe og ev. samlet lengde til slutt.
+    // Etiketten på kartet: i flate-modus står arealet i tyngdepunktet; i
+    // linje-modus står hele lengden ved det siste punktet.
     interface EtikettPunkt {
       pos: [number, number]
       tekst: string
-      total: boolean
       offset?: [number, number]
     }
     const etiketter: EtikettPunkt[] = []
@@ -3515,38 +2418,19 @@ export const MapView = memo(function MapView({
           etiketter.push({
             pos: mmToSynth(midtMm.x, midtMm.y, mapData.crs),
             tekst: måleTotalEtikett ?? formaterAreal(arealMm(punkter, mapData.crs)),
-            total: true,
           })
         }
       }
     } else {
-      const { etapper } = måling(punkter, mapData.crs)
-      if (etapper.length === 1 && måleTotalEtikett) {
-        const a = synth[0]!
-        const b = synth[1]!
+      // Ett merke med hele lengden, ved det siste punktet: lengden på hver
+      // etappe ble for mange merker oppå kartet.
+      const { etapper, sum } = måling(punkter, mapData.crs)
+      if (etapper.length >= 1) {
         etiketter.push({
-          pos: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
-          tekst: måleTotalEtikett,
-          total: true,
+          pos: synth[synth.length - 1]!,
+          tekst: måleTotalEtikett ?? formaterMeter(sum),
+          offset: [0, -16],
         })
-      } else {
-        etapper.forEach((m, i) => {
-          const a = synth[i]!
-          const b = synth[i + 1]!
-          etiketter.push({
-            pos: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
-            tekst: formaterMeter(m),
-            total: false,
-          })
-        })
-        if (etapper.length >= 2 && måleTotalEtikett) {
-          etiketter.push({
-            pos: synth[synth.length - 1]!,
-            tekst: måleTotalEtikett,
-            total: true,
-            offset: [0, -20],
-          })
-        }
       }
     }
 
@@ -3556,15 +2440,17 @@ export const MapView = memo(function MapView({
       let marker = markører[i]
       if (!marker) {
         const el = document.createElement('div')
-        el.className = et.total ? 'måle-etikett måle-total' : 'måle-etikett'
+        el.className = 'måle-etikett'
         marker = new Marker({ element: el, offset: et.offset }).setLngLat(et.pos).addTo(map)
         markører.push(marker)
       } else {
         marker.setLngLat(et.pos)
         marker.setOffset(et.offset ?? [0, 0])
       }
+      // Klassen settes bare når elementet lages: `className =` etterpå tar
+      // `maplibregl-marker` (posisjoneringen), og etiketten blir en stripe
+      // over hele kartet.
       const el = marker.getElement()
-      el.className = et.total ? 'måle-etikett måle-total' : 'måle-etikett'
       if (el.textContent !== et.tekst) el.textContent = et.tekst
     })
 
@@ -3729,36 +2615,6 @@ export const MapView = memo(function MapView({
 })
 
 /**
- * Om ringen viser postkoden framfor et løypenummer: når alle postene vises,
- * og for poster utenfor løypa. Kodene står da mindre, se `KODEANDEL`.
- */
-function viserKode(
-  control: Control,
-  sequence: ReadonlyMap<string, number | readonly number[]>,
-  etiketter?: ReadonlyMap<string, string>,
-): boolean {
-  if (control.kind === 'start' || control.kind === 'finish') return false
-  return etiketter?.get(control.id) === undefined && sequence.get(control.id) === undefined
-}
-
-function labelFor(
-  control: Control,
-  sequence: ReadonlyMap<string, number | readonly number[]>,
-  status?: ControlStatus,
-  etiketter?: ReadonlyMap<string, string>,
-): string {
-  if (control.kind === 'start') return ''
-  if (control.kind === 'finish') return ''
-  const overstyrt = etiketter?.get(control.id)
-  if (overstyrt !== undefined) return overstyrt
-  const n = sequence.get(control.id)
-  // Vises alle poster på én gang, står postkoden ved ringen. Er den rettet i
-  // felt, er det den rettede koden som skal stå — det er den som henger ute.
-  if (n === undefined) return visningskode(control, status) ?? ''
-  return typeof n === 'number' ? String(n) : n.join('/')
-}
-
-/**
  * Hvor mye kartet må forskyves for at valgt post skal havne midt i det
  * panelet ikke dekker.
  *
@@ -3816,23 +2672,6 @@ function symbolLinjebredde(paatrykk: Paatrykk) {
     z1,
     ['*', ['get', 'bredde'], normMmTilPiksler(1, paatrykk, z1)],
   ] as unknown as number
-}
-
-/**
- * Hvilken vei en retning i kartets millimeter peker på skjermen, i grader mot
- * klokka fra høyre. Måles ved å projisere et lite steg i den retningen, så
- * eventuell dreining mellom kartfila og kartrommet blir med.
- */
-function skjermretning(
-  map: MapLibreMap,
-  p: { x: number; y: number },
-  grader: number,
-  crs: OcadMapResult['crs'],
-): number {
-  const v = (grader * Math.PI) / 180
-  const a = map.project(mmToSynth(p.x, p.y, crs))
-  const b = map.project(mmToSynth(p.x + Math.cos(v), p.y + Math.sin(v), crs))
-  return (Math.atan2(-(b.y - a.y), b.x - a.x) * 180) / Math.PI
 }
 
 /**
@@ -4479,7 +3318,9 @@ function objektHtml(
   }
   if (o.art === 'bilde') {
     if (!o.bilde) return ''
-    return `<img alt="" draggable="false" src="data:${bildetype(o.bilde.format)};base64,${o.bilde.data}" style="width:100%;height:100%;display:block"/>`
+    const tryggBase64 = o.bilde.data.replace(/[^A-Za-z0-9+/=]/g, '')
+    if (!tryggBase64) return ''
+    return `<img alt="" draggable="false" src="data:${bildetype(o.bilde.format)};base64,${tryggBase64}" style="width:100%;height:100%;display:block"/>`
   }
   // Tekst: ti enheter per millimeter, så skriftstørrelsen kan settes i de
   // samme målene som boksen.

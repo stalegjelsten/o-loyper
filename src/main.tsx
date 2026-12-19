@@ -4,6 +4,7 @@ import App from './App'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { PassordPort } from './components/PassordDialog'
 import { SuperadminVarsel } from './components/SuperadminVarsel'
+import { Tilgangsforesporsler } from './components/Tilgangsforesporsler'
 import { UpdatePrompt } from './components/UpdatePrompt'
 import './styles.css'
 import { hindreRisteangre } from './lib/risteangre'
@@ -23,6 +24,7 @@ createRoot(document.getElementById('root')!).render(
       <App />
       <UpdatePrompt />
       <PassordPort />
+      <Tilgangsforesporsler />
     </ErrorBoundary>
     {/* Utenfor feilgrensa: ramma skal stå også når appen har krasjet. */}
     <SuperadminVarsel />

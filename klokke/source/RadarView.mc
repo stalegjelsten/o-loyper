@@ -10,6 +10,7 @@ using Toybox.WatchUi;
 //
 // OPP / NED zoomer rekkevidden (100 m – 1000 m), START åpner bekreftelse på
 // gjeldende målpost, BACK går tilbake til hovedskjermen.
+(:arrangor)
 class RadarView extends WatchUi.View {
 
     const REKKEVIDDER = [ 100, 250, 500, 1000 ];
@@ -157,6 +158,7 @@ class RadarView extends WatchUi.View {
     }
 }
 
+(:arrangor)
 class RadarDelegate extends WatchUi.BehaviorDelegate {
 
     var view as RadarView;

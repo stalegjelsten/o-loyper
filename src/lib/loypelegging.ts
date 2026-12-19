@@ -1,5 +1,6 @@
 import { visesUtenLøype } from './kutting'
 import { courseLength } from './ppen'
+import { medSperringer } from './sperring'
 import { filId, postId } from './postid'
 import {
   filtrerteLedige,
@@ -7,7 +8,7 @@ import {
   type Postregister,
   type Registerfilter,
 } from './postregister'
-import { legNøkkel, projiser, punktLangs } from './legs'
+import { legNøkkel, legOppslag, projiser, punktLangs } from './legs'
 export { punktLangs }
 import { KIND_LABEL } from './control'
 import { midtlinje } from './korridor'
@@ -21,6 +22,7 @@ import {
   fjernGaflingFraLøype,
   leggTilGreinIGafling,
   opprettDiamant,
+  sommerfuglAvSløyfer,
   opprettGafling,
   settInnIVariantGraf,
   settInnVedPunkt,
@@ -123,20 +125,25 @@ function med(utkast: Løypeutkast, event: EventData): Løypeutkast {
     event.courses !== før.courses ||
     event.legs !== før.legs ||
     event.mapScale !== før.mapScale
-  return { ...utkast, event: påvirkerLengde ? medLengder(event) : event }
+  const ny = { ...utkast, event: påvirkerLengde ? medLengder(event) : event }
+  if (event.symboler === før.symboler || !event.symboler) return ny
+  // Beltet bak en sperring følger grensa: regnes på nytt, lages eller tas bort.
+  let nr = Math.max(ny.sisteObjekt ?? 0, høyesteObjekt(ny.event))
+  const symboler = medSperringer(event.symboler, () => String(++nr))
+  if (!symboler) return ny
+  return { ...ny, event: { ...ny.event, symboler }, sisteObjekt: nr }
 }
 
 /** Løypene med lengden målt på nytt langs strekkene. */
 export function medLengder(event: EventData): EventData {
   const perId = new Map(event.controls.map((c) => [c.id, c]))
   const legs = event.legs ?? []
-  const bøyde = new Map(legs.map((leg) => [legNøkkel(leg.fromId, leg.toId), leg]))
   let endret = false
   const courses = event.courses.map((løype) => {
     const lengthM =
       løype.art === 'poeng'
         ? 0
-        : courseLength(løype.controlIds, perId, event.mapScale, bøyde)
+        : courseLength(løype.controlIds, perId, event.mapScale, legOppslag(legs, løype.id))
     if (lengthM === løype.lengthM) return løype
     endret = true
     return { ...løype, lengthM }
@@ -1419,6 +1426,15 @@ export function lagGafling(
   return endreLøypa(utkast, løypeId, (l) =>
     opprettGafling(utkast.event, l, plass, type, antallGreiner, variantKode),
   )
+}
+
+/** Gjør sløyfene rundt en post som står flere ganger på rad, om til en sommerfugl (`sommerfuglAvSløyfer`). */
+export function lagSommerfuglAvSløyfer(
+  utkast: Løypeutkast,
+  løypeId: string,
+  postId: string,
+): Løypeutkast {
+  return endreLøypa(utkast, løypeId, (l) => sommerfuglAvSløyfer(l, postId))
 }
 
 /**
@@ -2845,16 +2861,12 @@ export function leggTilSymbol(
 ): { utkast: Løypeutkast; id: string } {
   const nr = (utkast.sisteObjekt ?? høyesteObjekt(utkast.event)) + 1
   const id = String(nr)
-  return {
-    utkast: {
-      ...med(utkast, {
-        ...utkast.event,
-        symboler: [...(utkast.event.symboler ?? []), { ...symbol, id }],
-      }),
-      sisteObjekt: nr,
-    },
-    id,
-  }
+  const ny = med(utkast, {
+    ...utkast.event,
+    symboler: [...(utkast.event.symboler ?? []), { ...symbol, id }],
+  })
+  // En sperring får beltet sitt i `med`, med en id etter denne.
+  return { utkast: { ...ny, sisteObjekt: Math.max(nr, ny.sisteObjekt ?? 0) }, id }
 }
 
 export function endreSymbol(
@@ -2912,7 +2924,15 @@ export function symbolVed(
   for (const s of [...symboler].reverse()) {
     if (!s.id) continue
     if (erOmråde(s)) {
-      if (iFlate(s.punkter, p) && !(s.hull ?? []).some((h) => iFlate(h, p))) return s
+      if (iFlate(s.punkter, p) && !(s.hull ?? []).some((h) => iFlate(h, p))) {
+        // Beltet bak en sperring følger grensa; et trykk i det velger grensa.
+        if (s.sperring !== undefined) {
+          const grense = symboler.find((g) => g.id === s.sperring)
+          if (grense) return grense
+          continue
+        }
+        return s
+      }
     } else if (s.punkter.length === 1) {
       const [q] = s.punkter
       if (Math.hypot(q!.x - p.x, q!.y - p.y) <= toleranse * 2) return s

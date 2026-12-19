@@ -126,6 +126,9 @@ export interface Klokkerader {
  * Leser en PNG med 8 biter per kanal, uten fletting: RGB, RGBA, grå eller grå
  * med alfa. Det er det et lerret i nettleseren lager. `null` for alt annet.
  */
+/** Største bildeside `lesPng` godtar, så en misdannet PNG ikke kan spise minnet. */
+const MAKS_PNG_SIDE = 2048
+
 export function lesPng(fil: Uint8Array): Bildepiksler | null {
   const data = Buffer.from(fil.buffer, fil.byteOffset, fil.byteLength)
   if (data.length < 33 || data.readUInt32BE(0) !== 0x89504e47) return null
@@ -133,11 +136,13 @@ export function lesPng(fil: Uint8Array): Bildepiksler | null {
   let høyde = 0
   let fargetype = -1
   const idat: Buffer[] = []
-  for (let i = 8; i + 8 <= data.length; ) {
+  for (let i = 8; i + 12 <= data.length; ) {
     const lengde = data.readUInt32BE(i)
+    if (i + 12 + lengde > data.length) return null
     const type = data.toString('latin1', i + 4, i + 8)
     const innhold = data.subarray(i + 8, i + 8 + lengde)
     if (type === 'IHDR') {
+      if (lengde < 13) return null
       bredde = innhold.readUInt32BE(0)
       høyde = innhold.readUInt32BE(4)
       const bitdybde = innhold[8]
@@ -151,16 +156,25 @@ export function lesPng(fil: Uint8Array): Bildepiksler | null {
     i += 12 + lengde
   }
   const kanaler = { 0: 1, 2: 3, 4: 2, 6: 4 }[fargetype]
-  if (!kanaler || bredde === 0 || høyde === 0) return null
+  if (
+    !kanaler ||
+    bredde === 0 ||
+    høyde === 0 ||
+    bredde > MAKS_PNG_SIDE ||
+    høyde > MAKS_PNG_SIDE
+  ) {
+    return null
+  }
 
+  const linje = bredde * kanaler
+  const forventet = høyde * (linje + 1)
   let rå: Buffer
   try {
-    rå = inflateSync(Buffer.concat(idat))
+    rå = inflateSync(Buffer.concat(idat), { maxOutputLength: forventet })
   } catch {
     return null
   }
-  const linje = bredde * kanaler
-  if (rå.length < høyde * (linje + 1)) return null
+  if (rå.length < forventet) return null
 
   // Fjern filtrene rad for rad (PNG-spesifikasjonen, kapittel 9).
   const ut = new Uint8Array(høyde * linje)

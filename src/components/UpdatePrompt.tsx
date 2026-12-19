@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 /**
  * Holder appen oppdatert, og lar brukeren tvinge fram en sjekk.
@@ -7,13 +7,19 @@ import { useCallback, useEffect, useRef, useState } from 'react'
  * noe nytt. På mobil er det svært tungvint å tømme den cachen manuelt — og
  * det ville dessuten slettet arrangementene, som ligger i samme lagring.
  * Derfor kontrollerer appen dette selv.
+ *
+ * En ny versjon tas i bruk av seg selv (`registerType: 'autoUpdate'` og
+ * `skipWaiting` i vite.config.ts): den nye service workeren tar over med en
+ * gang, og sida lastes på nytt. Det er derfor ingen «Ny versjon er klar» å
+ * trykke på her — utkastene er lagret for hvert grep, så en ny innlasting
+ * koster ingenting, mens en enhet som ble stående på en gammel versjon, ga
+ * feil som var vonde å finne.
  */
 
 /** Hvor ofte appen ser etter ny versjon når den er i bruk. */
 const SJEKK_INTERVALL_MS = 60_000
 
 let registrering: ServiceWorkerRegistration | null = null
-let taIBruk: ((reload?: boolean) => Promise<void>) | null = null
 
 /** Ber nettleseren se etter en ny versjon nå. Returnerer false uten SW. */
 export async function seEtterOppdatering(): Promise<boolean> {
@@ -28,14 +34,8 @@ function gjestIAvspillingen(): boolean {
 }
 
 export function UpdatePrompt() {
-  const [klar, setKlar] = useState(false)
   const [offlineKlar, setOfflineKlar] = useState(false)
   const timer = useRef<number | null>(null)
-
-  const oppdater = useCallback(() => {
-    if (taIBruk) void taIBruk(true)
-    else location.reload()
-  }, [])
 
   useEffect(() => {
     let avbrutt = false
@@ -43,16 +43,17 @@ export function UpdatePrompt() {
     void import('virtual:pwa-register')
       .then(({ registerSW }) => {
         if (avbrutt) return
-        taIBruk = registerSW({
+        registerSW({
           immediate: true,
-          onNeedRefresh: () => setKlar(true),
           onOfflineReady: () => setOfflineKlar(true),
           onRegisteredSW: (_url, reg) => {
+            if (avbrutt) return
             registrering = reg ?? null
             // Se etter ny versjon med jevne mellomrom, og hver gang appen
             // hentes fram igjen — det er da man typisk har fått vite at det
             // finnes en ny versjon.
             if (reg) {
+              if (timer.current !== null) window.clearInterval(timer.current)
               timer.current = window.setInterval(() => {
                 // Uten dekning avviser nettleseren oppslaget. Det er den
                 // vanlige tilstanden i skogen, ikke en feil å melde.
@@ -83,17 +84,6 @@ export function UpdatePrompt() {
     const t = setTimeout(() => setOfflineKlar(false), 4000)
     return () => clearTimeout(t)
   }, [offlineKlar])
-
-  if (klar) {
-    return (
-      <div className="oppdatering">
-        <span>Ny versjon er klar</span>
-        <button className="primar" onClick={oppdater}>
-          Oppdater
-        </button>
-      </div>
-    )
-  }
 
   // Gjesten i avspillingen fra «Se sporene» har ingenting å gjøre uten
   // dekning, og meldingen kom over løperlista.

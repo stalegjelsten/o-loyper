@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { ArkHank } from './Ark'
+import { Dialog } from './Dialog'
 import {
   KARTARBEID,
   KARTARBEID_NAVN,
@@ -73,14 +74,13 @@ export function KartinfoDialog({
   }
 
   return (
-    <div className="overlegg" onClick={lagrer ? undefined : onClose}>
-      <div
-        className={`dialog${kartbilde ? ' kartinfo-med-kart' : ''}`}
-        role="dialog"
-        aria-label="Kartopplysninger"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {kartbilde}
+    <Dialog
+      label="Kartopplysninger"
+      className={kartbilde ? 'kartinfo-med-kart' : undefined}
+      onClose={lagrer ? undefined : onClose}
+      lukkPåEscape={false}
+    >
+      {kartbilde}
         <div className="kartinfo-skjema">
           <ArkHank onClose={lagrer ? () => {} : onClose} />
           <h2>Kartopplysninger</h2>
@@ -241,8 +241,7 @@ export function KartinfoDialog({
             </button>
           </div>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }
 

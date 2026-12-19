@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import { type Kartinfo, utenArkvalg } from '../../src/lib/kartinfo.ts'
+import { type Grunneier, lesGrunneiere } from '../../src/lib/grunneiere.ts'
 import {
   type Arkivnorm,
   lesArkivnorm,
@@ -39,14 +40,23 @@ create table if not exists kartarkiv (
   merknader   text not null default '',
   norm        text,
   norm_annet  text not null default '',
-  malestokk   integer
+  malestokk   integer,
+  grunneiere  text
 );
 `
 
 export class Kartarkivdata {
   #nå: () => number
   #stmt: Record<
-    'liste' | 'finn' | 'opprett' | 'klar' | 'endre' | 'slett' | 'løsUtsnitt' | 'nyFil',
+    | 'liste'
+    | 'finn'
+    | 'opprett'
+    | 'klar'
+    | 'endre'
+    | 'slett'
+    | 'løsUtsnitt'
+    | 'nyFil'
+    | 'uferdige',
     StatementSync
   >
 
@@ -60,6 +70,9 @@ export class Kartarkivdata {
       db.exec('alter table kartlager rename to kartarkiv')
     }
     db.exec(SKJEMA)
+    // Bakgrunnsbildene til et kartarkiv utenfor appen, som en administrator
+    // tegnet, er erstattet av bildene av engangsløypene (engangsloyper.ts).
+    db.exec('drop table if exists kartarkivbilde')
     // Kolonnene kom etter den første utgaven av arkivet.
     const kolonner = db.prepare('pragma table_info(kartarkiv)').all() as { name: string }[]
     const nye: [string, string][] = [
@@ -71,6 +84,7 @@ export class Kartarkivdata {
       ['norm', 'text'],
       ['norm_annet', "text not null default ''"],
       ['malestokk', 'integer'],
+      ['grunneiere', 'text'],
     ]
     for (const [kolonne, type] of nye) {
       if (!kolonner.some((k) => k.name === kolonne)) {
@@ -88,7 +102,8 @@ export class Kartarkivdata {
       klar: db.prepare('update kartarkiv set klar = 1, storrelse = ? where id = ?'),
       endre: db.prepare(
         `update kartarkiv set navn = ?, filnavn = ?, beskrivelse = ?, synlig = ?, kartinfo = ?, omriss = ?,
-           utsnitt_av = ?, bruksavtale = ?, merknader = ?, norm = ?, norm_annet = ?, malestokk = ?
+           utsnitt_av = ?, bruksavtale = ?, merknader = ?, norm = ?, norm_annet = ?, malestokk = ?,
+           grunneiere = ?
          where id = ?`,
       ),
       nyFil: db.prepare(
@@ -97,6 +112,7 @@ export class Kartarkivdata {
          where id = ?`,
       ),
       slett: db.prepare('delete from kartarkiv where id = ?'),
+      uferdige: db.prepare('select id from kartarkiv where klar = 0 and lagt_til < ?'),
       løsUtsnitt: db.prepare('update kartarkiv set utsnitt_av = null where utsnitt_av = ?'),
     }
   }
@@ -175,6 +191,7 @@ export class Kartarkivdata {
         | 'norm'
         | 'normAnnet'
         | 'målestokk'
+        | 'grunneiere'
       >
     >,
   ): Arkivkart | null {
@@ -194,6 +211,7 @@ export class Kartarkivdata {
       ny.norm,
       ny.normAnnet,
       ny.målestokk,
+      ny.grunneiere.length ? JSON.stringify(ny.grunneiere) : null,
       id,
     )
     return this.finn(id)
@@ -226,6 +244,17 @@ export class Kartarkivdata {
     this.#stmt.løsUtsnitt.run(id)
     return Number(this.#stmt.slett.run(id).changes) > 0
   }
+
+  /**
+   * Tar bort radene til kart som aldri fikk fila si (`klar` er 0): en
+   * opplasting som ble avbrutt. Bare de som er eldre enn `eldreEnnMs`, så en
+   * opplasting som går nå, står. Gir id-ene, så filrestene kan slettes.
+   */
+  ryddUferdige(eldreEnnMs = 24 * 60 * 60 * 1000): string[] {
+    const rader = this.#stmt.uferdige.all(this.#nå() - eldreEnnMs) as { id: string }[]
+    for (const { id } of rader) this.slett(id)
+    return rader.map((r) => r.id)
+  }
 }
 
 function tilKart(rad: Record<string, unknown>): Arkivkart {
@@ -247,6 +276,7 @@ function tilKart(rad: Record<string, unknown>): Arkivkart {
     norm: lesArkivnorm(rad.norm),
     normAnnet: String(rad.norm_annet ?? ''),
     målestokk: lesMålestokk(rad.malestokk),
+    grunneiere: lesGrunneiere(lesJsonfelt(rad.grunneiere)) satisfies Grunneier[],
   }
 }
 

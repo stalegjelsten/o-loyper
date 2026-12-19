@@ -920,6 +920,20 @@
   width: 4.5rem;
 }
 
+/* Én gruppe mål (stipling, dobbeltlinje, skravur …) på sin egen linje. */
+.kartsymbol-gruppe {
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-1) var(--rom-3);
+}
+
+.kartsymbol-gruppe > .kartsymbol-gruppenavn {
+  flex: 0 0 100%;
+  font-weight: 600;
+}
+
 /* Ark og målestokk side om side, så bolken tar halve høyden. Er spalta for
    smal, legger de seg under hverandre. */
 .felt-par {
@@ -1065,4 +1079,240 @@
 .arbeidsvalg-rad[aria-pressed='true'] {
   border-color: var(--lilla-mork);
   box-shadow: inset 3px 0 0 var(--lilla-mork);
+}
+
+/* --- Symboltegneren (Symboltegner) ----------------------------------------- */
+
+.dialog.symboltegner {
+  max-width: min(64rem, 96vw);
+  width: 96vw;
+  max-height: 94vh;
+}
+
+.symboltegner-ramme {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 18rem;
+  grid-template-areas:
+    'hode hode'
+    'flate panel'
+    'fot fot';
+  gap: var(--rom-3);
+  outline: none;
+}
+
+.symboltegner-hode {
+  grid-area: hode;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-2) var(--rom-4);
+}
+
+.symboltegner-hode h2 {
+  margin: 0;
+}
+
+.symboltegner-flate {
+  grid-area: flate;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-2);
+  min-width: 0;
+}
+
+.symboltegner-verktøy {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rom-1);
+}
+
+.symboltegner-verktøy button[aria-pressed='true'],
+.symboltegner-liste button.valgt {
+  background: var(--lilla-mork);
+  color: #fff;
+}
+
+.symboltegner-lerret {
+  width: 100%;
+  aspect-ratio: 1;
+  max-height: 62vh;
+  background: #fff;
+  border: 1px solid var(--kant);
+  border-radius: 6px;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.symboltegner-lerret.verktøy-velg {
+  cursor: default;
+}
+
+.symboltegner-rutenett line {
+  vector-effect: non-scaling-stroke;
+  stroke: #e6e6e6;
+  stroke-width: 1;
+}
+
+.symboltegner-rutenett line.grov {
+  stroke: #c8c8c8;
+}
+
+.symboltegner-rutenett line.akse {
+  stroke: #8a8a8a;
+}
+
+.symboltegner-linja {
+  fill: #000;
+  opacity: 0.12;
+}
+
+.symboltegner-celle {
+  fill: none;
+  stroke: var(--lilla-mork);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+}
+
+.symboltegner-spøkelse {
+  opacity: 0.25;
+  pointer-events: none;
+}
+
+.symboltegner-ny {
+  pointer-events: none;
+}
+
+.symboltegner-håndtak line {
+  stroke: var(--lilla-mork);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.symboltegner-håndtak circle,
+.symboltegner-håndtak rect {
+  fill: #fff;
+  stroke: var(--lilla-mork);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+
+.symboltegner-håndtak .valgt {
+  fill: var(--lilla-mork);
+}
+
+.symboltegner-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-1) var(--rom-3);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.symboltegner-zoom {
+  margin-left: auto;
+  display: flex;
+  gap: var(--rom-1);
+}
+
+.symboltegner-panel {
+  grid-area: panel;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-2);
+  min-width: 0;
+  font-size: 0.9rem;
+}
+
+.symboltegner-panel h3 {
+  margin: var(--rom-2) 0 0;
+  font-size: 0.95rem;
+}
+
+.symboltegner-liste {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 12rem;
+  overflow-y: auto;
+}
+
+.symboltegner-liste button {
+  width: 100%;
+  justify-content: flex-start;
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+  min-height: 0;
+  padding: var(--rom-1) var(--rom-2);
+  text-align: left;
+}
+
+.symboltegner-fargeprikk {
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 50%;
+  border: 1px solid var(--kant);
+  flex: none;
+}
+
+.symboltegner-valgt {
+  border: 1px solid var(--kant);
+  border-radius: 8px;
+  padding: var(--rom-2);
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-2);
+}
+
+.symboltegner-valgt label,
+.symboltegner-punkt {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+}
+
+.symboltegner-valgt label > span:first-child {
+  min-width: 4.5rem;
+}
+
+.symboltegner-valgt input[type='number'] {
+  width: 5rem;
+}
+
+.symboltegner-punkt {
+  flex-wrap: wrap;
+}
+
+.symboltegner-punkt label > span:first-child {
+  min-width: 0;
+}
+
+.symboltegner-forhånd {
+  max-width: 100%;
+  height: auto;
+  background: #fff;
+  border: 1px solid var(--kant);
+  border-radius: 6px;
+}
+
+.symboltegner-fot {
+  grid-area: fot;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rom-2);
+  align-items: center;
+}
+
+.symboltegner-fot .mellomrom {
+  flex: 1;
+}
+
+@media (max-width: 720px) {
+  .symboltegner-ramme {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'hode' 'flate' 'panel' 'fot';
+  }
 }

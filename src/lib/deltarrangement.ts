@@ -3,7 +3,7 @@ import { delteUtgaver, medDelte } from './trykk/utgaver'
 import * as db from './db'
 import type { StoredEvent } from './db'
 import { lagDelingsnøkkel } from './deling'
-import type { CourseRevision, MapRevision, Revision } from './revisions'
+import { kobleOm, type CourseRevision, type MapRevision, type Revision } from './revisions'
 import * as server from './server'
 import type { DeltArrangement, ServerConfig, SlankRevisjon } from './server'
 import { sammeKartinfo } from './kartinfo'
@@ -61,10 +61,15 @@ export async function delArrangement(
      * bare der innloggingen gir brukere.
      */
     privat?: boolean
+    /**
+     * Kalles så snart nøkkelen er registrert på serveren (før kartet lastes opp),
+     * så et avbrudd under opplastingen kan gjenopptas med samme nøkkel.
+     */
+    onNøkkel?: (nøkkel: string) => Promise<void> | void
   },
   meld?: MeldFramdrift,
 ): Promise<string> {
-  const { stored, courseRevision, mapRevision, privat } = arg
+  const { stored, courseRevision, mapRevision, privat, onNøkkel } = arg
   const nøkkel = stored.shareCode ?? lagDelingsnøkkel()
 
   // Kartfila må være med. Uten den har den som blir med ingenting å vise
@@ -97,6 +102,7 @@ export async function delArrangement(
       ...(privat ? { privat: true } : {}),
     })
   }
+  if (!stored.shareCode) await onNøkkel?.(nøkkel)
 
   meld?.({ steg: 'Sender løypene …', andel: null })
   await server.sendRevisjon(config, nøkkel, courseRevision)
@@ -111,10 +117,10 @@ export async function delArrangement(
   }
 
   await server.sendRevisjon(config, nøkkel, mapRevision)
-  await server.sendRevisjonsfil(
+  await sendRevisjonsfil(
     config,
     nøkkel,
-    mapRevision.id,
+    mapRevision,
     kartfil.buffer,
     (andel) => meld?.({ steg: 'Laster opp kartet …', andel }),
   )
@@ -444,21 +450,9 @@ export async function synkRevisjoner(
   if (!stored) throw new Error('Fant ikke arrangementet på enheten.')
 
   const fraArrangør = await lagreFraArrangør(stored, fjernt)
-  const kartinfo = await synkKartinfo(
-    config,
-    nøkkel,
-    eventId,
-    fjernt,
-    fraArrangør ? undefined : stored,
-  )
-  const kartfarger = await synkKartfarger(
-    config,
-    nøkkel,
-    eventId,
-    fjernt,
-    fraArrangør || kartinfo ? undefined : stored,
-  )
-  // Leser arrangementet på nytt: kartopplysningene kan ha lagret det.
+  const kartinfo = await synkKartinfo(config, nøkkel, eventId, fjernt)
+  const kartfarger = await synkKartfarger(config, nøkkel, eventId, fjernt)
+  // Leser arrangementet på nytt: feltene over kan ha lagret det.
   const moduler = await synkModuler(config, nøkkel, eventId, fjernt)
   const trinn = await synkTrinnoppsett(config, nøkkel, eventId, fjernt)
   const kartkropp = await synkKartkropp(config, nøkkel, eventId, fjernt)
@@ -817,7 +811,7 @@ async function fyllManglendeFiler(
     const hva = revisjon.kind === 'løype' ? 'løypefila' : 'kartet'
     const steg = `Sender ${hva} v${revisjon.n} …`
     meld?.({ steg, andel: null })
-    await server.sendRevisjonsfil(config, nøkkel, revisjon.id, fil.buffer, (andel) =>
+    await sendRevisjonsfil(config, nøkkel, revisjon, fil.buffer, (andel) =>
       meld?.({ steg, andel }),
     )
     fylte.push(revisjon)
@@ -867,6 +861,38 @@ async function hentManglendeFiler(
   }
 
   return hentede
+}
+
+/**
+ * Sender fila til en versjon. Er det et kart fra kartarkivet uten endringer,
+ * spørres serveren først om den kan vise til fila der (`lenkTilKartarkiv`):
+ * da ligger kartet én gang på serveren, ikke én gang til for hvert løp, og
+ * ingenting lastes opp. Ellers, eller om det går galt, lastes fila opp.
+ */
+async function sendRevisjonsfil(
+  config: ServerConfig,
+  nøkkel: string,
+  revisjon: Revision,
+  buffer: ArrayBuffer,
+  framdrift?: server.Framdrift,
+): Promise<void> {
+  if (revisjon.kind === 'kart' && revisjon.arkivkart && !revisjon.endringer) {
+    try {
+      const sha256 = await sha256Heks(buffer)
+      if (await server.lenkTilKartarkiv(config, nøkkel, revisjon.id, revisjon.arkivkart, sha256)) {
+        framdrift?.(1, buffer.byteLength)
+        return
+      }
+    } catch {
+      // En server uten ruta, eller ingen `crypto.subtle`: fila lastes opp.
+    }
+  }
+  await server.sendRevisjonsfil(config, nøkkel, revisjon.id, buffer, framdrift)
+}
+
+async function sha256Heks(buffer: ArrayBuffer): Promise<string> {
+  const sum = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer))
+  return Array.from(sum, (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
 /** Versjonene som er i bruk — her og hos laget. */
@@ -920,10 +946,10 @@ async function sendNyereRevisjoner(
     // en deling kan ha kommet uten løypefil. Da er metadataene alt som skal opp.
     const fil = await db.getRevisionFile(revisjon)
     if (fil) {
-      await server.sendRevisjonsfil(
+      await sendRevisjonsfil(
         config,
         nøkkel,
-        revisjon.id,
+        revisjon,
         fil.buffer,
         (andel) => meld?.({ steg: `Sender ${hva} v${revisjon.n} …`, andel }),
       )
@@ -1066,6 +1092,14 @@ async function taIBruk(
       : undefined
 
   if (!nyLøype && !nyttKart) return []
+
+  if (nyLøype && stored.courseRevId) {
+    const gammel = await db.getRevision(stored.courseRevId)
+    if (gammel?.kind === 'løype') {
+      const { flyttet } = kobleOm(gammel.event, nyLøype.event)
+      if (flyttet.size > 0) await db.flyttFeltdata(eventId, flyttet)
+    }
+  }
 
   await db.saveEvent({
     ...stored,

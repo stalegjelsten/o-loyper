@@ -31,6 +31,7 @@ using Toybox.Time;
 // Med ett punkt i sekundet er en bit om lag 1,5 kB, med hvert andre 0,75 og
 // med hvert femte 0,3. Det gir rundt fem timer på en klokke med lite minne
 // (om lag 47 kB) og over åtte på de andre (om lag 84 kB).
+(:loper)
 module Lopsspor {
 
     // Lengden på en bit, i sekunder (offline).

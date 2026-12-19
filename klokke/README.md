@@ -17,12 +17,48 @@ Instinct Crossover AMOLED og Instinct E. Alle bygger. fēnix 5, 5S, 5X,
 en liten, svart-hvit skjerm (166–176 piksler) og 128 kB, så der bør
 skjermbildene prøves før appen brukes.
 
+### To små apper for klokkene med 128 kB
+
+Hele appen er på rundt 130 kB kode, og har ikke plass på klokkene som gir en
+app 128 kB: Enduro, fēnix 5, 5S, 6 og 6S, fēnix Chronos, Forerunner 55, 245,
+645 og 935, Instinct 3 Solar og Instinct E, Venu Sq og vívoactive 3. (fēnix
+5X, 5 Plus og 6 Pro har 1,25 MB og får hele appen.) De får to mindre apper i
+stedet, og kan ha begge samtidig:
+
+- **O-løyper arrangør** har postutsettingen: vei til postene, avkryssing,
+  sjekklister, radar, markeringer og kartbildet rundt posten. Den kan ikke
+  løpe en løype, og en løpskode gir beskjeden «Koden er til et løp».
+- **O-løyper løper** har klokkeløpene: løpskoden, løype og klasse,
+  stempling, strekktider og sporet. Den kan ikke kobles til et arrangement,
+  og en slik kode gir «Koden er til poster».
+
+Ingen av dem har klokkens innebygde kart eller o-kartet i fliser, som disse
+klokkene ikke har. De ligger ikke i Connect IQ-butikken, og legges over med
+kabel (se «Over på klokka»). En app som er lagt over slik, har ingen
+innstillinger i Connect IQ-appen på telefonen: serveradressen er den appen er
+bygget med (`KLOKKE_SERVER` eller `standardserver.txt`), og navnet og
+løpskoden tastes på klokka.
+
+Målt i simulatoren på fēnix 5, som gir appen 123,8 kB: arrangørappen bruker
+rundt 84 kB uten poster og 93 kB med 80 poster, og løperappen 77 kB før et
+løp er valgt. Hele appen starter ikke der («Out Of Memory Error»).
+
+I koden er det én kildekode og tre bygg. Det som bare hører til klokkeløpene,
+er merket `(:loper)`, og det som bare hører til postutsettingen, `(:arrangor)`;
+`arrangor.jungle` holder det første utenfor, `loper.jungle` det andre. Der det
+som er felles, spør etter noe som mangler, står en erstatning merket
+`(:ikkeLoper)` eller `(:ikkeArrangor)` (de fleste i `Smaa.mc`, de for `Modell`
+nederst i `Modell.mc`), som hele appen ikke har med. `(:hel)` er bare i hele
+appen (skjermene med klokkens innebygde kart) og `(:liten)` bare i de små.
+**Noe nytt som bare gjelder klokkeløp eller bare postutsetting, skal merkes**,
+ellers vokser begge de små appene.
+
 - **Kartskjermen** (`MapView`) finnes bare på klokker med kart; de andre
   hopper over den.
-- **Lite minne.** fēnix 5, 5S og Forerunner 935 og 245 gir appen 128 kB. Der
-  ber klokka om et kartbilde på skjermens størrelse i fire farger (hvitt, gult,
-  grønt og mørkt for alle linjer), 14 kB i stedet for 57, og holder bare det
-  ene bildet den viser. Med 80 poster bruker appen da rundt 100 kB. Dekker
+- **Lite minne.** fēnix 5, 5S og Forerunner 935 og 245 gir appen 128 kB, og
+  har de to små appene over. Der ber arrangørappen om et kartbilde på
+  skjermens størrelse i fire farger (hvitt, gult, grønt og mørkt for alle
+  linjer), 14 kB i stedet for 57, og holder bare det ene bildet den viser. Dekker
   myr og bekker mer enn vegetasjonen, får utsnittet blått i stedet for grønt;
   åpent vann teller ikke, og er ellers hvitt med mørk kant. Paletten følger
   med hvert bilde.
@@ -341,8 +377,12 @@ som rammer inn målet og deg, med ferdige poster som grønn hake.
 ./bygg.sh sim      # bygger, og starter appen i simulatoren
 ENHET=fenix5 ./bygg.sh sim   # en annen klokke enn fēnix 6X Pro
 ./bygg.sh test     # enhetstestene, `(:test)` i LopssporTest.mc, i simulatoren
-./bygg.sh enheter  # synkroniserer manifest.xml, monkey.jungle og ikoner mot SDK Manager
-./bygg.sh alle     # hver klokke i manifestet til bin/alle/<enhet>.prg (fra main, utenfor git)
+./bygg.sh arrangor # «O-løyper arrangør» for fēnix 5, bin/o-loyper-arrangor.prg
+./bygg.sh loper sim          # «O-løyper løper», og starter den i simulatoren
+ENHET=fr245 ./bygg.sh loper  # en annen av klokkene med 128 kB
+./bygg.sh enheter  # synkroniserer manifestene, jungle-filene og ikoner mot SDK Manager
+./bygg.sh alle     # hver klokke til bin/alle/<enhet>.prg, og de små appene til
+                   # bin/alle/<enhet>-arrangor.prg og -loper.prg (fra main, utenfor git)
 ./bygg.sh beta     # pakka til beta-appen i Connect IQ-butikken, bin/O-loyper-beta.iq
 ./bygg.sh pakke    # pakka til appen for alle i butikken, bin/O-loyper.iq
 ```
@@ -354,6 +394,10 @@ Venu 2/3, vívoactive 4/5, MARQ, tactix, Descent m.fl.), og kjør deretter
 `./bygg.sh enheter`. Skriptet (`oppdater-enheter.py`) leser `compiler.json` for
 hver klokke, oppdaterer `manifest.xml` og `monkey.jungle` (API 3 vs. API 4+, og
 ikonstørrelse), og lager eventuelle nye startikoner med `rsvg-convert`.
+Klokkene med 128 kB eller mindre til en app skriver det i stedet i
+`manifest-arrangor.xml`, `manifest-loper.xml`, `arrangor.jungle` og
+`loper.jungle`, så `manifest.xml`, og dermed pakka til butikken, bare har
+klokkene med plass til hele appen.
 Bruk `./bygg.sh enheter --uten-monokrom` hvis du vil utelate 1-bits svart-hvitt-klokker
 (Instinct MIP med subscreen) fra en butikkpakke.
 
@@ -408,6 +452,11 @@ Koble klokka til Mac-en med kabel og kopier `bin/postutsetting.prg` til mappa
 `GARMIN/APPS` på klokka. fēnix 6 bruker MTP, så på Mac trengs et program som
 OpenMTP eller Android File Transfer for å se mappene. Appen dukker opp i lista
 over aktiviteter og apper.
+
+Klokkene med 128 kB får filene fra `./bygg.sh alle` i stedet:
+`bin/alle/<enhet>-arrangor.prg` og `bin/alle/<enhet>-loper.prg` (for
+eksempel `fenix5-loper.prg`), den ene eller begge. De er bygget uten
+feilsøkingsinformasjon, som ellers tar over 5 kB av minnet på klokka.
 
 ## Kjente begrensninger
 

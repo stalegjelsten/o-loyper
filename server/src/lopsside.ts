@@ -6,7 +6,7 @@ import {
   medBrikketider,
   visesFra,
 } from '../../src/lib/klokkelop.ts'
-import { tryggHtml } from './innlogging.ts'
+import { tryggHtml, tryggJsonISkript } from './innlogging.ts'
 import { RESULTATSTIL, RESULTATSKRIPT, klasseseksjon } from './resultattabell.ts'
 
 /**
@@ -262,7 +262,7 @@ export function løpsside(
     <script>${RESULTATSKRIPT}</script>
     <script>
       (function () {
-        var kode = ${JSON.stringify(kode)}
+        var kode = ${tryggJsonISkript(kode)}
         // «Se sporene», fanen «Kart og spor» og strekkene i tabellen åpner
         // alle avspillingen; et strekk åpner den rett i det strekket.
         function åpne(knapp) {

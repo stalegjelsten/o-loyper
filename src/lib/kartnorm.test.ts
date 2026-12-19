@@ -3,6 +3,7 @@ import {
   ISOM,
   ISSPROM,
   VANLIGE_MALESTOKKER,
+  filnorm,
   forstørrelse,
   kartMm,
   meterITerreng,
@@ -275,5 +276,21 @@ describe('målestokkTekst', () => {
 
   it('lar små tall stå uten skille', () => {
     expect(målestokkTekst(500)).toBe('1:500')
+  })
+})
+
+describe('filnorm', () => {
+  it('tar ikke ISOM på ordet for et sprintkart', () => {
+    // Et ISSOM 2007-kart i Purple Pen står som «2000», som leses som ISOM.
+    expect(filnorm('isom', 5000)).toBeUndefined()
+    expect(filnorm('isom', 4000)).toBeUndefined()
+    expect(normmål({ kartmålestokk: 4000, norm: filnorm('isom', 4000) }).norm).toBe('issprom')
+  })
+
+  it('beholder det fila sier ellers', () => {
+    expect(filnorm('isom', 10000)).toBe('isom')
+    expect(filnorm('issprom', 4000)).toBe('issprom')
+    expect(filnorm('issprom', 10000)).toBe('issprom')
+    expect(filnorm(undefined, 4000)).toBeUndefined()
   })
 })

@@ -120,7 +120,7 @@ describe('den første administratoren', () => {
       innlogget: true,
       lokale: true,
       egetPassord: true,
-      bruker: { navn: 'Astrid Admin', rolle: 'admin' },
+      bruker: { navn: 'Astrid Admin', rolle: 'superadmin', kartarkiv: true },
     })
     expect(lokale.oppstartslenke()).toBeNull()
   })
@@ -130,9 +130,9 @@ describe('den første administratoren', () => {
     const første = lokale.oppstartslenke()!
     const andre = lokale.oppstartslenke()!
     expect(lokale.invitasjon(første)).toBeNull()
-    expect(lokale.invitasjon(andre)).toEqual({ slag: 'ny', rolle: 'admin' })
+    expect(lokale.invitasjon(andre)).toEqual({ slag: 'ny', rolle: 'superadmin' })
     // Og den står ikke i lista en administrator ser: den er ikke noens å trekke.
-    expect(lokale.liste().invitasjoner).toEqual([])
+    expect(lokale.invitasjoner()).toEqual([])
   })
 })
 
@@ -218,7 +218,7 @@ describe('invitasjoner', () => {
 
     const liste = await be(admin, 'GET', '/api/brukere')
     expect(liste.body.brukere.map((b: any) => [b.brukernavn, b.rolle])).toEqual([
-      ['astrid', 'admin'],
+      ['astrid', 'superadmin'],
       ['kari', 'medlem'],
     ])
     // Passordene er aldri med.
@@ -284,13 +284,38 @@ describe('å styre brukerne', () => {
     expect((await be({ cookie: inn.kapsel! }, 'GET', '/api/brukere')).status).toBe(200)
   })
 
-  it('lar ikke den siste administratoren bli fjernet eller satt ned', async () => {
+  it('lar ingen endre eller fjerne superadministratoren', async () => {
     await start()
     const admin = await førsteAdmin()
     const meg = (await be(admin, 'GET', '/api/okt')).body.bruker.id
+    // En administrator som er invitert, kan alt annet enn dette.
+    const lenke = await be(admin, 'POST', '/api/brukere/invitasjoner', { rolle: 'admin' })
+    const inn = await be({}, 'POST', `/api/invitasjon/${lenke.body.kode}`, {
+      navn: 'Nils Ny',
+      brukernavn: 'nils',
+      passord: PASSORD,
+    })
+    const nils = { cookie: inn.kapsel! }
+    expect(inn.body.bruker).toMatchObject({ rolle: 'admin', kartarkiv: true })
 
-    expect((await be(admin, 'PUT', `/api/brukere/${meg}`, { rolle: 'medlem' })).body.code).toBe('siste-admin')
-    expect((await be(admin, 'DELETE', `/api/brukere/${meg}`)).body.code).toBe('siste-admin')
+    for (const hoder of [admin, nils]) {
+      const ned = await be(hoder, 'PUT', `/api/brukere/${meg}`, { rolle: 'medlem' })
+      expect(ned.status).toBe(403)
+      expect(ned.body.code).toBe('superadmin')
+      expect((await be(hoder, 'DELETE', `/api/brukere/${meg}`)).body.code).toBe('superadmin')
+    }
+    // Ingen kan gjøres til superadministrator herfra, heller ikke med en lenke.
+    expect(
+      (await be(nils, 'PUT', `/api/brukere/${inn.body.bruker.id}`, { rolle: 'superadmin' })).status,
+    ).toBe(400)
+    const forsøk = await be(nils, 'POST', '/api/brukere/invitasjoner', { rolle: 'superadmin' })
+    expect(forsøk.body.invitasjon.rolle).toBe('medlem')
+    // Men en administrator kan settes ned igjen.
+    const liste = await be(admin, 'PUT', `/api/brukere/${inn.body.bruker.id}`, { rolle: 'medlem' })
+    expect(liste.body.brukere.map((b: any) => [b.brukernavn, b.rolle])).toEqual([
+      ['astrid', 'superadmin'],
+      ['nils', 'medlem'],
+    ])
   })
 
   it('fjerner en bruker med øktene hens', async () => {
@@ -334,5 +359,33 @@ describe('oppsettet for lokale brukere', () => {
     expect(passord).not.toContain('id="navn"')
 
     expect(invitasjonsside('kode-3', null)).toContain('gjelder ikke lenger')
+  })
+
+  it('logger ut andre økter ved passordbytte, men beholder økta som byttet, og avviser cross-site POST', async () => {
+    await start()
+    const admin = await førsteAdmin()
+    const kari = await inviter(admin, 'kari')
+    const økt2 = await loggInn('kari', PASSORD)
+    expect(økt2.status).toBe(200)
+    const annenEnhet = { cookie: økt2.kapsel! }
+
+    // Cross-site POST avvises av CSRF-vakten.
+    const csrf = await be(
+      { ...kari.hoder, 'sec-fetch-site': 'cross-site' },
+      'POST',
+      '/api/passord',
+      { gammelt: PASSORD, nytt: 'nytt hemmelig passord' },
+    )
+    expect(csrf.status).toBe(403)
+    expect(csrf.body.code).toBe('feil-opprinnelse')
+
+    const bytt = await be(kari.hoder, 'POST', '/api/passord', {
+      gammelt: PASSORD,
+      nytt: 'nytt hemmelig passord',
+    })
+    expect(bytt.status).toBe(200)
+    // Egen økt lever videre, den andre enheten er logget ut.
+    expect((await be(kari.hoder, 'GET', '/api/okt')).body.innlogget).toBe(true)
+    expect((await be(annenEnhet, 'GET', '/api/okt')).body.innlogget).toBe(false)
   })
 })

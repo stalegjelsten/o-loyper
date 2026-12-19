@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
-import { ArkHank, Portal } from './Ark'
+import { ArkHank } from './Ark'
+import { Dialog } from './Dialog'
 import { lastNedFil, norskDato } from '../lib/eksport'
 import { mmToWgs84 } from '../lib/geo'
 import {
@@ -232,15 +233,14 @@ export function Forskjellsrapport({
   const ingen = valgte.length === 0 || lager !== null
 
   return (
-    <Portal>
-      <div className="overlegg forskjellsrapport-overlegg" onClick={lager ? undefined : onClose}>
-        <div
-          className="dialog forskjellsrapport"
-          role="dialog"
-          aria-label="Rapport til karttegneren"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <ArkHank onClose={lager ? () => {} : onClose} />
+    <Dialog
+      label="Rapport til karttegneren"
+      className="forskjellsrapport"
+      overleggClassName="forskjellsrapport-overlegg"
+      onClose={lager ? undefined : onClose}
+      lukkPåEscape={false}
+    >
+      <ArkHank onClose={lager ? () => {} : onClose} />
           <h2>Rapport til karttegneren</h2>
           <p className="hjelp">
             Forskjellene du har valgt mellom {navnFør} og {navnEtter}, med kommentaren din til hver.
@@ -351,8 +351,6 @@ export function Forskjellsrapport({
               Lukk
             </button>
           </div>
-        </div>
-      </div>
-    </Portal>
+    </Dialog>
   )
 }

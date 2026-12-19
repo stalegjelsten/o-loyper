@@ -11,6 +11,7 @@ import {
   løypestruktur,
   punktEtterPost,
   sisteLeddIGrein,
+  sløyferRundtPost,
   standardpunkt,
   variantantall,
   stafettFordeling,
@@ -25,6 +26,7 @@ import {
   fjernGafling,
   lagDiamant,
   lagGafling,
+  lagSommerfuglAvSløyfer,
   leggTilGrein,
   leggTilObjekt,
   leggTilPost,
@@ -81,6 +83,49 @@ const GRUNNFIL = `<?xml version="1.0" encoding="utf-8"?>
 </course-scribe-event>`
 
 describe('gafling (fork) og sommerfugl (loop)', () => {
+  it('gjør sløyfer rundt en post som står flere ganger på rad, om til en sommerfugl', () => {
+    // Start–31–32–41–42–32–43–51–32–33–Mål: 32 med to sløyfer imellom.
+    const fil = GRUNNFIL.replace(
+      /<course-control id="3" control="3"><next course-control="4" \/><\/course-control>/,
+      `<course-control id="3" control="3"><next course-control="6" /></course-control>
+  <course-control id="6" control="6"><next course-control="7" /></course-control>
+  <course-control id="7" control="7"><next course-control="8" /></course-control>
+  <course-control id="8" control="3"><next course-control="9" /></course-control>
+  <course-control id="9" control="8"><next course-control="10" /></course-control>
+  <course-control id="10" control="9"><next course-control="11" /></course-control>
+  <course-control id="11" control="3"><next course-control="4" /></course-control>`,
+    )
+    let u = startUtkast(parsePpen(fil))
+    const før = u.event.courses[0]!
+    expect(før.controlIds).toEqual(['pp:1', 'pp:2', 'pp:3', 'pp:6', 'pp:7', 'pp:3', 'pp:8', 'pp:9', 'pp:3', 'pp:4', 'pp:5'])
+    expect(sløyferRundtPost(før, 'pp:3')?.sløyfer).toEqual([['pp:6', 'pp:7'], ['pp:8', 'pp:9']])
+    expect(sløyferRundtPost(før, 'pp:2')).toBeNull()
+
+    u = lagSommerfuglAvSløyfer(u, '1', 'pp:3')
+    const etter = u.event.courses[0]!
+    expect(harGafling(etter)).toBe(true)
+    const varianter = alleVarianter(u.event, etter)
+    expect(varianter.map((v) => v.kode)).toEqual(['AB', 'BA'])
+    expect(varianter[0]!.controlIds).toEqual(før.controlIds)
+    expect(varianter[1]!.controlIds).toEqual(['pp:1', 'pp:2', 'pp:3', 'pp:8', 'pp:9', 'pp:3', 'pp:6', 'pp:7', 'pp:3', 'pp:4', 'pp:5'])
+    expect(varianter[0]!.lengdeM).toBeCloseTo(varianter[1]!.lengdeM)
+    // Nå er det en sommerfugl, og ikke noe mer å foreslå.
+    expect(sløyferRundtPost(etter, 'pp:3')).toBeNull()
+    // Den skrives og leses som en vanlig sommerfugl.
+    const tilbake = parsePpen(skrivLøyperPpen(fil, u.event).text)
+    expect(alleVarianter(tilbake, tilbake.courses[0]!).map((v) => v.kode)).toEqual(['AB', 'BA'])
+  })
+
+  it('foreslår ingen sommerfugl med bare én sløyfe', () => {
+    const fil = GRUNNFIL.replace(
+      /<course-control id="3" control="3"><next course-control="4" \/><\/course-control>/,
+      `<course-control id="3" control="3"><next course-control="6" /></course-control>
+  <course-control id="6" control="6"><next course-control="8" /></course-control>
+  <course-control id="8" control="3"><next course-control="4" /></course-control>`,
+    )
+    expect(sløyferRundtPost(parsePpen(fil).courses[0]!, 'pp:3')).toBeNull()
+  })
+
   it('oppretter 2- og 3-greins gafling, legger poster på hver grein og beregner varianter', () => {
     let u = startUtkast(parsePpen(GRUNNFIL))
     // Gafling fra post 31 (indeks 1) til post 32 (indeks 2)

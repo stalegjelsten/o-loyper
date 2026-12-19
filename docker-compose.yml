@@ -26,6 +26,15 @@ services:
       SERVER_URL: https://${DOMENE:?Sett DOMENE i .env, se .env.eksempel}
     volumes:
       - o-loyper-data:/data
+    # Containeren skriver bare i datavolumet og i /tmp: resten av filsystemet
+    # er skrivebeskyttet, og prosessen har ingen kapabiliteter å miste.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     # Ingen porter ut: bare Caddy når appen, over nettet compose lager.
 
   caddy:
@@ -42,8 +51,13 @@ services:
       # Sertifikatene: tas vare på, så Caddy ikke ber om nye ved hver omstart.
       - caddy-data:/data
       - caddy-config:/config
+    security_opt:
+      - no-new-privileges:true
+    # Caddy venter til helsesjekken i bildet svarer, så de første besøkende
+    # etter en oppgradering ikke får 502.
     depends_on:
-      - o-loyper
+      o-loyper:
+        condition: service_healthy
 
 volumes:
   o-loyper-data:

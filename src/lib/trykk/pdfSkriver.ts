@@ -398,6 +398,7 @@ function skrivTekst(p: Tekst, ut: string[]): void {
   // En smal skrift er Helvetica trykket sammen på tvers i tekstmatrisa, så
   // rommet deles også på smalheten.
   const smal = p.smal ?? 1
+  if (!(p.størrelse > 0 && smal > 0)) return
   const tc = (p.bokstavrom ?? 0) / (p.størrelse * smal)
   const tw = (p.ordrom ?? 0) / (p.størrelse * smal)
   const rom = `${tc ? ` ${tall4(tc)} Tc` : ''}${tw ? ` ${tall4(tw)} Tw` : ''}`

@@ -35,7 +35,7 @@ export function kildekodeside(o: Kildekodeoppsett): string {
       '<a href="/kildekode.tar.gz" download>Last ned kildekoden til denne tjenesten (.tar.gz)</a> — nøyaktig den koden som kjører her.',
     )
   }
-  if (o.url) {
+  if (o.url && /^https?:\/\//i.test(o.url)) {
     const url = tryggHtml(o.url)
     hentes.push(`Kildekoden ligger også her: <a href="${url}">${url}</a>`)
   }

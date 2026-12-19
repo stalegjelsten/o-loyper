@@ -16,8 +16,15 @@ export function nyForskjellsarbeider() {
     type: 'module',
   })
   let neste = 1
+  let avsluttet: Error | null = null
   const venter = new Map<number, { ok: (v: unknown) => void; feil: (e: Error) => void }>()
   const lastet = new Map<string, Promise<void>>()
+
+  const stoppAlle = (feil: Error) => {
+    if (!avsluttet) avsluttet = feil
+    for (const v of venter.values()) v.feil(feil)
+    venter.clear()
+  }
 
   worker.onmessage = (ev: MessageEvent<Forskjellssvar>) => {
     const d = ev.data
@@ -28,9 +35,19 @@ export function nyForskjellsarbeider() {
     if (!d.ok) v.feil(new Error(d.error))
     else v.ok('forskjeller' in d ? d.forskjeller : undefined)
   }
+  worker.onerror = (ev) => {
+    stoppAlle(new Error(ev.message || 'Kartsammenligningen stoppet.'))
+  }
+  worker.onmessageerror = () => {
+    stoppAlle(new Error('Kartsammenligningen ga et uleselig svar.'))
+  }
 
   const send = <T>(lag: (nr: number) => Forskjellsforespørsel, overfør: Transferable[] = []) =>
     new Promise<T>((ok, feil) => {
+      if (avsluttet) {
+        feil(avsluttet)
+        return
+      }
       const nr = neste++
       venter.set(nr, { ok: ok as (v: unknown) => void, feil })
       worker.postMessage(lag(nr), overfør)
@@ -40,6 +57,7 @@ export function nyForskjellsarbeider() {
     let p = lastet.get(k.id)
     if (!p) {
       p = k.fil().then((buffer) => {
+        if (avsluttet) throw avsluttet
         // En kopi, så den som eier bufferet, fortsatt har det.
         const kopi = buffer.slice(0)
         return send<void>((id) => ({ last: k.id, buffer: kopi, id }), [kopi])
@@ -56,9 +74,8 @@ export function nyForskjellsarbeider() {
       return send<Forskjell[]>((nr) => ({ sammenlign: nr, før: før.id, etter: etter.id, affin }))
     },
     lukk() {
+      stoppAlle(new Error('Avbrutt.'))
       worker.terminate()
-      for (const v of venter.values()) v.feil(new Error('Avbrutt.'))
-      venter.clear()
     },
   }
 }

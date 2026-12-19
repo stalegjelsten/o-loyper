@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Adgang } from './adgang.ts'
-import { byggRuter } from './api.ts'
+import { byggRuter, type Oppsett } from './api.ts'
+import { Engangsløypelager } from './engangsloyper.ts'
 import { Portvakt } from './auth.ts'
 import { Brukerlager, SUPERADMIN_LEVETID_MS } from './brukere.ts'
 import {
@@ -17,6 +18,10 @@ import {
   lesMåtenavn,
   passordmåte,
 } from './innloggingsmater.ts'
+import { Klokkeløplager } from './klokkelop.ts'
+import { Eiendomshenter } from './eiendommer.ts'
+import { GML } from '../../src/test/grunneiere.ts'
+import { lagJpeg } from '../../src/test/jpeg.ts'
 import { Medlemsliste } from './medlemmer.ts'
 import { Store } from './store.ts'
 
@@ -25,14 +30,17 @@ const EVENT_ID = '11111111-1111-4111-8111-111111111111'
 const PASSORD = 'et-passord-til-testene'
 const TJENESTE = 'en-lang-nok-tjenestenokkel-til-testene'
 
+/** Det arrangørsystemet har fått beskjed om: hendelsen og arrangementet. */
+let arrangementsvarsler: [string, string][] = []
+
 let mappe: string
 let store: Store
 let server: Server
 let base: string
 
 /**
- * En innloggingsmåte for testene: brukernavnet er personen, og «admin» er
- * administrator. Står i stedet for Eventor, som testene ikke skal ringe.
+ * En innloggingsmåte for testene: brukernavnet er personen, «admin» er
+ * administrator og «sjef» superadministrator. Står i stedet for Eventor, som testene ikke skal ringe.
  */
 const prøvemåte: Innloggingsmåte = {
   id: 'prøve',
@@ -49,7 +57,12 @@ const prøvemåte: Innloggingsmåte = {
               eksternId: svar.brukernavn,
               navn: svar.brukernavn,
               epost: null,
-              rolle: svar.brukernavn === 'admin' ? ('admin' as const) : ('medlem' as const),
+              rolle:
+                svar.brukernavn === 'sjef'
+                  ? ('superadmin' as const)
+                  : svar.brukernavn === 'admin'
+                    ? ('admin' as const)
+                    : ('medlem' as const),
             },
           }
         : { slag: 'avvist' as const, status: 401, melding: 'Feil.', kode: 'feil-passord' },
@@ -60,13 +73,22 @@ async function start(
   måter: (portvakt: Portvakt) => Innloggingsmåte[],
   bareSignering = true,
   medlemmer?: Medlemsliste,
+  eiendommer?: Eiendomshenter,
+  ekstra: Oppsett = {},
 ) {
   const portvakt = new Portvakt(PASSORD, { bareSignering })
   const adgang = new Adgang(portvakt, new Brukerlager(store.db, { nå: () => Date.now() + framover }), {
     måter: måter(portvakt),
     tjenestenøkkel: TJENESTE,
   })
-  const ruter = byggRuter(store, portvakt, { adgang, medlemmer })
+  arrangementsvarsler = []
+  const ruter = byggRuter(store, portvakt, {
+    adgang,
+    medlemmer,
+    eiendommer,
+    varsleArrangement: (hendelse, eventId) => arrangementsvarsler.push([hendelse, eventId]),
+    ...ekstra,
+  })
   server = createServer((req, res) => {
     void (async () => {
       if (!(await ruter.håndter(req, res))) res.writeHead(404).end()
@@ -125,9 +147,9 @@ async function somBruker(navn: string): Promise<Hoder> {
   return { cookie: svar.kapsel! }
 }
 
-/** Logger inn som administrator og slår på superadmin-modus i økta. */
+/** Logger inn som superadministrator og slår på superadmin-modus i økta. */
 async function somSuperadmin(): Promise<Hoder> {
-  const admin = await somBruker('admin')
+  const admin = await somBruker('sjef')
   expect((await be(admin, 'POST', '/api/superadmin', { på: true })).status).toBe(200)
   return admin
 }
@@ -335,8 +357,8 @@ describe('nivåer i et arrangement', () => {
     ).toBe(400)
   })
 
-  it('lar en administrator være som alle andre til superadmin-modus er slått på', async () => {
-    const admin = await somBruker('admin')
+  it('lar en superadministrator være som alle andre til superadmin-modus er slått på', async () => {
+    const admin = await somBruker('sjef')
     await be(eier, 'PUT', `/api/events/${KODE}/tilganger`, { lenkenivå: 'ingen' })
     expect((await be(admin, 'GET', `/api/events/${KODE}`)).status).toBe(403)
     expect((await be(admin, 'GET', '/api/okt')).body.superadmin).toEqual({ kan: true, til: null })
@@ -373,10 +395,16 @@ describe('nivåer i et arrangement', () => {
     expect((await be(admin, 'GET', '/api/okt')).body.superadmin).toEqual({ kan: true, til: null })
   })
 
-  it('nekter andre enn en administrator superadmin-modus', async () => {
+  it('nekter andre enn en superadministrator superadmin-modus', async () => {
     const svar = await be(per, 'POST', '/api/superadmin', { på: true })
     expect(svar.status).toBe(403)
-    expect(svar.body.code).toBe('ikke-admin')
+    expect(svar.body.code).toBe('ikke-superadmin')
+    // Heller ikke en administrator: hen skal ikke se løypene i andres løp.
+    const admin = await somBruker('admin')
+    expect((await be(admin, 'POST', '/api/superadmin', { på: true })).status).toBe(403)
+    expect((await be(admin, 'GET', '/api/okt')).body.superadmin).toEqual({ kan: false, til: null })
+    await be(eier, 'PUT', `/api/events/${KODE}/tilganger`, { lenkenivå: 'ingen' })
+    expect((await be(admin, 'GET', `/api/events/${KODE}`)).status).toBe(403)
     expect((await be(per, 'GET', '/api/okt')).body.superadmin).toEqual({ kan: false, til: null })
     expect((await be({}, 'POST', '/api/superadmin', { på: true })).status).toBe(401)
   })
@@ -407,6 +435,33 @@ describe('tilganger fra en annen tjeneste', () => {
     await start(() => [prøvemåte])
     // Tjenesten oppretter arrangementet selv, slik arrangørsystemet gjør.
     expect((await lagArrangement(tjeneste)).status).toBe(201)
+  })
+
+  it('gir nivået fra tjenesten uansett rolle, og slipper ikke en administrator inn uten', async () => {
+    await sendFolk([{ eksternId: 'kari', navn: 'Kari Nordmann', nivå: 'løypelegger' }])
+
+    // En administrator som ikke står i lista fra tjenesten, ser ikke løypene.
+    const admin = await somBruker('admin')
+    expect((await be(admin, 'GET', `/api/events/${KODE}`)).status).toBe(403)
+    expect((await be(admin, 'GET', '/api/arrangementer')).body.arrangementer[0]).toMatchObject({
+      nivå: null,
+      folk: [expect.objectContaining({ navn: 'Kari Nordmann', nivå: 'løypelegger' })],
+    })
+
+    // Kari gjøres til administrator før hun har logget inn: nivået i løpet er
+    // fortsatt det tjenesten ga, og rollen står klar ved innloggingen.
+    const kariId = (await liste()).folk[0]!.brukerId
+    expect((await be(admin, 'PUT', `/api/brukere/${kariId}`, { rolle: 'admin' })).status).toBe(200)
+    const kari = await somBruker('kari')
+    expect((await be(kari, 'GET', '/api/okt')).body.bruker).toMatchObject({ id: kariId, rolle: 'admin' })
+    expect((await be(kari, 'GET', `/api/events/${KODE}/tilgang`)).body.nivå).toBe('løypelegger')
+
+    // Og en som er administrator, får nivået tjenesten gir, som alle andre.
+    await sendFolk([
+      { eksternId: 'kari', navn: 'Kari Nordmann', nivå: 'løypelegger' },
+      { eksternId: 'admin', navn: 'admin', nivå: 'felt' },
+    ])
+    expect((await be(admin, 'GET', `/api/events/${KODE}/tilgang`)).body.nivå).toBe('felt')
   })
 
   it('gir tilgang til en som ikke har logget inn ennå, og stenger delelenka', async () => {
@@ -565,7 +620,7 @@ describe('arrangementene følger brukeren', () => {
     })
   })
 
-  it('viser en administrator alt på serveren, men bare i superadmin-modus', async () => {
+  it('viser en superadministrator alt på serveren, men bare i superadmin-modus', async () => {
     // Et arrangement fra tida med felles passord: ingen eier, ingen i lista.
     await start((portvakt) => [passordmåte(portvakt), prøvemåte], false)
     const inn = await be({}, 'POST', '/api/logg-inn', { måte: 'passord', passord: PASSORD })
@@ -580,8 +635,8 @@ describe('arrangementene følger brukeren', () => {
       privat: true,
     })
 
-    // Til vanlig ser administratoren bare sitt eget, som alle andre.
-    const admin = await somBruker('admin')
+    // Til vanlig ser superadministratoren bare sitt eget, som alle andre.
+    const admin = await somBruker('sjef')
     expect((await be(admin, 'GET', '/api/mine-arrangementer')).body.arrangementer).toEqual([])
 
     await be(admin, 'POST', '/api/superadmin', { på: true })
@@ -688,6 +743,257 @@ describe('arrangementene følger brukeren', () => {
   })
 })
 
+describe('roller på tjenesten', () => {
+  const idTil = async (hoder: Hoder) => (await be(hoder, 'GET', '/api/okt')).body.bruker.id as string
+
+  it('lar en administrator utnevne administratorer, og rollen står etter ny innlogging', async () => {
+    await start(() => [prøvemåte])
+    const admin = await somBruker('admin')
+    const kari = await somBruker('kari')
+    const kariId = await idTil(kari)
+
+    expect((await be(kari, 'GET', '/api/brukere')).status).toBe(403)
+    expect((await be(kari, 'PUT', `/api/brukere/${kariId}`, { rolle: 'admin' })).status).toBe(403)
+
+    const liste = await be(admin, 'PUT', `/api/brukere/${kariId}`, { rolle: 'admin' })
+    expect(liste.status).toBe(200)
+    expect(liste.body.brukere.find((b: any) => b.id === kariId)).toMatchObject({
+      rolle: 'admin',
+      fraKilde: 'medlem',
+      kilde: 'prøve',
+    })
+    // Innloggingen sier fortsatt «medlem», men det som er gitt her, står.
+    const kariIgjen = await somBruker('kari')
+    expect((await be(kariIgjen, 'GET', '/api/okt')).body.bruker).toMatchObject({
+      rolle: 'admin',
+      kartarkiv: true,
+    })
+    expect((await be(kariIgjen, 'GET', '/api/brukere')).status).toBe(200)
+
+    // Og kan tas bort igjen.
+    await be(admin, 'PUT', `/api/brukere/${kariId}`, { rolle: 'medlem' })
+    expect((await be(kariIgjen, 'GET', '/api/okt')).body.bruker.rolle).toBe('medlem')
+    expect((await be(kariIgjen, 'GET', '/api/brukere')).status).toBe(403)
+  })
+
+  it('lar ingen røre superadministratoren eller rollen innloggingen gir', async () => {
+    await start(() => [prøvemåte])
+    const sjef = await somBruker('sjef')
+    const admin = await somBruker('admin')
+    const sjefId = await idTil(sjef)
+    const adminId = await idTil(admin)
+
+    expect((await be(sjef, 'GET', '/api/okt')).body.bruker).toMatchObject({
+      rolle: 'superadmin',
+      kartarkiv: true,
+    })
+    for (const endring of [{ rolle: 'medlem' }, { rolle: 'admin' }, { kartarkiv: false }]) {
+      const svar = await be(admin, 'PUT', `/api/brukere/${sjefId}`, endring)
+      expect(svar.status).toBe(403)
+      expect(svar.body.code).toBe('superadmin')
+    }
+    expect((await be(admin, 'PUT', `/api/brukere/${adminId}`, { rolle: 'superadmin' })).status).toBe(400)
+    // Den som er administrator gjennom innloggingen, kan ikke settes ned her.
+    const ned = await be(sjef, 'PUT', `/api/brukere/${adminId}`, { rolle: 'medlem' })
+    expect(ned.status).toBe(409)
+    expect(ned.body.code).toBe('rolle-fra-kilde')
+    expect((await be(sjef, 'GET', '/api/okt')).body.bruker.rolle).toBe('superadmin')
+  })
+
+  it('legger inn et medlem før første innlogging, så det som gis, står klart', async () => {
+    const medlemmer = new Medlemsliste('prøve', () =>
+      Promise.resolve([{ eksternId: 'nora', navn: 'Nora Ny' }]),
+    )
+    await start(() => [prøvemåte], true, medlemmer)
+    const admin = await somBruker('admin')
+
+    expect((await be(admin, 'POST', '/api/brukere', { eksternId: 'ukjent' })).status).toBe(400)
+    const liste = await be(admin, 'POST', '/api/brukere', { eksternId: 'nora' })
+    expect(liste.status).toBe(201)
+    expect(liste.body.medlemsliste).toBe(true)
+    const nora = liste.body.brukere.find((b: any) => b.navn === 'Nora Ny')
+    expect(nora).toMatchObject({ rolle: 'medlem', kartarkiv: false, sistInne: null })
+    await be(admin, 'PUT', `/api/brukere/${nora.id}`, { kartarkiv: true })
+
+    const inne = await somBruker('nora')
+    expect((await be(inne, 'GET', '/api/okt')).body.bruker).toMatchObject({
+      id: nora.id,
+      rolle: 'medlem',
+      kartarkiv: true,
+    })
+  })
+})
+
+describe('administratorene og arrangementene', () => {
+  let eier: Hoder
+  let admin: Hoder
+
+  beforeEach(async () => {
+    await start(() => [prøvemåte])
+    eier = await somBruker('eier')
+    expect((await lagArrangement(eier)).status).toBe(201)
+    await be(eier, 'PUT', `/api/events/${KODE}/tilganger`, { lenkenivå: 'ingen' })
+    admin = await somBruker('admin')
+  })
+
+  it('viser at arrangementet finnes og hvem som har tilgang, men ikke innholdet', async () => {
+    expect((await be(eier, 'GET', '/api/arrangementer')).status).toBe(403)
+
+    const svar = await be(admin, 'GET', '/api/arrangementer')
+    expect(svar.status).toBe(200)
+    expect(svar.body.arrangementer).toEqual([
+      expect.objectContaining({
+        id: EVENT_ID,
+        title: 'Sommercup',
+        nivå: null,
+        bedt: false,
+        folk: [expect.objectContaining({ navn: 'eier', nivå: 'eier' })],
+      }),
+    ])
+    // Nøkkelen kunne sluppet hen inn gjennom delelenka, og er aldri med.
+    expect(JSON.stringify(svar.body)).not.toContain(KODE)
+    expect((await be(admin, 'GET', `/api/events/${KODE}`)).status).toBe(403)
+    expect((await be(admin, 'GET', '/api/mine-arrangementer')).body.arrangementer).toEqual([])
+  })
+
+  it('lar administratoren be om tilgang, og eieren svare', async () => {
+    const bedt = await be(admin, 'POST', `/api/arrangementer/${EVENT_ID}/foresporsel`, {
+      melding: 'Skal sjekke bakgrunnskartet',
+    })
+    expect(bedt.status).toBe(201)
+    expect(bedt.body.arrangementer[0].bedt).toBe(true)
+    // Å be er ikke å få.
+    expect((await be(admin, 'GET', `/api/events/${KODE}`)).status).toBe(403)
+    expect((await be(eier, 'POST', `/api/arrangementer/${EVENT_ID}/foresporsel`, {})).status).toBe(403)
+
+    const hosEier = await be(eier, 'GET', '/api/tilgangsforesporsler')
+    expect(hosEier.body.forespørsler).toEqual([
+      expect.objectContaining({
+        shareCode: KODE,
+        title: 'Sommercup',
+        navn: 'admin',
+        melding: 'Skal sjekke bakgrunnskartet',
+      }),
+    ])
+    // Andre får ikke spørsmålet, og kan ikke svare på det.
+    expect((await be(admin, 'GET', '/api/tilgangsforesporsler')).body.forespørsler).toEqual([])
+    const { brukerId } = hosEier.body.forespørsler[0]
+    const sti = `/api/events/${KODE}/tilgangsforesporsler/${brukerId}`
+    expect((await be(admin, 'POST', sti, { nivå: 'eier' })).status).toBe(403)
+
+    const gitt = await be(eier, 'POST', sti, { nivå: 'innsyn' })
+    expect(gitt.status).toBe(200)
+    expect(gitt.body.forespørsler).toEqual([])
+    expect((await be(admin, 'GET', `/api/events/${KODE}`)).status).toBe(200)
+    expect((await be(admin, 'GET', '/api/arrangementer')).body.arrangementer[0]).toMatchObject({
+      nivå: 'innsyn',
+      bedt: false,
+    })
+    // Den som alt er inne, har ingenting å be om.
+    expect(
+      (await be(admin, 'POST', `/api/arrangementer/${EVENT_ID}/foresporsel`, {})).body.code,
+    ).toBe('har-tilgang')
+    expect((await be(eier, 'POST', sti, { nivå: 'innsyn' })).status).toBe(404)
+  })
+
+  it('slipper ikke administratoren inn når eieren avslår', async () => {
+    await be(admin, 'POST', `/api/arrangementer/${EVENT_ID}/foresporsel`, {})
+    const { brukerId } = (await be(eier, 'GET', '/api/tilgangsforesporsler')).body.forespørsler[0]
+    const avslått = await be(eier, 'POST', `/api/events/${KODE}/tilgangsforesporsler/${brukerId}`, {})
+    expect(avslått.body.forespørsler).toEqual([])
+    expect((await be(admin, 'GET', `/api/events/${KODE}`)).status).toBe(403)
+    expect((await be(admin, 'GET', '/api/arrangementer')).body.arrangementer[0].bedt).toBe(false)
+  })
+
+  it('legger et slettet arrangement i papirkurven, der det ikke finnes for noen', async () => {
+    expect((await be(eier, 'POST', `/api/events/${KODE}/revisions`, løype)).status).toBeLessThan(300)
+    store.skrivFil(løype.id, Buffer.from('løyper'))
+
+    expect((await be(eier, 'DELETE', `/api/arrangementer/${EVENT_ID}`)).status).toBe(403)
+    const svar = await be(admin, 'DELETE', `/api/arrangementer/${EVENT_ID}`)
+    expect(svar.status).toBe(200)
+    expect(svar.body.arrangementer).toEqual([])
+    expect(svar.body.papirkurv).toEqual([
+      expect.objectContaining({ id: EVENT_ID, title: 'Sommercup', slettetAv: 'admin' }),
+    ])
+    // Arrangørsystemet får beskjed, så koblingen der kan ryddes bort.
+    expect(arrangementsvarsler).toEqual([['slettet', EVENT_ID]])
+
+    // Borte for alle, også eieren, men ingenting er slettet ennå.
+    expect((await be(eier, 'GET', `/api/events/${KODE}`)).status).toBe(404)
+    expect((await be(eier, 'GET', `/api/events/${KODE}/tilgang`)).status).toBe(404)
+    expect((await be(eier, 'GET', '/api/mine-arrangementer')).body.arrangementer).toEqual([])
+    expect((await be(eier, 'GET', '/api/tilgangsforesporsler')).body.forespørsler).toEqual([])
+    expect(store.harFil(løype.id)).toBe(true)
+    expect((await be(admin, 'DELETE', `/api/arrangementer/${EVENT_ID}`)).status).toBe(404)
+    // En enhet som har løpet, kan ikke dele det på nytt over det som ligger der.
+    const påNytt = await lagArrangement(eier)
+    expect(påNytt.status).toBe(409)
+    expect(påNytt.body.code).toBe('i-papirkurven')
+  })
+
+  it('gjenoppretter arrangementet slik det var', async () => {
+    expect((await be(eier, 'POST', `/api/events/${KODE}/revisions`, løype)).status).toBeLessThan(300)
+    store.skrivFil(løype.id, Buffer.from('løyper'))
+    await be(admin, 'DELETE', `/api/arrangementer/${EVENT_ID}`)
+
+    const sti = `/api/arrangementer/${EVENT_ID}/gjenopprett`
+    expect((await be(eier, 'POST', sti)).status).toBe(403)
+    const svar = await be(admin, 'POST', sti)
+    expect(svar.status).toBe(200)
+    expect(svar.body.papirkurv).toEqual([])
+    expect(svar.body.arrangementer).toEqual([
+      expect.objectContaining({
+        id: EVENT_ID,
+        folk: [expect.objectContaining({ navn: 'eier', nivå: 'eier' })],
+      }),
+    ])
+    expect(arrangementsvarsler).toEqual([
+      ['slettet', EVENT_ID],
+      ['gjenopprettet', EVENT_ID],
+    ])
+
+    expect((await be(eier, 'GET', `/api/events/${KODE}`)).status).toBe(200)
+    expect((await be(eier, 'GET', `/api/events/${KODE}/tilgang`)).body.nivå).toBe('eier')
+    expect(store.lesFil(løype.id)?.toString()).toBe('løyper')
+    // Administratoren er fortsatt utenfor.
+    expect((await be(admin, 'GET', `/api/events/${KODE}`)).status).toBe(403)
+    expect((await be(admin, 'POST', sti)).status).toBe(404)
+  })
+
+  it('sletter for godt det som har ligget i papirkurven i 30 dager', async () => {
+    expect((await be(eier, 'POST', `/api/events/${KODE}/revisions`, løype)).status).toBeLessThan(300)
+    store.skrivFil(løype.id, Buffer.from('løyper'))
+    await be(admin, 'DELETE', `/api/arrangementer/${EVENT_ID}`)
+    const døgn = 24 * 60 * 60 * 1000
+
+    expect(store.tømPapirkurven(Date.now() + 29 * døgn)).toBe(0)
+    expect(store.harFil(løype.id)).toBe(true)
+    expect(store.tømPapirkurven(Date.now() + 31 * døgn)).toBe(1)
+    expect(store.harFil(løype.id)).toBe(false)
+    expect(store.papirkurv()).toEqual([])
+    expect((await be(admin, 'POST', `/api/arrangementer/${EVENT_ID}/gjenopprett`)).status).toBe(404)
+    // Nå er id-en og nøkkelen ledige igjen.
+    expect((await lagArrangement(eier)).status).toBe(201)
+  })
+
+  it('skjuler klokkeløpene i et arrangement som ligger i papirkurven', async () => {
+    const klokkeløp = new Klokkeløplager(store.db)
+    store.db
+      .prepare(
+        `insert into klokkelop (id, event_id, kode, tittel, radius, loyper, opprettet, utloper)
+         values ('lop1', ?, '123456', 'Treningsløp', 20, '[]', 1, 9999999999999)`,
+      )
+      .run(EVENT_ID)
+    expect(klokkeløp.alle()).toHaveLength(1)
+    await be(admin, 'DELETE', `/api/arrangementer/${EVENT_ID}`)
+    expect(klokkeløp.alle()).toEqual([])
+    expect(klokkeløp.finn('lop1')).toBeNull()
+    await be(admin, 'POST', `/api/arrangementer/${EVENT_ID}/gjenopprett`)
+    expect(klokkeløp.alle()).toHaveLength(1)
+  })
+})
+
 describe('oppsettet fra miljøet', () => {
   beforeEach(async () => {
     await start(() => [prøvemåte])
@@ -707,9 +1013,18 @@ describe('oppsettet fra miljøet', () => {
       nøkkel: 'n',
       organisasjonId: '189',
       adminRoller: ['2'],
-      adminPersoner: [],
+      superadminPersoner: [],
       url: 'https://e.test',
     })
+    // Superadministratorene pekes ut i miljøet, også under det gamle navnet.
+    expect(
+      lesEventorOppsett({
+        EVENTOR_API_KEY: 'n',
+        EVENTOR_ORGANISATION_ID: '189',
+        EVENTOR_SUPERADMIN_PERSONER: '4711',
+        EVENTOR_ADMIN_PERSONER: '4712, 4711',
+      }).superadminPersoner,
+    ).toEqual(['4711', '4712'])
   })
 })
 
@@ -735,7 +1050,7 @@ describe('kartarkivet', () => {
     return { status: svar.status, body: await svar.json() }
   }
 
-  it('er bare for administratorene til kartet settes til alle innloggede', async () => {
+  it('er bare for administratorene til kartet legges ut og brukeren har fått kartarkivet', async () => {
     await start(() => [prøvemåte])
     const admin = await somBruker('admin')
     const medlem = await somBruker('kari')
@@ -766,12 +1081,91 @@ describe('kartarkivet', () => {
 
     expect((await be(medlem, 'PUT', `/api/kartarkiv/${id}`, { synlig: 'alle' })).status).toBe(403)
     expect((await be(admin, 'PUT', `/api/kartarkiv/${id}`, { synlig: 'alle' })).status).toBe(200)
+    // Å være innlogget er ikke nok: en administrator må ha gitt kartarkivet.
+    expect((await be(medlem, 'GET', '/api/kartarkiv')).body.kart).toEqual([])
+    expect((await fetch(`${base}/api/kartarkiv/${id}/fil`, { headers: medlem })).status).toBe(404)
+    const kari = (await be(medlem, 'GET', '/api/okt')).body.bruker
+    expect(kari.kartarkiv).toBe(false)
+    expect((await be(medlem, 'PUT', `/api/brukere/${kari.id}`, { kartarkiv: true })).status).toBe(403)
+    expect((await be(admin, 'PUT', `/api/brukere/${kari.id}`, { kartarkiv: true })).status).toBe(200)
+    expect((await be(medlem, 'GET', '/api/okt')).body.bruker.kartarkiv).toBe(true)
     expect((await be(medlem, 'GET', '/api/kartarkiv')).body.kart).toHaveLength(1)
     expect((await fetch(`${base}/api/kartarkiv/${id}/fil`, { headers: medlem })).status).toBe(200)
 
     expect((await be(medlem, 'DELETE', `/api/kartarkiv/${id}`)).status).toBe(403)
     expect((await be(admin, 'DELETE', `/api/kartarkiv/${id}`)).body.kart).toEqual([])
     expect((await fetch(`${base}/api/kartarkiv/${id}/fil`, { headers: admin })).status).toBe(404)
+  })
+
+  it('henter eiendommene fra Kartverket og tar vare på grunneierne', async () => {
+    let spurt = 0
+    const henter = new Eiendomshenter({
+      fetch: (async () => {
+        spurt++
+        return new Response(GML)
+      }) as unknown as typeof fetch,
+    })
+    await start(() => [prøvemåte], true, undefined, henter)
+    const admin = await somBruker('admin')
+    const medlem = await somBruker('kari')
+    // Den som ikke ser kartarkivet, får ikke bruke serveren til å spørre Kartverket.
+    expect((await be(medlem, 'POST', '/api/kartarkiv/eiendommer', { omriss: OMRISS })).status).toBe(403)
+    expect(spurt).toBe(0)
+    const svar = await be(admin, 'POST', '/api/kartarkiv/eiendommer', { omriss: OMRISS })
+    expect(svar.status).toBe(200)
+    expect(svar.body.eiendommer.map((e: { nøkkel: string }) => e.nøkkel)).toEqual(['3201-44/3/0/0'])
+
+    const id = (await lastOpp(admin, medOmriss('navn=Kolsås&filnavn=kolsas.ocd'))).body.id as string
+    const eiendom = svar.body.eiendommer[0]
+    const endret = await be(admin, 'PUT', `/api/kartarkiv/${id}`, {
+      grunneiere: [{ ...eiendom, teiger: undefined, eier: 'Ola Nordmann', kontakt: '', merknad: '' }],
+    })
+    expect(endret.body.kart[0].grunneiere).toEqual([
+      expect.objectContaining({ nøkkel: '3201-44/3/0/0', eier: 'Ola Nordmann', bruksnavn: 'Nordre Haugen & Co' }),
+    ])
+    // Teigene tas ikke vare på, bare eiendommen.
+    expect(endret.body.kart[0].grunneiere[0].teiger).toBeUndefined()
+  })
+
+  it('gir den som bare kan bruke kartene, fila til appen, men ikke til nedlasting', async () => {
+    await start(() => [prøvemåte])
+    const admin = await somBruker('admin')
+    const medlem = await somBruker('kari')
+    const id = (await lastOpp(admin, medOmriss('navn=Kolsås&filnavn=kolsas.ocd&synlig=alle'))).body
+      .id as string
+    const kari = (await be(medlem, 'GET', '/api/okt')).body.bruker
+    // Uten kartarkivet er det ingen kartfiler å laste ned.
+    expect((await be(medlem, 'GET', '/api/okt')).body.kartfiler).toBe(false)
+    expect((await be(admin, 'GET', '/api/okt')).body.kartfiler).toBe(true)
+
+    // De som alt hadde kartarkivet, kan laste ned som før.
+    await be(admin, 'PUT', `/api/brukere/${kari.id}`, { kartarkiv: true })
+    expect((await be(medlem, 'GET', '/api/okt')).body).toMatchObject({
+      kartfiler: true,
+      bruker: { kartarkiv: true, kartfiler: true },
+    })
+    const full = await fetch(`${base}/api/kartarkiv/${id}/fil`, { headers: medlem })
+    expect(full.headers.get('content-disposition')).toContain('kolsas.ocd')
+
+    expect((await be(admin, 'PUT', `/api/brukere/${kari.id}`, { kartfiler: 'ja' })).status).toBe(400)
+    expect((await be(medlem, 'PUT', `/api/brukere/${kari.id}`, { kartfiler: true })).status).toBe(403)
+    const liste = await be(admin, 'PUT', `/api/brukere/${kari.id}`, { kartfiler: false })
+    expect(liste.body.brukere.find((b: { id: string }) => b.id === kari.id)).toMatchObject({
+      kartarkiv: true,
+      kartfiler: false,
+    })
+    expect((await be(medlem, 'GET', '/api/okt')).body).toMatchObject({
+      kartfiler: false,
+      bruker: { kartarkiv: true, kartfiler: false },
+    })
+    // Appen får fila for å tegne kartet, men uten filnavn, og nettleseren skal
+    // ikke ta vare på den.
+    const bruk = await fetch(`${base}/api/kartarkiv/${id}/fil`, { headers: medlem })
+    expect(bruk.status).toBe(200)
+    expect(new Uint8Array(await bruk.arrayBuffer())).toEqual(OCAD)
+    expect(bruk.headers.get('content-disposition')).toBeNull()
+    expect(bruk.headers.get('cache-control')).toContain('no-store')
+    expect(bruk.headers.get('etag')).toBeNull()
   })
 
   it('tar bare inn kart som er georeferert', async () => {
@@ -973,5 +1367,294 @@ describe('kartarkivet', () => {
   it('er stengt for den som ikke er logget inn', async () => {
     await start(() => [prøvemåte])
     expect((await be({}, 'GET', '/api/kartarkiv')).status).toBe(401)
+  })
+})
+
+describe('kartarkivet og engangsløypene for et kartarkiv utenfor appen', () => {
+  const OCAD = new Uint8Array([0xad, 0x0c, 0x12, 0x00, 1, 2, 3, 4])
+  const OMRISS = [
+    [10.48, 59.91],
+    [10.52, 59.91],
+    [10.52, 59.93],
+    [10.48, 59.93],
+  ]
+  const HJØRNER = { nw: [59.93, 10.48], ne: [59.93, 10.52], se: [59.91, 10.52], sw: [59.91, 10.48] }
+  const JPEG = Buffer.from(lagJpeg(3000, 2000))
+  const TJENESTEN: Hoder = { authorization: `Bearer ${TJENESTE}` }
+  const LØYPER = [
+    {
+      id: '1',
+      navn: 'Kort',
+      lengde: 1800,
+      poengloep: false,
+      poster: [
+        ['S1', 59.92, 10.49, 's'],
+        ['31', 59.921, 10.495, 'p'],
+        ['F1', 59.922, 10.5, 'm'],
+      ],
+      bilde: { bredde: 3000, hoyde: 2000, hjorner: HJØRNER },
+    },
+  ]
+
+  /** Laster opp bildet av en løype i en engangsløype, som appen gjør. */
+  const lastOppBilde = async (hoder: Hoder, id: string, løype: string, jpeg: Uint8Array, type = 'image/jpeg') => {
+    const svar = await fetch(`${base}/api/engangsloyper/${id}/bilder/${løype}`, {
+      method: 'PUT',
+      headers: { ...hoder, 'Content-Type': type },
+      body: new Blob([jpeg as Uint8Array<ArrayBuffer>]),
+    })
+    const tekst = await svar.text()
+    return { status: svar.status, body: tekst ? JSON.parse(tekst) : null }
+  }
+  /** Bildet slik kartarkivet henter det. */
+  const hentBilde = (id: string, fil: string, hoder: Hoder = TJENESTEN) =>
+    fetch(`${base}/api/tjeneste/engangsloyper/${id}/bilder/${fil}`, { headers: hoder })
+
+  /** Som `prøvemåte`, men brukerne kommer fra Eventor, med brukernavnet som personen. */
+  const eventormåte: Innloggingsmåte = {
+    ...prøvemåte,
+    loggInn: async (svar) => {
+      const ut = await prøvemåte.loggInn(svar)
+      return ut.slag === 'bruker' ? { ...ut, person: { ...ut.person, kilde: 'eventor' } } : ut
+    },
+  }
+
+  const lastOpp = async (hoder: Hoder, navn: string, synlig: string) => {
+    const q = new URLSearchParams({ navn, filnavn: `${navn}.ocd`, synlig, omriss: JSON.stringify(OMRISS) })
+    const svar = await fetch(`${base}/api/kartarkiv?${q}`, {
+      method: 'POST',
+      headers: { ...hoder, 'Content-Type': 'application/octet-stream' },
+      body: new Blob([OCAD]),
+    })
+    expect(svar.status).toBe(201)
+    return ((await svar.json()) as { id: string }).id
+  }
+
+  /** Starter med Eventor-brukere, et utlagt kart og et som bare administratorene ser. */
+  async function medKart(medlemmer?: Medlemsliste) {
+    await start(() => [eventormåte], true, medlemmer, undefined, {
+      engangsløyper: new Engangsløypelager(store.db, { nå: () => Date.now() + framover }),
+    })
+    const admin = await somBruker('admin')
+    const utlagt = await lastOpp(admin, 'Kolsås', 'alle')
+    const skjult = await lastOpp(admin, 'Hemmelig', 'admin')
+    /** Gir brukeren en rett i appen, som en administrator gjør i Brukere. */
+    const gi = async (hoder: Hoder, endring: Record<string, unknown>) => {
+      const id = (await be(hoder, 'GET', '/api/okt')).body.bruker.id as string
+      expect((await be(admin, 'PUT', `/api/brukere/${id}`, endring)).status).toBe(200)
+    }
+    return { admin, utlagt, skjult, gi }
+  }
+
+  it('gir en person kartene hen ser i kartarkivet i appen, uten bilder', async () => {
+    const { utlagt, skjult, gi } = await medKart()
+    const liste = (person: string, hoder = TJENESTEN) => be(hoder, 'GET', `/api/tjeneste/eventor/${person}/kartarkiv`)
+
+    // Uten medlemsliste er et medlem en som har vært innom med Eventor. Det
+    // er ikke nok: kartene følger retten til kartarkivet i appen.
+    expect((await liste('4711')).body).toEqual({ kart: [] })
+    const kari = await somBruker('4711')
+    expect((await liste('4711')).body).toEqual({ kart: [] })
+    await gi(kari, { kartarkiv: true })
+    expect((await liste('4711')).body).toEqual({
+      kart: [{ id: utlagt, navn: 'Kolsås', beskrivelse: '', malestokk: null, omriss: OMRISS }],
+    })
+    expect((await liste('47x11')).body).toEqual({ kart: [] })
+    // En administrator ser også kartene som bare er for administratorene.
+    const per = await somBruker('4720')
+    await gi(per, { rolle: 'admin' })
+    expect((await liste('4720')).body.kart.map((k: { id: string }) => k.id).sort()).toEqual([utlagt, skjult].sort())
+    // Bare tjenesten.
+    expect((await liste('4711', kari)).status).toBe(403)
+    expect((await liste('4711', {})).status).toBe(401)
+
+
+    // Bakgrunnsbildene fra før finnes ikke lenger.
+    expect((await be(TJENESTEN, 'GET', `/api/tjeneste/eventor/4711/kartarkiv/${utlagt}/bilde.jpg`)).status).toBe(404)
+  })
+
+  it('slår opp medlemskapet i medlemslista når den finnes', async () => {
+    const medlemmer = new Medlemsliste('eventor', () => Promise.resolve([{ eksternId: '4713', navn: 'Per' }]))
+    const { gi } = await medKart(medlemmer)
+    await gi(await somBruker('4711'), { kartarkiv: true })
+    const liste = (person: string) => be(TJENESTEN, 'GET', `/api/tjeneste/eventor/${person}/kartarkiv`)
+    // I lista, men aldri innom: ingen rett i appen, så ingen kart.
+    expect((await liste('4713')).body.kart).toEqual([])
+    await gi(await somBruker('4713'), { kartarkiv: true })
+    expect((await liste('4713')).body.kart).toHaveLength(1)
+    // Retten til kartarkivet, men ikke i lista (gått ut av klubben): ingen kart.
+    expect((await liste('4711')).body.kart).toEqual([])
+  })
+
+  it('lar kartarkivet bestille, hente og slette en engangsløype for et medlem', async () => {
+    const { admin, utlagt, skjult, gi } = await medKart()
+    const kari = await somBruker('4711')
+    const ola = await somBruker('4712')
+    // Uten retten til kartarkivet: ingen engangsløype.
+    const uten = { kart: utlagt, tittel: 'x', tilbake: 'https://kart.example.org/' }
+    expect((await be(TJENESTEN, 'POST', '/api/tjeneste/eventor/4711/engangsloyper', uten)).status).toBe(404)
+    // Kari får bare bruke kartene, ikke laste dem ned.
+    await gi(kari, { kartarkiv: true, kartfiler: false })
+    const bestill = (person: string, kropp: unknown, hoder = TJENESTEN) =>
+      be(hoder, 'POST', `/api/tjeneste/eventor/${person}/engangsloyper`, kropp)
+    const gyldig = { kart: utlagt, tittel: 'Intervaller', tilbake: 'https://kart.example.org/tilbake?x=1' }
+
+    expect((await bestill('4711', gyldig, kari)).status).toBe(403)
+    expect((await bestill('4711', { ...gyldig, tilbake: 'javascript:alert(1)' })).status).toBe(400)
+    expect((await bestill('4711', { ...gyldig, tilbake: '/relativ' })).status).toBe(400)
+    expect((await bestill('4711', { ...gyldig, tilbake: `https://kart.example.org/${'x'.repeat(500)}` })).status).toBe(400)
+    expect((await bestill('4711', { ...gyldig, tittel: 'x'.repeat(201) })).status).toBe(400)
+    expect((await bestill('4711', { ...gyldig, kart: skjult })).status).toBe(404)
+    expect((await bestill('9999', gyldig)).status).toBe(404)
+    expect((await bestill('4711', { ...gyldig, kart: 'finnes-ikke' })).status).toBe(404)
+
+    const bestilt = await bestill('4711', gyldig)
+    expect(bestilt.status).toBe(201)
+    const id = bestilt.body.id as string
+    expect(id).toMatch(/^[\w-]{22}$/)
+    expect(bestilt.body).toEqual({ id, sti: `/engangsloype/${id}` })
+    // Uten tittel får den navnet på kartet.
+    expect((await be(kari, 'GET', `/api/engangsloyper/${(await bestill('4711', { ...gyldig, tittel: ' ' })).body.id}`)).body.tittel).toBe('Kolsås')
+
+    // Bare personen selv ser bestillingen, og kan sende løypene.
+    expect((await be(ola, 'GET', `/api/engangsloyper/${id}`)).status).toBe(404)
+    // Heller ikke en administrator.
+    expect((await be(admin, 'GET', `/api/engangsloyper/${id}`)).status).toBe(404)
+    expect((await be(TJENESTEN, 'GET', `/api/engangsloyper/${id}`)).status).toBe(404)
+    expect((await be(ola, 'PUT', `/api/engangsloyper/${id}/loyper`, { loyper: LØYPER })).status).toBe(404)
+    expect((await be(kari, 'GET', `/api/engangsloyper/${id}`)).body).toEqual({
+      id,
+      kart: utlagt,
+      tittel: 'Intervaller',
+      tilbake: gyldig.tilbake,
+      sendt: false,
+    })
+
+    // Kari får bare bruke kartene: fila til kartet hun skal legge løypa på er låst.
+    const fil = await fetch(`${base}/api/kartarkiv/${utlagt}/fil`, { headers: kari })
+    expect(fil.status).toBe(200)
+    expect(fil.headers.get('cache-control')).toBe('private, no-store')
+    expect(fil.headers.get('content-disposition')).toBeNull()
+    expect(new Uint8Array(await fil.arrayBuffer())).toEqual(OCAD)
+    expect((await fetch(`${base}/api/kartarkiv/${utlagt}/fil`, { headers: ola })).status).toBe(404)
+    expect((await fetch(`${base}/api/kartarkiv/${skjult}/fil`, { headers: kari })).status).toBe(404)
+
+    const hent = () => be(TJENESTEN, 'GET', `/api/tjeneste/engangsloyper/${id}`)
+    expect((await be(kari, 'GET', `/api/tjeneste/engangsloyper/${id}`)).status).toBe(403)
+    expect((await hent()).body).toEqual({ id, kart: utlagt, tittel: 'Intervaller', sendt: false, loyper: [] })
+
+    // Det som ikke kan være løyper, avvises.
+    const send = (loyper: unknown) => be(kari, 'PUT', `/api/engangsloyper/${id}/loyper`, { loyper })
+    expect((await send(null)).status).toBe(400)
+    expect((await send([{ ...LØYPER[0], poster: [['31', Number.NaN, 10, 'p']] }])).status).toBe(400)
+    expect((await send([{ ...LØYPER[0], poster: [['31', 59.9, 10.5, 'x']] }])).status).toBe(400)
+    expect((await send([{ ...LØYPER[0], poster: [['31', 91, 10.5, 'p']] }])).status).toBe(400)
+    expect((await send(Array.from({ length: 51 }, () => LØYPER[0]))).status).toBe(400)
+    expect((await send([{ ...LØYPER[0], poster: Array.from({ length: 201 }, () => LØYPER[0]!.poster[1]) }])).status).toBe(400)
+    expect((await send([{ ...LØYPER[0], bilde: undefined }])).status).toBe(400)
+    expect((await send([{ ...LØYPER[0], id: 'a.b' }])).status).toBe(400)
+    // Uten bildet lastet opp.
+    expect((await send(LØYPER)).body.code).toBe('mangler-bilde')
+
+    // Bildet: bare personen selv, bare et JPEG, og ikke for stort.
+    expect((await lastOppBilde(ola, id, '1', JPEG)).status).toBe(404)
+    expect((await lastOppBilde(TJENESTEN, id, '1', JPEG)).status).toBe(404)
+    expect((await lastOppBilde(kari, id, '1', JPEG, 'image/png')).status).toBe(415)
+    expect((await lastOppBilde(kari, id, '1', new Uint8Array([0x89, 0x50, 0x4e, 0x47]))).status).toBe(400)
+    expect((await lastOppBilde(kari, id, '1', new Uint8Array([0xff, 0xd8, 0xff, 0xd9]))).status).toBe(400)
+    expect((await lastOppBilde(kari, id, '1', lagJpeg(8193, 10))).status).toBe(400)
+    expect((await lastOppBilde(kari, id, '1', lagJpeg(8000, 8000))).status).toBe(400)
+    expect((await lastOppBilde(kari, id, 'a.b', JPEG)).status).toBe(400)
+    const forStort = new Uint8Array(25 * 1024 * 1024 + 1)
+    forStort.set(JPEG)
+    expect((await lastOppBilde(kari, id, '1', forStort)).status).toBe(413)
+    // Størrelsen leses av fila, og må stemme med den løypene oppgir.
+    expect((await lastOppBilde(kari, id, '1', lagJpeg(3000, 1999))).body).toEqual({ bredde: 3000, hoyde: 1999 })
+    expect((await send(LØYPER)).body.code).toBe('feil-bildestorrelse')
+    expect((await lastOppBilde(kari, id, '1', JPEG)).body).toEqual({ bredde: 3000, hoyde: 2000 })
+    // Hjørner som ikke kan være et kart.
+    const vidt = { ...HJØRNER, ne: [59.93, 11.2] }
+    expect((await send([{ ...LØYPER[0], bilde: { ...LØYPER[0]!.bilde, hjorner: vidt } }])).status).toBe(400)
+
+    expect((await send(LØYPER)).status).toBe(204)
+    expect((await be(kari, 'GET', `/api/engangsloyper/${id}`)).body.sendt).toBe(true)
+    expect((await hent()).body).toEqual({ id, kart: utlagt, tittel: 'Intervaller', sendt: true, loyper: LØYPER })
+
+    // Kartarkivet henter bildet med tjenestenøkkelen, og bare med den.
+    const bilde = await hentBilde(id, '1.jpg')
+    expect(bilde.status).toBe(200)
+    expect(bilde.headers.get('content-type')).toBe('image/jpeg')
+    expect(bilde.headers.get('cache-control')).toBe('no-store')
+    expect(Buffer.from(await bilde.arrayBuffer())).toEqual(JPEG)
+    expect((await hentBilde(id, '1.jpg', kari)).status).toBe(403)
+    expect((await hentBilde(id, '1.jpg', {})).status).toBe(401)
+    expect((await hentBilde(id, '2.jpg')).status).toBe(404)
+    expect((await hentBilde(id, '1')).status).toBe(404)
+    expect((await hentBilde('abcdefghijklmnopqrstuv', '1.jpg')).status).toBe(404)
+
+    // Sendes løypene på nytt uten løype 1, forsvinner bildet av den.
+    expect((await lastOppBilde(kari, id, 'kart', JPEG)).status).toBe(200)
+    const heleKartet = { id: 'kart', navn: '', lengde: 0, poengloep: false, poster: [], bilde: LØYPER[0]!.bilde }
+    expect((await send([heleKartet])).status).toBe(204)
+    expect((await hent()).body.loyper).toEqual([heleKartet])
+    expect((await hentBilde(id, '1.jpg')).status).toBe(404)
+    expect((await hentBilde(id, 'kart.jpg')).status).toBe(200)
+    expect(store.db.prepare('select loype from engangsbilder where engangs_id = ?').all(id)).toEqual([
+      { loype: 'kart' },
+    ])
+
+    // Kartarkivet sletter den når den er hentet; et nytt forsøk går også.
+    expect((await be(kari, 'DELETE', `/api/tjeneste/engangsloyper/${id}`)).status).toBe(403)
+    expect((await be(TJENESTEN, 'DELETE', `/api/tjeneste/engangsloyper/${id}`)).status).toBe(204)
+    expect((await be(TJENESTEN, 'DELETE', `/api/tjeneste/engangsloyper/${id}`)).status).toBe(204)
+    expect((await hent()).status).toBe(404)
+    expect((await be(kari, 'GET', `/api/engangsloyper/${id}`)).status).toBe(404)
+    // Bildene er slettet med den.
+    expect((await hentBilde(id, 'kart.jpg')).status).toBe(404)
+    expect(store.db.prepare('select count(*) as n from engangsbilder').get()).toEqual({ n: 0 })
+  })
+
+  it('tar høyst femti bilder i en engangsløype', async () => {
+    const { utlagt, gi } = await medKart()
+    const kari = await somBruker('4711')
+    await gi(kari, { kartarkiv: true })
+    const id = (
+      await be(TJENESTEN, 'POST', '/api/tjeneste/eventor/4711/engangsloyper', {
+        kart: utlagt,
+        tilbake: 'https://kart.example.org/',
+      })
+    ).body.id as string
+    const liten = lagJpeg(2, 1)
+    for (let i = 0; i < 50; i++) expect((await lastOppBilde(kari, id, `l${i}`, liten)).status).toBe(200)
+    expect((await lastOppBilde(kari, id, 'l50', liten)).body.code).toBe('for-mange-bilder')
+    // Et nytt bilde av en løype som har et, går.
+    expect((await lastOppBilde(kari, id, 'l0', liten)).status).toBe(200)
+  })
+
+  it('sletter en engangsløype etter et døgn, og tar fila fra personen igjen', async () => {
+    const { utlagt, gi } = await medKart()
+    const kari = await somBruker('4711')
+    await gi(kari, { kartarkiv: true })
+    const bestilt = await be(TJENESTEN, 'POST', '/api/tjeneste/eventor/4711/engangsloyper', {
+      kart: utlagt,
+      tittel: 'Sprint',
+      tilbake: 'http://localhost:8080/kart',
+    })
+    const id = bestilt.body.id as string
+    // Retten tas fra henne etter bestillingen: fila får hun da bare gjennom engangsløypa.
+    await gi(kari, { kartarkiv: false })
+    framover = 23 * 60 * 60 * 1000
+    expect((await be(kari, 'GET', `/api/engangsloyper/${id}`)).status).toBe(200)
+    expect((await fetch(`${base}/api/kartarkiv/${utlagt}/fil`, { headers: kari })).status).toBe(200)
+    expect((await lastOppBilde(kari, id, '1', JPEG)).status).toBe(200)
+    expect((await be(kari, 'PUT', `/api/engangsloyper/${id}/loyper`, { loyper: LØYPER })).status).toBe(204)
+    expect((await hentBilde(id, '1.jpg')).status).toBe(200)
+    framover = 25 * 60 * 60 * 1000
+    expect((await be(kari, 'GET', `/api/engangsloyper/${id}`)).status).toBe(404)
+    expect((await be(TJENESTEN, 'GET', `/api/tjeneste/engangsloyper/${id}`)).status).toBe(404)
+    expect((await hentBilde(id, '1.jpg')).status).toBe(404)
+    expect(store.db.prepare('select count(*) as n from engangsbilder').get()).toEqual({ n: 0 })
+    expect((await fetch(`${base}/api/kartarkiv/${utlagt}/fil`, { headers: kari })).status).toBe(404)
+    expect((await be(TJENESTEN, 'GET', '/api/tjeneste/engangsloyper/ikke-en-id')).status).toBe(404)
   })
 })

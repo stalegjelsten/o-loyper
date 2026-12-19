@@ -67,6 +67,12 @@ export interface Konfig {
    * `./kildekode.tar.gz`).
    */
   kildekode: { url: string | undefined; fil: string }
+  /**
+   * Antall betrodde omvendte proxier foran serveren (`ANTALL_PROXIER`, standard 1).
+   * Brukes for å lese riktig ledd fra høyre i `X-Forwarded-For` uten at en klient
+   * kan forfalske avsenderadressen. `0` stoler ikke på videresendte hoder.
+   */
+  antallProxier: number
 }
 
 /** Et oppsett serveren ikke kan starte med. Meldingen er til verten. */
@@ -84,6 +90,15 @@ function port(rå: string | undefined): number {
   const n = Number(rå)
   if (!Number.isInteger(n) || n < 1 || n > 65535) {
     throw new Konfigfeil(`PORT «${rå}» er ikke et portnummer.`)
+  }
+  return n
+}
+
+function antallProxier(rå: string | undefined): number {
+  if (!rå) return 1
+  const n = Number(rå)
+  if (!Number.isInteger(n) || n < 0 || n > 10) {
+    throw new Konfigfeil(`ANTALL_PROXIER «${rå}» må være et heltall mellom 0 og 10.`)
   }
   return n
 }
@@ -225,6 +240,7 @@ export function lesKonfig(miljø: Miljø): { konfig: Konfig; advarsler: string[]
         url: tekst(miljø, 'KILDEKODE_URL'),
         fil: tekst(miljø, 'KILDEKODE_FIL') ?? './kildekode.tar.gz',
       },
+      antallProxier: antallProxier(tekst(miljø, 'ANTALL_PROXIER')),
     },
     advarsler,
   }

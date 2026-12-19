@@ -46,10 +46,11 @@ create table if not exists klokkelop (
 create index if not exists klokkelop_by_event on klokkelop (event_id);
 
 create table if not exists klokkelop_resultat (
-  id        text primary key,
+  id        text not null,
   lop_id    text not null references klokkelop (id) on delete cascade,
   payload   text not null,
-  oppdatert integer not null
+  oppdatert integer not null,
+  primary key (lop_id, id)
 );
 
 create index if not exists klokkelop_resultat_by_lop on klokkelop_resultat (lop_id);
@@ -112,9 +113,41 @@ export class Klokkeløplager {
     if (!kolonner.some((k) => k.name === 'brikketider')) {
       db.exec('alter table klokkelop add column brikketider text')
     }
+    // Tidligere hadde klokkelop_resultat primærnøkkel bare på `id`, som fikk
+    // brikketider fra Eventor (eventor-<personId>) til å kollidere på tvers av løp.
+    const resKol = db.prepare('pragma table_info(klokkelop_resultat)').all() as {
+      name: string
+      pk: number
+    }[]
+    const harSammensattPk =
+      resKol.some((k) => k.name === 'lop_id' && k.pk > 0) &&
+      resKol.some((k) => k.name === 'id' && k.pk > 0)
+    if (!harSammensattPk) {
+      db.exec(`
+        begin;
+        create table klokkelop_resultat_ny (
+          id        text not null,
+          lop_id    text not null references klokkelop (id) on delete cascade,
+          payload   text not null,
+          oppdatert integer not null,
+          primary key (lop_id, id)
+        );
+        insert into klokkelop_resultat_ny (id, lop_id, payload, oppdatert)
+          select id, lop_id, payload, oppdatert from klokkelop_resultat;
+        drop table klokkelop_resultat;
+        alter table klokkelop_resultat_ny rename to klokkelop_resultat;
+        create index if not exists klokkelop_resultat_by_lop on klokkelop_resultat (lop_id);
+        commit;
+      `)
+    }
     this.#stmt = {
-      påKode: db.prepare('select * from klokkelop where kode = ?'),
-      påId: db.prepare('select * from klokkelop where id = ?'),
+      // Et løp i et arrangement som ligger i papirkurven, finnes ikke.
+      påKode: db.prepare(
+        'select * from klokkelop where kode = ? and event_id in (select id from events where slettet is null)',
+      ),
+      påId: db.prepare(
+        'select * from klokkelop where id = ? and event_id in (select id from events where slettet is null)',
+      ),
       liste: db.prepare('select * from klokkelop where event_id = ? order by opprettet desc'),
       opprett: db.prepare(
         `insert into klokkelop (id, event_id, kode, tittel, radius, loyper, opprettet, utloper, hjelp, visning_fra, opplasting, offentlig)
@@ -124,10 +157,10 @@ export class Klokkeløplager {
       resultater: db.prepare(
         'select payload from klokkelop_resultat where lop_id = ? order by oppdatert',
       ),
-      resultat: db.prepare('select payload, lop_id from klokkelop_resultat where id = ?'),
+      resultat: db.prepare('select payload from klokkelop_resultat where lop_id = ? and id = ?'),
       skrivResultat: db.prepare(
         `insert into klokkelop_resultat (id, lop_id, payload, oppdatert) values (?, ?, ?, ?)
-         on conflict (id) do update set payload = excluded.payload, oppdatert = excluded.oppdatert`,
+         on conflict (lop_id, id) do update set payload = excluded.payload, oppdatert = excluded.oppdatert`,
       ),
       visning: db.prepare('update klokkelop set visning_fra = ? where id = ? and event_id = ?'),
       opplasting: db.prepare('update klokkelop set opplasting = ? where id = ? and event_id = ?'),
@@ -137,7 +170,8 @@ export class Klokkeløplager {
       slettBrikke: db.prepare(`delete from klokkelop_resultat where lop_id = ? and id like 'eventor-%'`),
       alle: db.prepare(
         `select k.*, (select count(*) from klokkelop_resultat r where r.lop_id = k.id) as antall
-         from klokkelop k order by k.opprettet desc`,
+         from klokkelop k where k.event_id in (select id from events where slettet is null)
+         order by k.opprettet desc`,
       ),
       filer: db.prepare(
         `select count(*) as n from klokkelop_resultat where lop_id = ? and id like 'fil-%'`,
@@ -290,8 +324,8 @@ export class Klokkeløplager {
 
   /** Ett resultat i løpet, eller `null`. */
   resultat(løpId: string, id: string): Løpsresultat | null {
-    const rad = this.#stmt.resultat.get(id) as { payload: string; lop_id: string } | undefined
-    if (!rad || rad.lop_id !== løpId) return null
+    const rad = this.#stmt.resultat.get(løpId, id) as { payload: string } | undefined
+    if (!rad) return null
     try {
       return JSON.parse(rad.payload) as Løpsresultat
     } catch {
@@ -414,8 +448,7 @@ export class Klokkeløplager {
     const løype = løp.løyper[melding.l]
     if (!løype) return null
     const id = resultatId(løper, melding.n)
-    const før = this.#stmt.resultat.get(id) as { lop_id: string; payload: string } | undefined
-    if (før && før.lop_id !== løp.id) return null
+    const før = this.#stmt.resultat.get(løp.id, id) as { payload: string } | undefined
     const satt = før ? navnSattI(før.payload) : null
     const klasse = klasseI(løype, melding.k)
     const resultat: Løpsresultat = {
@@ -506,10 +539,10 @@ export function klokkeløpsoversikt(
   kart: Klokkekart | null = null,
 ) {
   return {
-    // Kartflisene til arrangementet, når telefonen har tegnet dem: merket,
-    // flisenes side og avbildningen fra grader til piksler. Klokker som kan
-    // dreie et bilde, viser da o-kartet under «Kart» i løpemenyen.
-    ...(kart?.fv && kart.fl ? { k: { fv: kart.fv, fl: kart.fl, g: kart.g } } : {}),
+    // Kartflisene til arrangementet, når telefonen har tegnet dem og hjelp er
+    // skrudd på for løpet: merket, flisenes side og avbildningen fra grader til
+    // piksler. Klokker som kan dreie et bilde, viser da o-kartet under «Kart».
+    ...(løp.hjelp && kart?.fv && kart.fl ? { k: { fv: kart.fv, fl: kart.fl, g: kart.g } } : {}),
     t: løp.tittel,
     // Tjenesten sporet blir offentlig på, til spørsmålet når løpet startes.
     i: instansnavn,

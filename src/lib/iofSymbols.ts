@@ -616,7 +616,9 @@ const G_FASTE: Record<string, string> = {
 export function delRef(ref: string): { base: string; retning?: Retning } {
   const m = /^(\d+\.\d+)([NSEW]{1,2})?$/.exec(ref.trim())
   if (!m) return { base: ref.trim() }
-  return { base: m[1], retning: m[2] as Retning | undefined }
+  const retning = m[2] && RETNINGER.includes(m[2] as Retning) ? (m[2] as Retning) : undefined
+  if (m[2] && !retning) return { base: ref.trim() }
+  return { base: m[1]!, retning }
 }
 
 /** Om symbolet i denne kolonnen tar en himmelretning. */

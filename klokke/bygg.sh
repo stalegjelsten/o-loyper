@@ -3,6 +3,13 @@
 # med `./bygg.sh sim`. `./bygg.sh test` kjører enhetstestene (`(:test)`) i
 # simulatoren.
 #
+# Klokkene med 128 kB har ikke plass til hele appen, og får to små i stedet:
+# `./bygg.sh arrangor` bygger «O-løyper arrangør» (postutsettingen) til
+# bin/o-loyper-arrangor.prg, og `./bygg.sh loper` «O-løyper løper»
+# (klokkeløpene) til bin/o-loyper-loper.prg, for ENHET (fenix5 om ingen er
+# satt). `./bygg.sh arrangor sim` starter den i simulatoren. De legges over
+# med kabel, og er ikke med i pakka til butikken.
+#
 # Kompilatoren trenger Java. Homebrew sin er ikke koblet til systemet, så den
 # pekes ut her når den finnes. Nøkkelen bygget signeres med er personlig og
 # ligger utenfor git; sett NOKKEL for å bruke en annen.
@@ -51,21 +58,40 @@ SLUTT
 echo "Standard serveradresse: ${KLOKKE_SERVER:-(ingen, settes i Garmin Connect)}"
 
 # `./bygg.sh alle` bygger for hver klokke i manifestet til bin/alle/<enhet>.prg
-# (utenfor git), og skriver hvilken commit filene er fra i bin/alle/BYGGET.
+# (utenfor git), og de to små appene for klokkene med 128 kB til
+# bin/alle/<enhet>-arrangor.prg og bin/alle/<enhet>-loper.prg. Hvilken commit
+# filene er fra, står i bin/alle/BYGGET.
 # Kjøres i hovedkatalogen etter hver merge som rører klokka, så filene alltid
 # er fra main. Feilsøkingsfilene (.debug.xml, 1 MB per klokke) tas ikke vare på.
 if [ "$1" = "alle" ]; then
   rm -rf bin/alle
   mkdir -p bin/alle
   FEIL=""
-  for e in $(grep -o 'product id="[^"]*"' manifest.xml | cut -d'"' -f2); do
-    if monkeyc -f monkey.jungle -d "$e" -o "bin/alle/$e.prg" -y "$NOKKEL" -l 3 -O 2 >"bin/alle/$e.log" 2>&1; then
-      rm -f "bin/alle/$e.log" "bin/alle/$e.prg.debug.xml" "bin/alle/$e-settings.json"
-      echo "$e"
-    else
-      FEIL="$FEIL $e"
-      echo "$e FEILET, se bin/alle/$e.log"
+  # Hele appen (tomt navn) og de to små: jungle-fila, manifestet med
+  # klokkene, og det som står bak navnet på klokka i filnavnet.
+  for APP in "" arrangor loper; do
+    JUNGLE=monkey.jungle
+    MANIFEST=manifest.xml
+    ETTER=""
+    UTEN_FEILSOKING=""
+    if [ -n "$APP" ]; then
+      JUNGLE="$APP.jungle"
+      MANIFEST="manifest-$APP.xml"
+      ETTER="-$APP"
+      # Feilsøkingsinformasjonen tar over 5 kB av minnet appen har på
+      # klokka. De små appene bygges uten (-r), som pakka til butikken.
+      UTEN_FEILSOKING="-r"
     fi
+    for e in $(grep -o 'product id="[^"]*"' "$MANIFEST" | cut -d'"' -f2); do
+      UT="bin/alle/$e$ETTER"
+      if monkeyc -f "$JUNGLE" -d "$e" -o "$UT.prg" -y "$NOKKEL" -l 3 -O 2 $UTEN_FEILSOKING >"$UT.log" 2>&1; then
+        rm -f "$UT.log" "$UT.prg.debug.xml" "$UT-settings.json"
+        echo "$e$ETTER"
+      else
+        FEIL="$FEIL $e$ETTER"
+        echo "$e$ETTER FEILET, se $UT.log"
+      fi
+    done
   done
   { git log -1 --format='%h %s (%ci)'; git rev-parse --abbrev-ref HEAD; } > bin/alle/BYGGET
   if [ -n "$FEIL" ]; then
@@ -104,11 +130,23 @@ if [ "$1" = "pakke" ] || [ "$1" = "beta" ]; then
   exit 0
 fi
 
+# De små appene, se øverst. Uten ENHET i miljøet bygges de for fēnix 5.
+JUNGLE=monkey.jungle
+PRG=bin/postutsetting.prg
+if [ "$1" = "arrangor" ] || [ "$1" = "loper" ]; then
+  JUNGLE="$1.jungle"
+  PRG="bin/o-loyper-$1.prg"
+  if [ "$ENHET" = "fenix6xpro" ]; then
+    ENHET=fenix5
+  fi
+  shift
+fi
+
 TEST=""
 if [ "$1" = "test" ]; then
   TEST="--unit-test"
 fi
-monkeyc -f monkey.jungle -d "$ENHET" -o bin/postutsetting.prg -y "$NOKKEL" -l 3 -O 2 -w $TEST
+monkeyc -f "$JUNGLE" -d "$ENHET" -o "$PRG" -y "$NOKKEL" -l 3 -O 2 -w $TEST
 
 if [ "$1" = "sim" ] || [ "$1" = "test" ]; then
   # Simulatoren må være oppe før appen kan lastes inn i den. Den startes
@@ -121,8 +159,8 @@ if [ "$1" = "sim" ] || [ "$1" = "test" ]; then
     sleep 6
   fi
   if [ "$1" = "test" ]; then
-    monkeydo bin/postutsetting.prg "$ENHET" -t
+    monkeydo "$PRG" "$ENHET" -t
   else
-    monkeydo bin/postutsetting.prg "$ENHET"
+    monkeydo "$PRG" "$ENHET"
   fi
 fi

@@ -270,11 +270,13 @@ a {
 }
 
 select,
+input:not([type]),
 input[type='text'],
 input[type='password'],
 input[type='search'],
 input[type='number'],
 input[type='date'],
+input[type='datetime-local'],
 textarea {
   font: inherit;
   padding: var(--rom-2) var(--rom-3);
@@ -1198,30 +1200,21 @@ textarea {
   display: none;
 }
 
-/* Lengden på en etappe i avstandsmålingen, midt på etappen. */
+/* Lengden eller arealet i målingen, rett i kartet. Lite: kortet øverst har
+   tallene i stort. */
 .måle-etikett {
   background: #0057d9;
   color: #fff;
-  border: 1.5px solid #fff;
-  border-radius: 6px;
-  padding: 2px 7px;
-  font-size: 0.78rem;
+  border: 1px solid #fff;
+  border-radius: 4px;
+  padding: 0 4px;
+  font-size: 0.7rem;
+  line-height: 1.4;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   pointer-events: none;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
-}
-
-/* Samlet avstand eller areal rett på målingen i kartet. */
-.måle-etikett.måle-total {
-  background: #003ea1;
-  border-width: 2px;
-  border-radius: 8px;
-  padding: 4px 10px;
-  font-size: 0.95rem;
-  font-weight: 700;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.4);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.35);
 }
 
 /* Stort, stødig målekort øverst i kartet for avstand og overflate.
@@ -3378,6 +3371,31 @@ p.krav-oppgaver {
   padding: var(--rom-1) var(--rom-2);
 }
 
+/* En engangsløype til kartarkivet: sendingen står framme så lenge den er åpen. */
+.engangslinje {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-2);
+  padding: var(--rom-2) var(--flatekant);
+  background: color-mix(in srgb, var(--lilla) 12%, var(--bg-2));
+  border-bottom: 1px solid var(--kant);
+  font-size: 0.85rem;
+  color: var(--tekst);
+  flex-shrink: 0;
+}
+
+.engangslinje span {
+  flex: 1;
+  min-width: 12em;
+}
+
+.engangslinje button {
+  min-height: 34px;
+  padding: var(--rom-1) var(--rom-3);
+  flex-shrink: 0;
+}
+
 .versjon {
   border: 1px solid var(--kant);
   border-radius: 12px;
@@ -3517,6 +3535,13 @@ p.krav-oppgaver {
   opacity: 0.5;
 }
 
+/* «Forkast» står ytterst i linja, og bekreftelsen tar plassen dens. */
+.diff.plukk li > button,
+.diff.plukk li > .knapperad {
+  flex-shrink: 0;
+  margin: 0;
+}
+
 /* Avkryssingsboks med forklaring under, som når kommentarer skal lukkes
    sammen med en versjon. Boksen står øverst i linja, ikke midt i teksten. */
 .avkryss {
@@ -3622,6 +3647,127 @@ p.krav-oppgaver {
 
 .svar .kommentar-signatur {
   margin: 0;
+}
+
+/* Hodet i kommentarpanelet: posten er en lenke til den, og «⋯» og krysset
+   står til høyre. Postnavnet kan være langt, og kortes da inn. */
+.panel-topp .kommentar-post {
+  min-height: 0;
+  padding: 0;
+  font-size: 0.9rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-topp-knapper {
+  margin-left: auto;
+  display: flex;
+  gap: var(--rom-1);
+  align-self: center;
+}
+
+.panel-topp-knapper .panel-lukk {
+  margin-left: 0;
+}
+
+.kommentar-meny {
+  position: relative;
+}
+
+/* Endre, flytt og slett brukes sjelden, og ligger bak «⋯» så de ikke tas ved
+   et uhell. Menyen henger under knappen, ikke ved kartknappene. */
+.kommentar-meny .layoutmeny {
+  right: 0;
+  bottom: auto;
+  top: calc(100% + var(--rom-1));
+  min-width: 11rem;
+}
+
+.kommentar-signaturlinje {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--rom-1) var(--rom-2);
+  margin: 0 0 var(--rom-2);
+}
+
+.kommentar-signaturlinje .kommentar-signatur {
+  margin: 0;
+}
+
+/* «Gjelder kartet»: en liten bryter i signaturlinja, stille når den er av. */
+.kartbryter {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  min-height: 28px;
+  min-width: 0;
+  padding: 0 var(--rom-2);
+  border-radius: 999px;
+  font-size: 0.76rem;
+  color: var(--tekst-svak);
+  background: transparent;
+  border: 1px solid var(--kant);
+}
+
+.kartbryter.pa {
+  color: #fff;
+  background: var(--lilla-mork);
+  border-color: var(--lilla-mork);
+}
+
+/* Svarfeltet er et chattefelt: send-pila inne i feltet, bilde og lyd som
+   ikoner ved siden av. */
+.svarlinje {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-1);
+  margin-top: var(--rom-2);
+}
+
+.svarfelt {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.svarfelt input {
+  flex: 1;
+  min-width: 0;
+  padding-right: calc(var(--knapp-lav) + var(--rom-2));
+}
+
+.svarfelt button.ikon {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: var(--lilla);
+}
+
+.svarfelt button.ikon:disabled {
+  color: var(--tekst-svak);
+}
+
+.svarlinje > button.ikon {
+  min-width: var(--knapp);
+  padding: 0;
+}
+
+/* Den åpne kommentaren i lista, mens den står i panelet over. */
+.liste .rad[aria-current='true'] {
+  outline: 2px solid var(--lilla);
+  outline-offset: -2px;
+}
+
+.kommentar-handling {
+  margin-top: var(--rom-3);
 }
 
 /* --- Kolonnenavn i postbeskrivelsen -------------------------------------- */
@@ -6604,6 +6750,18 @@ button.liten.pa {
 .brukervalg select {
   flex: none;
   width: auto;
+}
+/* Avkrysningen for kartarkivet, og rollen som ikke kan endres. */
+.brukerkryss {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+.brukerrolle {
+  color: var(--tekst-svak);
+  font-size: 0.9rem;
 }
 /* Lenka som nettopp er laget. Den vises bare én gang, så den skal synes. */
 .invitasjonslenke {
@@ -11373,6 +11531,17 @@ a.knapp {
   min-width: 0;
 }
 
+/* Forslaget om å gjøre sløyfene rundt en post om til en sommerfugl. */
+.sløyfeforslag {
+  border: 1px solid var(--kant);
+  border-radius: 6px;
+  padding: 0.5rem 0.6rem;
+  margin: 0.25rem 0 0.5rem;
+}
+.sløyfeforslag .hjelp {
+  margin: 0 0 0.25rem;
+}
+
 .maksvarianter {
   display: flex;
   align-items: center;
@@ -11909,12 +12078,23 @@ a.knapp {
   left: 0;
   z-index: 50;
   width: min(320px, 90vw);
+  max-width: calc(100vw - 16px);
   padding: var(--rom-2) var(--rom-3);
   background: var(--bg);
   color: var(--tekst);
   border: 1px solid var(--kant);
   border-radius: 8px;
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+}
+
+@media (max-width: 600px) {
+  .tilstede-liste {
+    position: fixed;
+    top: calc(var(--bar) + env(safe-area-inset-top, 0px) + 4px);
+    left: 8px;
+    right: 8px;
+    width: auto;
+  }
 }
 
 .tilstede-liste h3 {
@@ -11972,4 +12152,142 @@ a.knapp {
   margin: var(--rom-2) 0 0;
   font-size: 0.75rem;
   color: var(--tekst-svak);
+}
+
+/* --- Grunneierne på et kart i kartarkivet (Grunneiere.tsx) ---------------- */
+
+.grunneiere-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-2);
+  margin: var(--rom-2) 0;
+}
+
+.grunneiere-filter input[type='search'] {
+  flex: 1;
+  min-width: 12rem;
+}
+
+.grunneiere {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.grunneier {
+  padding: var(--rom-2);
+  border-radius: 6px;
+}
+
+.grunneier + .grunneier {
+  border-top: 1px solid var(--kant);
+}
+
+.grunneier.uthevet {
+  background: color-mix(in srgb, #c2185b 10%, transparent);
+}
+
+.grunneier.borte .grunneier-hode strong {
+  text-decoration: line-through;
+}
+
+.grunneier-hode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--rom-2);
+  margin-bottom: var(--rom-1);
+}
+
+.grunneier-lenke {
+  margin-left: auto;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.grunneier-felt {
+  display: grid;
+  grid-template-columns: minmax(7rem, auto) 1fr 1fr;
+  gap: var(--rom-1);
+}
+
+@media (max-width: 600px) {
+  .grunneier-felt {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .grunneier-felt .grunneier-type {
+    grid-column: 1 / -1;
+  }
+}
+
+.grunneier-felt .grunneier-merknad {
+  grid-column: 1 / -1;
+}
+
+.grunneiere-les {
+  margin: 0 0 var(--rom-3);
+}
+
+.grunneiere-les ul {
+  max-height: 10rem;
+  overflow: auto;
+  margin: var(--rom-1) 0 0;
+  padding-left: var(--rom-4);
+  font-size: 0.9rem;
+}
+
+.grunneier-merke {
+  font-size: 0.8rem;
+  padding: 0 var(--rom-1);
+  border: 1px dashed var(--omradefarge);
+  border-radius: 4px;
+  color: var(--omradefarge);
+}
+
+.grunneiere-forklaring,
+.grunneiere-omrader {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rom-1) var(--rom-3);
+  list-style: none;
+  margin: 0 0 var(--rom-2);
+  padding: 0;
+  font-size: 0.85rem;
+}
+
+.grunneiere-forklaring li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rom-1);
+}
+
+.grunneier-farge {
+  width: 0.9rem;
+  height: 0.9rem;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--farge) 35%, transparent);
+  border: 1px solid var(--farge);
+}
+
+.grunneier-farge.stiplet {
+  background: none;
+  border: 2px dashed var(--farge);
+}
+
+.grunneiere-omrader li {
+  border-left: 3px dashed var(--omradefarge);
+  padding-left: var(--rom-1);
+}
+
+.grunneiere-smaa {
+  margin-top: var(--rom-2);
+  border-top: 1px solid var(--kant);
+  padding-top: var(--rom-2);
+}
+
+.grunneiere-smaa > summary {
+  cursor: pointer;
+  padding: var(--rom-1) var(--rom-2);
 }

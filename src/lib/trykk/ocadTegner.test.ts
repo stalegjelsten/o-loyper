@@ -226,6 +226,32 @@ describe('tegnOcad', () => {
     expect(k.symbols[0]!.lineWidth).toBe(25)
   })
 
+  it('stipler en linje med strekene og mellomrommene fra symboljusteringen', () => {
+    const k = kart(
+      [linje({ lineWidth: 25, mainLength: 400, endLength: 200, mainGap: 100, minSym: 0 })],
+      [{ objType: 2, sym: 1000, coordinates: [pkt(0, 0), pkt(3000, 0)] }],
+    )
+    const streker = (j?: Record<string, object>) =>
+      delbaner((alle(tegnOcad(k, undefined, j ? { symboler: j } : {}).liste.lag.get(SVART), 'strek') as Strek[])[0]!.bane)
+    const før = streker()
+    expect(streker({ '1.0': { hoved: 2, ende: 1 } })).toBeGreaterThan(før)
+    // Uten mellomrom blir stien en hel linje.
+    expect(streker({ '1.0': { mellomrom: 0 } })).toBe(1)
+    expect(k.symbols[0]!.mainLength).toBe(400)
+  })
+
+  it('tegner et punktsymbol slik det er tegnet på nytt i symboltegneren', () => {
+    const k = kart(
+      [{ type: 1, symNum: 1000, elements: [{ type: 4, flags: 0, color: SVART, lineWidth: 0, diameter: 40, coords: [pkt(0, 0)] }] }],
+      [{ objType: 1, sym: 1000, coordinates: [pkt(1000, 1000)] }],
+    )
+    const t = tegnOcad(k, undefined, {
+      symboler: { '1.0': { tegning: { symbol: [{ slag: 'ring', farge: BRUN, strek: 0.1, diameter: 0.6, punkter: [[0, 0]] }] } } },
+    })
+    expect(alle(t.liste.lag.get(SVART), 'fyll')).toHaveLength(0)
+    expect((alle(t.liste.lag.get(BRUN), 'strek') as Strek[]).map((s) => s.bredde)).toEqual([0.1])
+  })
+
   it('tegner et symbol med overtrykk i en kopi av fargen som blandes', () => {
     const k = kart(
       [linje({ symNum: 1000, lineColor: BRUN, lineWidth: 14 }), linje({ symNum: 2000, lineColor: BRUN, lineWidth: 30 })],
@@ -243,6 +269,45 @@ describe('tegnOcad', () => {
     expect((alle(t.liste.lag.get(kopi.nummer), 'strek') as Strek[]).map((s) => s.bredde)).toEqual([0.14])
     expect((alle(t.liste.lag.get(BRUN), 'strek') as Strek[]).map((s) => s.bredde)).toEqual([0.3])
     expect(t.farger.find((f) => f.nummer === BRUN)?.blandes).toBeUndefined()
+  })
+
+  it('lar taggene på et stup stråle ut fra en bue, men ikke møtes på innsiden, etter hovedretningen', () => {
+    // Som 201 i et norsk kart: taggen henger til høyre for linja (negativ y).
+    const tagg = { type: 1, flags: 0, color: SVART, lineWidth: 18, diameter: 0, coords: [pkt(0, 0), pkt(0, -87)] }
+    const stup = linje({ lineWidth: 52, mainLength: 75, endLength: 9, mainGap: 0, nPrimSym: 1, primSymElements: [tagg] })
+    // En halvsirkel med radius 1 mm over origo.
+    const bue = Array.from({ length: 33 }, (_, i) => Math.PI - (i * Math.PI) / 32).map((t) =>
+      pkt(Math.round(100 * Math.cos(t)), Math.round(100 * Math.sin(t))),
+    )
+    /** Retningen hver tagg peker, fra linja og ut, i grader. */
+    const taggretninger = (coordinates: OcadKoordinat[]) => {
+      const t = tegnOcad(kart([stup], [{ objType: 2, sym: 1000, coordinates }]), undefined, {
+        symboler: { '1.0': { taggerEtterHovedretning: true } },
+      })
+      const streker = (alle(t.liste.lag.get(SVART), 'strek') as Strek[]).filter((st) => Math.abs(st.bredde - 0.18) < 1e-9)
+      const ut: { x: number; y: number; grader: number }[] = []
+      for (const st of streker) {
+        for (let i = 0; i + 5 < st.bane.length; i += 6) {
+          const [, x0, y0, , x1, y1] = st.bane.slice(i, i + 6) as number[]
+          ut.push({ x: x0!, y: y0!, grader: (Math.atan2(y1! - y0!, x1! - x0!) * 180) / Math.PI })
+        }
+      }
+      return ut
+    }
+
+    // Med klokka over toppen står taggene innover, mot midten: like, rett ned.
+    const inn = taggretninger(bue)
+    expect(inn.length).toBeGreaterThan(2)
+    for (const t of inn) expect(t.grader).toBeCloseTo(-90, 0)
+
+    // Mot klokka står de utover, og stråler ut fra midten av buen.
+    const ut = taggretninger([...bue].reverse())
+    expect(ut.length).toBeGreaterThan(2)
+    for (const t of ut) {
+      const fraMidten = (Math.atan2(t.y, t.x) * 180) / Math.PI
+      const avvik = Math.abs(((t.grader - fraMidten + 540) % 360) - 180)
+      expect(avvik).toBeLessThan(12)
+    }
   })
 
   it('tegner prikker langs en linje uten strek', () => {

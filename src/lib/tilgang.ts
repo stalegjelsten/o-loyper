@@ -103,8 +103,86 @@ export function lesLenkenivå(verdi: unknown): Lenkenivå | null {
 export interface Bruker {
   id: string
   navn: string
-  /** Administratoren er eier i alle arrangementene på serveren. */
-  rolle: 'admin' | 'medlem'
+  /**
+   * Rollen på tjenesten, se `ROLLER`. Den sier ingenting om nivået i et
+   * arrangement: det står i tilgangslista der.
+   */
+  rolle: Rolle
+  /**
+   * Om brukeren ser kartene i kartarkivet. En administrator gjør det alltid;
+   * andre bare når en administrator har gitt dem det.
+   */
+  kartarkiv: boolean
+  /**
+   * Om brukeren kan laste ned kartfilene (OCAD-fila) til kartene fra
+   * kartarkivet — også når kartet er tatt inn i et løp. Uten retten kan
+   * brukeren legge løyper på kartet og skrive ut PDF-er, men appen tilbyr
+   * ikke fila og lagrer den ikke på enheten: den holdes i minnet og hentes
+   * fra serveren igjen (`lib/kartfilrett.ts`). En administrator kan alltid.
+   */
+  kartfiler: boolean
+}
+
+/**
+ * Rollene på tjenesten, fra den som kan minst.
+ *
+ * - `medlem`: logger inn, lager egne kart og løp, og ser det hen har fått
+ *   tilgang til. Ikke kartarkivet, uten at en administrator har gitt det.
+ * - `admin`: styrer brukerne (roller, kartarkivtilgang), kartarkivet, klubbens
+ *   logoer og fargeoppsett og personvernet, og kan slå på superadmin-modus.
+ *   Utnevnes i appen av en administrator, eller kommer fra rollen i Eventor.
+ * - `superadmin`: den som eier tjenesten. Som en administrator, men rollen
+ *   kommer fra oppsettet på serveren og kan ikke endres eller fjernes i appen.
+ */
+export const ROLLER = ['medlem', 'admin', 'superadmin'] as const
+export type Rolle = (typeof ROLLER)[number]
+
+export const ROLLENAVN: Record<Rolle, string> = {
+  medlem: 'Bruker',
+  admin: 'Administrator',
+  superadmin: 'Superadministrator',
+}
+
+export function lesRolle(verdi: unknown): Rolle {
+  return verdi === 'admin' || verdi === 'superadmin' ? verdi : 'medlem'
+}
+
+/** Om rollen gir det en administrator kan. En superadministrator er også det. */
+export function erAdmin(bruker: Pick<Bruker, 'rolle'> | null | undefined): boolean {
+  return bruker?.rolle === 'admin' || bruker?.rolle === 'superadmin'
+}
+
+/** Den høyeste av to roller. */
+export function høyesteRolle(a: Rolle, b: Rolle): Rolle {
+  return ROLLER.indexOf(a) >= ROLLER.indexOf(b) ? a : b
+}
+
+/**
+ * Én bruker i lista en administrator styrer («Brukere» i `InnloggingDialog`).
+ */
+export interface Brukerrad {
+  id: string
+  navn: string
+  /** Hvor brukeren kommer fra: `eventor`, `lokal` … */
+  kilde: string
+  /** Brukernavnet på denne serveren, for en lokal bruker. */
+  brukernavn: string | null
+  /** Rollen som gjelder. */
+  rolle: Rolle
+  /**
+   * Rollen innloggingen gir (Eventor eller oppsettet på serveren). Er den
+   * `admin` eller `superadmin`, kan den ikke tas bort i appen.
+   */
+  fraKilde: Rolle
+  /** Om en administrator har gitt tilgang til kartarkivet. */
+  kartarkiv: boolean
+  /**
+   * Om kartfilene kan lastes ned, når brukeren har kartarkivet. Uten er det
+   * «Bare bruke kartene», se `Bruker.kartfiler`.
+   */
+  kartfiler: boolean
+  /** `null` for en som aldri har logget inn. */
+  sistInne: number | null
 }
 
 /** Én linje i tilgangslista til et arrangement. */
@@ -190,14 +268,55 @@ export interface Klubbmedlem {
   navn: string
 }
 
-/** En bruker med brukernavn og passord på denne serveren, se `server/src/lokale.ts`. */
-export interface Lokalbruker {
+/**
+ * Et arrangement på serveren slik en administrator ser det i oversikten: at
+ * det finnes, og hvem som har tilgang. Aldri innholdet, og aldri
+ * delingsnøkkelen.
+ */
+export interface Arrangementsrad {
   id: string
+  title: string
+  eventDate: string
+  updatedAt: string
+  folk: Tilgangsrad[]
+  /** Nivået administratoren selv har der, eller `null` uten tilgang. */
+  nivå: Nivå | null
+  /** Om administratoren har bedt om tilgang og venter på svar. */
+  bedt: boolean
+}
+
+/** Et slettet arrangement i papirkurven, slik en administrator ser det. */
+export interface Papirkurvrad {
+  id: string
+  title: string
+  eventDate: string
+  /** Når det ble slettet, og navnet på den som gjorde det. */
+  slettet: number
+  slettetAv: string
+  /** Når det slettes for godt. */
+  slettes: number
+}
+
+/** En administrator som ber om tilgang, slik eieren av arrangementet får det. */
+export interface Tilgangsforespørsel {
+  shareCode: string
+  title: string
+  eventDate: string
+  brukerId: string
   navn: string
-  brukernavn: string
-  rolle: Bruker['rolle']
-  /** `null` for en som aldri har logget inn. */
-  sistInne: number | null
+  melding: string
+  opprettet: number
+}
+
+/** Det en administrator ser under «Brukere». */
+export interface Brukerliste {
+  brukere: Brukerrad[]
+  /** Lenkene som ikke er brukt. Bare med lokale brukere. */
+  invitasjoner: Invitasjon[]
+  /** Har serveren egne brukere med brukernavn og passord? */
+  lokale: boolean
+  /** Kan medlemmer fra klubbens medlemsliste legges inn før de har logget inn? */
+  medlemsliste: boolean
 }
 
 /**

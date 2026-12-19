@@ -251,6 +251,16 @@ export interface Kartsymbol {
    * CMYK som «c,m,y,k». Bare for kutt; uten den er kuttet blått.
    */
   farge?: string
+  /**
+   * En grense som er en sperring (lib/sperring.ts): bredden på det skraverte
+   * beltet på høyre side, i kartets millimeter. I .ppen `layout-barrier-width`.
+   */
+  sperrebelte?: number
+  /**
+   * Beltet bak en sperring: id-en til grensa det hører til. Regnes av grensa,
+   * og følger den. I .ppen `layout-barrier-of`.
+   */
+  sperring?: string
 }
 
 /**

@@ -1,5 +1,6 @@
 import { Check, KeyRound, Link } from 'lucide-react'
 import { ArkHank } from './Ark'
+import { Dialog } from './Dialog'
 import { useEffect, useState } from 'react'
 import { delelenke, nøkkelFraInnliming } from '../lib/deling'
 import type { DelingsFramdrift, MeldFramdrift } from '../lib/deltarrangement'
@@ -206,14 +207,8 @@ export function ShareDialog({
   return (
     // Dialogen lukkes ikke mens en opplasting går: framdriften og en eventuell
     // feil vises her, og ville ellers gått til en dialog som er borte.
-    <div className="overlegg" onClick={jobber ? undefined : onClose}>
-      <div
-        className="dialog"
-        role="dialog"
-        aria-label="Del med klubben"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <ArkHank onClose={jobber ? () => {} : onClose} />
+    <Dialog label="Del med klubben" onClose={jobber ? undefined : onClose} lukkPåEscape={false}>
+      <ArkHank onClose={jobber ? () => {} : onClose} />
         <h2>Del med klubben</h2>
 
         {!virksom && (
@@ -470,8 +465,7 @@ export function ShareDialog({
             Lukk
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }
 

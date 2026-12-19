@@ -22,7 +22,7 @@ using Toybox.System;
 // Å skrive til Storage fra bakgrunnen krever Connect IQ 3.2; fēnix 5 kaster.
 // Da melder bakgrunnen seg av, og det som venter, sendes neste gang appen er
 // åpen ved telefonen, som før.
-(:background)
+(:background :loper)
 class Bakgrunn extends System.ServiceDelegate {
 
     // En tur i bakgrunnen får 30 sekunder. Etter dette startes ingen nye kall.

@@ -13,7 +13,7 @@
  * `nedskalerMedStreker`, der en strek som dekker en av de fire delpikslene får
  * hele pikselen.
  */
-import type { Kartkilde } from './loypePdf'
+import { rasterBitmap, type Kartkilde } from './loypePdf'
 import { tegnOcad } from './ocadTegner'
 import { tegnOmap } from './omapTegner'
 import { tegnRaster } from './rasterTegner'
@@ -131,7 +131,13 @@ export async function tegnKlokkebilde(
   const stor = side * OVERSAMPLING
   const t =
     kart.t === 'raster'
-      ? await tegnRaster(kart.bilde, kart.plassering, område)
+      ? // Bildet dekodes én gang og brukes for hvert klokkebilde og hver flis.
+        await tegnRaster(
+          kart.bilde,
+          kart.plassering,
+          område,
+          await rasterBitmap(kart).catch(() => undefined),
+        )
       : kart.t === 'omap'
         ? tegnOmap(kart.omap, område)
         : tegnOcad(kart.ocad, område)

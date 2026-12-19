@@ -52,6 +52,7 @@ export async function lesPng(data: Uint8Array): Promise<PngPiksler | null> {
     const innhold = data.subarray(i + 8, i + 8 + lengde)
     if (innhold.length < lengde) return null
     if (type === 'IHDR') {
+      if (lengde < 13) return null
       bredde = visning.getUint32(i + 8)
       høyde = visning.getUint32(i + 12)
       dybde = innhold[8]!
@@ -66,7 +67,16 @@ export async function lesPng(data: Uint8Array): Promise<PngPiksler | null> {
   }
 
   const kanalerInn = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[fargetype]
-  if (!kanalerInn || bredde === 0 || høyde === 0 || idat.length === 0) return null
+  const lovligDybde: Record<number, number[]> = {
+    0: [1, 2, 4, 8, 16],
+    2: [8, 16],
+    3: [1, 2, 4, 8],
+    4: [8, 16],
+    6: [8, 16],
+  }
+  if (!kanalerInn || !lovligDybde[fargetype]?.includes(dybde) || bredde === 0 || høyde === 0 || idat.length === 0) {
+    return null
+  }
   if (fargetype === 3 && !palett) return null
 
   let rå: Uint8Array
@@ -97,9 +107,10 @@ export async function lesPng(data: Uint8Array): Promise<PngPiksler | null> {
   const farger = new Uint8Array(bredde * høyde * kanaler)
   const alfa = new Uint8Array(bredde * høyde).fill(255)
   // Nøkkelfargen som er gjennomsiktig, for grått og RGB uten egen alfakanal.
+  const forventetTrns = fargetype === 0 ? 2 : fargetype === 2 ? 6 : 0
   const nøkkel =
-    trns && (fargetype === 0 || fargetype === 2)
-      ? Array.from({ length: trns.length / 2 }, (_, k) => (trns![k * 2]! << 8) | trns![k * 2 + 1]!)
+    trns && forventetTrns > 0 && trns.length >= forventetTrns
+      ? Array.from({ length: forventetTrns / 2 }, (_, k) => (trns![k * 2]! << 8) | trns![k * 2 + 1]!)
       : null
 
   for (let y = 0; y < høyde; y++) {

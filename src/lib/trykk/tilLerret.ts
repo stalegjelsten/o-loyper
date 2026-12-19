@@ -65,7 +65,12 @@ export async function tilLerret(
  * arket: hvert felt klippet til utsnittet sitt og plassert der PDF-en setter
  * det, på hvitt papir.
  */
-export async function arkTilLerret(ark: Pdfark, skala: number): Promise<OffscreenCanvas> {
+export async function arkTilLerret(
+  ark: Pdfark,
+  skala: number,
+  /** Uten hvit bunn står det som ikke tegnes, gjennomsiktig. */
+  hvitBunn = true,
+): Promise<OffscreenCanvas> {
   if (typeof OffscreenCanvas === 'undefined') {
     throw new Error('Nettleseren kan ikke tegne kartet.')
   }
@@ -74,8 +79,10 @@ export async function arkTilLerret(ark: Pdfark, skala: number): Promise<Offscree
   const canvas = new OffscreenCanvas(bredde, høyde)
   const flate = canvas.getContext('2d')
   if (!flate) throw new Error('Nettleseren kan ikke tegne kartet.')
-  flate.fillStyle = '#fff'
-  flate.fillRect(0, 0, bredde, høyde)
+  if (hvitBunn) {
+    flate.fillStyle = '#fff'
+    flate.fillRect(0, 0, bredde, høyde)
+  }
   for (const f of ark.felt) {
     const u = f.side.utsnitt
     const { x, y, s, b, h } = feltPåLerret(f, ark.høyde, skala)

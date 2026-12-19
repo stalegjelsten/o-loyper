@@ -1,5 +1,5 @@
 import { Camera, Mic, Square, Trash2, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Vedlegg } from '../lib/annotations'
 import { hentVedleggsfil } from '../lib/db'
 import {
@@ -19,6 +19,12 @@ export interface VedleggsradProps {
   onSlett: (id: string) => void
   /** Sann for den som bare har innsyn: vedleggene kan ses og høres, ikke endres. */
   bareLes?: boolean
+  /**
+   * Et felt å skrive i, som får knappene for bilde og lyd som ikoner ved
+   * siden av seg, slik et chattefelt har dem. Uten står de som en rad knapper
+   * med tekst.
+   */
+  svarfelt?: ReactNode
 }
 
 /**
@@ -27,7 +33,14 @@ export interface VedleggsradProps {
  * Et vedlegg tatt her vises fra telefonen selv, så det kan ses før det er
  * sendt; de andres hentes fra serveren. Se lib/vedlegg.ts.
  */
-export function Vedleggsrad({ vedlegg, adresse, onLeggVed, onSlett, bareLes }: VedleggsradProps) {
+export function Vedleggsrad({
+  vedlegg,
+  adresse,
+  onLeggVed,
+  onSlett,
+  bareLes,
+  svarfelt,
+}: VedleggsradProps) {
   const synlige = synligeVedlegg(vedlegg)
   const [stort, setStort] = useState<{ id: string; src: string } | null>(null)
   const [opptak, setOpptak] = useState<Lydopptak | null>(null)
@@ -93,37 +106,52 @@ export function Vedleggsrad({ vedlegg, adresse, onLeggVed, onSlett, bareLes }: V
       )}
 
       {!bareLes && (
-      <div className="knapperad">
-        <button onClick={() => filvelger.current?.click()} disabled={Boolean(opptak)}>
-          <Camera aria-hidden="true" /> Bilde
-        </button>
-        <input
-          ref={filvelger}
-          type="file"
-          accept="image/*"
-          hidden
-          onChange={async (e) => {
-            const fil = e.target.files?.[0]
-            e.target.value = ''
-            if (fil) onLeggVed(await krympBilde(fil))
-          }}
-        />
-        {kanTaOppLyd() &&
-          (opptak ? (
-            <button className="fare" onClick={() => void stoppOpptak()}>
-              <Square aria-hidden="true" /> Stopp {formatTid(sekunder)}
-            </button>
-          ) : (
-            <button onClick={() => void startOpptak()}>
-              <Mic aria-hidden="true" /> Ta opp lyd
-            </button>
-          ))}
-      </div>
+        <div className={svarfelt ? 'svarlinje' : 'knapperad'}>
+          {svarfelt}
+          <button
+            className={svarfelt ? 'ikon' : undefined}
+            onClick={() => filvelger.current?.click()}
+            disabled={Boolean(opptak)}
+            aria-label={svarfelt ? 'Legg ved bilde' : undefined}
+            title={svarfelt ? 'Legg ved bilde' : undefined}
+          >
+            <Camera aria-hidden="true" />
+            {!svarfelt && ' Bilde'}
+          </button>
+          <input
+            ref={filvelger}
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={async (e) => {
+              const fil = e.target.files?.[0]
+              e.target.value = ''
+              if (fil) onLeggVed(await krympBilde(fil))
+            }}
+          />
+          {kanTaOppLyd() &&
+            (opptak ? (
+              // Opptaket må synes tydelig, også i chattefeltet: mikrofonen står på.
+              <button className="fare" onClick={() => void stoppOpptak()}>
+                <Square aria-hidden="true" /> Stopp {formatTid(sekunder)}
+              </button>
+            ) : (
+              <button
+                className={svarfelt ? 'ikon' : undefined}
+                onClick={() => void startOpptak()}
+                aria-label={svarfelt ? 'Ta opp lyd' : undefined}
+                title={svarfelt ? 'Ta opp lyd' : undefined}
+              >
+                <Mic aria-hidden="true" />
+                {!svarfelt && ' Ta opp lyd'}
+              </button>
+            ))}
+        </div>
       )}
       {feil && <p className="hjelp">{feil}</p>}
 
       {stort && (
-        <div className="vedlegg-stort" role="dialog" aria-label="Bilde" onClick={() => setStort(null)}>
+        <div className="vedlegg-stort" role="dialog" aria-modal="true" aria-label="Bilde" onClick={() => setStort(null)}>
           <img src={stort.src} alt="Vedlagt bilde" />
           <div className="knapperad" onClick={(e) => e.stopPropagation()}>
             {!bareLes && (

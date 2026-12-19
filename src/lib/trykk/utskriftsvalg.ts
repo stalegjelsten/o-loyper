@@ -60,6 +60,12 @@ export interface Utskriftsvalg {
    */
   felt?: { bredde: number; høyde: number }
   /**
+   * Løypa får et ark for seg, også når de andre deler ark («Løyper per
+   * ark»): en lang løype på et helt ark, de korte to og to. Uten felles ark
+   * betyr det ingenting.
+   */
+  egetArk?: boolean
+  /**
    * Trykket løypa har for seg selv: lilla og strektykkelsen i kartet. Uten
    * det gjelder valgene under «Trykk» for alle løypene. Settes for hele
    * løypa, med alle deler og varianter.
@@ -142,6 +148,37 @@ export function arkMedVinduer(ark: 'a4' | 'a3', oppsett: Kartoppsett): Samleark 
 /** Hvor mange løyper (eller deler) ett ark har plass til. */
 export function perArk(ark: Samleark): number {
   return ark.vinduer?.length || ark.kolonner * ark.rader
+}
+
+/** Et ark i utskriften når løypene deler ark: et felles ark, eller én løype på et ark for seg. */
+export interface Arkfordeling {
+  /** Løypa står alene på arket, med arket sitt eget valg. */
+  eget: boolean
+  /** Sidene på arket (indekser i rekkefølgen løypene kom), i feltenes rekkefølge. */
+  sider: number[]
+}
+
+/**
+ * Hvilke løyper som havner på hvilket ark. Løypene med eget ark får ett hver;
+ * de andre fyller de felles arkene i rekkefølge, `perArk` på hvert. Arkene
+ * står der den første løypa på dem står i rekkefølgen, så en lang løype
+ * mellom to korte kommer etter arket de to deler.
+ */
+export function arkfordeling(egne: boolean[], perArk: number): Arkfordeling[] {
+  const ut: Arkfordeling[] = []
+  let åpent: Arkfordeling | null = null
+  for (const [i, eget] of egne.entries()) {
+    if (eget) {
+      ut.push({ eget: true, sider: [i] })
+      continue
+    }
+    if (!åpent || åpent.sider.length >= perArk) {
+      åpent = { eget: false, sider: [] }
+      ut.push(åpent)
+    }
+    åpent.sider.push(i)
+  }
+  return ut
 }
 
 /**

@@ -109,4 +109,12 @@ describe('lesKonfig', () => {
     expect(() => lesKonfig({ APP_PASSORD: 'x', PORT: 'åtti' })).toThrow(/PORT/)
     expect(lesKonfig({ APP_PASSORD: 'x', PORT: '3000' }).konfig.port).toBe(3000)
   })
+
+  it('leser og validerer ANTALL_PROXIER', () => {
+    expect(lesKonfig({ APP_PASSORD: 'x' }).konfig.antallProxier).toBe(1)
+    expect(lesKonfig({ APP_PASSORD: 'x', ANTALL_PROXIER: '0' }).konfig.antallProxier).toBe(0)
+    expect(lesKonfig({ APP_PASSORD: 'x', ANTALL_PROXIER: '2' }).konfig.antallProxier).toBe(2)
+    expect(() => lesKonfig({ APP_PASSORD: 'x', ANTALL_PROXIER: '-1' })).toThrow(/ANTALL_PROXIER/)
+    expect(() => lesKonfig({ APP_PASSORD: 'x', ANTALL_PROXIER: 'mange' })).toThrow(/ANTALL_PROXIER/)
+  })
 })

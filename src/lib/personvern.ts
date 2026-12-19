@@ -1,7 +1,7 @@
 /**
  * Innsyn og sletting per løper: det en administrator finner når en løper ber
  * om å se eller slette det som er lagret om hen (`PersonvernDialog`, rutene
- * under `/api/personvern` i `server/src/api.ts`).
+ * under `/api/personvern` i `server/src/ruter/personvern.ts`).
  *
  * Det som gjelder én løper på tvers av arrangementene, er resultatene i
  * klokkeløpene og løpssporene (GPS-sporene fra klokka eller fra en fil).

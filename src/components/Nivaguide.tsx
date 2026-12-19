@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { ArkHank, Portal } from './Ark'
+import { ArkHank } from './Ark'
+import { Dialog } from './Dialog'
 import {
   FELLES_TIPS,
   NIVÅER,
@@ -33,15 +34,8 @@ export function NivaguideDialog({
   const n = fane === 'felles' ? null : nivå(fane)
 
   return (
-    <Portal>
-      <div className="overlegg" onClick={onLukk}>
-        <div
-          className="dialog nivaguide"
-          role="dialog"
-          aria-label="Løypenivåer"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <ArkHank onClose={onLukk} />
+    <Dialog label="Løypenivåer" className="nivaguide" onClose={onLukk}>
+      <ArkHank onClose={onLukk} />
           <h2>Løypenivåer</h2>
           <p className="hjelp">
             Riktig nivå gir løperne mestring. Nivået avgjøres av det vanskeligste
@@ -141,8 +135,6 @@ export function NivaguideDialog({
               Lukk
             </button>
           </div>
-        </div>
-      </div>
-    </Portal>
+    </Dialog>
   )
 }

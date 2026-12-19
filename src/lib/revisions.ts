@@ -74,6 +74,12 @@ export interface MapRevision extends BaseRevision {
    * kartredigereren.
    */
   arkivkart?: string
+  /**
+   * Låst uansett retten til kartfilene (`lib/kartfilrett.ts`): kartet til en
+   * engangsløype (`StoredEvent.engangsløype`), som brukeren får bare for å
+   * legge løypa.
+   */
+  låst?: true
 }
 
 export type Revision = CourseRevision | MapRevision
@@ -246,17 +252,17 @@ export function diffCourses(before: EventData, after: EventData): RevisionDiff {
       kind: endring?.kind === 'flyttet' ? 'flyttet' : 'omnummerert',
       before: før,
       after: etter,
-      label: `${navn(før)} → ${navn(etter)}`,
+      label: `${postnavn(før)} → ${postnavn(etter)}`,
       movedM: endring?.movedM,
       descriptions: endring?.descriptions,
     })
   }
 
   for (const før of paret.leftoverBefore) {
-    changes.push({ kind: 'fjernet', before: før, label: navn(før) })
+    changes.push({ kind: 'fjernet', before: før, label: postnavn(før) })
   }
   for (const etter of paret.leftoverAfter) {
-    changes.push({ kind: 'ny', after: etter, label: navn(etter) })
+    changes.push({ kind: 'ny', after: etter, label: postnavn(etter) })
   }
 
   return {
@@ -399,7 +405,7 @@ function sammenlikn(
     kind: flyttet ? 'flyttet' : 'beskrivelse',
     before: før,
     after: etter,
-    label: navn(etter),
+    label: postnavn(etter),
     movedM: flyttet ? movedM : undefined,
     descriptions: descriptions.length > 0 ? descriptions : undefined,
   }
@@ -481,7 +487,7 @@ function lesbar(entry: DescriptionEntry | undefined): string | undefined {
  * ikke versjonene fra samme program, sier id-en derfor ingenting, og navnet —
  * klassene som løper løypa — er det eneste som er igjen å kjenne den på.
  */
-function parLøyper(before: EventData, after: EventData): Map<Course, Course> {
+export function parLøyper(before: EventData, after: EventData): Map<Course, Course> {
   const par = new Map<Course, Course>()
   const ledige = new Set(after.courses)
 
@@ -574,7 +580,7 @@ function km(m: number): string {
   return `${(m / 1000).toFixed(1)} km`
 }
 
-function navn(control: Control): string {
+export function postnavn(control: Control): string {
   if (control.code) return control.code
   if (control.kind === 'start') return 'Start'
   if (control.kind === 'finish') return 'Mål'

@@ -12,7 +12,9 @@ import type { Annotation } from '../../src/lib/annotations.ts'
 import type { Oppgave } from '../../src/lib/oppgaver.ts'
 import type { ControlStatus } from '../../src/lib/types.ts'
 import { byggRuter, MAKS_KLOKKER_PER_LØP, normaliserServerUrl, type Oppsett, vedlegg } from './api.ts'
+import { Adgang } from './adgang.ts'
 import { Portvakt } from './auth.ts'
+import { Brukerlager } from './brukere.ts'
 import { Store } from './store.ts'
 
 let mappe: string
@@ -2219,13 +2221,41 @@ describe('vedlegg på kommentarer', () => {
     expect(new Uint8Array(await ned.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
   })
 
-  it('avviser annet enn bilder og lyd, og svarer 404 før fila er lastet opp', async () => {
+  it('avviser annet enn bilder og lyd, inkludert SVG, og overskriver ikke eksisterende vedlegg', async () => {
     await lagArrangement()
     expect((await opp('text/html')).status).toBe(415)
+    expect((await opp('image/svg+xml')).status).toBe(415)
     const ned = await fetch(`${base}/api/events/${KODE}/vedlegg/${ID}`, {
       headers: { cookie: GODKJENT },
     })
     expect(ned.status).toBe(404)
+
+    // Første opplasting lagres; andre opplasting med samme id overskriver ikke.
+    const første = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+    const andre = Buffer.from([0x89, 0x50, 0x4e, 0x47, 9, 9, 9, 9])
+    expect(
+      (
+        await fetch(`${base}/api/events/${KODE}/vedlegg/${ID}`, {
+          method: 'PUT',
+          headers: { cookie: GODKJENT, 'content-type': 'image/png' },
+          body: første,
+        })
+      ).status,
+    ).toBe(200)
+    expect(
+      (
+        await fetch(`${base}/api/events/${KODE}/vedlegg/${ID}`, {
+          method: 'PUT',
+          headers: { cookie: GODKJENT, 'content-type': 'image/png' },
+          body: andre,
+        })
+      ).status,
+    ).toBe(200)
+    const hentet = await fetch(`${base}/api/events/${KODE}/vedlegg/${ID}`, {
+      headers: { cookie: GODKJENT },
+    })
+    expect(hentet.headers.get('content-security-policy')).toContain('sandbox')
+    expect(Buffer.from(await hentet.arrayBuffer())).toEqual(første)
   })
 
   it('slipper ikke inn uten godkjenning', async () => {
@@ -2293,10 +2323,13 @@ describe('personvernerklæringen', () => {
           måter: ['eventor'],
           sporLevetidDager: 30,
           eventorApi: true,
+          tjenestenøkkel: true,
         },
       },
       '/personvern',
     )
+    expect(egen.body).toContain('som et kartarkiv')
+    expect(side).not.toContain('som et kartarkiv')
     expect(egen.body).toContain('Heimby OK er behandlingsansvarlig for opplysningene på Heimby-løyper')
     expect(egen.body).toContain('<a href="mailto:styret@heimby.no">')
     expect(egen.body).toContain('Sporene slettes etter 30 dager')
@@ -2906,6 +2939,295 @@ describe('klokkeløp', () => {
     await be('PATCH', `/api/events/${KODE}/klokkelop/${løp.id}`, { offentlig: true })
     expect((await fraKlokke('GET', '/api/klokke/lop', kari)).body.o).toBe(1)
   })
+
+  describe('eksporten til et kartarkiv', () => {
+    const TJENESTE = 'en-tjenestenøkkel-som-er-lang-nok-til-testene'
+    const HJØRNER = { nw: [59.91, 10.69], ne: [59.91, 10.71], se: [59.89, 10.71], sw: [59.89, 10.69] }
+    const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 0xff, 0xd9])
+    // Kartmillimeterne bildet dekker: x 0–200 er lengdegrad 10,69–10,71, y 0–100 breddegrad 59,89–59,91.
+    const OMRÅDE = { minX: 0, minY: 0, maxX: 200, maxY: 100 }
+
+    /** Et kall mot en ruter med tjenestenøkkelen satt, som kartarkivet gjør det. */
+    async function medNøkkel(
+      sti: string,
+      hoder: Record<string, string> = { authorization: `Bearer ${TJENESTE}` },
+    ): Promise<Response> {
+      const egen = byggRuter(store, portvakt, {
+        adgang: new Adgang(portvakt, new Brukerlager(store.db), { tjenestenøkkel: TJENESTE }),
+      })
+      const tjener = createServer((req, res) => {
+        void (async () => {
+          if (!(await egen.håndter(req, res))) res.writeHead(404).end()
+        })()
+      })
+      try {
+        await new Promise<void>((ok) => tjener.listen(0, '127.0.0.1', ok))
+        const adresse = tjener.address()
+        const port = typeof adresse === 'object' && adresse ? adresse.port : 0
+        const svar = await fetch(`http://127.0.0.1:${port}${sti}`, { headers: hoder })
+        // Lest her, før tjeneren stenges.
+        const data = new Uint8Array(await svar.arrayBuffer())
+        return new Response(svar.status === 204 ? null : data, { status: svar.status, headers: svar.headers })
+      } finally {
+        await new Promise<void>((ok) => tjener.close(() => ok()))
+      }
+    }
+
+    it('slipper bare tjenestenøkkelen til', async () => {
+      const løp = await lagLøp()
+      const sti = `/api/klokkelop/${løp.kode}/eksport`
+      expect((await medNøkkel(sti, {})).status).toBe(401)
+      expect((await medNøkkel(sti, { authorization: 'Bearer feil-nøkkel-feil-nøkkel-feil' })).status).toBe(401)
+      // Innlogget, men ikke tjenesten: heller ikke eieren av arrangementet.
+      expect((await medNøkkel(sti, { cookie: GODKJENT })).status).toBe(403)
+      expect((await medNøkkel(`${sti}/kart.jpg`, { cookie: GODKJENT })).status).toBe(403)
+      expect((await medNøkkel(sti)).status).toBe(200)
+      expect((await medNøkkel('/api/klokkelop/000000/eksport')).status).toBe(404)
+    })
+
+    it('gir løpet, løypene og resultatene i den avtalte formen', async () => {
+      const løp = await lagLøp()
+      const kari = await løper(løp.kode, 'Kari')
+      await fraKlokke('POST', '/api/klokke/lop', kari, {
+        n: 1, l: 0, st: 1_800_000_000, t: [120, -1, 360], m: [], f: true, klubb: 'Heimby OK',
+      })
+
+      const svar = await medNøkkel(`/api/klokkelop/${løp.kode}/eksport`)
+      expect(svar.status).toBe(200)
+      const eksport = await svar.json()
+      expect(eksport).toEqual({
+        versjon: 1,
+        kode: løp.kode,
+        tittel: 'Trening tirsdag',
+        arrangement: 'Sommercup 4',
+        dato: '2026-07-29',
+        kartnavn: '',
+        offentlig: true,
+        kanSes: false,
+        kart: null,
+        loyper: [
+          {
+            id: 'A',
+            navn: 'A',
+            lengde: 2300,
+            poengloep: false,
+            poster: LØYPE.poster,
+            stemplingsposter: ['31', '32', 'F1'],
+          },
+          {
+            id: 'B',
+            navn: 'B',
+            lengde: 2300,
+            poengloep: false,
+            poster: LØYPE.poster,
+            stemplingsposter: ['31', '32', 'F1'],
+          },
+        ],
+        resultater: [
+          {
+            id: expect.stringMatching(/-1$/),
+            navn: 'Kari',
+            klubb: 'Heimby OK',
+            loype: 'A',
+            start: 1_800_000_000,
+            tider: [120, null, 360],
+            ferdig: true,
+            spor: false,
+          },
+        ],
+      })
+    })
+
+    it('gir kartet først når appen har lastet det opp', async () => {
+      const løp = await lagLøp()
+      const sti = `/api/klokkelop/${løp.kode}/eksport/kart.jpg`
+      expect((await medNøkkel(sti)).status).toBe(404)
+      expect((await be('GET', `/api/events/${KODE}/arkivkart`)).status).toBe(404)
+
+      const kart = { fv: 'a1', bredde: 3000, hoyde: 2000, omrade: OMRÅDE, hjorner: HJØRNER, jpeg: JPEG.toString('base64') }
+      // Det som ikke kan være et arkivkart, avvises.
+      expect((await be('PUT', `/api/events/${KODE}/arkivkart`, { ...kart, jpeg: lagPng(1, 1, new Uint8Array(4)).toString('base64') })).status).toBe(400)
+      expect((await be('PUT', `/api/events/${KODE}/arkivkart`, { ...kart, bredde: 5000 })).status).toBe(400)
+      expect((await be('PUT', `/api/events/${KODE}/arkivkart`, { ...kart, hjorner: { ...HJØRNER, se: [10, 10] } })).status).toBe(400)
+      expect((await be('PUT', `/api/events/${KODE}/arkivkart`, { ...kart, fv: 'ikke gyldig' })).status).toBe(400)
+      expect((await be('PUT', `/api/events/${KODE}/arkivkart`, { ...kart, omrade: { ...OMRÅDE, maxX: -1 } })).status).toBe(400)
+
+      expect((await be('PUT', `/api/events/${KODE}/arkivkart`, kart)).status).toBe(200)
+      expect((await be('GET', `/api/events/${KODE}/arkivkart`)).body).toEqual({ fv: 'a1' })
+
+      const bilde = await medNøkkel(sti)
+      expect(bilde.status).toBe(200)
+      expect(bilde.headers.get('content-type')).toBe('image/jpeg')
+      expect(Buffer.from(await bilde.arrayBuffer())).toEqual(JPEG)
+      const eksport = await (await medNøkkel(`/api/klokkelop/${løp.kode}/eksport`)).json()
+      expect(eksport.kart).toEqual({ bredde: 3000, hoyde: 2000, hjorner: HJØRNER })
+    })
+
+    it('gir sporet til et resultat som GPX', async () => {
+      const { kodKlokkebit } = await import('../../src/lib/lopsspor.ts')
+      const løp = await lagLøp()
+      const kari = await løper(løp.kode, 'Kari')
+      const ola = await løper(løp.kode, 'Ola')
+      await fraKlokke('POST', '/api/klokke/lop', kari, { n: 1, l: 0, st: 1_800_000_000, t: [120, 300, 360], m: [], f: true })
+      await fraKlokke('POST', '/api/klokke/lop', ola, { n: 1, l: 0, st: 1_800_000_100, t: [100, 330, 400], m: [], f: true })
+      const t = 1_800_000_000_000
+      await fraKlokke('POST', '/api/klokke/lop/spor', kari, kodKlokkebit(1, [[59.9, 10.7, t], [59.90005, 10.70001, t + 1000]]))
+
+      const eksport = await (await medNøkkel(`/api/klokkelop/${løp.kode}/eksport`)).json()
+      const medSpor = eksport.resultater.find((r: any) => r.navn === 'Kari')
+      const utenSpor = eksport.resultater.find((r: any) => r.navn === 'Ola')
+      expect(medSpor.spor).toBe(true)
+      expect(utenSpor.spor).toBe(false)
+
+      const gpx = await medNøkkel(`/api/klokkelop/${løp.kode}/eksport/spor/${medSpor.id}.gpx`)
+      expect(gpx.status).toBe(200)
+      expect(gpx.headers.get('content-type')).toBe('application/gpx+xml')
+      expect(await gpx.text()).toContain('<trkpt lat="59.9000500" lon="10.7000100">')
+      expect((await medNøkkel(`/api/klokkelop/${løp.kode}/eksport/spor/${medSpor.id}`)).status).toBe(200)
+      expect((await medNøkkel(`/api/klokkelop/${løp.kode}/eksport/spor/${utenSpor.id}.gpx`)).status).toBe(404)
+      expect((await medNøkkel(`/api/klokkelop/${løp.kode}/eksport/spor/finnes-ikke.gpx`)).status).toBe(404)
+      expect((await medNøkkel(`/api/klokkelop/${løp.kode}/eksport/spor/${medSpor.id}.gpx`, { cookie: GODKJENT })).status).toBe(403)
+    })
+
+    describe('arrangementene til en Eventor-person', () => {
+      const REV = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+
+      /** Arrangementet med en løypeversjon i bruk, og brukere hos Eventor. */
+      async function oppsett() {
+        await lagArrangement()
+        await be('POST', `/api/events/${KODE}/revisions`, {
+          id: REV,
+          eventId: EVENT_ID,
+          kind: 'løype',
+          n: 1,
+          fileName: 'sommercup.ppen',
+          at: '2026-07-01T10:00:00.000Z',
+          event: {
+            title: 'Sommercup',
+            mapFile: 'kart.ocd',
+            mapScale: 10000,
+            controls: [
+              { id: 's', kind: 'start', x: 0, y: 100, descriptions: [] },
+              { id: 'c1', kind: 'normal', code: '31', x: 100, y: 50, descriptions: [] },
+              { id: 'm', kind: 'finish', x: 200, y: 0, descriptions: [] },
+            ],
+            courses: [{ id: 'A', name: 'A', controlIds: ['s', 'c1', 'm'], lengthM: 2400 }],
+            legs: [],
+          },
+        })
+        await be('PUT', `/api/events/${KODE}`, { courseRevId: REV })
+        const brukere = new Brukerlager(store.db)
+        const kari = brukere.ventPå('eventor', '4711', 'Kari')
+        brukere.settNivå(EVENT_ID, kari.id, 'innsyn', 'test')
+        // En administrator uten plass i tilgangslista får ingenting.
+        const admin = brukere.ventPå('eventor', '4712', 'Admin')
+        brukere.settAdminGitt(admin.id, true)
+        // Stengt ute.
+        const ola = brukere.ventPå('eventor', '4713', 'Ola')
+        brukere.settNivå(EVENT_ID, ola.id, 'ingen', 'test')
+      }
+
+      const liste = async (personId: string) =>
+        (await (await medNøkkel(`/api/tjeneste/eventor/${personId}/arrangementer`)).json()).arrangementer
+
+      it('gir arrangementene personen har tilgang til, med kartet og løypene', async () => {
+        await oppsett()
+        // Uten arkivkart: ingen georeferering å regne postene med.
+        expect(await liste('4711')).toEqual([
+          { kode: KODE, tittel: 'Sommercup 4', dato: '2026-07-29', kart: null, loyper: [], klokkelop: [] },
+        ])
+        await be('PUT', `/api/events/${KODE}/arkivkart`, {
+          fv: 'a1', bredde: 3000, hoyde: 1500, omrade: OMRÅDE, hjorner: HJØRNER, jpeg: JPEG.toString('base64'),
+        })
+        expect(await liste('4711')).toEqual([
+          {
+            kode: KODE,
+            tittel: 'Sommercup 4',
+            dato: '2026-07-29',
+            kart: { bredde: 3000, hoyde: 1500, hjorner: HJØRNER },
+            loyper: [
+              {
+                id: 'A',
+                navn: 'A',
+                lengde: 2400,
+                poster: [
+                  ['S1', 59.91, 10.69, 's'],
+                  ['31', 59.9, 10.7, 'p'],
+                  ['F1', 59.89, 10.71, 'm'],
+                ],
+              },
+            ],
+            klokkelop: [],
+          },
+        ])
+        const bilde = await medNøkkel(`/api/tjeneste/eventor/4711/arrangementer/${KODE}/arkivkart.jpg`)
+        expect(bilde.status).toBe(200)
+        expect(Buffer.from(await bilde.arrayBuffer())).toEqual(JPEG)
+      })
+
+      it('gir klokkeløpene der personen har et resultat, på Eventor-ID-en eller navnet', async () => {
+        const { kodKlokkebit } = await import('../../src/lib/lopsspor.ts')
+        const løp = await lagLøp()
+        await oppsett()
+        const kari = await løper(løp.kode, 'Kari')
+        const utenId = await løper(løp.kode, ' kari ')
+        const annenKari = await løper(løp.kode, 'Kari')
+        const ola = await løper(løp.kode, 'Ola')
+        await fraKlokke('POST', '/api/klokke/lop', kari, { n: 1, l: 1, st: 1_800_000_000, t: [120, 300, 360], m: [], f: true, eid: '4711' })
+        // Uten Eventor-ID, men med navnet hun har i Eventor: hennes.
+        await fraKlokke('POST', '/api/klokke/lop', utenId, { n: 1, l: 0, st: 1_800_001_000, t: [100, null, null], m: [], f: false })
+        // Samme navn, men en annen Eventor-ID, og en annen person: ikke hennes.
+        await fraKlokke('POST', '/api/klokke/lop', annenKari, { n: 1, l: 0, st: 1_800_000_100, t: [1, 2, 3], m: [], f: true, eid: '5555' })
+        await fraKlokke('POST', '/api/klokke/lop', ola, { n: 1, l: 0, st: 1_800_000_200, t: [1, 2, 3], m: [], f: true, eid: '4713' })
+        const t = 1_800_000_000_000
+        await fraKlokke('POST', '/api/klokke/lop/spor', kari, kodKlokkebit(1, [[59.9, 10.7, t], [59.90005, 10.70001, t + 1000]]))
+
+        const [a] = await liste('4711')
+        expect(a.klokkelop).toHaveLength(1)
+        expect(a.klokkelop[0].kode).toBe(løp.kode)
+        expect(a.klokkelop[0].tittel).toBe('Trening tirsdag')
+        const rader = [...a.klokkelop[0].resultater].sort((x: any, y: any) => x.start - y.start)
+        expect(rader).toMatchObject([
+          { loype: 'B', loypenavn: 'B', start: 1_800_000_000, ferdig: true, spor: true },
+          { loypenavn: 'A', start: 1_800_001_000, ferdig: false, spor: false },
+        ])
+        const gpx = await medNøkkel(`/api/klokkelop/${løp.kode}/eksport/spor/${rader[0].id}.gpx`)
+        expect(gpx.status).toBe(200)
+
+        // Alle klokkeløpene hennes, også uten plass i tilgangslista, nyeste først.
+        const egne = async (personId: string) =>
+          (await (await medNøkkel(`/api/tjeneste/eventor/${personId}/klokkelop`)).json()).klokkelop
+        const [k] = await egne('4711')
+        expect(k).toMatchObject({ kode: løp.kode, tittel: 'Trening tirsdag', arrangement: 'Sommercup 4', dato: '2026-07-29' })
+        expect(k.resultater.map((r: any) => r.start).sort()).toEqual([1_800_000_000, 1_800_001_000])
+        // Ola er stengt ute av arrangementet, men løpet er hans.
+        expect((await egne('4713'))[0].resultater).toHaveLength(1)
+        expect(await egne('99999')).toEqual([])
+        expect(await egne('ikke-et-tall')).toEqual([])
+        expect((await medNøkkel('/api/tjeneste/eventor/4711/klokkelop', { cookie: GODKJENT })).status).toBe(403)
+
+        // Kartnavnet følger med i eksporten av løpet.
+        expect((await (await medNøkkel(`/api/klokkelop/${løp.kode}/eksport`)).json()).kartnavn).toBe('')
+      })
+
+      it('gir ingenting til den uten tilgang, en administrator eller en ukjent person', async () => {
+        await oppsett()
+        await be('PUT', `/api/events/${KODE}/arkivkart`, {
+          fv: 'a1', bredde: 3000, hoyde: 1500, omrade: OMRÅDE, hjorner: HJØRNER, jpeg: JPEG.toString('base64'),
+        })
+        for (const personId of ['4712', '4713', '99999', 'ikke-et-tall']) {
+          expect(await liste(personId)).toEqual([])
+          expect((await medNøkkel(`/api/tjeneste/eventor/${personId}/arrangementer/${KODE}/arkivkart.jpg`)).status).toBe(404)
+        }
+        // Bare tjenesten.
+        expect((await medNøkkel('/api/tjeneste/eventor/4711/arrangementer', { cookie: GODKJENT })).status).toBe(403)
+        expect((await medNøkkel('/api/tjeneste/eventor/4711/arrangementer', {})).status).toBe(401)
+        // Et arrangement i papirkurven finnes ikke.
+        store.leggIPapirkurven(EVENT_ID, 'test')
+        expect(await liste('4711')).toEqual([])
+      })
+    })
+  })
 })
 
 describe('brikketider fra Eventor', () => {
@@ -2986,6 +3308,19 @@ describe('brikketider fra Eventor', () => {
     expect(svar.body.resultater).toEqual([
       expect.objectContaining({ id: 'eventor-4711', navn: 'Ola Nordmann', kilde: 'eventor', tider: [300, 600, 900] }),
     ])
+    // Samme løper i et annet klokkeløp på samme server skal ikke overskrive løp 1.
+    const id2 = await lagLøp()
+    const svar2 = await medHenter(
+      async () => ({ xml: LISTE, eventorId: '556', dato: null, kilde: 'arrangør' }),
+      'POST',
+      `/api/events/${KODE}/klokkelop/${id2}/brikketider`,
+      { eventorId: 'https://eventor.orientering.no/Events/Show/556' },
+    )
+    expect(svar2.status).toBe(200)
+    expect(svar2.body.resultater).toHaveLength(1)
+    const alle = await be('GET', `/api/events/${KODE}/klokkelop`)
+    expect(alle.body.find((l: any) => l.id === id).resultater).toHaveLength(1)
+    expect(alle.body.find((l: any) => l.id === id2).resultater).toHaveLength(1)
     // Uten løpet i kroppen gjelder det som er husket.
     await medHenter(
       async (_e, eventorId) => {
@@ -3134,5 +3469,16 @@ describe('rapportene til karttegneren', () => {
     expect((await be('PUT', sti, { rapport: { ...rapport(), id: 'annen' } })).status).toBe(400)
     const uten = { ...rapport(), poster: [{ ...rapport().poster[0], før: undefined }] }
     expect((await be('PUT', sti, { rapport: uten })).status).toBe(400)
+  })
+})
+
+describe('sikkerhetsherding', () => {
+  it('avviser ugyldig eventId med stitegn eller linjeskift', async () => {
+    expect(
+      (await be('POST', '/api/events', { id: '..', shareCode: KODE, title: 'Test', eventDate: '2026-08-01' })).status,
+    ).toBe(400)
+    expect(
+      (await be('POST', '/api/events', { id: 'ev\n1', shareCode: KODE, title: 'Test', eventDate: '2026-08-01' })).status,
+    ).toBe(400)
   })
 })

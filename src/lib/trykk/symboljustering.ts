@@ -8,6 +8,12 @@
  * papir uten å røre kartfila: symboldefinisjonene skrives om før kartet
  * tegnes (`medSymboljustering`), og resten av tegneren vet ikke om det.
  *
+ * På samme måte kan målene redefineres som i symboleditoren i OCAD:
+ * stiplingen langs en linje (strekene og mellomrommene, eller avstanden
+ * mellom symbolene langs den), rammelinja, kantene og bredden på en
+ * dobbeltlinje, skravuren og mønsteret i en flate, og størrelsen på et
+ * punktsymbol. Selve tegningen av symbolet endres ikke her.
+ *
  * Endringene står per symbolnummer slik det står i fila («201.0»), og er en
  * del av trykket (`Trykkvalg.symboler`), så de deles og lagres med
  * utskriftsinnstillingene. Mål er i kartets millimeter, som i symbolene selv —
@@ -20,8 +26,9 @@
  */
 import type { OcadKoordinat } from '../kartsymboler'
 import type { OcadElement, OcadSymbol } from './ocadTegner'
+import { medTegning, rensTegning, symboldeler, type Symboltegning } from './symboltegning'
 
-/** Endringen for ett symbol. */
+/** Endringen for ett symbol. Mål i kartets millimeter, vinkler i grader. */
 export interface Symbolendring {
   /** Strekbredden på linja, i kartets millimeter. */
   strek?: number
@@ -29,12 +36,84 @@ export interface Symbolendring {
   tagg?: number
   /** Symbolet blandes med det som ligger under (multiply), framfor å dekke det. */
   overtrykk?: boolean
+  /**
+   * Taggene på innsiden av en sving står vinkelrett på hovedretningen til
+   * linja, ikke på stykket de står på, så de ikke møtes; på utsiden (rundt
+   * en knaus) stråler de ut som før (`hovedretning` i bane.ts).
+   */
+  taggerEtterHovedretning?: boolean
+
+  // Stiplingen langs linja (OCADs A–E, se strekmonster.ts).
+  /** A: hovedstreken, eller avstanden mellom symbolene langs linja. */
+  hoved?: number
+  /** B: streken i hver ende. */
+  ende?: number
+  /** C: mellomrommet mellom strekene. */
+  mellomrom?: number
+  /** D: mellomrommet midt i hovedstreken. */
+  sekundært?: number
+  /** E: mellomrommet midt i endestreken. */
+  endemellomrom?: number
+
+  /** Rammelinja under linja (som kanten på en vei). */
+  ramme?: number
+
+  // Dobbeltlinja (veier, bekker med to kanter).
+  /** Bredden mellom kantene. */
+  dobbelBredde?: number
+  /** Strekbredden på begge kantene. */
+  dobbelKant?: number
+  /** Strekene i en stiplet dobbeltlinje. */
+  dobbelStrek?: number
+  /** Mellomrommene i en stiplet dobbeltlinje. */
+  dobbelMellomrom?: number
+
+  // Skravuren i en flate.
+  /** Avstanden mellom skravurstrekene. */
+  skravurAvstand?: number
+  /** Strekbredden på skravuren. */
+  skravurStrek?: number
+  /** Vinkelen på skravuren, i grader. En kryssende skravur dreies like mye. */
+  skravurVinkel?: number
+
+  // Mønsteret i en flate (prikker, symboler i et rutenett).
+  /** Avstanden mellom mønstersymbolene på tvers. */
+  mønsterBredde?: number
+  /** Avstanden mellom radene i mønsteret. */
+  mønsterHøyde?: number
+
+  /** Størrelsen på et punktsymbol, i prosent av kartfilas. */
+  størrelse?: number
+
+  /** Elementene tegnet på nytt i symboltegneren, i stedet for filas (`symboltegning.ts`). */
+  tegning?: Symboltegning
 }
+
+/** Målene i `Symbolendring` som er millimeter, og som forstørres med kartets symboler. */
+export const MM_MÅL = [
+  'strek',
+  'tagg',
+  'hoved',
+  'ende',
+  'mellomrom',
+  'sekundært',
+  'endemellomrom',
+  'ramme',
+  'dobbelBredde',
+  'dobbelKant',
+  'dobbelStrek',
+  'dobbelMellomrom',
+  'skravurAvstand',
+  'skravurStrek',
+  'mønsterBredde',
+  'mønsterHøyde',
+] as const satisfies readonly (keyof Symbolendring)[]
+export type MmMål = (typeof MM_MÅL)[number]
 
 /** Endringene per symbolnummer, slik nummeret står i kartfila. */
 export type Symboljustering = Record<string, Symbolendring>
 
-/** Et symbol i kartet, slik panelet viser det. */
+/** Et symbol i kartet, slik panelet viser det: målene kartfila har, i millimeter. */
 export interface Kartsymbol {
   nummer: string
   navn: string
@@ -44,6 +123,18 @@ export interface Kartsymbol {
   strek?: number
   /** Lengden på taggene, når linja har tagger. */
   tagg?: number
+  /** Stiplingen, når linja har streker eller symboler langs seg. */
+  stipling?: { hoved: number; ende: number; mellomrom: number; sekundært: number; endemellomrom: number }
+  /** Rammelinja, når linja har en. */
+  ramme?: number
+  /** Dobbeltlinja, når linja har en; `strek` og `mellomrom` når den er stiplet. */
+  dobbel?: { bredde: number; kant: number; strek?: number; mellomrom?: number }
+  /** Skravuren i en flate. */
+  skravur?: { avstand: number; strek: number; vinkel: number }
+  /** Mønsteret i en flate. */
+  mønster?: { bredde: number; høyde: number }
+  /** Delene med elementer som kan tegnes på nytt, slik fila har dem. */
+  deler?: Symboltegning
 }
 
 /** Fargenummeret til kopien av en farge med overtrykk. */
@@ -60,13 +151,19 @@ export function rensSymboljustering(v: unknown): Symboljustering | undefined {
   for (const [nr, e] of Object.entries(v as Record<string, unknown>)) {
     if (!nr || !e || typeof e !== 'object') continue
     const x = e as Record<string, unknown>
-    const strek = tall(x.strek, 0, 5)
-    const tagg = tall(x.tagg, 0, 5)
-    const ny: Symbolendring = {
-      ...(strek !== undefined ? { strek } : {}),
-      ...(tagg !== undefined ? { tagg } : {}),
-      ...(x.overtrykk === true ? { overtrykk: true } : {}),
+    const ny: Symbolendring = {}
+    for (const n of MM_MÅL) {
+      const t = tall(x[n], 0, 20)
+      if (t !== undefined) ny[n] = t
     }
+    const vinkel = tall(x.skravurVinkel, -360, 360)
+    if (vinkel !== undefined) ny.skravurVinkel = vinkel
+    const størrelse = tall(x.størrelse, 10, 500)
+    if (størrelse !== undefined) ny.størrelse = størrelse
+    if (x.overtrykk === true) ny.overtrykk = true
+    if (x.taggerEtterHovedretning === true) ny.taggerEtterHovedretning = true
+    const tegning = rensTegning(x.tegning)
+    if (tegning) ny.tegning = tegning
     if (Object.keys(ny).length > 0) ut[nr] = ny
   }
   return Object.keys(ut).length > 0 ? ut : undefined
@@ -156,19 +253,111 @@ function medTagger(elementer: OcadElement[], lengde: number, linjebredde: number
 
 /** Symbolene panelet kan endre: linjer, flater og punkter, i nummerrekkefølge. */
 export function kartsymboler(symboler: readonly OcadSymbol[]): Kartsymbol[] {
+  const mm = (v: number | undefined) => (v ?? 0) / 100
   return symboler
     .filter((s) => s.type >= 1 && s.type <= 3 && !(s.status & 2))
     .map((s) => {
-      const tagg = tagglengde(s)
-      return {
-        nummer: s.number,
-        navn: s.description,
-        type: s.type,
-        ...(s.type === 2 ? { strek: (s.lineWidth ?? 0) / 100 } : {}),
-        ...(tagg !== undefined ? { tagg } : {}),
+      const ut: Kartsymbol = { nummer: s.number, navn: s.description, type: s.type }
+      if (s.type === 2) {
+        ut.strek = mm(s.lineWidth)
+        const tagg = tagglengde(s)
+        if (tagg !== undefined) ut.tagg = tagg
+        if (mm(s.mainLength) > 0) {
+          ut.stipling = {
+            hoved: mm(s.mainLength),
+            ende: mm(s.endLength),
+            mellomrom: mm(s.mainGap),
+            sekundært: mm(s.secGap),
+            endemellomrom: mm(s.endGap),
+          }
+        }
+        if (mm(s.frWidth) > 0) ut.ramme = mm(s.frWidth)
+        const d = s.doubleLine
+        if (d && d.dblMode > 0) {
+          ut.dobbel = {
+            bredde: mm(d.dblWidth),
+            kant: Math.max(mm(d.dblLeftWidth), mm(d.dblRightWidth)),
+            ...(d.dblMode >= 2 && mm(d.dblLength) > 0 ? { strek: mm(d.dblLength), mellomrom: mm(d.dblGap) } : {}),
+          }
+        }
       }
+      const deler = symboldeler(s)
+      if (Object.keys(deler).length > 0) ut.deler = deler
+      if (s.type === 3) {
+        if ((s.hatchMode ?? 0) > 0) {
+          ut.skravur = { avstand: mm(s.hatchDist), strek: mm(s.hatchLineWidth), vinkel: (s.hatchAngle1 ?? 0) / 10 }
+        }
+        if ((s.structMode ?? 0) > 0 && (s.elements?.length ?? 0) > 0) {
+          ut.mønster = { bredde: mm(s.structWidth), høyde: mm(s.structHeight) }
+        }
+      }
+      return ut
     })
     .sort((a, b) => a.nummer.localeCompare(b.nummer, 'nb', { numeric: true }))
+}
+
+/** Elementene forstørret om symbolets midtpunkt. */
+function forstørret(elementer: OcadElement[], f: number): OcadElement[] {
+  return elementer.map((e) => ({
+    ...e,
+    lineWidth: Math.round(e.lineWidth * f),
+    diameter: Math.round(e.diameter * f),
+    coords: e.coords.map((c) => {
+      const ny = [c[0]! * f, c[1]! * f, ...c.slice(2)] as OcadKoordinat
+      if (c.xFlags !== undefined) ny.xFlags = c.xFlags
+      if (c.yFlags !== undefined) ny.yFlags = c.yFlags
+      return ny
+    }),
+  }))
+}
+
+/**
+ * Målene i endringen lagt på symbolet: stiplingen, rammelinja, dobbeltlinja,
+ * skravuren, mønsteret og størrelsen. Det som ikke passer symbolet, hoppes over.
+ */
+function medMål(s: OcadSymbol, e: Symbolendring): OcadSymbol {
+  const h = (v: number) => Math.round(v * 100)
+  let ny: OcadSymbol = s
+  const sett = (felt: Partial<OcadSymbol>) => (ny = { ...ny, ...felt })
+  if (s.type === 2) {
+    if (e.hoved !== undefined) sett({ mainLength: h(e.hoved) })
+    if (e.ende !== undefined) sett({ endLength: h(e.ende) })
+    if (e.mellomrom !== undefined) sett({ mainGap: h(e.mellomrom) })
+    if (e.sekundært !== undefined) sett({ secGap: h(e.sekundært) })
+    if (e.endemellomrom !== undefined) sett({ endGap: h(e.endemellomrom) })
+    if (e.ramme !== undefined && (s.frWidth ?? 0) > 0) sett({ frWidth: h(e.ramme) })
+    const d = s.doubleLine
+    if (d && d.dblMode > 0) {
+      const dbl = { ...d }
+      if (e.dobbelBredde !== undefined) dbl.dblWidth = h(e.dobbelBredde)
+      if (e.dobbelKant !== undefined) {
+        if (dbl.dblLeftWidth > 0) dbl.dblLeftWidth = h(e.dobbelKant)
+        if (dbl.dblRightWidth > 0) dbl.dblRightWidth = h(e.dobbelKant)
+      }
+      if (e.dobbelStrek !== undefined) dbl.dblLength = h(e.dobbelStrek)
+      if (e.dobbelMellomrom !== undefined) dbl.dblGap = h(e.dobbelMellomrom)
+      sett({ doubleLine: dbl })
+    }
+  }
+  if (s.type === 3) {
+    if ((s.hatchMode ?? 0) > 0) {
+      if (e.skravurAvstand !== undefined) sett({ hatchDist: h(e.skravurAvstand) })
+      if (e.skravurStrek !== undefined) sett({ hatchLineWidth: h(e.skravurStrek) })
+      if (e.skravurVinkel !== undefined) {
+        const før = s.hatchAngle1 ?? 0
+        const nå = Math.round(e.skravurVinkel * 10)
+        sett({ hatchAngle1: nå, hatchAngle2: (s.hatchAngle2 ?? 0) + nå - før })
+      }
+    }
+    if ((s.structMode ?? 0) > 0) {
+      if (e.mønsterBredde !== undefined) sett({ structWidth: h(e.mønsterBredde) })
+      if (e.mønsterHøyde !== undefined) sett({ structHeight: h(e.mønsterHøyde) })
+    }
+  }
+  if (s.type === 1 && e.størrelse !== undefined && e.størrelse !== 100 && s.elements) {
+    sett({ elements: forstørret(s.elements, e.størrelse / 100) })
+  }
+  return ny
 }
 
 /** Fargene symbolet tegnes med. */
@@ -230,22 +419,24 @@ export function medSymboljustering(
   const ut = symboler.map((s) => {
     const e = justering[s.number]
     if (!e) return s
-    let ny: OcadSymbol = s
+    // Først tegningen, så målene (størrelsen forstørrer den nye tegningen).
+    let ny: OcadSymbol = medMål(medTegning(s, e.tegning), e)
     if (s.type === 2 && e.strek !== undefined) ny = { ...ny, lineWidth: Math.round(e.strek * 100) }
     if (s.type === 2 && e.tagg !== undefined) {
       // Målt mot grunnlinja slik den blir, med en ny strekbredde.
       const bredde = ny.lineWidth ?? 0
-      const nå = tagglengde({ ...s, lineWidth: bredde })
+      const nå = tagglengde(ny)
       if (nå && nå > 0) {
         const kopi: OcadSymbol = { ...ny }
-        for (const n of langsLinja(s)) {
-          ;(kopi as unknown as Record<string, unknown>)[n] = medTagger(s[n] as OcadElement[], e.tagg * 100, bredde, nå * 100)
+        for (const n of langsLinja(ny)) {
+          ;(kopi as unknown as Record<string, unknown>)[n] = medTagger(ny[n] as OcadElement[], e.tagg * 100, bredde, nå * 100)
         }
         ny = kopi
       }
     }
+    if (s.type === 2 && e.taggerEtterHovedretning) ny = { ...ny, etterHovedretning: true }
     if (e.overtrykk) {
-      const egne = [...symbolfarger(s)].filter((c) => !blandes.has(c))
+      const egne = [...symbolfarger(ny)].filter((c) => !blandes.has(c))
       if (egne.length > 0) {
         for (const c of egne) kopier.add(c)
         const sett = new Set(egne)

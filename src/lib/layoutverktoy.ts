@@ -174,7 +174,13 @@ const lik = (a: Punkt, b: Punkt) => a.x === b.x && a.y === b.y
  * — i Purple Pen, i PDF-en og her.
  */
 export function hvittUtenfor(indre: Punkt[], ytre: Boks): Punkt[] {
-  const ring = areal(indre) > 0 ? indre : [...indre].reverse()
+  const rå =
+    indre.length > 1 &&
+    indre[0]!.x === indre[indre.length - 1]!.x &&
+    indre[0]!.y === indre[indre.length - 1]!.y
+      ? indre.slice(0, -1)
+      : indre
+  const ring = areal(rå) > 0 ? rå : [...rå].reverse()
   const start = ring[0]!
   const hjørner = [
     { x: ytre.minX, y: ytre.minY },
@@ -770,6 +776,8 @@ export function erstattTekstmakroer(
     kartinfo?: Kartinfo | null
     /** Løpsdatoen som `ÅÅÅÅ-MM-DD` (`StoredEvent.eventDate`). */
     løpsdato?: string | null
+    /** Et kart uten løyper: løypenavnet blir tomt, ikke «Alle poster». */
+    utenLøype?: boolean
   },
 ): string {
   const { event, løype, utskriftsmålestokk, del, antallDeler, variant, kartinfo, løpsdato } = kontekst
@@ -781,7 +789,7 @@ export function erstattTekstmakroer(
   const verdier: Record<string, string> = {
     EventTitle: event.title,
     EventDate: datoTekst(løpsdato),
-    CourseName: løype?.name ?? 'Alle poster',
+    CourseName: løype?.name ?? (kontekst.utenLøype ? '' : 'Alle poster'),
     Variation: variant ?? '',
     CoursePart: delTekst,
     PrintScale: målestokkTekst(utskriftsmålestokk),

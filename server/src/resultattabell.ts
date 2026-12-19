@@ -449,7 +449,7 @@ function graf(poster: Løpspost[], analyse: Strekkanalyse): string {
           p === null
             ? ''
             : `<circle cx="${x(xVerdi(i)).toFixed(1)}" cy="${y(Math.max(0, p.b)).toFixed(1)}" r="3.5"><title>${navn}, ${
-                poster[i][3] === 'm' ? 'mål' : `post ${i + 1}`
+                poster[i]?.[3] === 'm' ? 'mål' : `post ${i + 1}`
               }: ${tidTekst(rad.s.resultat.tider[i] as number)}, +${tidTekst(Math.max(0, p.b))} bak idealtid${
                 rad.plassUnderveis[i] ? `, ${rad.plassUnderveis[i]}. plass` : ''
               }</title></circle>`,

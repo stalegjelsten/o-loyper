@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { DelingsFramdrift, MeldFramdrift } from '../lib/deltarrangement'
+import { Dialog } from './Dialog'
 import { Framdrift } from './ShareDialog'
 
 export interface LagringDialogProps {
@@ -41,9 +42,8 @@ export function LagringDialog({ eventTitle, vert, onLagre, onBareHer }: LagringD
   }
 
   return (
-    <div className="overlegg">
-      <div className="dialog" role="dialog" aria-label="Lagre på serveren">
-        <h2>Lagre «{eventTitle}» på serveren?</h2>
+    <Dialog label="Lagre på serveren" lukkPåBakgrunn={false}>
+      <h2>Lagre «{eventTitle}» på serveren?</h2>
         <p>
           Da har du arrangementet på alle enhetene du logger inn på, og en kopi
           om noe skjer med denne. Kartet og løypene lastes opp til{' '}
@@ -69,7 +69,6 @@ export function LagringDialog({ eventTitle, vert, onLagre, onBareHer }: LagringD
             {jobber ? 'Lagrer …' : 'Lagre på serveren'}
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }

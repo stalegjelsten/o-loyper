@@ -25,8 +25,9 @@ export type Hvem =
   /** En annen tjeneste hos samme vert, som et arrangørsystem. Se `TJENESTE_NOKKEL`. */
   | { slag: 'tjeneste' }
   /**
-   * En bruker serveren kjenner. `superadmin` er sann når hen er administrator
-   * og har slått på superadmin-modus i denne økta, se `settSuperadmin`.
+   * En bruker serveren kjenner. `superadmin` er sann når hen er
+   * superadministrator og har slått på superadmin-modus i denne økta, se
+   * `settSuperadmin`.
    */
   | { slag: 'bruker'; bruker: Bruker; superadmin: boolean }
   /**
@@ -35,6 +36,17 @@ export type Hvem =
    * `gjester.ts` og `GJEST` i `api.ts`.
    */
   | { slag: 'gjest'; lenke: LagretGjestelenke }
+
+/**
+ * Om den som spør, kan laste ned kartfilene til kart fra kartarkivet, se
+ * `Bruker.kartfiler`. Med det felles passordet og for en tjeneste finnes ingen
+ * bruker å ta retten fra; en gjest har den aldri.
+ */
+export function kanLasteNedKartfiler(hvem: Hvem | null): boolean {
+  if (!hvem) return false
+  if (hvem.slag === 'bruker') return hvem.bruker.kartfiler
+  return hvem.slag === 'felles' || hvem.slag === 'tjeneste'
+}
 
 /** Merket foran øktkoden til en bruker. Det felles passordets kode begynner på «1.». */
 const BRUKERMERKE = '2.'
@@ -78,10 +90,11 @@ export class Adgang {
       const øktkode = kode.slice(BRUKERMERKE.length)
       const bruker = this.#brukere.brukerForØkt(øktkode)
       if (!bruker) return null
-      // Rollen sjekkes hver gang, ikke bare da modusen ble slått på: en som
-      // ikke er administrator lenger, er ikke superadmin heller.
+      // Rollen sjekkes hver gang, ikke bare da modusen ble slått på. Bare en
+      // superadministrator har modusen: en administrator ser at
+      // arrangementene finnes, men ikke inn i dem (se `ruter/tilgang.ts`).
       const superadmin =
-        bruker.rolle === 'admin' && this.#brukere.superadminTil(øktkode) !== null
+        bruker.rolle === 'superadmin' && this.#brukere.superadminTil(øktkode) !== null
       return { slag: 'bruker', bruker, superadmin }
     }
     // En kapsel fra det felles passordet gjelder bare så lenge verten har det
@@ -94,6 +107,12 @@ export class Adgang {
 
   erGodkjent(req: IncomingMessage): boolean {
     return this.hvem(req) !== null
+  }
+
+  /** Øktkoden (uten brukermerke) fra kapselen i forespørselen, om det er en brukerøkt. */
+  øktkode(req: IncomingMessage): string | undefined {
+    const kode = lesCookie(req.headers.cookie, ØKT_COOKIE)
+    return kode?.startsWith(BRUKERMERKE) ? kode.slice(BRUKERMERKE.length) : undefined
   }
 
   /**
@@ -169,14 +188,14 @@ export class Adgang {
   /**
    * Slår superadmin-modus på eller av i økta til den som spør, og gir når den
    * går ut. `null` når den er av — eller når den som spør, ikke er en
-   * administrator og derfor ikke kan slå den på.
+   * superadministrator og derfor ikke kan slå den på.
    */
   settSuperadmin(req: IncomingMessage, på: boolean): number | null {
     const kode = lesCookie(req.headers.cookie, ØKT_COOKIE)
     if (!kode?.startsWith(BRUKERMERKE)) return null
     const øktkode = kode.slice(BRUKERMERKE.length)
     const bruker = this.#brukere.brukerForØkt(øktkode)
-    if (!bruker || (på && bruker.rolle !== 'admin')) return null
+    if (!bruker || (på && bruker.rolle !== 'superadmin')) return null
     return this.#brukere.settSuperadmin(øktkode, på)
   }
 
@@ -200,9 +219,11 @@ export class Adgang {
    *
    * - Det felles passordet og andre tjenester er eiere overalt, slik det var
    *   før nivåene fantes.
-   * - En administrator i superadmin-modus er eier overalt: noen må kunne
+   * - En superadministrator i superadmin-modus er eier overalt: noen må kunne
    *   rydde i et arrangement der eieren er borte. Uten modusen er hen som
-   *   alle andre, se `settSuperadmin`.
+   *   alle andre, se `settSuperadmin`. En administrator har ikke modusen, og
+   *   kommer bare inn der hen står i tilgangslista: løypene skal kunne holdes
+   *   hemmelige også for den som styrer tjenesten og selv skal løpe.
    * - Ellers gjelder det som står på brukeren i tilgangslista.
    * - Står brukeren ikke der, gir delelenka nivået eieren har valgt for den, og
    *   brukeren skrives inn i lista. Å kunne nøkkelen er det samme som å ha fått

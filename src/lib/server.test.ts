@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { hentStandardServer, sammeOpprinnelse } from './server'
+import { hentMinTilgang, hentStandardServer, sammeOpprinnelse } from './server'
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -65,5 +65,25 @@ describe('hentStandardServer', () => {
 describe('sammeOpprinnelse', () => {
   it('er adressen appen ble hentet fra', () => {
     expect(sammeOpprinnelse()).toEqual({ url: location.origin })
+  })
+})
+
+describe('tidsavbrudd i serverkall', () => {
+  it('avbryter hengende fetch-kall etter tidsfristen', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(
+        (_url, init) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+          }),
+      )
+      const kallPromise = hentMinTilgang({ url: 'https://loyper.klubb.no' }, 'ABCD-1234')
+      const resultat = expect(kallPromise).rejects.toThrow(/Fikk ikke kontakt med serveren/)
+      await vi.advanceTimersByTimeAsync(31_000)
+      await resultat
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

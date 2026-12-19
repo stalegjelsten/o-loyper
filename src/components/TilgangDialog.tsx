@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { hentTilganger, lagreTilganger, type ServerConfig, søkMedlemmer } from '../lib/server'
+import { Dialog } from './Dialog'
 import {
   type Klubbmedlem,
   type Nivå,
@@ -98,13 +99,15 @@ export function TilgangDialog({ config, kode, megId, onClose }: TilgangDialogPro
     }
   }, [config, kode])
 
-  const endre = async (endring: Parameters<typeof lagreTilganger>[2]) => {
+  const endre = async (endring: Parameters<typeof lagreTilganger>[2]): Promise<boolean> => {
     setJobber(true)
     setFeil(null)
     try {
       setListe(await lagreTilganger(config, kode, endring))
+      return true
     } catch (err) {
       setFeil(err instanceof Error ? err.message : String(err))
+      return false
     } finally {
       setJobber(false)
     }
@@ -113,15 +116,16 @@ export function TilgangDialog({ config, kode, megId, onClose }: TilgangDialogPro
   const nivåvalg: Tilgangsnivå[] = [...NIVÅER, 'ingen']
 
   const gi = async (medlem: Klubbmedlem) => {
-    await endre({ folk: [{ eksternId: medlem.eksternId, nivå: nyttNivå }] })
-    setSøk('')
-    setTreff(null)
+    const ok = await endre({ folk: [{ eksternId: medlem.eksternId, nivå: nyttNivå }] })
+    if (ok) {
+      setSøk('')
+      setTreff(null)
+    }
   }
 
   return (
-    <div className="overlegg">
-      <div className="dialog" role="dialog" aria-label="Tilganger">
-        <h2>Tilganger</h2>
+    <Dialog label="Tilganger" onClose={onClose} lukkPåBakgrunn={false}>
+      <h2>Tilganger</h2>
 
         {!liste && !feil && <p className="hjelp">Henter …</p>}
 
@@ -249,7 +253,6 @@ export function TilgangDialog({ config, kode, megId, onClose }: TilgangDialogPro
             Ferdig
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }

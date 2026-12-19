@@ -23,9 +23,10 @@ module Sider {
 
     var side as Lang.Number = HOVED;
 
-    // Når START eller NED ble trykket ned, eller -1. Ligger her så skjermenes
-    // egne tikk kan dirre når trykket er langt nok; se `sjekkHold`.
-    var holdtFra as Lang.Number = -1;
+    // Når START eller NED ble trykket ned (eget flagg: `System.getTimer()` kan
+    // være negativ etter 24,85 dagers oppetid). Se `sjekkHold`.
+    var holder as Lang.Boolean = false;
+    var holdtFra as Lang.Number = 0;
     var holdDirret as Lang.Boolean = false;
 
     // Om klokka har spurt hva du gjør denne økta. Ligger her og ikke i
@@ -42,7 +43,7 @@ module Sider {
     // nok til å være et langt trykk, så du vet at du kan slippe. Ingen egen
     // tidtaker: klokka har bare noen få, og synken og skjermene bruker dem.
     function sjekkHold() as Void {
-        if (holdtFra >= 0 && !holdDirret && System.getTimer() - holdtFra >= LANGT_MS) {
+        if (holder && !holdDirret && (System.getTimer() - holdtFra) >= LANGT_MS) {
             holdDirret = true;
             if (Attention has :vibrate) {
                 Attention.vibrate([ new Attention.VibeProfile(60, 60) ]);
@@ -52,39 +53,65 @@ module Sider {
 
     function bytt(retning as Lang.Number) as Void {
         side = (side + retning + 3) % 3;
-        // I et klokkeløp er det ingen kart som viser deg: orientering.
-        if (side == KART && (Lop.aktiv() || (!(WatchUi has :MapView) && !visesFliser()))) {
+        if (side == KART && !harKartside()) {
             side = (side + retning + 3) % 3;
         }
         vis(retning > 0 ? WatchUi.SLIDE_UP : WatchUi.SLIDE_DOWN);
     }
 
+    // Om skjerm 2 finnes. I et klokkeløp er det ingen kart som viser deg:
+    // orientering. Klokkene med de små appene har verken innebygd kart
+    // eller o-kartet i fliser.
+    (:hel)
+    function harKartside() as Lang.Boolean {
+        return !Lop.aktiv() && ((WatchUi has :MapView) || visesFliser());
+    }
+
+    (:liten)
+    function harKartside() as Lang.Boolean {
+        return false;
+    }
+
     // Om skjerm 2 er o-kartet i fliser. «Kartbilde» av i menyen slår det av,
     // som bildene rundt postene.
+    (:arrangor)
     function visesFliser() as Lang.Boolean {
         return Modell.visKart && harFlisKart(false);
     }
 
-    function vis(overgang as WatchUi.SlideType) as Void {
-        if (side == KART && visesFliser()) {
+    // Viser skjerm 2, og svarer om den finnes.
+    (:hel)
+    function visKartside(overgang as WatchUi.SlideType) as Lang.Boolean {
+        if (visesFliser()) {
             visFlisKart(false, overgang);
-        } else if (side == KART && WatchUi has :MapView) {
+        } else if (WatchUi has :MapTrackView) {
             // Kartet som følger deg, som når du løper, se SporKartView.
-            if (WatchUi has :MapTrackView) {
-                var spor = new SporKartView();
-                WatchUi.switchToView(spor, new KartDelegate(spor), overgang);
-                return;
-            }
+            var spor = new SporKartView();
+            WatchUi.switchToView(spor, new KartDelegate(spor), overgang);
+        } else if (WatchUi has :MapView) {
             var kart = new KartView();
             WatchUi.switchToView(kart, new KartDelegate(kart), overgang);
-        } else if (side == DATA) {
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    (:liten)
+    function visKartside(overgang as WatchUi.SlideType) as Lang.Boolean {
+        return false;
+    }
+
+    function vis(overgang as WatchUi.SlideType) as Void {
+        if (side == KART && visKartside(overgang)) {
+            return;
+        }
+        if (side == DATA) {
             WatchUi.switchToView(new DataView(), new DataDelegate(), overgang);
-        } else if (Lop.aktiv()) {
-            side = HOVED;
-            WatchUi.switchToView(new LopView(), new LopDelegate(), overgang);
         } else {
             side = HOVED;
-            WatchUi.switchToView(new HovedView(), new HovedDelegate(), overgang);
+            var skjerm = forsteSkjerm();
+            WatchUi.switchToView(skjerm[0], skjerm[1], overgang);
         }
     }
 }
@@ -133,6 +160,7 @@ class SideDelegate extends WatchUi.BehaviorDelegate {
         }
         holdtTast = tast;
         trykketMs = System.getTimer();
+        Sider.holder = true;
         Sider.holdtFra = trykketMs;
         Sider.holdDirret = false;
         return true;
@@ -144,7 +172,7 @@ class SideDelegate extends WatchUi.BehaviorDelegate {
             return false;
         }
         holdtTast = -1;
-        Sider.holdtFra = -1;
+        Sider.holder = false;
         var langt = System.getTimer() - trykketMs >= Sider.LANGT_MS;
         if (tast == WatchUi.KEY_ENTER) {
             if (langt && Lop.aktiv()) {
@@ -155,12 +183,7 @@ class SideDelegate extends WatchUi.BehaviorDelegate {
                 kortStart();
             }
         } else if (langt && !Lop.aktiv()) {
-            Modell.bla(1);
-            if (Sider.side != Sider.HOVED) {
-                Sider.side = Sider.HOVED;
-                Sider.vis(WatchUi.SLIDE_IMMEDIATE);
-            }
-            WatchUi.requestUpdate();
+            blaTilNeste();
         } else {
             onNextPage();
         }
@@ -191,20 +214,7 @@ class SideDelegate extends WatchUi.BehaviorDelegate {
     function onBack() as Lang.Boolean {
         // BACK er LAP i et klokkeløp: løpeskjermen kommer fram, klar til å
         // bekrefte start (før start) eller stemple posten for hånd (underveis).
-        if (Lop.iGang()) {
-            if (!Lop.erKlar()) {
-                vedLap();
-            }
-            Sider.side = Sider.HOVED;
-            Sider.vis(WatchUi.SLIDE_IMMEDIATE);
-            return true;
-        }
-        if (Lop.aktiv() && Lop.start <= 0 && Lop.poster != null) {
-            if (!Lop.erKlar()) {
-                vedStartLap();
-            }
-            Sider.side = Sider.HOVED;
-            Sider.vis(WatchUi.SLIDE_IMMEDIATE);
+        if (lapILop()) {
             return true;
         }
         // Bekreft avslutning når vi er koblet eller tar opp, så et tilfeldig
@@ -256,8 +266,20 @@ function visAvslutt() as Void {
     WatchUi.pushView(meny, new JaNeiDelegate(), WatchUi.SLIDE_UP);
 }
 
+// Langt trykk på NED: neste post, på hovedskjermen.
+(:arrangor)
+function blaTilNeste() as Void {
+    Modell.bla(1);
+    if (Sider.side != Sider.HOVED) {
+        Sider.side = Sider.HOVED;
+        Sider.vis(WatchUi.SLIDE_IMMEDIATE);
+    }
+    WatchUi.requestUpdate();
+}
+
 // Hva du vil markere der du står. Blir en kommentar i løypeleggingen. Er et
 // strekk i gang, er det å avslutte det som kommer først.
+(:arrangor)
 function visMarkering() as Void {
     var meny = new WatchUi.Menu2({ :title => "Marker her" });
     if (Modell.strekkKat != null) {
@@ -270,6 +292,7 @@ function visMarkering() as Void {
     WatchUi.pushView(meny, new MarkeringDelegate(false), WatchUi.SLIDE_UP);
 }
 
+(:arrangor)
 function leggTilKategorier(meny as WatchUi.Menu2) as Void {
     meny.addItem(new WatchUi.MenuItem("Kartfeil", null, "kart", {}));
     meny.addItem(new WatchUi.MenuItem("Sti/vei", "Stemmer ikke", "sti", {}));
@@ -280,6 +303,7 @@ function leggTilKategorier(meny as WatchUi.Menu2) as Void {
 
 // `strekk`: menyen velger kategorien til et strekk som starter her, ikke et
 // punkt.
+(:arrangor)
 class MarkeringDelegate extends WatchUi.Menu2InputDelegate {
 
     var strekk as Lang.Boolean;

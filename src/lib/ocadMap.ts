@@ -134,12 +134,27 @@ export function åpneKartredigering(
       type: 'module',
     })
     let neste = 1
-    const venter = new Map<number, (f: Feature[]) => void>()
-    const venterIkoner = new Map<number, (b: Record<number, Blob>) => void>()
+    let lastet = false
+    let avsluttet: Error | null = null
+    const venter = new Map<number, { ok: (f: Feature[]) => void; feil: (e: Error) => void }>()
+    const venterIkoner = new Map<
+      number,
+      { ok: (b: Record<number, Blob>) => void; feil: (e: Error) => void }
+    >()
     const venterSkriv = new Map<
       number,
       { ok: (b: ArrayBuffer) => void; feil: (e: Error) => void }
     >()
+
+    const stoppAlle = (feil: Error) => {
+      if (!avsluttet) avsluttet = feil
+      for (const p of venter.values()) p.feil(feil)
+      venter.clear()
+      for (const p of venterIkoner.values()) p.feil(feil)
+      venterIkoner.clear()
+      for (const p of venterSkriv.values()) p.feil(feil)
+      venterSkriv.clear()
+    }
 
     worker.onmessage = (
       ev: MessageEvent<
@@ -162,13 +177,15 @@ export function åpneKartredigering(
         return
       }
       if ('ikonene' in d) {
-        venterIkoner.get(d.ikonene)?.(d.bilder)
+        const p = venterIkoner.get(d.ikonene)
         venterIkoner.delete(d.ikonene)
+        p?.ok(d.bilder)
         return
       }
       if ('tegnet' in d) {
-        venter.get(d.tegnet)?.(d.features)
+        const p = venter.get(d.tegnet)
         venter.delete(d.tegnet)
+        p?.ok(d.features)
         return
       }
       if (!d.ok) {
@@ -176,34 +193,49 @@ export function åpneKartredigering(
         reject(new Error(d.error))
         return
       }
+      lastet = true
       resolve({
         mapData: d.result,
         objekter: d.objekter,
         symboler: d.symboler,
         tegn: (objekter) =>
-          new Promise((ferdig) => {
+          new Promise((ok, feil) => {
+            if (avsluttet) return feil(avsluttet)
             const id = neste++
-            venter.set(id, ferdig)
+            venter.set(id, { ok, feil })
             worker.postMessage({ tegn: objekter, id })
           }),
         ikoner: (symboler, px) =>
-          new Promise((ferdig) => {
+          new Promise((ok, feil) => {
+            if (avsluttet) return feil(avsluttet)
             const id = neste++
-            venterIkoner.set(id, ferdig)
+            venterIkoner.set(id, { ok, feil })
             worker.postMessage({ ikoner: symboler, px, id })
           }),
         skriv: (utkast) =>
           new Promise((ok, feil) => {
+            if (avsluttet) return feil(avsluttet)
             const id = neste++
             venterSkriv.set(id, { ok, feil })
             worker.postMessage({ skriv: utkast, id })
           }),
-        lukk: () => worker.terminate(),
+        lukk: () => {
+          stoppAlle(new Error('Kartredigereren ble lukket.'))
+          worker.terminate()
+        },
       })
     }
     worker.onerror = (ev) => {
+      const feil = new Error(ev.message || 'Klarte ikke å lese kartfila.')
+      stoppAlle(feil)
       worker.terminate()
-      reject(new Error(ev.message || 'Klarte ikke å lese kartfila.'))
+      if (!lastet) reject(feil)
+    }
+    worker.onmessageerror = () => {
+      const feil = new Error('Kartredigereren ga et uleselig svar.')
+      stoppAlle(feil)
+      worker.terminate()
+      if (!lastet) reject(feil)
     }
     worker.postMessage({ buffer, rediger: true, clip } satisfies OcadWorkerRequest, [buffer])
   })

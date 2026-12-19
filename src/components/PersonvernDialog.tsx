@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { lastNedFil } from '../lib/eksport'
 import type { Personverntreff, Personvernutvalg } from '../lib/personvern'
 import { personvernutdrag, type ServerConfig, slettPersonvern, søkPersonvern } from '../lib/server'
+import { Dialog } from './Dialog'
 
 /**
  * Innsyn og sletting per løper, for administratoren (eller alle med det
@@ -44,6 +45,7 @@ function beskrivelse(t: Personverntreff): string {
 
 export function PersonvernDialog({ config, onClose }: PersonvernDialogProps) {
   const [søk, setSøk] = useState('')
+  const [søkt, setSøkt] = useState('')
   const [treff, setTreff] = useState<Personverntreff[] | null>(null)
   const [valgte, setValgte] = useState<Set<string>>(new Set())
   const [bekreft, setBekreft] = useState(false)
@@ -67,7 +69,9 @@ export function PersonvernDialog({ config, onClose }: PersonvernDialogProps) {
     gjør(async () => {
       setMelding(null)
       setBekreft(false)
-      const funnet = await søkPersonvern(config, søk.trim())
+      const spørring = søk.trim()
+      const funnet = await søkPersonvern(config, spørring)
+      setSøkt(spørring)
       setTreff(funnet)
       setValgte(new Set(funnet.map(nøkkel)))
     })
@@ -102,9 +106,8 @@ export function PersonvernDialog({ config, onClose }: PersonvernDialogProps) {
   const antall = valgte.size
 
   return (
-    <div className="overlegg">
-      <div className="dialog" role="dialog" aria-label="Innsyn og sletting for en løper">
-        <h2>Innsyn og sletting for en løper</h2>
+    <Dialog label="Innsyn og sletting for en løper" onClose={onClose} lukkPåBakgrunn={false}>
+      <h2>Innsyn og sletting for en løper</h2>
         <p className="hjelp">
           Når en løper ber om å se eller slette det som er lagret om hen: søk på navnet eller
           Eventor-ID-en. Du finner resultatene i klokkeløpene og GPS-sporene, i alle
@@ -133,7 +136,7 @@ export function PersonvernDialog({ config, onClose }: PersonvernDialogProps) {
         </form>
 
         {treff && treff.length === 0 && !melding && (
-          <p className="hjelp">Fant ingen resultater eller spor for «{søk.trim()}».</p>
+          <p className="hjelp">Fant ingen resultater eller spor for «{søkt}».</p>
         )}
 
         {treff && treff.length > 0 && (
@@ -205,7 +208,6 @@ export function PersonvernDialog({ config, onClose }: PersonvernDialogProps) {
             Ferdig
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }

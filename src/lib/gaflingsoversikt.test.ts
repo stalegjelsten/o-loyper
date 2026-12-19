@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { buepunkter, oversiktsstrekk } from './gaflingsoversikt'
+import { buepunkter, oversiktsstrekk, strekkpil } from './gaflingsoversikt'
 import { legNøkkel, projiser } from './legs'
-import type { Control, Leg } from './types'
+import type { Control, Leg, Punkt } from './types'
 
 const post = (id: string, x: number, y: number, kind: Control['kind'] = 'normal'): Control =>
   ({ id, code: id, x, y, kind }) as Control
@@ -116,5 +116,28 @@ describe('buepunkter', () => {
     expect(Math.max(...punkter.map((p) => p.y))).toBeCloseTo(4, 1)
     expect(buepunkter({ x: 0, y: 0 }, { x: 20, y: 0 }, -4).every((p) => p.y < 0)).toBe(true)
     expect(buepunkter({ x: 0, y: 0 }, { x: 20, y: 0 }, 0)).toEqual([])
+  })
+})
+
+describe('strekkpil', () => {
+  it('står midt på den lengste biten og peker i løperetningen', () => {
+    const pil = strekkpil([[{ x: 0, y: 0 }, { x: 4, y: 0 }], [{ x: 10, y: 0 }, { x: 30, y: 0 }]], 1)!
+    expect(pil).toHaveLength(3)
+    const [v, spiss, h] = pil as [Punkt, Punkt, Punkt]
+    // Armene ligger bak spissen, én på hver side.
+    expect(v.x).toBeLessThan(spiss.x)
+    expect(h.x).toBeLessThan(spiss.x)
+    expect(Math.sign(v.y)).toBe(-Math.sign(h.y))
+    // Midten av pila står midt på biten.
+    expect((spiss.x + v.x) / 2).toBeCloseTo(20, 6)
+  })
+
+  it('snur med strekket', () => {
+    const [v, spiss] = strekkpil([[{ x: 30, y: 0 }, { x: 10, y: 0 }]], 1)! as [Punkt, Punkt, Punkt]
+    expect(v.x).toBeGreaterThan(spiss.x)
+  })
+
+  it('gir ingen pil på et kort strekk', () => {
+    expect(strekkpil([[{ x: 0, y: 0 }, { x: 3, y: 0 }]], 1)).toBeNull()
   })
 })

@@ -24,6 +24,17 @@ import type { Fargejustering, Fargeoppsett } from './fargejustering'
 import type { Kartkropp } from './kartkropp'
 import type { Kartnorm, PaatrykkLøype, PaatrykkModus, Symbolstørrelser } from './kartnorm'
 import { erKlarForOpprydding, filerÅRydde } from './opprydding'
+import {
+  alleIMinnet,
+  erArkivkart,
+  erLåst,
+  fraMinnet,
+  glemIMinnet,
+  hentFraServeren,
+  iMinnetHar,
+  leggIMinnet,
+  LÅST_UTEN_NETT,
+} from './kartfilrett'
 import { kildeformat, medPostId } from './postid'
 import { kobleOm, type CourseRevision, type MapRevision, type Revision } from './revisions'
 import { live as liveOppgaver, type Oppgave } from './oppgaver'
@@ -70,6 +81,14 @@ export interface StoredEvent {
    * enheten med feltet er en kopi fra før, og slettes ved oppstart.
    */
   avspilling?: boolean
+  /**
+   * Satt for en engangsløype (`lib/engangsloype.ts`): et arrangement laget av
+   * et kart i kartarkivet for å legge løyper til et kartarkiv utenfor appen.
+   * Det deles aldri, kartet er låst (`MapRevision.låst`), og det slettes når
+   * løypene er sendt, når brukeren avbryter, og ved oppstart når bestillingen
+   * er gått ut. `tilbake` er adressen kartarkivet vil ha brukeren tilbake til.
+   */
+  engangsløype?: { id: string; tilbake: string; laget: string }
   /**
    * Modulene brukeren valgte for arrangementet, se `lib/moduler.ts`. Uten
    * feltet gjelder alle, slik det var før valget fantes. Ligger bare på
@@ -372,62 +391,75 @@ function db() {
   // Basen heter fortsatt det appen het før. Navnet er nøkkelen til dataene som
   // alt ligger på enhetene: et nytt navn ville gitt en tom base, og
   // arrangementer, status og kartfiler ville sett ut som borte.
-  dbPromise ??= openDB<LoypeleggingDB>('controlcheck', DB_VERSJON, {
-    upgrade(database) {
-      if (!database.objectStoreNames.contains('events')) {
-        database.createObjectStore('events', { keyPath: 'id' })
-      }
-      if (!database.objectStoreNames.contains('maps')) {
-        database.createObjectStore('maps', { keyPath: 'id' })
-      }
-      if (!database.objectStoreNames.contains('status')) {
-        const status = database.createObjectStore('status', {
-          keyPath: ['eventId', 'controlId'],
-        })
-        status.createIndex('byEvent', 'eventId')
-      }
-      if (!database.objectStoreNames.contains('georef')) {
-        database.createObjectStore('georef', { keyPath: 'eventId' })
-      }
-      if (!database.objectStoreNames.contains('outbox')) {
-        const outbox = database.createObjectStore('outbox', {
-          keyPath: 'id',
-          autoIncrement: true,
-        })
-        outbox.createIndex('byEvent', 'eventId')
-      }
-      if (!database.objectStoreNames.contains('meta')) {
-        database.createObjectStore('meta')
-      }
-      if (!database.objectStoreNames.contains('revisions')) {
-        const revisions = database.createObjectStore('revisions', {
-          keyPath: 'id',
-        })
-        revisions.createIndex('byEvent', 'eventId')
-      }
-      if (!database.objectStoreNames.contains('annotations')) {
-        const annotations = database.createObjectStore('annotations', {
-          keyPath: 'id',
-        })
-        annotations.createIndex('byEvent', 'eventId')
-      }
-      if (!database.objectStoreNames.contains('courseFiles')) {
-        database.createObjectStore('courseFiles', { keyPath: 'id' })
-      }
-      if (!database.objectStoreNames.contains('oppgaver')) {
-        const oppgaver = database.createObjectStore('oppgaver', {
-          keyPath: 'id',
-        })
-        oppgaver.createIndex('byEvent', 'eventId')
-      }
-      if (!database.objectStoreNames.contains('vedleggsfiler')) {
-        const filer = database.createObjectStore('vedleggsfiler', {
-          keyPath: 'id',
-        })
-        filer.createIndex('byEvent', 'eventId')
-      }
-    },
-  })
+  if (!dbPromise) {
+    const åpning = openDB<LoypeleggingDB>('controlcheck', DB_VERSJON, {
+      upgrade(database) {
+        if (!database.objectStoreNames.contains('events')) {
+          database.createObjectStore('events', { keyPath: 'id' })
+        }
+        if (!database.objectStoreNames.contains('maps')) {
+          database.createObjectStore('maps', { keyPath: 'id' })
+        }
+        if (!database.objectStoreNames.contains('status')) {
+          const status = database.createObjectStore('status', {
+            keyPath: ['eventId', 'controlId'],
+          })
+          status.createIndex('byEvent', 'eventId')
+        }
+        if (!database.objectStoreNames.contains('georef')) {
+          database.createObjectStore('georef', { keyPath: 'eventId' })
+        }
+        if (!database.objectStoreNames.contains('outbox')) {
+          const outbox = database.createObjectStore('outbox', {
+            keyPath: 'id',
+            autoIncrement: true,
+          })
+          outbox.createIndex('byEvent', 'eventId')
+        }
+        if (!database.objectStoreNames.contains('meta')) {
+          database.createObjectStore('meta')
+        }
+        if (!database.objectStoreNames.contains('revisions')) {
+          const revisions = database.createObjectStore('revisions', {
+            keyPath: 'id',
+          })
+          revisions.createIndex('byEvent', 'eventId')
+        }
+        if (!database.objectStoreNames.contains('annotations')) {
+          const annotations = database.createObjectStore('annotations', {
+            keyPath: 'id',
+          })
+          annotations.createIndex('byEvent', 'eventId')
+        }
+        if (!database.objectStoreNames.contains('courseFiles')) {
+          database.createObjectStore('courseFiles', { keyPath: 'id' })
+        }
+        if (!database.objectStoreNames.contains('oppgaver')) {
+          const oppgaver = database.createObjectStore('oppgaver', {
+            keyPath: 'id',
+          })
+          oppgaver.createIndex('byEvent', 'eventId')
+        }
+        if (!database.objectStoreNames.contains('vedleggsfiler')) {
+          const filer = database.createObjectStore('vedleggsfiler', {
+            keyPath: 'id',
+          })
+          filer.createIndex('byEvent', 'eventId')
+        }
+      },
+      blocking(_cur, _next, ev) {
+        ;(ev.target as IDBDatabase | null)?.close()
+        if (dbPromise === åpning) dbPromise = null
+      },
+      terminated() {
+        if (dbPromise === åpning) dbPromise = null
+      },
+    })
+    dbPromise = åpning.catch((err) => {
+      if (dbPromise === åpning) dbPromise = null
+      throw err
+    })
+  }
   return dbPromise
 }
 
@@ -471,6 +503,8 @@ export async function createEvent(fields: {
   moduler?: Modul[]
   /** Kartet i kartarkivet kartfila kom fra, se `MapRevision.arkivkart`. */
   arkivkart?: string
+  /** En engangsløype, se `StoredEvent.engangsløype`. Kartet blir låst. */
+  engangsløype?: StoredEvent['engangsløype']
 }): Promise<StoredEvent> {
   const id = fields.id ?? crypto.randomUUID()
   const [løype, kart] = [
@@ -486,6 +520,7 @@ export async function createEvent(fields: {
       raster: fields.raster,
       by: fields.by,
       arkivkart: fields.arkivkart,
+      ...(fields.engangsløype ? { låst: true as const } : {}),
     }),
   ]
 
@@ -500,6 +535,7 @@ export async function createEvent(fields: {
     ...(fields.shareCode ? { shareCode: fields.shareCode } : {}),
     ...(fields.kartprosjekt ? { kartprosjekt: true, lagring: 'enhet' as const } : {}),
     ...(fields.moduler ? { moduler: fields.moduler } : {}),
+    ...(fields.engangsløype ? { engangsløype: fields.engangsløype, lagring: 'enhet' as const } : {}),
     strengModus: STRENG_STANDARD,
     steg: STEG,
     createdAt: nå,
@@ -589,11 +625,11 @@ export async function importSharedEvent(fields: {
       buffer: fields.courseFile.buffer,
     })
   }
-  await tx.objectStore('maps').put({
-    id: fields.mapRevision.id,
-    name: fields.mapFile.name,
-    buffer: fields.mapFile.buffer,
-  })
+  // Et kart fra kartarkivet hos en som bare kan bruke det, ligger bare i
+  // minnet, se `lib/kartfilrett.ts`.
+  const kartfil = { id: fields.mapRevision.id, name: fields.mapFile.name, buffer: fields.mapFile.buffer }
+  if (erLåst(fields.mapRevision)) leggIMinnet(kartfil)
+  else await tx.objectStore('maps').put(kartfil)
   await tx.done
 
   return stored
@@ -1050,6 +1086,7 @@ export async function addMapRevision(
     note?: string
     endringer?: Kartendringer
     arkivkart?: string
+    låst?: true
   },
 ): Promise<MapRevision> {
   const revisjon: MapRevision = {
@@ -1065,9 +1102,17 @@ export async function addMapRevision(
     ...(fields.raster ? { raster: fields.raster } : {}),
     ...(fields.endringer ? { endringer: fields.endringer } : {}),
     ...(fields.arkivkart ? { arkivkart: fields.arkivkart } : {}),
+    ...(fields.låst ? { låst: fields.låst } : {}),
   }
 
   const database = await db()
+  // Et kart fra kartarkivet hos en som bare kan bruke det, lagres ikke på
+  // enheten, se `lib/kartfilrett.ts`.
+  if (erLåst(revisjon)) {
+    leggIMinnet({ id: revisjon.id, name: fields.fileName, buffer: fields.buffer })
+    await database.put('revisions', revisjon)
+    return revisjon
+  }
   const tx = database.transaction(['revisions', 'maps'], 'readwrite')
   await tx.objectStore('revisions').put(revisjon)
   await tx.objectStore('maps').put({
@@ -1096,6 +1141,10 @@ export async function putRemoteRevision(
   const normalisert =
     revision.kind === 'løype' ? medAppIder(revision) : revision
 
+  if (file && erLåst(revision)) {
+    leggIMinnet({ id: revision.id, name: file.name, buffer: file.buffer })
+    file = undefined
+  }
   const tx = database.transaction(['revisions', 'maps', 'courseFiles'], 'readwrite')
   await tx.objectStore('revisions').put({ ...normalisert, eventId })
   if (file) {
@@ -1111,6 +1160,10 @@ export async function putRevisionFile(
   revision: Revision,
   file: { name: string; buffer: ArrayBuffer },
 ): Promise<void> {
+  if (erLåst(revision)) {
+    leggIMinnet({ id: revision.id, name: file.name, buffer: file.buffer })
+    return
+  }
   const database = await db()
   await database.put(revision.kind === 'kart' ? 'maps' : 'courseFiles', {
     id: revision.id,
@@ -1153,13 +1206,88 @@ export async function deleteRevision(id: string) {
     .objectStore(revisjon.kind === 'kart' ? 'maps' : 'courseFiles')
     .delete(id)
   await tx.done
+  glemIMinnet(id)
 }
 
 // --- Opplastede filer ------------------------------------------------------
 
-/** Henter kartfila for en kartrevisjon. */
-export async function getMap(mapRevId: string) {
-  return (await db()).get('maps', mapRevId)
+/**
+ * Henter kartfila for en kartrevisjon.
+ *
+ * En låst kartfil (`lib/kartfilrett.ts`) ligger bare i minnet, og hentes fra
+ * serveren når den ikke er der: fra løpet når det er delt, ellers fra
+ * kartarkivet. Uten dekning gir det en feil som sier hvorfor.
+ */
+export async function getMap(
+  mapRevId: string,
+): Promise<{ id: string; name: string; buffer: ArrayBuffer } | undefined> {
+  const minne = fraMinnet(mapRevId)
+  if (minne) return minne
+  const database = await db()
+  const lagret = await database.get('maps', mapRevId)
+  if (lagret) return lagret
+  const revisjon = await database.get('revisions', mapRevId)
+  if (!revisjon || !erArkivkart(revisjon)) return undefined
+  const arrangement = await database.get('events', revisjon.eventId)
+  let buffer: ArrayBuffer | undefined
+  try {
+    buffer = await hentFraServeren(revisjon, arrangement?.shareCode)
+  } catch (feil) {
+    console.warn('[kart] fikk ikke hentet kartfila fra tjenesten:', feil)
+    throw new Error(LÅST_UTEN_NETT)
+  }
+  if (!buffer) return undefined
+  const fil = { id: revisjon.id, name: revisjon.fileName, buffer }
+  if (erLåst(revisjon)) {
+    leggIMinnet(fil)
+    return fraMinnet(revisjon.id)
+  }
+  await database.put('maps', fil)
+  return database.get('maps', mapRevId)
+}
+
+/**
+ * Gjør lagringen av kartfilene til kart fra kartarkivet lik retten
+ * (`lib/kartfilrett.ts`), når den er kjent fra serveren.
+ *
+ * Uten retten tas filene som kan hentes igjen — fra løpet når det er delt,
+ * eller kartet slik det ligger i arkivet — bort fra enheten, så de bare
+ * ligger i minnet. Med retten lagres filene som bare lå i minnet. Et kart
+ * som er endret på enheten i et løp som ikke er delt, står: det finnes ikke
+ * noe annet sted.
+ */
+export async function ryddKartfilerEtterRett(medRett: boolean): Promise<void> {
+  const database = await db()
+  if (medRett) {
+    for (const fil of alleIMinnet()) {
+      const revisjon = await database.get('revisions', fil.id)
+      if (revisjon && !erLåst(revisjon, true)) await database.put('maps', fil)
+    }
+    return
+  }
+  const [revisjoner, arrangementer, kartnøkler] = await Promise.all([
+    database.getAll('revisions'),
+    database.getAll('events'),
+    database.getAllKeys('maps'),
+  ])
+  const delt = new Set(arrangementer.filter((a) => a.shareCode).map((a) => a.id))
+  const lagret = new Set(kartnøkler)
+  const åSlette = revisjoner.filter(
+    (r) =>
+      r.kind === 'kart' &&
+      erArkivkart(r) &&
+      lagret.has(r.id) &&
+      (delt.has(r.eventId) || !r.endringer),
+  )
+  if (åSlette.length === 0) return
+  const tx = database.transaction('maps', 'readwrite')
+  for (const r of åSlette) {
+    // Den som er åpen nå, slipper å hentes igjen med en gang.
+    const fil = await tx.store.get(r.id)
+    if (fil) leggIMinnet(fil)
+    await tx.store.delete(r.id)
+  }
+  await tx.done
 }
 
 /** Henter løypefila slik den ble lastet opp, for en løyperevisjon. */
@@ -1184,6 +1312,7 @@ export async function getRevisionFile(revision: Revision) {
 export async function hasRevisionFile(
   revision: Pick<Revision, 'id' | 'kind'>,
 ): Promise<boolean> {
+  if (revision.kind === 'kart' && iMinnetHar(revision.id)) return true
   const database = await db()
   const nøkkel = await database.getKey(
     revision.kind === 'kart' ? 'maps' : 'courseFiles',
@@ -1207,8 +1336,10 @@ export async function listDownloadable(eventId: string): Promise<Set<string>> {
     database.getAllKeys('maps'),
     database.getAllKeys('courseFiles'),
   ])
+  // Låste kartfiler i minnet teller: de finnes for appen, men lastes ikke ned
+  // (`låsteVersjoner` i `lib/kartfilrett.ts`).
   const finnes = new Set([...kartnøkler, ...løypenøkler])
-  return new Set(revisjonsnøkler.filter((id) => finnes.has(id)))
+  return new Set(revisjonsnøkler.filter((id) => finnes.has(id) || iMinnetHar(String(id))))
 }
 
 // --- Automatisk opprydding -------------------------------------------------
@@ -1437,14 +1568,20 @@ export async function getGeorefMedSynk(
   return { georef: georef as Georef, synk }
 }
 
-/** Tar i bruk georefereringen en annen enhet har delt. */
+/** Tar i bruk georefereringen en annen enhet har delt, med mindre en nyere lokal venter. */
 export async function settDeltGeoref(eventId: string, delt: DeltGeoref) {
-  await (await db()).put(
-    'georef',
+  const tx = (await db()).transaction('georef', 'readwrite')
+  const eksisterende = await tx.store.get(eventId)
+  if (eksisterende?.usendt && eksisterende.endret && eksisterende.endret > delt.at) {
+    await tx.done
+    return
+  }
+  await tx.store.put(
     delt.georef
       ? { ...delt.georef, eventId, endret: delt.at, usendt: false }
       : { eventId, kind: 'ingen', endret: delt.at, usendt: false },
   )
+  await tx.done
 }
 
 /**

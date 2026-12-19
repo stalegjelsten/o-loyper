@@ -775,6 +775,99 @@ export function gaflFraLedd(
   return normaliserGraf(løype, førsteLedd, [...ledd, ...nyeNoder])
 }
 
+/** Sløyfene en post som står flere ganger på rad i løypa, kan bli en sommerfugl av. */
+export interface Sløyfeforslag {
+  /** Leddet der posten står første gang: sommerfuglen går fra det. */
+  leddId: string
+  /** Postene i hver sløyfe, uten posten selv, i rekkefølgen løypa har dem nå. */
+  sløyfer: string[][]
+}
+
+/**
+ * Finner sløyfer rundt `postId` i løypa: posten står tre ganger eller mer
+ * etter hverandre i løypa (31–37–52–31–53–54–31), med minst én post mellom
+ * hver gang, og uten gafling imellom. Det er en sommerfugl lagt ut som én
+ * variant, og `sommerfuglAvSløyfer` gjør den om til en ekte. Bare det som står
+ * i stammen (utenfor greinene), regnes med, og et kartbytte på posten
+ * stopper rekka.
+ */
+export function sløyferRundtPost(løype: Course, postId: string): Sløyfeforslag | null {
+  const { førsteLedd, ledd } = tilGraf(løype)
+  if (!førsteLedd) return null
+  const perId = new Map(ledd.map((l) => [l.id, l]))
+  // Stammen i biter uten gafling: en gafling bryter en sløyfe.
+  const biter: Løypeledd[][] = [[]]
+  const sett = new Set<string>()
+  let p: string | undefined = førsteLedd
+  while (p && !sett.has(p)) {
+    sett.add(p)
+    const node = perId.get(p)
+    if (!node) break
+    if (node.gafling) {
+      biter.push([])
+      p = node.gafling.type === 'sløyfe' ? node.neste : node.gafling.sluttLedd
+      continue
+    }
+    biter.at(-1)!.push(node)
+    p = node.neste
+  }
+  for (const bit of biter) {
+    const steder = bit.flatMap((l, i) => (l.postId === postId ? [i] : []))
+    for (let s = 0; s < steder.length - 1; s++) {
+      const sløyfer: string[][] = []
+      for (let t = s; t < steder.length - 1; t++) {
+        const mellom = bit.slice(steder[t]! + 1, steder[t + 1]!)
+        // Et kartbytte på posten hører til den ene gangen, og har ingen plass i en sommerfugl.
+        if (mellom.length === 0 || bit[steder[t + 1]!]!.kartbytte) break
+        sløyfer.push(mellom.map((l) => l.postId))
+      }
+      if (sløyfer.length >= 2) return { leddId: bit[steder[s]!]!.id, sløyfer }
+    }
+  }
+  return null
+}
+
+/**
+ * Gjør sløyfene `sløyferRundtPost` finner, om til en sommerfugl med én sløyfe
+ * for hver: postene blir stående som de er, og variantene får dem i alle
+ * rekkefølger (AB og BA med to sløyfer).
+ */
+export function sommerfuglAvSløyfer(løype: Course, postId: string): Course {
+  const forslag = sløyferRundtPost(løype, postId)
+  if (!forslag) return løype
+  const { førsteLedd, ledd } = tilGraf(løype)
+  const perId = new Map(ledd.map((l) => [l.id, l]))
+  const node = perId.get(forslag.leddId)
+  if (!node) return løype
+  const alle = [...ledd]
+  const greiner = [node.id]
+  let p = node.neste
+  for (const sløyfe of forslag.sløyfer) {
+    const første = p
+    let siste: Løypeledd | undefined
+    for (let i = 0; i < sløyfe.length; i++) {
+      siste = perId.get(p!)
+      p = siste?.neste
+    }
+    // `p` er nå posten igjen, ved slutten av sløyfa.
+    const igjen = perId.get(p!)
+    if (!siste || !igjen || !første) return løype
+    siste.neste = node.id
+    const hode = nesteLeddId(alle)
+    alle.push({ id: hode, postId: node.postId, neste: første })
+    greiner.push(hode)
+    p = igjen.neste
+  }
+  if (p) node.neste = p
+  else delete node.neste
+  const gafling = { type: 'sløyfe' as const, sluttLedd: node.id, greiner }
+  for (const id of greiner) {
+    const l = alle.find((x) => x.id === id)
+    if (l) l.gafling = { ...gafling, greiner: [...greiner] }
+  }
+  return normaliserGraf(løype, førsteLedd, alle)
+}
+
 /**
  * Leddet på `plass` i varianten som er valgt, eller i hovedkjeden (og den
  * lineære løypa). `ledd` er kopien fra `tilGraf`, så leddet kan endres.
@@ -1089,6 +1182,14 @@ export function slettPostFraGraf(løype: Course, postId: string): Course {
     const neste = fjernLeddFraGraf(gjeldende, førsteLedd, ledd, treff.id)
     if (neste === gjeldende) break
     gjeldende = neste
+  }
+  // Hvis løypa mistet sin siste gafling under slettingen (f.eks. sløyfe-knutepunkt),
+  // er den nå lineær, og postId må også fjernes fra `controlIds`.
+  if (!gjeldende.ledd?.length && gjeldende.controlIds.includes(postId)) {
+    return {
+      ...gjeldende,
+      controlIds: gjeldende.controlIds.filter((c) => c !== postId),
+    }
   }
   return gjeldende
 }

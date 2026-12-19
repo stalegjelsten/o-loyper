@@ -1,4 +1,6 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { Grunneierliste } from './Grunneiere'
+import { Dialog } from './Dialog'
 import {
   annenKlubb,
   type Arkivkart,
@@ -107,13 +109,11 @@ export function KartarkivVelger({ kart, valgt = null, onBruk, onClose }: Kartark
   const merketKart = kart.find((k) => k.id === merket) ?? null
 
   return (
-    <div className="overlegg" onClick={onClose}>
-      <div
-        className={`dialog kartarkivvelger${medKart ? ' med-kart' : ''}`}
-        role="dialog"
-        aria-label="Velg fra kartarkivet"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Dialog
+      label="Velg fra kartarkivet"
+      className={`kartarkivvelger${medKart ? ' med-kart' : ''}`}
+      onClose={onClose}
+    >
         <div className="kartarkivvelger-topp">
           <h2>Velg fra kartarkivet</h2>
           {harOmriss && (
@@ -302,6 +302,7 @@ export function KartarkivVelger({ kart, valgt = null, onBruk, onClose }: Kartark
             <strong>{merketKart.navn}:</strong> {merketKart.merknader}
           </p>
         )}
+        {merketKart && <Grunneierliste grunneiere={merketKart.grunneiere ?? []} />}
 
         <div className="knapperad">
           <button
@@ -316,8 +317,7 @@ export function KartarkivVelger({ kart, valgt = null, onBruk, onClose }: Kartark
             Avbryt
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }
 

@@ -1106,6 +1106,29 @@ describe('Utskriftsmodus', () => {
     localStorage.removeItem('loypelegging.samleark')
   })
 
+  it('husker feltet bare for en løype som står i et felt, så løypeleggeren tegner riktig ark', async () => {
+    localStorage.removeItem('loypelegging.samleark')
+    const onHusk = vi.fn()
+    vis({ onHusk })
+    await userEvent.click(screen.getByLabelText('Ta med C'))
+    await userEvent.selectOptions(screen.getByLabelText('På hvert ark'), 'a4-2')
+    await userEvent.selectOptions(screen.getByLabelText('Målestokk'), '7500')
+    expect(onHusk.mock.lastCall![0]['1'].felt).toEqual({ bredde: 148.5, høyde: 210 })
+
+    // Med eget ark står løypa på arket sitt, og feltet huskes ikke lenger.
+    const eget = within(screen.getByRole('group', { name: 'Eget ark' }))
+    await userEvent.click(eget.getByLabelText('A lang'))
+    expect(onHusk.mock.lastCall![0]['1']).toMatchObject({ egetArk: true })
+    expect(onHusk.mock.lastCall![0]['1'].felt).toBeUndefined()
+
+    // Uten felles ark heller ikke.
+    await userEvent.click(eget.getByLabelText('A lang'))
+    expect(onHusk.mock.lastCall![0]['1'].felt).toEqual({ bredde: 148.5, høyde: 210 })
+    await userEvent.selectOptions(screen.getByLabelText('På hvert ark'), '')
+    await waitFor(() => expect(onHusk.mock.lastCall![0]['1'].felt).toBeUndefined())
+    localStorage.removeItem('loypelegging.samleark')
+  })
+
   it('viser hele det felles arket med begge løypene, og et trykk på et felt åpner løypa der', async () => {
     localStorage.removeItem('loypelegging.samleark')
     const motor = lagMotor() as Motor & { forhåndsvisArk: ReturnType<typeof vi.fn> }

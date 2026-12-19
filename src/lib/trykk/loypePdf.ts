@@ -21,7 +21,7 @@ import { medFargejustering, tegnOcad } from './ocadTegner'
 import { tegnOmap } from './omapTegner'
 import type { Fargejustering } from '../fargejustering'
 import { skrivPdf, skrivPdfArk, skrivPdfSider, type Pdfark, type Sideoppsett } from './pdfSkriver'
-import { feltplass, feltstørrelse, omLøypa, perArk, type Samleark } from './utskriftsvalg'
+import { arkfordeling, feltplass, feltstørrelse, omLøypa, perArk, type Arkfordeling, type Samleark } from './utskriftsvalg'
 import { Tegneliste, klippTil, type Farge } from './tegneliste'
 import { FLYTT, LINJE, type Bane } from './bane'
 import { nordlinjestykker, tettereGitter, type Nordlinjevalg } from './nordlinjevalg'
@@ -47,6 +47,8 @@ export interface LøypePdfValg {
   variant?: string | null
   /** Del av en flerdelt løype (0 = Del 1), eller `null`/utelatt for hele løypa. */
   del?: number | null
+  /** Med felles ark: løypa står alene på et ark med sin egen størrelse (`Utskriftsvalg.egetArk`). */
+  egetArk?: boolean
   /**
    * Målestokker og målemåte for påtrykket, se `kartnorm.ts`. Utskriftsmålestokken
    * her gjelder; løypefilas egen er bare et forslag til den som setter opp dette.
@@ -102,6 +104,13 @@ export interface LøypePdfValg {
   løpsdato?: string | null
   /** Bare løypa og layouten, uten kartet under — til forhåndsvisningen i lag. */
   utenKart?: boolean
+  /**
+   * Bare kartet og layouten som står i alle løypene (ramme, tittelfelt,
+   * logoer), uten poster, strekk, påtrykk, postbeskrivelse og løypenavn: et
+   * kart til Livelox og andre som tegner løypene selv. Dreining, sirkel og
+   * maskering gjelder ikke.
+   */
+  utenLøype?: boolean
   /** Endringer i kartets farger, se lib/fargejustering.ts. Gjelder ikke løypa. */
   fargejustering?: Fargejustering
 }
@@ -322,7 +331,14 @@ export async function løypetegning(
     mørke: await mørkekartFor(kilde),
   }
   const advarsler = [...tegning.advarsler]
-  if (vinkel === 0 && !speilet) {
+  if (valg.utenLøype) {
+    const objekter = objekterIVisningen(event.objekter, null).filter(
+      (o) => o.art !== 'beskrivelse' && o.art !== 'korridor',
+    )
+    advarsler.push(
+      ...tegnLøype(tegning.liste, tegning.farger, { ...felles, løype: null, bareLayout: true, utenLøype: true, objekter }),
+    )
+  } else if (vinkel === 0 && !speilet) {
     advarsler.push(...tegnLøype(tegning.liste, tegning.farger, { ...felles, ...påKartet }))
   } else {
     // Først kartet, løypa og det som ligger på kartet (korridorer, hvite felt
@@ -454,7 +470,7 @@ export async function løyperPdf(
 ): Promise<LøyperPdf> {
   const tegnet = await tegnSidene(kilde, sider)
   const pdf = samleark
-    ? await skrivPdfArk(await medArklayout(påSamleark(tegnet, samleark), samleark, sider), tittel)
+    ? await skrivPdfArk(await påFellesArk(tegnet, samleark, sider), tittel)
     : await skrivPdfSider(tegnet, tittel)
   return { pdf, advarsler: tegnet.map((t) => t.advarsler) }
 }
@@ -469,7 +485,7 @@ export async function løyperPåArk(
   samleark: Samleark,
 ): Promise<{ ark: Pdfark[]; advarsler: string[][] }> {
   const tegnet = await tegnSidene(kilde, sider)
-  const ark = await medArklayout(påSamleark(tegnet, samleark), samleark, sider)
+  const ark = await påFellesArk(tegnet, samleark, sider)
   return { ark, advarsler: tegnet.map((t) => t.advarsler) }
 }
 
@@ -506,24 +522,56 @@ async function tegnSidene(kilde: Kartkilde, sider: Sidevalg[]): Promise<Løypete
   return tegnet
 }
 
-/** Fordeler tegningene på felles ark, hver midt i sitt felt. */
-export function påSamleark(tegnet: Løypetegning[], samleark: Samleark): Pdfark[] {
-  const ark: Pdfark[] = []
-  for (const [i, t] of tegnet.entries()) {
-    const felt = feltstørrelse(samleark, i)
-    const plass = feltplass(samleark, i)
-    ark[plass.ark] ??= { bredde: samleark.bredde, høyde: samleark.høyde, felt: [] }
-    ark[plass.ark]!.felt.push({
-      liste: t.liste,
-      farger: t.farger,
-      side: {
-        ...t.side,
-        x: plass.x + (felt.bredde - t.side.bredde) / 2 + t.side.x,
-        y: plass.y + (felt.høyde - t.side.høyde) / 2 + t.side.y,
-      },
-    })
-  }
-  return ark
+/** Hvilke sider som står på hvilket ark, etter `egetArk` på sidene. */
+export function fordelingFor(sider: Pick<Sidevalg, 'egetArk'>[], samleark: Samleark): Arkfordeling[] {
+  return arkfordeling(
+    sider.map((s) => Boolean(s.egetArk)),
+    perArk(samleark),
+  )
+}
+
+/** Tegningene på felles ark (og ark for seg), med layouten fra et kartoppsett over. */
+async function påFellesArk(tegnet: Løypetegning[], samleark: Samleark, sider: Sidevalg[]): Promise<Pdfark[]> {
+  const fordeling = fordelingFor(sider, samleark)
+  return medArklayout(påSamleark(tegnet, samleark, fordeling), samleark, sider, fordeling)
+}
+
+/**
+ * Fordeler tegningene på felles ark, hver midt i sitt felt. En løype med
+ * eget ark står alene på arket den er tegnet for.
+ */
+export function påSamleark(
+  tegnet: Løypetegning[],
+  samleark: Samleark,
+  fordeling: Arkfordeling[] = arkfordeling(
+    tegnet.map(() => false),
+    perArk(samleark),
+  ),
+): Pdfark[] {
+  return fordeling.map((a) => {
+    if (a.eget) {
+      const t = tegnet[a.sider[0]!]!
+      return { bredde: t.side.bredde, høyde: t.side.høyde, felt: [t] }
+    }
+    return {
+      bredde: samleark.bredde,
+      høyde: samleark.høyde,
+      felt: a.sider.map((i, k) => {
+        const t = tegnet[i]!
+        const felt = feltstørrelse(samleark, k)
+        const plass = feltplass(samleark, k)
+        return {
+          liste: t.liste,
+          farger: t.farger,
+          side: {
+            ...t.side,
+            x: plass.x + (felt.bredde - t.side.bredde) / 2 + t.side.x,
+            y: plass.y + (felt.høyde - t.side.høyde) / 2 + t.side.y,
+          },
+        }
+      }),
+    }
+  })
 }
 
 /**
@@ -532,11 +580,15 @@ export function påSamleark(tegnet: Løypetegning[], samleark: Samleark): Pdfark
  * delen som står der — så postbeskrivelsen og plassholderne gjelder den.
  * Layouten måles i millimeter på arket.
  */
-export async function medArklayout(ark: Pdfark[], samleark: Samleark, sider: Sidevalg[]): Promise<Pdfark[]> {
+export async function medArklayout(
+  ark: Pdfark[],
+  samleark: Samleark,
+  sider: Sidevalg[],
+  fordeling: Arkfordeling[] = fordelingFor(sider, samleark),
+): Promise<Pdfark[]> {
   const layout = samleark.layout
   if (!layout) return ark
   const bilder = await lesBilder({ objekter: [...layout.felles, ...layout.perVindu.flat()] } as EventData)
-  const n = perArk(samleark)
   const side: Sideoppsett = {
     bredde: samleark.bredde,
     høyde: samleark.høyde,
@@ -566,20 +618,23 @@ export async function medArklayout(ark: Pdfark[], samleark: Samleark, sider: Sid
     return { liste, farger, side }
   }
   return ark.map((a, nr) => {
-    const først = sider[nr * n]
+    const plass = fordeling[nr]
+    // En løype med eget ark har sin egen layout, ikke oppsettets.
+    if (!plass || plass.eget) return a
+    const påArket = plass.sider.map((i) => sider[i]!)
+    const først = påArket[0]
     if (!først) return a
     const felt = [...a.felt]
     if (layout.felles.length > 0) felt.push(tegn(layout.felles, først))
     // Har vinduene på arket ulik målestokk, står målestokken ved løypenavnet
     // i hvert av dem.
-    const påArket = sider.slice(nr * n, nr * n + n)
     const ulik = new Set(påArket.map((s) => s.paatrykk.utskriftsmålestokk)).size > 1
     const medMålestokk = (o: Kartobjekt): Kartobjekt =>
       ulik && o.art === 'tekst' && o.tekst?.includes('$(CourseName)') && !o.tekst.includes('$(PrintScale)')
         ? { ...o, tekst: `${o.tekst} · $(PrintScale)` }
         : o
     layout.perVindu.forEach((alle, k) => {
-      const s = sider[nr * n + k]
+      const s = påArket[k]
       if (!s) return
       const objekter = alle.map(medMålestokk)
       // En postbeskrivelse løypa har fått satt ut, står i feltet med kartet;

@@ -1,11 +1,14 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  GJENOPPRETTET_HENDELSE,
+  lagArrangementsvarsler,
   lagStatusvarsler,
   lagVarsler,
   normaliserVarselUrl,
   signer,
   SIGNATUR_HODE,
+  SLETTET_HENDELSE,
 } from './varsel.ts'
 
 const VARSEL = {
@@ -77,6 +80,29 @@ describe('ping om ny løypeversjon', () => {
       ),
     ).resolves.toBeUndefined()
     expect(logg).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('ping om et slettet arrangement', () => {
+  it('sier fra om slettingen og gjenopprettingen, signert og bare med id-en', async () => {
+    const { kall, falsk } = mottaker()
+    const varsle = lagArrangementsvarsler({
+      url: 'https://arrangor.example/ping',
+      hemmelighet: 'hemmelig',
+      fetch: falsk,
+      nå,
+    })
+    await varsle('slettet', VARSEL.eventId)
+    await varsle('gjenopprettet', VARSEL.eventId)
+
+    const kropper = kall.map((k) => JSON.parse(k.init.body as string))
+    expect(kropper.map((k) => [k.hendelse, k.eventId])).toEqual([
+      [SLETTET_HENDELSE, VARSEL.eventId],
+      [GJENOPPRETTET_HENDELSE, VARSEL.eventId],
+    ])
+    expect(Object.keys(kropper[0]).sort()).toEqual(['eventId', 'hendelse', 'tidspunkt'])
+    const hoder = kall[0].init.headers as Record<string, string>
+    expect(hoder[SIGNATUR_HODE]).toBe(signer(kall[0].init.body as string, 'hemmelig'))
   })
 })
 

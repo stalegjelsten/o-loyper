@@ -20,10 +20,12 @@ import { lagSponsorhenter } from './sponsorer.ts'
 import { invitasjonsside } from './invitasjonsside.ts'
 import { KILDE as LOKAL_KILDE, Lokalbrukere } from './lokale.ts'
 import { Medlemsliste } from './medlemmer.ts'
+import { Engangsløypelager } from './engangsloyper.ts'
 import { Passnøkler, passkeyOppsett } from './passkey.ts'
-import { cacheControlFor, erÅpenStatiskFil, settSikkerhetshoder } from './sikkerhet.ts'
+import { cacheControlFor, erÅpenStatiskFil, medSkriptNonce, settSikkerhetshoder } from './sikkerhet.ts'
 import { Store } from './store.ts'
-import { lagStatusvarsler, lagVarsler } from './varsel.ts'
+import { Kartarkivdata } from './kartarkiv.ts'
+import { lagArrangementsvarsler, lagStatusvarsler, lagVarsler } from './varsel.ts'
 
 /**
  * Serveren for delt løypelegging.
@@ -202,14 +204,20 @@ const ruter = byggRuter(store, portvakt, {
     måter: MÅTENAVN,
     sporLevetidDager: konfig.sporLevetidDager,
     eventorApi: konfig.eventorApi !== undefined,
+    tjenestenøkkel: konfig.tjenestenøkkel !== undefined,
   },
   kildekode: konfig.kildekode,
   løpsspor: new Løpssporlager(store.db, { levetidDager: konfig.sporLevetidDager }),
   lokale,
   serverUrl: SERVER_URL,
+  antallProxier: konfig.antallProxier,
   varsle: varsler ? (varsel) => void varsler(varsel) : undefined,
   // Og når laget fører noe på postene, så oppgavene der følger skogen.
   varsleStatus: varselOppsett ? lagStatusvarsler(varselOppsett) : undefined,
+  // Og når et arrangement slettes eller gjenopprettes, så koblingen der ryddes.
+  varsleArrangement: varselOppsett
+    ? (hendelse, eventId) => void lagArrangementsvarsler(varselOppsett)(hendelse, eventId)
+    : undefined,
   serverApp: (req, res) => serverKlient(req, res),
 })
 
@@ -246,7 +254,7 @@ const server = createServer((req, res) => {
     // som venter JSON ville fått 200 og HTML, og strandet på en melding om
     // ugyldig JSON framfor «adressen finnes ikke».
     if ((req.url ?? '').startsWith('/api/')) {
-      svarJson(res, 404, { error: 'Ukjent adresse.', code: 'ukjent-adresse' })
+      svarJson(res, 404, { error: 'Ukjent adresse.', code: 'ukjent-adresse' }, req)
       return
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -258,15 +266,18 @@ const server = createServer((req, res) => {
     // fått den, har ingen bruker å logge inn med ennå. Se `lokale.ts`.
     const invitasjon = /^\/invitasjon\/([\w-]{1,128})$/.exec(sti)?.[1]
     if (invitasjon && lokale) {
-      const side = invitasjonsside(invitasjon, lokale.invitasjon(invitasjon), APPNAVN)
+      const { html, csp } = medSkriptNonce(
+        invitasjonsside(invitasjon, lokale.invitasjon(invitasjon), APPNAVN),
+      )
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
-        'content-length': Buffer.byteLength(side),
+        'content-length': Buffer.byteLength(html),
         // Koden står i adressen: sida skal ikke ligge igjen noe sted.
         'cache-control': 'no-store',
         'referrer-policy': 'no-referrer',
+        'content-security-policy': csp,
       })
-      res.end(req.method === 'HEAD' ? undefined : side)
+      res.end(req.method === 'HEAD' ? undefined : html)
       return
     }
     if (erÅpenStatiskFil(sti)) {
@@ -288,7 +299,7 @@ const server = createServer((req, res) => {
           'content-length': Buffer.byteLength(UTLOGGET_SERVICE_WORKER),
           'cache-control': 'no-store',
         })
-        res.end(UTLOGGET_SERVICE_WORKER)
+        res.end(req.method === 'HEAD' ? undefined : UTLOGGET_SERVICE_WORKER)
         return
       }
       svarInnlogging(req, res)
@@ -301,7 +312,7 @@ const server = createServer((req, res) => {
     // ikke kunne koste alle de andre tjenesten.
     console.error('[server]', feil)
     if (res.headersSent) res.destroy()
-    else svarJson(res, 500, { error: 'Serverfeil.' })
+    else svarJson(res, 500, { error: 'Serverfeil.' }, req)
   })
 })
 
@@ -309,6 +320,7 @@ function svarJson(
   res: import('node:http').ServerResponse,
   status: number,
   kropp: unknown,
+  req?: IncomingMessage,
 ) {
   const tekst = JSON.stringify(kropp)
   res.writeHead(status, {
@@ -316,7 +328,7 @@ function svarJson(
     'content-length': Buffer.byteLength(tekst),
     'cache-control': 'no-store',
   })
-  res.end(tekst)
+  res.end(req?.method === 'HEAD' ? undefined : tekst)
 }
 
 /**
@@ -335,20 +347,28 @@ function svarInnlogging(
   res: import('node:http').ServerResponse,
 ) {
   if (!(req.headers.accept ?? '').includes('text/html')) {
-    svarJson(res, 401, {
-      error: 'Denne enheten er ikke godkjent. Logg inn.',
-      code: 'ikke-innlogget',
-    })
+    svarJson(
+      res,
+      401,
+      {
+        error: 'Denne enheten er ikke godkjent. Logg inn.',
+        code: 'ikke-innlogget',
+      },
+      req,
+    )
     return
   }
 
-  const side = innloggingsside(adgang.måter.map(somValg), passkey !== undefined, APPNAVN)
+  const { html, csp } = medSkriptNonce(
+    innloggingsside(adgang.måter.map(somValg), passkey !== undefined, APPNAVN),
+  )
   res.writeHead(200, {
     'content-type': 'text/html; charset=utf-8',
-    'content-length': Buffer.byteLength(side),
+    'content-length': Buffer.byteLength(html),
     'cache-control': 'no-store',
+    'content-security-policy': csp,
   })
-  res.end(side)
+  res.end(req.method === 'HEAD' ? undefined : html)
 }
 
 /**
@@ -405,7 +425,17 @@ function serverKlient(
     return
   }
 
-  const etag = `"${info.size}-${Math.trunc(info.mtimeMs)}"`
+  // Proxyen foran komprimerer gjerne selv (`encode` i Caddyfile), men rører
+  // ikke et svar som alt har `content-encoding`, så det blir aldri to lag.
+  const vilGzip =
+    info.size >= 1024 &&
+    KOMPRIMERBARE.has(endelse) &&
+    /\bgzip\b/i.test(String(req.headers['accept-encoding'] ?? ''))
+
+  // En sterk etag står for bestemte byte: det komprimerte svaret får sin egen,
+  // så en mellomlagring ikke tar det for å være det samme som det rå.
+  const grunn = `${info.size}-${Math.trunc(info.mtimeMs)}`
+  const etag = vilGzip ? `"${grunn}-gz"` : `"${grunn}"`
   if (
     req.headers['if-none-match'] &&
     req.headers['if-none-match']
@@ -413,15 +443,15 @@ function serverKlient(
       .map((m) => m.trim().replace(/^W\//, ''))
       .includes(etag)
   ) {
-    res.writeHead(304, { etag, 'cache-control': cacheControl }).end()
+    res
+      .writeHead(304, {
+        etag,
+        'cache-control': cacheControl,
+        ...(KOMPRIMERBARE.has(endelse) ? { vary: 'accept-encoding' } : {}),
+      })
+      .end()
     return
   }
-
-  const vilGzip =
-    req.method !== 'HEAD' &&
-    info.size >= 1024 &&
-    KOMPRIMERBARE.has(endelse) &&
-    /\bgzip\b/i.test(String(req.headers['accept-encoding'] ?? ''))
 
   if (vilGzip) {
     res.writeHead(200, {
@@ -431,6 +461,10 @@ function serverKlient(
       etag,
       'cache-control': cacheControl,
     })
+    if (req.method === 'HEAD') {
+      res.end()
+      return
+    }
     const les = createReadStream(fil)
     const gzip = createGzip({ level: 4 })
     const vedFeil = (feil: unknown) => {
@@ -456,6 +490,7 @@ function serverKlient(
     'content-length': info.size,
     etag,
     'cache-control': cacheControl,
+    ...(KOMPRIMERBARE.has(endelse) ? { vary: 'accept-encoding' } : {}),
   })
   if (req.method === 'HEAD') {
     res.end()
@@ -534,6 +569,39 @@ function ryddOpp() {
     // Oppryddingen er husholdning, ikke tjenesten. Går den ikke, skal serveren
     // stå like fullt — den prøver igjen i morgen.
     console.error('[opprydding] gikk ikke', feil)
+  }
+  ryddRester()
+}
+
+/**
+ * Det som blir liggende etter noe som aldri ble ferdig eller er gått ut:
+ * midlertidige filer fra avbrutte opplastinger, kart i kartarkivet som aldri
+ * fikk fila si, og økter og invitasjoner som er utløpt. Hver for seg, så én
+ * som ikke går, ikke stopper de andre.
+ */
+function ryddRester() {
+  const steg: [string, () => number][] = [
+    ['midlertidige filer', () => store.ryddMidlertidigeFiler()],
+    ['arrangementer fra papirkurven', () => store.tømPapirkurven()],
+    [
+      'uferdige kart i kartarkivet',
+      () => {
+        const ider = new Kartarkivdata(store.db).ryddUferdige()
+        for (const id of ider) store.slettKartarkivfil(id)
+        return ider.length
+      },
+    ],
+    ['utløpte engangsløyper', () => new Engangsløypelager(store.db).rydd()],
+    ['utløpte økter', () => brukere.ryddØkter()],
+    ['utløpte invitasjoner', () => lokale?.ryddInvitasjoner() ?? 0],
+  ]
+  for (const [hva, kjør] of steg) {
+    try {
+      const n = kjør()
+      if (n > 0) console.info(`[opprydding] slettet ${n} ${hva}`)
+    } catch (feil) {
+      console.error(`[opprydding] ${hva} gikk ikke`, feil)
+    }
   }
 }
 

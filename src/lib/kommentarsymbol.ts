@@ -105,9 +105,14 @@ export function kommentarSvg(annotation: Annotation, valgt: boolean): string {
  * der de kan leses sammen med resten av det som skal treffes med hanske.
  */
 export function handtakHtml(etikett?: string): string {
+  const trygg = (etikett ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
   return (
     `<div class="handtak-kryss"></div>` +
     `<div class="handtak-arm"></div>` +
-    `<div class="handtak-knott">${etikett ?? ''}</div>`
+    `<div class="handtak-knott">${trygg}</div>`
   )
 }

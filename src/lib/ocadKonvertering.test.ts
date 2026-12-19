@@ -139,6 +139,13 @@ describe('tilPurplePen', () => {
     expect(p31.descriptions).toEqual([{ box: 'D', ref: '1.10' }])
     expect(event.courses).toHaveLength(2)
   })
+
+  it('setter sprintnormen for et sprintkart, siden OCAD-fila ikke oppgir noen norm', () => {
+    const skog = parsePpen(tilPurplePen(ocadLøype()).text)
+    expect(skog.kartnorm).toBe('isom')
+    const sprint = parsePpen(tilPurplePen({ ...ocadLøype(), mapScale: 4000 }).text)
+    expect(sprint.kartnorm).toBe('issprom')
+  })
 })
 
 describe('ppenFilnavn', () => {

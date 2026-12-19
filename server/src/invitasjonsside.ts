@@ -1,5 +1,5 @@
 import { STANDARD_APPNAVN } from './appnavn.ts'
-import { SIDESTIL, tryggHtml } from './innlogging.ts'
+import { SIDESTIL, tryggHtml, tryggJsonISkript } from './innlogging.ts'
 import { type Invitasjonsinnhold, MIN_PASSORD } from './lokale.ts'
 
 /**
@@ -73,7 +73,7 @@ export function invitasjonsside(
       if (felt) kropp[navn] = felt.value
     })
     knapp.disabled = true
-    fetch('/api/invitasjon/' + encodeURIComponent(${JSON.stringify(kode)}), {
+    fetch('/api/invitasjon/' + encodeURIComponent(${tryggJsonISkript(kode)}), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(kropp),

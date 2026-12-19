@@ -124,6 +124,9 @@ export function planleggGarminkart(
     if (kol * rad <= maksFliser && lerret.bredde * lerret.høyde <= maksLerret) break
     mpp *= 1.1
   }
+  if (!(b2 > 0 && h2 > 0)) {
+    throw new Error('Kartområdet er for lite til å lage et Garmin-kart.')
+  }
   const gradPerPx = { lat: (nord - sør) / h2, lon: (øst - vest) / b2 }
 
   /** Fra bredde- og lengdegrad til lerretets piksler, med y nedover. */
@@ -183,6 +186,9 @@ function fraLerret(
   const ex = [(nø[0] - nv[0]) / bredde, (nø[1] - nv[1]) / bredde]
   const ey = [(sv[0] - nv[0]) / høyde, (sv[1] - nv[1]) / høyde]
   const det = ex[0]! * ey[1]! - ey[0]! * ex[1]!
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-12) {
+    throw new Error('Georefereringen er degenerert og kan ikke brukes til Garmin-kart.')
+  }
   const a = ey[1]! / det
   const c = -ey[0]! / det
   const b = -ex[1]! / det
@@ -190,22 +196,32 @@ function fraLerret(
   return [a, b, c, d, -(a * nv[0] + c * nv[1]), -(b * nv[0] + d * nv[1])]
 }
 
+function escapeXml(tekst: string): string {
+  return tekst
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+}
+
 /** `doc.kml` for flisene, med kartets navn. */
 export function lagKml(tittel: string, fliser: Pick<Garminflis, 'navn' | 'nord' | 'sør' | 'øst' | 'vest'>[]): string {
   const navn = tittel.replace(/[<&>]/g, '').trim() || 'O-kart'
-  const overlegg = fliser.map(
-    (f) => `  <GroundOverlay>
-    <name>${f.navn}</name>
+  const overlegg = fliser.map((f) => {
+    const flisnavn = escapeXml(f.navn)
+    return `  <GroundOverlay>
+    <name>${flisnavn}</name>
     <drawOrder>${DRAW_ORDER}</drawOrder>
-    <Icon><href>files/${f.navn}.jpg</href></Icon>
+    <Icon><href>files/${flisnavn}.jpg</href></Icon>
     <LatLonBox>
       <north>${f.nord.toFixed(7)}</north>
       <south>${f.sør.toFixed(7)}</south>
       <east>${f.øst.toFixed(7)}</east>
       <west>${f.vest.toFixed(7)}</west>
     </LatLonBox>
-  </GroundOverlay>`,
-  )
+  </GroundOverlay>`
+  })
   return `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2">
 <Document>

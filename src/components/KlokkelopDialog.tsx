@@ -1,5 +1,6 @@
 import { Check, Link, RefreshCw, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
+import { Dialog } from './Dialog'
 import {
   besøksrekkefølge,
   DAGER_STANDARD,
@@ -248,9 +249,13 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onCl
   const kanLage = nytt !== null && nytt.tittel.trim().length > 0 && nytt.valgte.size > 0 && !jobber
 
   return (
-    <div className="overlegg">
-      <div className="dialog klokkelop-dialog" role="dialog" aria-label="Løp med klokka">
-        <h2>Løp med klokka</h2>
+    <Dialog
+      label="Løp med klokka"
+      className="klokkelop-dialog"
+      onClose={onClose}
+      lukkPåBakgrunn={false}
+    >
+      <h2>Løp med klokka</h2>
         <p className="hjelp">
           Lag et løp, og gi løperne koden. De taster den i klokkeappen («Løp en løype» i menyen,
           eller START før klokka er koblet), velger løype på klokka og løper. Tida starter i
@@ -604,7 +609,7 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onCl
                     hjelp: true,
                     visningFra: '',
                     opplasting: 'klubb',
-                    offentlig: true,
+                    offentlig: false,
                     poeng: {},
                   })
                 }
@@ -622,8 +627,7 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onCl
             Ferdig
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }
 

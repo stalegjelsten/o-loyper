@@ -44,18 +44,32 @@ const FORMAT: Record<string, Profilformat> = {
 export function bildemål(data: Buffer, format: Profilformat): { bredde: number; høyde: number } | null {
   if (format === 'png') {
     if (data.length < 24 || data.toString('latin1', 12, 16) !== 'IHDR') return null
-    return { bredde: data.readUInt32BE(16), høyde: data.readUInt32BE(20) }
+    const bredde = data.readUInt32BE(16)
+    const høyde = data.readUInt32BE(20)
+    return bredde > 0 && høyde > 0 ? { bredde, høyde } : null
   }
   if (format === 'jpeg') {
+    if (data.length < 4 || data[0] !== 0xff || data[1] !== 0xd8) return null
     let i = 2
-    while (i + 9 < data.length) {
+    while (i + 3 < data.length) {
       if (data[i] !== 0xff) return null
-      const merke = data[i + 1]!
+      while (i < data.length && data[i] === 0xff) i++
+      if (i >= data.length) return null
+      const merke = data[i]!
+      i++
+      if (merke === 0xd9 || merke === 0xda) return null
+      if (merke === 0x01 || (merke >= 0xd0 && merke <= 0xd8)) continue
+      if (i + 1 >= data.length) return null
+      const len = data.readUInt16BE(i)
+      if (len < 2 || i + len > data.length) return null
       // SOF-merkene har målene; C4 (Huffman), C8 og CC (aritmetisk) er ikke SOF.
       if (merke >= 0xc0 && merke <= 0xcf && merke !== 0xc4 && merke !== 0xc8 && merke !== 0xcc) {
-        return { høyde: data.readUInt16BE(i + 5), bredde: data.readUInt16BE(i + 7) }
+        if (i + 6 >= data.length) return null
+        const høyde = data.readUInt16BE(i + 3)
+        const bredde = data.readUInt16BE(i + 5)
+        return bredde > 0 && høyde > 0 ? { høyde, bredde } : null
       }
-      i += 2 + data.readUInt16BE(i + 2)
+      i += len
     }
     return null
   }

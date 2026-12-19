@@ -11,6 +11,8 @@
  * har stått stille i årevis.
  */
 
+import type { Rolle } from '../../src/lib/tilgang.ts'
+
 /** En person slik Eventor beskriver dem i `authenticatePerson`. */
 export interface EventorPerson {
   personId: string
@@ -29,8 +31,11 @@ export interface EventorOppsett {
   organisasjonId: string
   /** Rolletypene som gjør en til administrator her. */
   adminRoller: string[]
-  /** Person-id-er som er administratorer uansett rolle i klubben. */
-  adminPersoner: string[]
+  /**
+   * Person-id-er som er superadministratorer: de som eier tjenesten. Rollen
+   * kommer herfra og kan ikke endres i appen.
+   */
+  superadminPersoner: string[]
   url: string
 }
 
@@ -40,13 +45,15 @@ export const EVENTOR_URL = 'https://eventor.orientering.no'
 export class EventorNede extends Error {}
 
 export function utenEntiteter(tekst: string): string {
+  const tegn = (kode: number, rå: string) =>
+    Number.isInteger(kode) && kode >= 0 && kode <= 0x10ffff ? String.fromCodePoint(kode) : rå
   return tekst
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&apos;/g, "'")
-    .replace(/&#(\d+);/g, (_, n: string) => String.fromCodePoint(Number(n)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, n: string) => String.fromCodePoint(parseInt(n, 16)))
+    .replace(/&#(\d+);/g, (rå, n: string) => tegn(Number(n), rå))
+    .replace(/&#x([0-9a-f]+);/gi, (rå, n: string) => tegn(parseInt(n, 16), rå))
     .replace(/&amp;/g, '&')
 }
 
@@ -106,13 +113,13 @@ export function lesEventorPerson(xml: string): EventorPerson {
  */
 export function rolleFraEventor(
   person: EventorPerson,
-  oppsett: Pick<EventorOppsett, 'organisasjonId' | 'adminRoller' | 'adminPersoner'>,
-): 'admin' | 'medlem' | null {
+  oppsett: Pick<EventorOppsett, 'organisasjonId' | 'adminRoller' | 'superadminPersoner'>,
+): Rolle | null {
   const typer = person.roller
     .filter((rolle) => rolle.organisasjonId === oppsett.organisasjonId)
     .map((rolle) => rolle.rolletype)
   if (typer.length === 0 && person.organisasjonId !== oppsett.organisasjonId) return null
-  if (oppsett.adminPersoner.includes(person.personId)) return 'admin'
+  if (oppsett.superadminPersoner.includes(person.personId)) return 'superadmin'
   return typer.some((type) => oppsett.adminRoller.includes(type)) ? 'admin' : 'medlem'
 }
 
@@ -149,7 +156,11 @@ export async function autentiserMotEventor(
     throw new EventorNede(`Eventor svarte med en feil (${svar.status}). Prøv igjen om litt.`)
   }
   if (!svar.ok) return null
-  return lesEventorPerson(await svar.text())
+  try {
+    return lesEventorPerson(await svar.text())
+  } catch {
+    throw new EventorNede('Fikk et uventet svar fra Eventor. Prøv igjen om litt.')
+  }
 }
 
 /** En kommadelt liste fra miljøet, uten tomme ledd. */
@@ -209,7 +220,12 @@ export async function hentMedlemmer(
   if (!svar.ok) {
     throw new EventorNede(`Eventor svarte med en feil (${svar.status}). Prøv igjen om litt.`)
   }
-  const medlemmer = lesPersonliste(await svar.text())
+  let medlemmer: Medlem[]
+  try {
+    medlemmer = lesPersonliste(await svar.text())
+  } catch {
+    throw new EventorNede('Fikk et uventet svar fra Eventor. Prøv igjen om litt.')
+  }
   if (medlemmer.length === 0) throw new EventorNede('Eventor ga en tom medlemsliste.')
   return medlemmer
 }

@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 import { LngLatBounds, Map as MapLibreMap, Marker } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { kobleMidtknappPan } from './editorHooks'
@@ -15,6 +15,14 @@ import {
   omrissMidt,
   slagfarge,
 } from '../lib/kartarkiv'
+import {
+  type Eiendom,
+  FARGE_SMÅ,
+  FARGE_UKJENT,
+  matrikkeltekst,
+  type OffentligOmråde,
+  offentligslag,
+} from '../lib/grunneiere'
 
 export interface KartarkivKartProps {
   kart: Arkivkart[]
@@ -25,7 +33,29 @@ export interface KartarkivKartProps {
   className?: string
   /** Lagt over kartet, øverst til venstre: filteret og tegnforklaringen (`Kartslagfilter`). */
   children?: ReactNode
+  /**
+   * Eiendomsteigene fra Matrikkelen, tegnet over omrissene (`lib/grunneiere.ts`)
+   * i fargen `farger` gir (`eiendomsfarge`), den uthevede i rosa, og de
+   * offentlige områdene med stiplet kant over dem.
+   */
+  eiendommer?: {
+    liste: Eiendom[]
+    farger: Map<string, string>
+    /**
+     * De små private eiendommene (`erSmåPrivat`): tegnet i én farge uten
+     * kant, så et boligfelt står som én flate.
+     */
+    små?: Set<string>
+    uthevet: string | null
+    områder: OffentligOmråde[]
+  } | null
+  /** En teig er trykket på. */
+  onVelgEiendom?: (nøkkel: string) => void
 }
+
+const EIENDOMSKILDE = 'eiendommer'
+const OMRÅDEKILDE = 'offentlige-omrader'
+const TOM = { type: 'FeatureCollection' as const, features: [] }
 
 /** Fargen til hvert slag som MapLibre-uttrykk, etter `slag` på omrisset. */
 const SLAGFARGE = [
@@ -57,49 +87,102 @@ export function KartarkivKart({
   onVelg,
   className,
   children,
+  eiendommer = null,
+  onVelgEiendom,
 }: KartarkivKartProps) {
   const flate = useRef<HTMLDivElement>(null)
   const kartet = useRef<MapLibreMap | null>(null)
   const merker = useRef<Marker[]>([])
   const velg = useRef(onVelg)
   velg.current = onVelg
+  const velgEiendom = useRef(onVelgEiendom)
+  velgEiendom.current = onVelgEiendom
   const valgtNå = useRef(valgt)
   valgtNå.current = valgt
   /** Om kartet er zoomet til omrissene ennå: bare første gang det får noen. */
   const tilpasset = useRef(false)
 
-  const geojson = {
-    type: 'FeatureCollection' as const,
-    // Det som står sist, tegnes øverst: de store først, det valgte til slutt.
-    features: kart
-      .filter((k) => k.omriss)
-      .map((k) => ({ k, areal: omrissAreal(k.omriss!) }))
-      .sort((a, b) => Number(a.k.id === valgt) - Number(b.k.id === valgt) || b.areal - a.areal)
-      .flatMap(({ k, areal }) =>
-        k.omriss
-          ? [
-              {
-                type: 'Feature' as const,
-                id: undefined,
-                properties: {
-                  id: k.id,
-                  valgt: k.id === valgt,
-                  slag: kartslag(k),
-                  areal,
+  // Lista og valget er stabile mellom tegningene (memoisert hos den som
+  // viser kartet), så omrissene bygges og sendes til kartet bare når de endres.
+  const geojson = useMemo(
+    () => ({
+      type: 'FeatureCollection' as const,
+      // Det som står sist, tegnes øverst: de store først, det valgte til slutt.
+      features: kart
+        .filter((k) => k.omriss)
+        .map((k) => ({ k, areal: omrissAreal(k.omriss!) }))
+        .sort((a, b) => Number(a.k.id === valgt) - Number(b.k.id === valgt) || b.areal - a.areal)
+        .flatMap(({ k, areal }) =>
+          k.omriss
+            ? [
+                {
+                  type: 'Feature' as const,
+                  id: undefined,
+                  properties: {
+                    id: k.id,
+                    valgt: k.id === valgt,
+                    slag: kartslag(k),
+                    areal,
+                  },
+                  geometry: {
+                    type: 'Polygon' as const,
+                    coordinates: [[...k.omriss, k.omriss[0]]],
+                  },
                 },
-                geometry: {
-                  type: 'Polygon' as const,
-                  coordinates: [[...k.omriss, k.omriss[0]]],
-                },
-              },
-            ]
-          : [],
-      ),
-  }
-  const data = JSON.stringify(geojson)
+              ]
+            : [],
+        ),
+    }),
+    [kart, valgt],
+  )
   /** Det siste som skal tegnes, til kilden lages når stilen er lastet. */
-  const sisteData = useRef(data)
-  sisteData.current = data
+  const sisteData = useRef(geojson)
+  sisteData.current = geojson
+
+  const teiger = useMemo(
+    () =>
+      eiendommer
+        ? {
+            type: 'FeatureCollection' as const,
+            features: eiendommer.liste.flatMap((e) =>
+              e.teiger.map((t) => ({
+                type: 'Feature' as const,
+                properties: {
+                  nøkkel: e.nøkkel,
+                  navn: `${matrikkeltekst(e)} ${e.bruksnavn}`.trim(),
+                  farge: eiendommer.små?.has(e.nøkkel)
+                    ? FARGE_SMÅ
+                    : (eiendommer.farger.get(e.nøkkel) ?? FARGE_UKJENT),
+                  liten: eiendommer.små?.has(e.nøkkel) ?? false,
+                  uthevet: e.nøkkel === eiendommer.uthevet,
+                },
+                geometry: { type: 'Polygon' as const, coordinates: [[...t, t[0]]] },
+              })),
+            ),
+          }
+        : TOM,
+    [eiendommer],
+  )
+  const sisteTeiger = useRef(teiger)
+  sisteTeiger.current = teiger
+  const områder = useMemo(
+    () =>
+      eiendommer
+        ? {
+            type: 'FeatureCollection' as const,
+            features: eiendommer.områder.flatMap((o) =>
+              o.ringer.map((r) => ({
+                type: 'Feature' as const,
+                properties: { farge: offentligslag(o.slag).farge },
+                geometry: { type: 'Polygon' as const, coordinates: [[...r, r[0]]] },
+              })),
+            ),
+          }
+        : TOM,
+    [eiendommer],
+  )
+  const sisteOmråder = useRef(områder)
+  sisteOmråder.current = områder
 
   useEffect(() => {
     if (!flate.current) return
@@ -119,7 +202,7 @@ export function KartarkivKart({
       if (map.getSource(KILDE)) return
       map.addSource(KILDE, {
         type: 'geojson',
-        data: JSON.parse(sisteData.current),
+        data: sisteData.current,
       })
       map.addLayer({
         id: 'kartarkiv-flate',
@@ -151,7 +234,58 @@ export function KartarkivKart({
         },
       })
     })
+    // Eiendomsteigene over omrissene, når de er hentet.
+    map.on('style.load', () => {
+      if (map.getSource(EIENDOMSKILDE)) return
+      map.addSource(EIENDOMSKILDE, { type: 'geojson', data: sisteTeiger.current })
+      map.addLayer({
+        id: 'eiendom-flate',
+        type: 'fill',
+        source: EIENDOMSKILDE,
+        paint: {
+          'fill-color': ['case', ['get', 'uthevet'], VALGTFARGE, ['get', 'farge']],
+          'fill-opacity': ['case', ['get', 'uthevet'], 0.45, 0.18],
+        },
+      })
+      map.addLayer({
+        id: 'eiendom-kant',
+        type: 'line',
+        source: EIENDOMSKILDE,
+        // De små private står uten kant, så et boligfelt blir én flate.
+        filter: ['any', ['!', ['get', 'liten']], ['get', 'uthevet']],
+        paint: {
+          'line-color': ['case', ['get', 'uthevet'], VALGTFARGE, '#424242'],
+          'line-width': ['case', ['get', 'uthevet'], 2.5, 0.8],
+        },
+      })
+      // De offentlige områdene: bare kanten, stiplet, så teigene under synes.
+      map.addSource(OMRÅDEKILDE, { type: 'geojson', data: sisteOmråder.current })
+      map.addLayer({
+        id: 'offentlig-kant',
+        type: 'line',
+        source: OMRÅDEKILDE,
+        paint: {
+          'line-color': ['get', 'farge'],
+          'line-width': 3,
+          'line-dasharray': [2, 1.5],
+        },
+      })
+    })
+    map.on('click', 'eiendom-flate', (e) => {
+      const nøkkel = e.features?.[0]?.properties?.nøkkel
+      if (typeof nøkkel === 'string') velgEiendom.current?.(nøkkel)
+    })
+    map.on('mousemove', 'eiendom-flate', (e) => {
+      map.getCanvas().title = String(e.features?.[0]?.properties?.navn ?? '')
+    })
+    map.on('mouseleave', 'eiendom-flate', () => {
+      map.getCanvas().title = ''
+    })
     map.on('click', 'kartarkiv-flate', (e) => {
+      // Et trykk på en eiendom velger eiendommen, ikke kartet under.
+      if (map.getLayer('eiendom-flate') && map.queryRenderedFeatures(e.point, { layers: ['eiendom-flate'] }).length) {
+        return
+      }
       // Alle omrissene under trykket, det minste øverst; et nytt trykk der går ett lag ned.
       const under = new Map<string, number>()
       for (const f of e.features ?? []) {
@@ -188,8 +322,18 @@ export function KartarkivKart({
     if (!map) return
     // Uten kilde er stilen ikke lastet ennå, og da tar `style.load` med dataene.
     const kilde = map.getSource(KILDE) as { setData?: (d: unknown) => void } | undefined
-    kilde?.setData?.(JSON.parse(data))
-  }, [data])
+    kilde?.setData?.(geojson)
+  }, [geojson])
+
+  useEffect(() => {
+    const kilde = kartet.current?.getSource(EIENDOMSKILDE) as { setData?: (d: unknown) => void } | undefined
+    kilde?.setData?.(teiger)
+  }, [teiger])
+
+  useEffect(() => {
+    const kilde = kartet.current?.getSource(OMRÅDEKILDE) as { setData?: (d: unknown) => void } | undefined
+    kilde?.setData?.(områder)
+  }, [områder])
 
   // Navnene som merker midt i hvert kart: stilen har ingen skrift å tegne dem med.
   useEffect(() => {
@@ -238,8 +382,7 @@ export function KartarkivKart({
     if (!synlig.contains(grenser.getNorthEast()) || !synlig.contains(grenser.getSouthWest())) {
       map.fitBounds(grenser, { padding: 60, maxZoom: 13 })
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [valgt])
+  }, [valgt, kart])
 
   return (
     <div className={`kartarkiv-kartramme ${className ?? 'kartarkiv-kart'}`}>

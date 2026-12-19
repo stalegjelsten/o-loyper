@@ -129,13 +129,16 @@ export function kobleBakgrunnslag(
     )?.id
 
   const fjernFlis = (id: string) => {
-    if (kart.getLayer(id)) kart.removeLayer(id)
-    if (kart.getSource(id)) kart.removeSource(id)
-    liggende.delete(id)
-    nivå.delete(id)
-    const adresse = bildeadresser.get(id)
-    if (adresse) URL.revokeObjectURL(adresse)
-    bildeadresser.delete(id)
+    try {
+      if (kart.getLayer(id)) kart.removeLayer(id)
+      if (kart.getSource(id)) kart.removeSource(id)
+    } finally {
+      liggende.delete(id)
+      nivå.delete(id)
+      const adresse = bildeadresser.get(id)
+      if (adresse) URL.revokeObjectURL(adresse)
+      bildeadresser.delete(id)
+    }
   }
 
   /**
@@ -158,9 +161,11 @@ export function kobleBakgrunnslag(
     const lagId = flisId(id, f)
     const url = underlag(id).nett.url(f)
     if (mangler.has(url)) return Promise.resolve(false)
-    const pågår = underveis.get(lagId)
+    const pågår = underveis.get(`${r}:${lagId}`)
     if (pågår) return pågår
+    const nøkkel = `${r}:${lagId}`
     const jobb = (async () => {
+      let adresse: string | null = null
       try {
         const svar = await fetch(url)
         if (!svar.ok) {
@@ -170,10 +175,7 @@ export function kobleBakgrunnslag(
         }
         const blob = await svar.blob()
         if (r !== runde || kart.getSource(lagId)) return true
-        const adresse = URL.createObjectURL(blob)
-        bildeadresser.set(lagId, adresse)
-        nivå.set(lagId, f.z)
-        liggende.set(lagId, Date.now())
+        adresse = URL.createObjectURL(blob)
         kart.addSource(lagId, {
           type: 'image',
           url: adresse,
@@ -188,15 +190,20 @@ export function kobleBakgrunnslag(
           { id: lagId, type: 'raster', source: lagId, paint: { ...bakgrunnMaling(justering) } },
           plassFor(f.z),
         )
+        bildeadresser.set(lagId, adresse)
+        nivå.set(lagId, f.z)
+        liggende.set(lagId, Date.now())
+        adresse = null
         return true
       } catch {
         // Uten nett, eller kartet er revet ned underveis.
+        if (adresse) URL.revokeObjectURL(adresse)
         return false
       } finally {
-        underveis.delete(lagId)
+        underveis.delete(nøkkel)
       }
     })()
-    underveis.set(lagId, jobb)
+    underveis.set(nøkkel, jobb)
     return jobb
   }
 
@@ -320,9 +327,17 @@ export function kobleBakgrunnslag(
       runde++
       kart.off('moveend', oppdater)
       kart.off('idle', tone)
-      // Kartet kan alt være revet ned; da er det ingenting å rydde.
+      // Kartet kan alt være revet ned; hver flis frigir likevel bildeadressen sin.
+      for (const l of [...liggende.keys()]) {
+        try {
+          fjernFlis(l)
+        } catch {
+          // Stilen er borte sammen med kartet.
+        }
+      }
+      for (const adresse of bildeadresser.values()) URL.revokeObjectURL(adresse)
+      bildeadresser.clear()
       try {
-        for (const l of [...liggende.keys()]) fjernFlis(l)
         dekkevne = 1
         tone()
       } catch {

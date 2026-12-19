@@ -17,6 +17,7 @@ import { målestokkTekst } from '../lib/kartnorm'
 import { Kartarbeidsliste } from './KartinfoDialog'
 import { useKlubbensFarger } from '../lib/klubbensFarger'
 import { medKart } from '../lib/klubbfarger'
+import { type Grunneier, rensGrunneiere } from '../lib/grunneiere'
 
 /**
  * Alt som står om et kart i kartarkivet og skrives inn av administratoren, i
@@ -37,6 +38,8 @@ export interface Opplysninger {
   bruksavtale: boolean
   /** Klubbens fargeoppsett som er anbefalt for kartet, se `lib/klubbfarger.ts`. */
   fargeoppsett: string[]
+  /** Eiendommene og eierne, se `lib/grunneiere.ts`. */
+  grunneiere: Grunneier[]
 }
 
 export function opplysningerFor(k: Arkivkart): Opplysninger {
@@ -51,6 +54,7 @@ export function opplysningerFor(k: Arkivkart): Opplysninger {
     utsnittAv: k.utsnittAv,
     bruksavtale: k.bruksavtale,
     fargeoppsett: k.fargeoppsett ?? [],
+    grunneiere: k.grunneiere ?? [],
   }
 }
 
@@ -67,6 +71,7 @@ export function lagringsform(o: Opplysninger) {
     utsnittAv: o.utsnittAv,
     bruksavtale: o.bruksavtale,
     fargeoppsett: [...o.fargeoppsett].sort(),
+    grunneiere: rensGrunneiere(o.grunneiere),
   }
 }
 
@@ -89,6 +94,7 @@ export function Opplysningsskjema({
   normFraFil,
   disabled,
   normknapper,
+  etterEierskap,
 }: {
   id: string
   verdier: Opplysninger
@@ -103,6 +109,8 @@ export function Opplysningsskjema({
   disabled: boolean
   /** Knapper under normen, som «Les normen fra fila». */
   normknapper?: ReactNode
+  /** Bolken etter «Eierskap og merknader»: grunneierne (`Grunneierbolk`). */
+  etterEierskap?: ReactNode
 }) {
   const info = verdier.kartinfo
   const settInfo = (felt: Partial<Kartinfo>) =>
@@ -272,6 +280,8 @@ export function Opplysningsskjema({
           />
         </div>
       </section>
+
+      {etterEierskap}
 
       <Fargeoppsettvalg
         valgt={verdier.fargeoppsett}

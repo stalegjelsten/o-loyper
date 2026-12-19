@@ -106,7 +106,7 @@ ${SIDESTIL}</style>
   // serveren oppgitt med \`?til=/lop…\` (resultatsidene og løpsarkivet).
   function videre() {
     var til = new URLSearchParams(location.search).get('til')
-    if (til && /^\\/lop(\\/[0-9]{6})?$/.test(til)) location.href = til
+    if (til && /^\\/lop(\\/[0-9]{6}(\\/kart)?)?(\\?[^\\r\\n]*)?$/.test(til)) location.href = til
     else location.reload()
   }
 
@@ -381,3 +381,16 @@ export const SIDESTIL = `  :root { color-scheme: light; }
 
 /** Gjør tekst trygg å sette inn i HTML. */
 export const tryggHtml = trygt
+
+/**
+ * Serialiserer en verdi som JSON trygt for innbygging i en `<script>`-blokk:
+ * unngår at `</script>`, `<!--` eller linjeskift bryter ut av skriptet.
+ */
+export function tryggJsonISkript(verdi: unknown): string {
+  return JSON.stringify(verdi)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029')
+}

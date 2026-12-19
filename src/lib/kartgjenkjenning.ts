@@ -16,15 +16,22 @@
  *     kartmillimeter på under ett millisekund og rangerer de 1–3 beste
  *     IOF 2024-postbeskrivelsene:
  *       - punktdetaljer (stein, kolle, grop, tre, tårn, røys m.m.), med side
- *         (kolonne G), «mellom to» (12.14) eller «hvilken av flere» (kolonne C)
+ *         (kolonne G), «mellom to» (12.14) eller «hvilken av flere» (kolonne C,
+ *         bare når den like detaljen står inne i postringen)
  *       - linjedetaljer (sti, vei, bekk, stup, gjerde, kraftledning m.m.), med
- *         kryss (10.1), møte (10.2), sving (11.1) og ende (12.7)
+ *         kryss (10.1), møte (10.2), sving (11.1) og ende (12.7); et stup posten
+ *         står på, går foran punktdetaljer et stykke unna, et lite stup får
+ *         «ved foten» (12.11), og enden bare innenfor en femtedel av lengden
  *       - flatedetaljer (myr, sjø/pytt, åpent, tett skog, blokkfelt, bart fjell,
  *         bygning m.m.), med kant (12.2), hjørne (12.4/12.5), spiss (12.6) og
  *         del (12.3), samt fast mark i myr (3.8) fra hull i myrflater
  *       - høydekurver: lukkede kurver som kolle (1.9), høydepunkt (1.10) eller
  *         senkning (1.12) når skråningstagg peker innover, samt skarpe kurvebuer
- *         som søkk (1.3) og rygg (1.2).
+ *         som søkk (1.3) og rygg (1.2), og søkk når posten står mellom to
+ *         kurver som buer ut samme vei på hver sin side av den (også med en
+ *         flate i søkket). Søkk og rygg skilles av helningen rundt: vann, myr
+ *         og bekker ligger lavt, koller og lukkede kurver høyt. Inne i en
+ *         liten lukket kurve er kollen detaljen, foran søkk og flater.
  */
 import { ocadRinger, type OcadKoordinat } from './kartsymboler'
 import { RETNINGER, type Retning } from './iofSymbols'
@@ -818,6 +825,11 @@ export function klassifiserSymbol(
     ) {
       return { iof: '', rolle: 'senkningkurve', prioritet: 6 }
     }
+    // Steinete grunn (og prikkene den tegnes med, «Steinet grunn,
+    // enkeltsymbol») er ingen stein: navnet må ikke falle gjennom til /stein/.
+    if (/steinet grunn|steingrunn|steinete|stony ground|stenig/i.test(navn)) {
+      return g === 'flate' ? { iof: '2.7', rolle: 'flate', prioritet: 6 } : null
+    }
     for (const regel of NAVNE_REGLER) {
       if (regel.geom && !regel.geom.includes(g)) continue
       if (regel.mønster.test(navn)) return regel.info(g)
@@ -1495,6 +1507,20 @@ export function erLikBeskrivelse(a: DescriptionEntry[], b: DescriptionEntry[]): 
   return beskrivelseNøkkel(a) === beskrivelseNøkkel(b)
 }
 
+/** Radien til postringen i kartmillimeter når kalleren ikke oppgir den (ISOM: 5 mm ring). */
+export const STANDARD_RINGRADIUS_MM = 2.5
+
+/** Et stup eller en skrent som ikke er lengre enn dette, er lite, og får «ved foten» (12.11). */
+const LITE_STUP_MM = 5
+
+/** Hvor nær enden (andel av lengden) sentrum må stå for at stupet får «enden» (12.7). */
+const STUPENDE_ANDEL = 0.2
+
+export interface Forslagsvalg {
+  /** Radien til postringen i kartmillimeter; kolonne C ser bare på like detaljer inne i ringen. */
+  ringRadius?: number
+}
+
 /**
  * Foreslår 0–`maks` (standard 3) postbeskrivelser for et punkt `(x, y)` i
  * kartmillimeter ut fra kartdetaljene i indeksen.
@@ -1503,8 +1529,10 @@ export function foreslaBeskrivelse(
   indeks: Kartindeks | undefined,
   p: Punkt,
   maks = 3,
+  valg: Forslagsvalg = {},
 ): BeskrivelsesForslag[] {
   if (!indeks) return []
+  const ringRadius = valg.ringRadius ?? STANDARD_RINGRADIUS_MM
 
   const søkRadius = 3.2
   const nære = hentNære(indeks, p.x, p.y, søkRadius)
@@ -1530,7 +1558,7 @@ export function foreslaBeskrivelse(
       const px = indeks.koord[s]!
       const py = indeks.koord[s + 1]!
       const dist = Math.hypot(p.x - px, p.y - py)
-      if (dist <= 3.0) punkter.push({ idx, info, x: px, y: py, dist })
+      if (dist <= Math.max(3.0, ringRadius)) punkter.push({ idx, info, x: px, y: py, dist })
     } else if (info.rolle === 'linje') {
       const treff = nærmestePåLinje(indeks, idx, p.x, p.y, false)
       if (treff && treff.avstand <= 1.6) linjer.push({ idx, info, treff })
@@ -1590,8 +1618,10 @@ export function foreslaBeskrivelse(
     if (pt.info.utseende) rad.push({ box: 'E', ref: pt.info.utseende })
 
     // Kolonne C: retning i forhold til nærmeste like nabo innenfor postringen.
-    if (likeNaboer.length > 0 && pt.dist <= 1.2) {
-      const nærmestNabo = likeNaboer.reduce((a, b) =>
+    // En lik detalj utenfor ringen gjør ikke posten tvetydig.
+    const iRingen = likeNaboer.filter((q) => q.dist <= ringRadius)
+    if (iRingen.length > 0 && pt.dist <= 1.2) {
+      const nærmestNabo = iRingen.reduce((a, b) =>
         Math.hypot(a.x - pt.x, a.y - pt.y) < Math.hypot(b.x - pt.x, b.y - pt.y) ? a : b,
       )
       const dirC = retningFraVektor(pt.x - nærmestNabo.x, pt.y - nærmestNabo.y)
@@ -1696,15 +1726,24 @@ export function foreslaBeskrivelse(
     }
   }
 
+  const nærmestePunkt = punkter.length > 0 ? punkter[0]!.dist : Infinity
   for (const l of linjer) {
     const { treff, info } = l
     if (treff.avstand > 1.4) continue
-    const basis = 70 + info.prioritet * 2.2 - treff.avstand * 22
+    const erStup = info.iof === '2.1' || info.iof === '1.4'
+    // Står sentrum på stupet, og ingen punktdetalj er like nær, er det stupet
+    // posten står på — ikke en kolle eller stein et stykke unna.
+    const påStupet = erStup && treff.avstand <= 0.3 && nærmestePunkt > treff.avstand + 0.3
+    const basis = 70 + info.prioritet * 2.2 - treff.avstand * 22 + (påStupet ? 15 : 0)
 
-    // Ende (12.7) på åpen linje som ikke går inn i et kryss/møte.
+    // Ende (12.7) på åpen linje som ikke går inn i et kryss/møte. På et stup
+    // må sentrum stå innenfor en femtedel av lengden fra enden.
+    let påEnden = false
     if (!treff.lukket && treff.totalLengde >= 1.2 && !iKnutepunkt.has(l.idx)) {
-      const nærStart = treff.langs <= 0.8
-      const nærSlutt = treff.totalLengde - treff.langs <= 0.8
+      const grense = erStup ? Math.min(0.8, treff.totalLengde * STUPENDE_ANDEL) : 0.8
+      const nærStart = treff.langs <= grense
+      const nærSlutt = treff.totalLengde - treff.langs <= grense
+      påEnden = nærStart || nærSlutt
       if (nærStart || nærSlutt) {
         const endeP = punktLangsObjekt(indeks, l.idx, nærStart ? 0 : treff.totalLengde)
         const steg = Math.min(1.8, treff.totalLengde * 0.6)
@@ -1762,8 +1801,18 @@ export function foreslaBeskrivelse(
       }
     }
 
-    // Stup / jordskråning: foreslå ren detalj (og evt. foten 12.11 som alternativ).
-    if (info.iof === '2.1' || info.iof === '1.4') {
+    // Stup / jordskråning: et lite stup får «ved foten» (12.11) når posten
+    // ikke står på enden; ellers ren detalj, og foten som alternativ.
+    if (erStup) {
+      if (!påEnden && treff.totalLengde <= LITE_STUP_MM) {
+        legg(
+          [
+            { box: 'D', ref: info.iof },
+            { box: 'G', ref: '12.11' },
+          ],
+          basis + 6,
+        )
+      }
       legg([{ box: 'D', ref: info.iof }], basis + 4)
       if (treff.avstand >= 0.2 && treff.avstand <= 1.0) {
         legg(
@@ -1896,7 +1945,11 @@ export function foreslaBeskrivelse(
       : besteLukkede.maksDim <= 2.6
         ? '1.9'
         : '1.10'
-    const poeng = 82 - (besteLukkede.inne ? 0 : besteLukkede.treff.avstand * 18) - besteLukkede.maksDim * 0.8
+    // Inne i en liten lukket kurve er kollen (eller senkningen) detaljen, foran
+    // en flate under den (bart fjell, myr …), slik søkket er det.
+    const poeng = besteLukkede.inne
+      ? 90 - besteLukkede.maksDim * 0.8
+      : 82 - besteLukkede.treff.avstand * 18 - besteLukkede.maksDim * 0.8
 
     if (!besteLukkede.inne || dSentrum > radius * 0.55) {
       const dir = retningFraVektor(p.x - besteLukkede.cx, p.y - besteLukkede.cy)
@@ -1914,7 +1967,13 @@ export function foreslaBeskrivelse(
   }
 
   // Skarp innbuktning / utbuktning i åpen (eller stor) høydekurve: søkk (1.3) / rygg (1.2).
-  let besteKurvebue: { sving: number; avstand: number; harVann: boolean } | null = null
+  let besteKurvebue: {
+    sving: number
+    avstand: number
+    harVann: boolean
+    tx: number
+    ty: number
+  } | null = null
   for (const k of kurver) {
     if (besteLukkede && k.idx === besteLukkede.idx) continue
     if (k.treff.avstand > 1.1 || k.treff.totalLengde < 3.0) continue
@@ -1953,15 +2012,78 @@ export function foreslaBeskrivelse(
         l.treff.avstand <= 1.2,
     )
     if (!besteKurvebue || sving - k.treff.avstand * 20 > besteKurvebue.sving - besteKurvebue.avstand * 20) {
-      besteKurvebue = { sving, avstand: k.treff.avstand, harVann }
+      // Spissen av buen peker langs (inn − ut).
+      const bx = ix / il - ox / ol
+      const by = iy / il - oy / ol
+      const bl = Math.hypot(bx, by) || 1
+      besteKurvebue = { sving, avstand: k.treff.avstand, harVann, tx: bx / bl, ty: by / bl }
     }
   }
 
   if (besteKurvebue) {
     const basis = 64 + Math.min(14, (besteKurvebue.sving - 55) * 0.2) - besteKurvebue.avstand * 18
-    legg([{ box: 'D', ref: '1.3' }], basis + (besteKurvebue.harVann ? 8 : 2))
-    if (!besteKurvebue.harVann) {
+    const helning = besteKurvebue.harVann ? 1 : spissOppover(indeks, p, besteKurvebue.tx, besteKurvebue.ty)
+    if (besteKurvebue.harVann) {
+      legg([{ box: 'D', ref: '1.3' }], basis + 8)
+    } else if (helning < -HELNING_TYDELIG) {
+      // Spissen peker nedover: rygg.
+      legg([{ box: 'D', ref: '1.2' }], basis + 2)
+      legg([{ box: 'D', ref: '1.3' }], basis - 2)
+    } else {
+      legg([{ box: 'D', ref: '1.3' }], basis + 2)
       legg([{ box: 'D', ref: '1.2' }], basis - 2)
+    }
+  }
+
+  // Søkk midt mellom to kurvebuer: ingen punktdetalj eller annen linje rett
+  // ved sentrum, og kurvene buer ut på hver sin side av det, med spissen samme
+  // vei langs aksen. En flate i søkket (tett vegetasjon, myr …) stenger ikke:
+  // ligger posten i et søkk, er det som regel søkket som er detaljen. Inne i
+  // en liten lukket kurve er det ikke noe søkk: endene av ringen og kurvene
+  // rundt (ofte delt av en hjelpekurve) kan se ut som buer på hver sin side.
+  const fritt =
+    nærmestePunkt > 0.6 &&
+    !linjer.some((l) => l.treff.avstand <= 0.4) &&
+    !besteLukkede?.inne
+  if (fritt) {
+    const buer = kurver.flatMap((k) =>
+      k.treff.avstand <= 1.8 ? kurvebuer(indeks, k.idx, k.treff, p) : [],
+    )
+    let beste = -Infinity
+    let bestePar: [(typeof buer)[number], (typeof buer)[number]] | null = null
+    for (let i = 0; i < buer.length; i++) {
+      for (let j = i + 1; j < buer.length; j++) {
+        const a = buer[i]!
+        const b = buer[j]!
+        if (a.idx === b.idx && Math.hypot(a.x - b.x, a.y - b.y) < 0.8) continue
+        const ax = a.x - p.x
+        const ay = a.y - p.y
+        const bx = b.x - p.x
+        const by = b.y - p.y
+        const al = Math.hypot(ax, ay)
+        const bl = Math.hypot(bx, by)
+        if (al < 0.1 || bl < 0.1) continue
+        // På hver sin side av sentrum …
+        if ((ax * bx + ay * by) / (al * bl) > -0.5) continue
+        // … med spissene samme vei, langs linja mellom buene.
+        if (a.tx * b.tx + a.ty * b.ty < 0.5) continue
+        const aksX = (bx - ax) / Math.hypot(bx - ax, by - ay)
+        const aksY = (by - ay) / Math.hypot(bx - ax, by - ay)
+        if (Math.abs(aksX * a.tx + aksY * a.ty) < 0.5) continue
+        const poeng = 92 + Math.min(6, (Math.min(a.sving, b.sving) - 50) * 0.15) - (al + bl) * 2
+        if (poeng > beste) {
+          beste = poeng
+          bestePar = [a, b]
+        }
+      }
+    }
+    if (bestePar) {
+      // Buene i et søkk peker oppover, i en rygg nedover. Uten tydelig helning
+      // blir det søkk, som er det vanlige.
+      const [a, b] = bestePar
+      const tl = Math.hypot(a.tx + b.tx, a.ty + b.ty) || 1
+      const helning = spissOppover(indeks, p, (a.tx + b.tx) / tl, (a.ty + b.ty) / tl)
+      legg([{ box: 'D', ref: helning < -HELNING_TYDELIG ? '1.2' : '1.3' }], beste)
     }
   }
 
@@ -1976,6 +2098,104 @@ export function foreslaBeskrivelse(
   return [...perNøkkel.values()]
     .sort((a, b) => b.poeng - a.poeng)
     .slice(0, maks)
+}
+
+/** Hvor tydelig helningen må være før en kurvebue blir rygg framfor søkk. */
+const HELNING_TYDELIG = 0.15
+
+/**
+ * Peker retningen `(tx, ty)` fra `p` oppover i terrenget? Høydekurvene sier
+ * ikke selv hvilken vei det heller, men detaljene rundt gjør det: vann, myr og
+ * bekker ligger lavt, koller og lukkede kurver høyt. Positivt svar betyr
+ * oppover, negativt nedover; nær null er uvisst. Nære detaljer veier mest,
+ * og bare det som ligger langs retningen, teller.
+ */
+function spissOppover(indeks: Kartindeks, p: Punkt, tx: number, ty: number): number {
+  let sum = 0
+  const bidra = (x: number, y: number, verdi: number) => {
+    const dx = x - p.x
+    const dy = y - p.y
+    const d = Math.hypot(dx, dy)
+    if (d < 0.3) return
+    sum += (verdi * ((dx * tx + dy * ty) / d)) / (1 + d / 2)
+  }
+  for (const idx of hentNære(indeks, p.x, p.y, 8)) {
+    const info = indeks.symboler[indeks.symIdx[idx]!]!
+    if (info.rolle === 'punkt') {
+      if (info.iof === '1.9' || info.iof === '1.10') {
+        const s = indeks.start[idx]!
+        bidra(indeks.koord[s]!, indeks.koord[s + 1]!, 1)
+      }
+    } else if (info.rolle === 'kurve') {
+      const off = idx * 4
+      const maksDim = Math.max(
+        indeks.bbox[off + 2]! - indeks.bbox[off]!,
+        indeks.bbox[off + 3]! - indeks.bbox[off + 1]!,
+      )
+      const t = nærmestePåLinje(indeks, idx, p.x, p.y)
+      if (!t?.lukket || maksDim > 11 || iRing(indeks, idx, p.x, p.y)) continue
+      const r = ringEgenskaper(indeks, idx)
+      bidra(r.cx, r.cy, 1)
+    } else if (info.rolle === 'flate' && (info.iof === '3.1' || info.iof === '3.2' || info.iof === '3.7')) {
+      const t = nærmestePåLinje(indeks, idx, p.x, p.y, true)
+      if (t && !iFlate(indeks, idx, p.x, p.y)) bidra(t.px, t.py, -1)
+    } else if (info.rolle === 'linje' && (info.iof === '3.4' || info.iof === '3.5' || info.iof === '3.6')) {
+      const t = nærmestePåLinje(indeks, idx, p.x, p.y)
+      if (t) bidra(t.px, t.py, -1)
+    }
+  }
+  return sum
+}
+
+/**
+ * De skarpeste buene på en høydekurve nær `p`: punktet der kurven svinger
+ * mest (minst 50°), og retningen spissen peker. Leter ±2,5 mm langs kurven fra
+ * punktet nærmest `p`.
+ */
+function kurvebuer(
+  indeks: Kartindeks,
+  idx: number,
+  treff: LinjeTreff,
+  p: Punkt,
+): { idx: number; x: number; y: number; tx: number; ty: number; sving: number }[] {
+  const span = 0.8
+  const L = treff.totalLengde
+  if (L < 2 * span + 0.4) return []
+  const prøver: { s: number; sving: number; x: number; y: number; tx: number; ty: number }[] = []
+  for (let d = -2.5; d <= 2.5 + 1e-9; d += 0.2) {
+    let s = treff.langs + d
+    if (treff.lukket) s = ((s % L) + L) % L
+    else if (s < span || s > L - span) continue
+    const m = punktLangsObjekt(indeks, idx, s, treff.lukket)
+    const f = punktLangsObjekt(indeks, idx, treff.lukket ? (s - span + L) % L : s - span, treff.lukket)
+    const e = punktLangsObjekt(indeks, idx, treff.lukket ? (s + span) % L : s + span, treff.lukket)
+    const ix = m.x - f.x
+    const iy = m.y - f.y
+    const ox = e.x - m.x
+    const oy = e.y - m.y
+    const il = Math.hypot(ix, iy)
+    const ol = Math.hypot(ox, oy)
+    if (il < 0.2 || ol < 0.2) continue
+    const cos = Math.max(-1, Math.min(1, (ix * ox + iy * oy) / (il * ol)))
+    const sving = (Math.acos(cos) * 180) / Math.PI
+    const tx = m.x - (f.x + e.x) / 2
+    const ty = m.y - (f.y + e.y) / 2
+    const tl = Math.hypot(tx, ty)
+    if (tl < 1e-6) continue
+    prøver.push({ s: d, sving, x: m.x, y: m.y, tx: tx / tl, ty: ty / tl })
+  }
+  // Toppene i svingen (lokale maksimum over 50°).
+  const ut: { idx: number; x: number; y: number; tx: number; ty: number; sving: number }[] = []
+  for (let i = 0; i < prøver.length; i++) {
+    const q = prøver[i]!
+    if (q.sving < 50) continue
+    const før = prøver[i - 1]
+    const etter = prøver[i + 1]
+    if ((før && før.sving > q.sving) || (etter && etter.sving >= q.sving)) continue
+    if (Math.hypot(q.x - p.x, q.y - p.y) > 1.8) continue
+    ut.push({ idx, x: q.x, y: q.y, tx: q.tx, ty: q.ty, sving: q.sving })
+  }
+  return ut
 }
 
 /**

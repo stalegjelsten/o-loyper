@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
-import type { Bruker, Invitasjon, Lokalbruker } from '../../src/lib/tilgang.ts'
+import { type Bruker, type Invitasjon, lesRolle } from '../../src/lib/tilgang.ts'
 import type { Brukerlager, Innlogget } from './brukere.ts'
 
 /**
@@ -89,7 +89,6 @@ export class Lokalbrukere {
     | 'ny'
     | 'settPassord'
     | 'alle'
-    | 'adminer'
     | 'settRolle'
     | 'slettØkter'
     | 'slettBruker'
@@ -129,9 +128,6 @@ export class Lokalbrukere {
          from lokale_brukere l join brukere b on b.id = l.bruker_id
          order by b.navn collate nocase`,
       ),
-      // Alle administratorer, uansett kilde: med både Eventor og lokale
-      // brukere er det nok at det finnes én, hvor den enn kommer fra.
-      adminer: db.prepare("select count(*) as n from brukere where rolle = 'admin'"),
       // Tabellene under er `brukere.ts` sine. De røres her fordi rollen til en
       // lokal bruker ikke har noen annen kilde enn denne serveren.
       settRolle: db.prepare('update brukere set rolle = ? where id = ?'),
@@ -171,7 +167,7 @@ export class Lokalbrukere {
       // alt står: `Brukerlager.taImot` skriver dem tilbake uendret.
       navn: rad.navn as string,
       epost: null,
-      rolle: rad.rolle === 'admin' ? 'admin' : 'medlem',
+      rolle: lesRolle(rad.rolle),
     }
   }
 
@@ -179,8 +175,13 @@ export class Lokalbrukere {
     return this.#stmt.påId.get(brukerId) !== undefined
   }
 
-  /** Bytter passordet til en som kan det gamle. */
-  async byttPassord(brukerId: string, gammelt: unknown, nytt: unknown): Promise<void> {
+  /** Bytter passordet til en som kan det gamle, og logger ut andre aktive økter. */
+  async byttPassord(
+    brukerId: string,
+    gammelt: unknown,
+    nytt: unknown,
+    beholdØkt?: string,
+  ): Promise<void> {
     const rad = this.#stmt.påId.get(brukerId) as Record<string, unknown> | undefined
     if (!rad) {
       throw new Lokalfeil(404, 'Brukeren din har ikke passordet sitt her.', 'ikke-lokal')
@@ -189,10 +190,18 @@ export class Lokalbrukere {
       throw new Lokalfeil(401, 'Det gamle passordet stemmer ikke.', 'feil-passord')
     }
     const hash = await hashPassord(lesPassord(nytt))
-    this.#stmt.settPassord.run(hash, this.#nå(), brukerId)
+    this.#brukere.samlet(() => {
+      this.#stmt.settPassord.run(hash, this.#nå(), brukerId)
+      this.#brukere.slettAndreØkter(brukerId, beholdØkt)
+    })
   }
 
   // --- Invitasjoner ----------------------------------------------------------
+
+  /** Sletter invitasjonene som er gått ut. Gir hvor mange. */
+  ryddInvitasjoner(): number {
+    return Number(this.#stmt.ryddInvitasjoner.run(this.#nå()).changes)
+  }
 
   /**
    * Lager en lenke: for en ny bruker med rollen, eller — med `brukerId` — for
@@ -204,12 +213,12 @@ export class Lokalbrukere {
     brukerId?: string
     lagetAv: string
   }): { invitasjon: Invitasjon; kode: string } {
-    let rolle: Bruker['rolle'] = valg.rolle === 'admin' ? 'admin' : 'medlem'
+    let rolle: Bruker['rolle'] = lesRolle(valg.rolle)
     let navn: string | null = null
     if (valg.brukerId) {
       const rad = this.#stmt.påId.get(valg.brukerId) as Record<string, unknown> | undefined
       if (!rad) throw new Lokalfeil(404, 'Fant ikke brukeren.', 'ukjent-bruker')
-      rolle = rad.rolle === 'admin' ? 'admin' : 'medlem'
+      rolle = lesRolle(rad.rolle)
       navn = rad.navn as string
     }
     const nå = this.#nå()
@@ -230,7 +239,7 @@ export class Lokalbrukere {
       | Record<string, unknown>
       | undefined
     if (!rad) return null
-    if (!rad.bruker_id) return { slag: 'ny', rolle: rad.rolle === 'admin' ? 'admin' : 'medlem' }
+    if (!rad.bruker_id) return { slag: 'ny', rolle: lesRolle(rad.rolle) }
     const bruker = this.#stmt.påId.get(rad.bruker_id as string) as
       | Record<string, unknown>
       | undefined
@@ -297,7 +306,7 @@ export class Lokalbrukere {
         eksternId: randomUUID(),
         navn,
         epost: null,
-        rolle: rad.rolle === 'admin' ? 'admin' : 'medlem',
+        rolle: lesRolle(rad.rolle),
       })
       this.#stmt.ny.run(bruker.id, brukernavn, passord, nå)
       return bruker
@@ -311,38 +320,41 @@ export class Lokalbrukere {
   /**
    * En lenke for den første administratoren, eller `null` når det alt finnes
    * en. Kalles ved oppstart, og lenka skrives i loggen: den som kan lese den,
-   * styrer alt serveren har. Lenka fra forrige oppstart trekkes, så det aldri
-   * ligger flere slike ute.
+   * styrer alt serveren har, og blir derfor superadministrator — rollen de
+   * andre administratorene ikke kan endre eller fjerne. Lenka fra forrige
+   * oppstart trekkes, så det aldri ligger flere slike ute.
    */
   oppstartslenke(): string | null {
     if (this.antallAdminer() > 0) return null
     this.#stmt.slettInvitasjonerFra.run(OPPSTART)
-    return this.lagInvitasjon({ rolle: 'admin', lagetAv: OPPSTART }).kode
+    return this.lagInvitasjon({ rolle: 'superadmin', lagetAv: OPPSTART }).kode
   }
 
   // --- Styre brukerne --------------------------------------------------------
 
-  liste(): { brukere: Lokalbruker[]; invitasjoner: Invitasjon[] } {
-    return {
-      brukere: (this.#stmt.alle.all() as Record<string, unknown>[]).map((rad) => ({
-        id: rad.bruker_id as string,
-        navn: rad.navn as string,
-        brukernavn: rad.brukernavn as string,
-        rolle: rad.rolle === 'admin' ? 'admin' : 'medlem',
-        sistInne: (rad.sist_inne as number) || null,
-      })),
-      invitasjoner: (this.#stmt.invitasjoner.all(this.#nå()) as Record<string, unknown>[])
-        // Oppstartslenka står i loggen, ikke i lista: den er ikke noens å trekke.
-        .filter((rad) => rad.laget_av !== OPPSTART)
-        .map((rad) => ({
-          id: rad.id as string,
-          rolle: rad.rolle === 'admin' ? 'admin' : 'medlem',
-          brukerId: (rad.bruker_id as string | null) ?? null,
-          navn: (rad.bruker_navn as string | null) ?? null,
-          opprettet: rad.opprettet as number,
-          utløper: rad.utloper as number,
-        })),
-    }
+  /** Brukernavnene til de lokale brukerne, på bruker-id. */
+  brukernavn(): Map<string, string> {
+    return new Map(
+      (this.#stmt.alle.all() as { bruker_id: string; brukernavn: string }[]).map((rad) => [
+        rad.bruker_id,
+        rad.brukernavn,
+      ]),
+    )
+  }
+
+  /** Lenkene som ikke er brukt ennå. */
+  invitasjoner(): Invitasjon[] {
+    return (this.#stmt.invitasjoner.all(this.#nå()) as Record<string, unknown>[])
+      // Oppstartslenka står i loggen, ikke i lista: den er ikke noens å trekke.
+      .filter((rad) => rad.laget_av !== OPPSTART)
+      .map((rad) => ({
+        id: rad.id as string,
+        rolle: lesRolle(rad.rolle),
+        brukerId: (rad.bruker_id as string | null) ?? null,
+        navn: (rad.bruker_navn as string | null) ?? null,
+        opprettet: rad.opprettet as number,
+        utløper: rad.utloper as number,
+      }))
   }
 
   /** Alle lokale brukere, slik medlemssøket vil ha dem (se `medlemmer.ts`). */
@@ -357,14 +369,19 @@ export class Lokalbrukere {
     ).map((rad) => ({ eksternId: rad.ekstern_id, navn: rad.navn }))
   }
 
+  /** Alle administratorer, uansett kilde: det er nok at det finnes én. */
   antallAdminer(): number {
-    return (this.#stmt.adminer.get() as { n: number }).n
+    return this.#brukere.antallAdminer()
   }
 
-  /** Gir eller tar administratorrollen. Brukeren logges ut der hen er inne. */
-  settRolle(brukerId: string, rolle: Bruker['rolle']) {
+  /**
+   * Gir eller tar administratorrollen. Brukeren logges ut der hen er inne.
+   * En superadministrator kan ikke endres her, og ingen kan gjøres til en.
+   */
+  settRolle(brukerId: string, rolle: 'admin' | 'medlem') {
     const rad = this.#stmt.påId.get(brukerId) as Record<string, unknown> | undefined
     if (!rad) throw new Lokalfeil(404, 'Fant ikke brukeren.', 'ukjent-bruker')
+    if (rad.rolle === 'superadmin') throw superadminFeil()
     if (rad.rolle === rolle) return
     if (rad.rolle === 'admin') this.#krevEnAdminTil()
     this.#brukere.samlet(() => {
@@ -378,6 +395,7 @@ export class Lokalbrukere {
   fjern(brukerId: string) {
     const rad = this.#stmt.påId.get(brukerId) as Record<string, unknown> | undefined
     if (!rad) throw new Lokalfeil(404, 'Fant ikke brukeren.', 'ukjent-bruker')
+    if (rad.rolle === 'superadmin') throw superadminFeil()
     if (rad.rolle === 'admin') this.#krevEnAdminTil()
     this.#stmt.slettBruker.run(brukerId)
   }
@@ -392,6 +410,15 @@ export class Lokalbrukere {
       )
     }
   }
+}
+
+/** Rollen til en superadministrator kommer fra oppsettet på serveren. */
+export function superadminFeil(): Lokalfeil {
+  return new Lokalfeil(
+    403,
+    'En superadministrator kan ikke endres eller fjernes i appen.',
+    'superadmin',
+  )
 }
 
 // --- Passord -----------------------------------------------------------------

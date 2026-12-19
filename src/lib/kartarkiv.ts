@@ -1,4 +1,5 @@
 import type { Kartinfo } from './kartinfo'
+import type { Grunneier } from './grunneiere'
 
 /**
  * Kartarkivet: bakgrunnskart verten har lagt ut på tjenesten, så et nytt løp
@@ -20,7 +21,7 @@ export type Kartsynlighet = 'admin' | 'alle'
 
 export const KARTSYNLIGHETER: { verdi: Kartsynlighet; navn: string }[] = [
   { verdi: 'admin', navn: 'Bare administratorer' },
-  { verdi: 'alle', navn: 'Alle innloggede' },
+  { verdi: 'alle', navn: 'Alle med tilgang til kartarkivet' },
 ]
 
 export interface Arkivkart {
@@ -56,6 +57,11 @@ export interface Arkivkart {
   normAnnet: string
   /** Målestokken kartet er tegnet i, fra fila (4000 for 1:4 000), eller `null`. */
   målestokk: number | null
+  /**
+   * Eiendommene kartet dekker, og hvem som eier dem (`lib/grunneiere.ts`).
+   * Tom når de ikke er hentet.
+   */
+  grunneiere: Grunneier[]
   /**
    * Klubbens fargeoppsett som er anbefalt for kartet (id-er, se
    * `lib/klubbfarger.ts`). Står på oppsettene på serveren, og settes på
@@ -331,6 +337,7 @@ export function søketekst(k: Arkivkart): string {
     i.revidert,
     k.lagtTilAv,
     normnavn(k),
+    ...k.grunneiere.map((g) => `${g.eier} ${g.bruksnavn}`),
   ]
     .filter(Boolean)
     .join(' ')

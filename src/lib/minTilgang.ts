@@ -15,11 +15,12 @@ import { harRett, lesNivå, type MinTilgang, type Rett } from './tilgang'
  * hver gang appen åpnes uten dekning.
  */
 
-const nøkkel = (eventId: string) => `tilgang:${eventId}`
+const nøkkel = (eventId: string, kode: string, brukerId?: string | null) =>
+  `tilgang:${eventId}:${kode}:${brukerId ?? ''}`
 
-function husket(eventId: string): MinTilgang | null {
+function husket(eventId: string, kode: string, brukerId?: string | null): MinTilgang | null {
   try {
-    const rå = localStorage.getItem(nøkkel(eventId))
+    const rå = localStorage.getItem(nøkkel(eventId, kode, brukerId))
     if (!rå) return null
     const lest = JSON.parse(rå) as Partial<MinTilgang>
     const nivå = lesNivå(lest.nivå)
@@ -42,20 +43,25 @@ function medGjest(tilgang: MinTilgang, gjest: unknown): MinTilgang {
     : tilgang
 }
 
-function husk(eventId: string, tilgang: MinTilgang) {
+function husk(eventId: string, kode: string, brukerId: string | null | undefined, tilgang: MinTilgang) {
   try {
-    localStorage.setItem(nøkkel(eventId), JSON.stringify(tilgang))
+    localStorage.setItem(nøkkel(eventId, kode, brukerId), JSON.stringify(tilgang))
   } catch {
     // Fullt eller stengt lager. Da spørres serveren neste gang.
   }
 }
 
 /**
- * Har brukeren retten? Sant når nivåene ikke gjelder: et arrangement som ikke
- * er delt, eller en server med ett felles passord.
+ * Har brukeren retten?
+ *
+ * For et lokalt arrangement (`delt = false`), eller en server uten brukerstyrt
+ * tilgang (`styrt = false`), gjelder alle retter. For et delt arrangement der
+ * tilgangssvaret ennå ikke er mottatt (`tilgang === null`), feiler sjekken
+ * lukket (bare `'se'` er tillatt) til serveren eller egen cache bekrefter nivået.
  */
-export function kanMed(tilgang: MinTilgang | null, rett: Rett): boolean {
-  if (!tilgang || !tilgang.styrt) return true
+export function kanMed(tilgang: MinTilgang | null, rett: Rett, delt = false): boolean {
+  if (!tilgang) return !delt || rett === 'se'
+  if (!tilgang.styrt) return true
   return harRett(tilgang.nivå, rett)
 }
 
@@ -63,8 +69,12 @@ export function useMinTilgang(
   server: ServerConfig,
   eventId: string | undefined,
   kode: string | undefined,
+  brukerId?: string | null,
 ): { tilgang: MinTilgang | null; kan: (rett: Rett) => boolean; hentPåNytt: () => void } {
-  const [tilgang, setTilgang] = useState<MinTilgang | null>(null)
+  const delt = Boolean(eventId && kode)
+  const [tilgang, setTilgang] = useState<MinTilgang | null>(() =>
+    eventId && kode ? husket(eventId, kode, brukerId) : null,
+  )
   const [runde, setRunde] = useState(0)
 
   useEffect(() => {
@@ -72,7 +82,7 @@ export function useMinTilgang(
       setTilgang(null)
       return
     }
-    setTilgang(husket(eventId))
+    setTilgang(husket(eventId, kode, brukerId))
     let avbrutt = false
     hentMinTilgang(server, kode)
       .then((svar) => {
@@ -80,16 +90,17 @@ export function useMinTilgang(
         const nivå = lesNivå(svar?.nivå)
         if (!nivå) return
         const ny = medGjest({ nivå, styrt: svar.styrt === true, bruker: svar.bruker ?? null }, svar.gjest)
-        husk(eventId, ny)
+        husk(eventId, kode, brukerId, ny)
         setTilgang(ny)
       })
       .catch(() => {
-        // Uten dekning, eller en eldre server uten nivåer: det som er husket, står.
+        // Uten dekning: det som er husket for denne brukeren/koden står; uten
+        // husket svar forblir tilgangen null (fail-closed på skriveretter).
       })
     return () => {
       avbrutt = true
     }
-  }, [server, eventId, kode, runde])
+  }, [server, eventId, kode, brukerId, runde])
 
   // Eieren kan ha endret nivået mens appen lå i lomma.
   useEffect(() => {
@@ -100,7 +111,7 @@ export function useMinTilgang(
     return () => document.removeEventListener('visibilitychange', vedFramhenting)
   }, [])
 
-  const kan = useCallback((rett: Rett) => kanMed(tilgang, rett), [tilgang])
+  const kan = useCallback((rett: Rett) => kanMed(tilgang, rett, delt), [tilgang, delt])
   const hentPåNytt = useCallback(() => setRunde((n) => n + 1), [])
   return { tilgang, kan, hentPåNytt }
 }

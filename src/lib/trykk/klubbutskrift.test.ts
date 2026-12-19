@@ -62,4 +62,12 @@ describe('klubbens utskriftsinnstillinger', () => {
     expect(d.some((l) => /multiply/.test(l))).toBe(true)
     expect(d.at(-1)).toMatch(/Kartfila endres ikke/)
   })
+
+  it('viser riktig målestokk i eksempelet når bare 1:7 500 overstiger grensen, og bevarer å i id-en', () => {
+    expect(klubbinnstillingId('Ås')).toBe('klubb-ås')
+    const d = klubbutskriftDetaljer({ ...KLUBB, strek: 1.6 }, 15000)
+    const linje = d.find((l) => l.startsWith('Høydekurver'))
+    expect(linje).toMatch(/1,6 i stedet for 2 i 1:7.500/)
+    expect(linje).not.toMatch(/1:10.000/)
+  })
 })

@@ -677,14 +677,16 @@ function parameterstrenger(
 ): { pos: number; plass: number }[] {
   const dv = visning(bytes)
   const ut: { pos: number; plass: number }[] = []
+  const besøkt = new Set<number>()
   let blokk = ocad.header.stringIndexBlock
 
-  while (blokk && blokk + BLOKKHODE + PER_BLOKK * 16 <= bytes.length) {
+  while (blokk > 0 && blokk + BLOKKHODE + PER_BLOKK * 16 <= bytes.length && !besøkt.has(blokk)) {
+    besøkt.add(blokk)
     for (let i = 0; i < PER_BLOKK; i++) {
       const oppføring = blokk + BLOKKHODE + i * 16
       const pos = dv.getInt32(oppføring, true)
       const plass = dv.getInt32(oppføring + 4, true)
-      if (dv.getInt32(oppføring + 8, true) === recType && pos > 0) {
+      if (dv.getInt32(oppføring + 8, true) === recType && pos > 0 && plass > 0 && pos + plass <= bytes.length) {
         ut.push({ pos, plass })
       }
     }
@@ -696,8 +698,9 @@ function parameterstrenger(
 
 /** Parameterstrenger er UTF-8 og slutter ved første nulltegn. */
 function lesTekst(bytes: Uint8Array, pos: number, plass: number): string {
+  const grense = Math.min(bytes.length, pos + plass)
   let slutt = pos
-  while (slutt < pos + plass && bytes[slutt] !== 0) slutt++
+  while (slutt < grense && bytes[slutt] !== 0) slutt++
   return new TextDecoder().decode(bytes.subarray(pos, slutt))
 }
 

@@ -445,6 +445,9 @@ export function geometri(
   o: Kartobjekt,
   pos: (x: number, y: number) => [number, number],
 ): Geometry {
+  if (o.punkter.length === 0) {
+    return { type: 'MultiLineString', coordinates: [] }
+  }
   if (o.type === 1 || o.punkter.length === 1) {
     const p = o.punkter[0]!
     return { type: 'Point', coordinates: pos(p.x, p.y) }
@@ -456,7 +459,7 @@ export function geometri(
     ringer[ringer.length - 1]!.push(pos(p.x, p.y))
   }
   const brukbare = ringer.filter((r) => r.length >= 2)
-  if (o.type === 3 && brukbare.every((r) => r.length >= 3)) {
+  if (o.type === 3 && brukbare.length > 0 && brukbare.every((r) => r.length >= 3)) {
     return {
       type: 'Polygon',
       coordinates: brukbare.map((r) => {
@@ -508,5 +511,6 @@ export function endringsposterFra(
 export function invers(t: Affin): Affin {
   const [a, b, c, d, e, f] = t
   const det = a * e - b * d
+  if (!Number.isFinite(det) || Math.abs(det) < 1e-12) return IDENTITET
   return [e / det, -b / det, (b * f - c * e) / det, -d / det, a / det, (c * d - a * f) / det]
 }

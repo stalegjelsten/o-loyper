@@ -5,6 +5,7 @@ import {
   endreKartIArkiv,
   hentFraKartarkiv,
   hentKartarkiv,
+  hentEiendommer,
   hentKlubbfarger,
   leggIKartarkiv,
   type ServerConfig,
@@ -43,6 +44,16 @@ import {
   Opplysningsskjema,
   skjemafelt,
 } from './KartarkivSkjema'
+import { Grunneierbolk, useSmåGrense } from './Grunneiere'
+import {
+  type Eiendom,
+  eiendomsfarge,
+  erSmåPrivat,
+  flettGrunneiere,
+  type Grunneier,
+  ikkeFunnet,
+  type OffentligOmråde,
+} from '../lib/grunneiere'
 
 export interface KartarkivDialogProps {
   config: ServerConfig
@@ -128,6 +139,20 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
    * om gangen over hele flaten: der er det ikke plass til begge.
    */
   const [flate, setFlate] = useState<'rute' | 'kart'>('rute')
+  /**
+   * Eiendomsteigene sist hentet fra Kartverket, for kartet `for` (id-en, eller
+   * `NY`), tegnet i oversiktskartet så lenge det kartet står framme.
+   */
+  const [eiendommer, setEiendommer] = useState<{
+    for: string
+    liste: Eiendom[]
+    avkortet: boolean
+    områder: OffentligOmråde[]
+    områdefeil: string[]
+  } | null>(null)
+  /** Eiendommen som er trykket på i oversiktskartet eller står i fokus i lista. */
+  const [uthevetEiendom, setUthevetEiendom] = useState<string | null>(null)
+  const [småGrense, setSmåGrense] = useSmåGrense()
 
   useEffect(() => {
     let avbrutt = false
@@ -201,6 +226,7 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
           utsnittAv: null,
           bruksavtale: false,
           fargeoppsett: [],
+          grunneiere: [],
         },
       })
       // Kolofonen står på kartet: der leses det meste av det som skal fylles inn.
@@ -217,13 +243,16 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
   const leggTil = () =>
     gjør('Laster opp …', async () => {
       if (!ny) return
-      const { fargeoppsett, ...o } = lagringsform(ny.opplysninger)
+      const { fargeoppsett, grunneiere, ...o } = lagringsform(ny.opplysninger)
       const lagt = await leggIKartarkiv(config, ny.fil, {
         ...o,
         synlig: ny.synlig,
         omriss: ny.omriss,
         målestokk: ny.målestokk,
       })
+      // Grunneierlista er for lang til adressen, og settes for seg.
+      if (grunneiere.length > 0) await endreKartIArkiv(config, lagt.id, { grunneiere })
+      if (eiendommer?.for === NY) setEiendommer({ ...eiendommer, for: lagt.id })
       // De anbefalte fargeoppsettene står på oppsettene, og settes for seg.
       if (fargeoppsett.length > 0) {
         await endreKartIArkiv(config, lagt.id, { fargeoppsett })
@@ -319,6 +348,44 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
   }
 
   /**
+   * Henter eiendommene i kartet fra Kartverket, og fletter dem inn i lista i
+   * skjemaet: det som er skrevet inn om eierne, står (`flettGrunneiere`).
+   * Lagres med resten av skjemaet.
+   */
+  const hentGrunneiere = (
+    forId: string,
+    omriss: Omriss,
+    gamle: Grunneier[],
+    sett: (grunneiere: Grunneier[]) => void,
+  ) =>
+    gjør('Henter eiendommene fra Kartverket …', async () => {
+      const svar = await hentEiendommer(config, omriss)
+      setEiendommer({
+        for: forId,
+        liste: svar.eiendommer,
+        avkortet: svar.avkortet,
+        områder: svar.områder,
+        områdefeil: svar.områdefeil,
+      })
+      sett(flettGrunneiere(gamle, svar.eiendommer))
+      setVenstre('oversikt')
+    })
+
+  const eiendommerFor = (forId: string) => (eiendommer?.for === forId ? eiendommer : null)
+  const teigerIKartet = useMemo(() => {
+    const forId = ny ? NY : valgt
+    if (!forId || eiendommer?.for !== forId) return null
+    const liste = ny ? ny.opplysninger.grunneiere : (utkast?.grunneiere ?? [])
+    return {
+      liste: eiendommer.liste,
+      farger: new Map(liste.map((g) => [g.nøkkel, eiendomsfarge(g)])),
+      små: new Set(liste.filter((g) => erSmåPrivat(g, småGrense)).map((g) => g.nøkkel)),
+      uthevet: uthevetEiendom,
+      områder: eiendommer.områder,
+    }
+  }, [eiendommer, ny, valgt, utkast, uthevetEiendom, småGrense])
+
+  /**
    * Kartene som passer søket (og bryteren for andre klubbers kart), før
    * slaget siles ut: filteret teller dem.
    */
@@ -354,6 +421,7 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
       norm: o.norm,
       normAnnet: o.normAnnet,
       målestokk: ny.målestokk,
+      grunneiere: [],
     }
     return [...med, nytt]
   }, [synlige, valgtKart, ny])
@@ -474,6 +542,8 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
                   if (id !== NY && !ny) velg(id)
                 }}
                 className="kartarkiv-kart"
+                eiendommer={teigerIKartet}
+                onVelgEiendom={setUthevetEiendom}
               >
                 {kart.length > 0 && (
                   <Kartslagfilter kart={søkte} valgt={slag} onVelg={setSlag} />
@@ -527,6 +597,35 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
                     målestokk={ny.målestokk}
                     normFraFil={ny.normFraFil}
                     disabled={jobber}
+                    etterEierskap={
+                      <Grunneierbolk
+                        id="arkivkart"
+                        grunneiere={ny.opplysninger.grunneiere}
+                        onEndre={(grunneiere) =>
+                          setNy({ ...ny, opplysninger: { ...ny.opplysninger, grunneiere } })
+                        }
+                        disabled={jobber}
+                        kanHente
+                        onHent={() =>
+                          void hentGrunneiere(NY, ny.omriss, ny.opplysninger.grunneiere, (grunneiere) =>
+                            setNy((n) => (n ? { ...n, opplysninger: { ...n.opplysninger, grunneiere } } : n)),
+                          )
+                        }
+                        ikkeFunnet={
+                          eiendommerFor(NY)
+                            ? ikkeFunnet(ny.opplysninger.grunneiere, eiendommerFor(NY)!.liste)
+                            : undefined
+                        }
+                        avkortet={eiendommerFor(NY)?.avkortet}
+                        områder={eiendommerFor(NY)?.områder}
+                        områdefeil={eiendommerFor(NY)?.områdefeil}
+                        uthevet={uthevetEiendom}
+                        onUthev={setUthevetEiendom}
+                        grense={småGrense}
+                        onGrense={setSmåGrense}
+                        filnavn={ny.opplysninger.navn.trim() || 'Kart'}
+                      />
+                    }
                   />
                   <section className="kartarkiv-bolk">
                     <h4>Hvem ser kartet</h4>
@@ -625,6 +724,35 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
                     forKart={valgtKart.id}
                     målestokk={valgtKart.målestokk}
                     disabled={jobber}
+                    etterEierskap={
+                      <Grunneierbolk
+                        id="rediger"
+                        grunneiere={utkast.grunneiere}
+                        onEndre={(grunneiere) => setUtkast({ ...utkast, grunneiere })}
+                        disabled={jobber}
+                        kanHente={!!valgtKart.omriss}
+                        onHent={() => {
+                          if (valgtKart.omriss) {
+                            void hentGrunneiere(valgtKart.id, valgtKart.omriss, utkast.grunneiere, (grunneiere) =>
+                              setUtkast((u) => (u ? { ...u, grunneiere } : u)),
+                            )
+                          }
+                        }}
+                        ikkeFunnet={
+                          eiendommerFor(valgtKart.id)
+                            ? ikkeFunnet(utkast.grunneiere, eiendommerFor(valgtKart.id)!.liste)
+                            : undefined
+                        }
+                        avkortet={eiendommerFor(valgtKart.id)?.avkortet}
+                        områder={eiendommerFor(valgtKart.id)?.områder}
+                        områdefeil={eiendommerFor(valgtKart.id)?.områdefeil}
+                        uthevet={uthevetEiendom}
+                        onUthev={setUthevetEiendom}
+                        grense={småGrense}
+                        onGrense={setSmåGrense}
+                        filnavn={valgtKart.navn}
+                      />
+                    }
                     normknapper={
                       <div className="knapperad">
                         <button

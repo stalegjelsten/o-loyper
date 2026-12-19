@@ -1,7 +1,15 @@
 #!/usr/bin/env python3
 """
-Synkroniserer `manifest.xml`, `monkey.jungle` og startikonene (`resources-ikon-*`)
+Synkroniserer manifestene, jungle-filene og startikonene (`resources-ikon-*`)
 mot alle kompatible klokker som er lastet ned i Connect IQ SDK Manager.
+
+Klokkene med mer enn 128 kB til en app får hele appen (`manifest.xml`,
+`monkey.jungle`), som er den som legges i Connect IQ-butikken. Klokkene med
+128 kB har ikke plass til den, og får to mindre apper i stedet, som bare
+legges over med kabel: «O-løyper arrangør» (`manifest-arrangor.xml`,
+`arrangor.jungle`) med postutsettingen, og «O-løyper løper»
+(`manifest-loper.xml`, `loper.jungle`) med klokkeløpene. Se «To små apper» i
+README.md.
 
 Bruk:
     ./bygg.sh enheter                # oppdater manifest.xml, monkey.jungle og ikoner
@@ -34,6 +42,27 @@ IKON_DIR = KLOKKE_DIR / "ikon"
 # Minimumskrav for O-løyper.
 MIN_API = (3, 0, 0)
 MIN_WATCHAPP_MEM = 131072  # 128 kB
+# Med så lite til en app, eller mindre, har ikke hele appen plass: koden alene
+# fyller minnet. De får de to små appene.
+LITEN_WATCHAPP_MEM = 131072
+
+# De små appene: fila med manifestet og jungle-fila, app-id-en (som aldri
+# byttes), mappa med navnet på appen, og annotasjonene som holdes utenfor.
+# Den fulle appen holder `ikkeLoper` og `ikkeArrangor` utenfor: det er
+# erstatningene for det som mangler i de små.
+SMAA_APPER = (
+    {
+        "navn": "arrangor",
+        "id": "4133b267e1ce45e4b670322d984b6e46",
+        "utelat": "fliser;hel;loper;ikkeArrangor",
+    },
+    {
+        "navn": "loper",
+        "id": "6b695dc6633d42d2abbcab158c0f6148",
+        "utelat": "fliser;hel;arrangor;ikkeLoper",
+    },
+)
+FULL_UTELAT = "ikkeLoper;ikkeArrangor;liten"
 
 # Enhetsfamilier / prefikser som ikke er klokker (sykkelcomputere, håndholdte GPS-er).
 IKKE_KLOKKE_PREFIKS = (
@@ -165,7 +194,11 @@ def sikre_ikon(mappe: str, svg: str, w: int, h: int, *, sjekk: bool) -> bool:
     return True
 
 
-def bygg_manifest(eksisterende: str, enheter: list[dict]) -> str:
+def bygg_manifest(eksisterende: str, enheter: list[dict], app_id: str | None = None) -> str:
+    if app_id is not None:
+        eksisterende, antall_id = re.subn(r' id="[0-9a-f]{32}"', f' id="{app_id}"', eksisterende, count=1)
+        if antall_id != 1:
+            raise SystemExit("Fant ikke app-id-en i manifest.xml")
     linjer = "\n".join(f'            <iq:product id="{e["id"]}"/>' for e in enheter)
     ny_blokk = f"<iq:products>\n{linjer}\n        </iq:products>"
     resultat, antall = re.subn(
@@ -180,25 +213,45 @@ def bygg_manifest(eksisterende: str, enheter: list[dict]) -> str:
     return resultat
 
 
-def bygg_jungle(enheter: list[dict]) -> str:
+def bygg_jungle(enheter: list[dict], liten: dict | None = None) -> str:
     api4 = [e["id"] for e in enheter if e["min_api"] >= (4, 0, 0)]
-    ikoner = []
+    ikoner = {}
     for e in enheter:
         mappe, _, _, _ = ikon_mappe_for(e)
         if mappe is not None:
-            ikoner.append((e["id"], mappe))
+            ikoner[e["id"]] = mappe
 
-    linjer = [
-        "project.manifest = manifest.xml",
-        "",
-        "# Kartbildene lages med `new Graphics.BufferedBitmap` på API 3 og med",
-        "# `Graphics.createBufferedBitmap` fra API 4, der den gamle konstruktøren er",
-        "# borte (se Kartbilder.mc). Typesjekken godtar ikke begge i samme bygg, så",
-        "# hver klokke får én av dem. Vedlikeholdes automatisk av `./bygg.sh enheter`.",
-        "base.excludeAnnotations = bitmapNy",
-    ]
-    for eid in api4:
-        linjer.append(f"{eid}.excludeAnnotations = bitmapGammel")
+    if liten is None:
+        linjer = [
+            "project.manifest = manifest.xml",
+            "",
+            "# Kartbildene lages med `new Graphics.BufferedBitmap` på API 3 og med",
+            "# `Graphics.createBufferedBitmap` fra API 4, der den gamle konstruktøren er",
+            "# borte (se Kartbilder.mc). Typesjekken godtar ikke begge i samme bygg, så",
+            "# hver klokke får én av dem. O-kartet i fliser (`fliser`, Fliskart.mc) følger",
+            "# med den nye. `ikkeLoper` og `ikkeArrangor` er erstatningene de små appene",
+            "# har for det de mangler (arrangor.jungle, loper.jungle), og er aldri med",
+            "# her. Vedlikeholdes automatisk av `./bygg.sh enheter`.",
+            f"base.excludeAnnotations = bitmapNy;fliser;{FULL_UTELAT}",
+        ]
+        for eid in api4:
+            linjer.append(f"{eid}.excludeAnnotations = bitmapGammel;ikkeFliser;{FULL_UTELAT}")
+    else:
+        andre = "loper" if liten["navn"] == "arrangor" else "arrangor"
+        linjer = [
+            f"project.manifest = manifest-{liten['navn']}.xml",
+            "",
+            f"# «O-løyper {liten['navn'].replace('arrangor', 'arrangør').replace('loper', 'løper')}»: den ene av de to små appene for klokkene med 128 kB,",
+            f"# som ikke har plass til hele appen. Alt merket `{andre}` holdes utenfor, og",
+            "# o-kartet i fliser (`fliser`). Vedlikeholdes automatisk av",
+            "# `./bygg.sh enheter`, og bygges med `./bygg.sh "
+            + liten["navn"] + "`.",
+            f"base.excludeAnnotations = bitmapNy;{liten['utelat']}",
+        ]
+        # Løperappen har ingen kartbilder, så alle klokkene tar den samme utgaven.
+        if liten["navn"] == "arrangor":
+            for eid in api4:
+                linjer.append(f"{eid}.excludeAnnotations = bitmapGammel;{liten['utelat']}")
 
     linjer += [
         "",
@@ -207,8 +260,15 @@ def bygg_jungle(enheter: list[dict]) -> str:
         "# som ikke står her, tar 40 piksler fra resources/; 1-bits svart-hvitt-",
         "# klokker får ikonet uten bakgrunn.",
     ]
-    for eid, mappe in ikoner:
-        linjer.append(f"{eid}.resourcePath = $({eid}.resourcePath);{mappe}")
+    if liten is None:
+        for eid, mappe in ikoner.items():
+            linjer.append(f"{eid}.resourcePath = $({eid}.resourcePath);{mappe}")
+    else:
+        linjer.append("# Navnet på appen ligger i resources-" + liten["navn"] + "/.")
+        for e in enheter:
+            eid = e["id"]
+            ekstra = (ikoner[eid] + ";") if eid in ikoner else ""
+            linjer.append(f"{eid}.resourcePath = $({eid}.resourcePath);{ekstra}resources-{liten['navn']}")
 
     return "\n".join(linjer) + "\n"
 
@@ -258,35 +318,41 @@ def main() -> int:
         if mappe is not None and sikre_ikon(mappe, svg, w, h, sjekk=args.sjekk):
             manglende_ikoner.append(f"{mappe} ({w}x{h})")
 
-    gammelt_manifest = MANIFEST_PATH.read_text(encoding="utf-8")
-    nytt_manifest = bygg_manifest(gammelt_manifest, stottede)
+    # Hele appen for klokkene med plass til den, de to små for resten.
+    store = [e for e in stottede if e["watchapp_mem"] > LITEN_WATCHAPP_MEM]
+    smaa = [e for e in stottede if e["watchapp_mem"] <= LITEN_WATCHAPP_MEM]
 
-    gammel_jungle = JUNGLE_PATH.read_text(encoding="utf-8")
-    ny_jungle = bygg_jungle(stottede)
+    gammelt_manifest = MANIFEST_PATH.read_text(encoding="utf-8")
+    filer: list[tuple[Path, str]] = [
+        (MANIFEST_PATH, bygg_manifest(gammelt_manifest, store)),
+        (JUNGLE_PATH, bygg_jungle(store)),
+    ]
+    for app in SMAA_APPER:
+        filer.append((KLOKKE_DIR / f"manifest-{app['navn']}.xml", bygg_manifest(gammelt_manifest, smaa, app["id"])))
+        filer.append((KLOKKE_DIR / f"{app['navn']}.jungle", bygg_jungle(smaa, app)))
 
     if args.sjekk:
         avvik = False
-        if nytt_manifest != gammelt_manifest:
-            print("AVVIK: manifest.xml er ikke oppdatert med installerte SDK-enheter.")
-            avvik = True
-        if ny_jungle != gammel_jungle:
-            print("AVVIK: monkey.jungle er ikke oppdatert med installerte SDK-enheter.")
-            avvik = True
+        for sti, innhold in filer:
+            if not sti.is_file() or sti.read_text(encoding="utf-8") != innhold:
+                print(f"AVVIK: {sti.name} er ikke oppdatert med installerte SDK-enheter.")
+                avvik = True
         if manglende_ikoner:
             print("AVVIK: mangler startikoner:", ", ".join(sorted(set(manglende_ikoner))))
             avvik = True
         if avvik:
             print("Kjør `./bygg.sh enheter` for å oppdatere.")
             return 1
-        print(f"OK: {len(stottede)} klokker i manifest.xml og monkey.jungle stemmer med SDK-en.")
+        print(f"OK: {len(store)} klokker med hele appen og {len(smaa)} med de små stemmer med SDK-en.")
         return 0
 
-    MANIFEST_PATH.write_text(nytt_manifest, encoding="utf-8")
-    JUNGLE_PATH.write_text(ny_jungle, encoding="utf-8")
+    for sti, innhold in filer:
+        sti.write_text(innhold, encoding="utf-8")
 
-    api3 = sum(1 for e in stottede if e["min_api"] < (4, 0, 0))
-    api4 = len(stottede) - api3
-    print(f"Oppdaterte manifest.xml og monkey.jungle med {len(stottede)} klokker ({api3} API 3, {api4} API 4+).")
+    api3 = sum(1 for e in store if e["min_api"] < (4, 0, 0))
+    api4 = len(store) - api3
+    print(f"Oppdaterte manifest.xml og monkey.jungle med {len(store)} klokker ({api3} API 3, {api4} API 4+),")
+    print(f"og de små appene (arrangør og løper) med {len(smaa)}: " + " ".join(e["id"] for e in smaa))
     if manglende_ikoner:
         print("Genererte nye ikoner:", ", ".join(sorted(set(manglende_ikoner))))
     if utelatte:

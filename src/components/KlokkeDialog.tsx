@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ArkHank } from './Ark'
+import { Dialog } from './Dialog'
 
 /**
  * Garmin-klokka: koble den til arrangementet, og last ned kartet til den.
@@ -60,14 +61,8 @@ export function KlokkeDialog({
   }
 
   return (
-    <div className="overlegg" onClick={jobber ? undefined : onClose}>
-      <div
-        className="dialog"
-        role="dialog"
-        aria-label="Garmin-klokke"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <ArkHank onClose={jobber ? () => {} : onClose} />
+    <Dialog label="Garmin-klokke" onClose={jobber ? undefined : onClose}>
+      <ArkHank onClose={jobber ? () => {} : onClose} />
         <h2>Garmin-klokke</h2>
 
         <div className="kort" style={{ marginBottom: 'var(--rom-3)' }}>
@@ -148,8 +143,7 @@ export function KlokkeDialog({
             Lukk
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }
 

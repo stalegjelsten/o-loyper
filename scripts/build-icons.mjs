@@ -82,7 +82,7 @@ function svg(skala, { bakgrunn = true } = {}) {
   const t =
     skala === 1 ? '' : ` transform="translate(${CANVAS / 2} ${CANVAS / 2}) scale(${tall(skala)
       }) translate(${-CANVAS / 2} ${-CANVAS / 2})"`
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CANVAS} ${CANVAS}" role="img" aria-label="Løypelegging">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${CANVAS} ${CANVAS}" role="img" aria-label="O-løyper">
   <!-- Bygget av scripts/build-icons.mjs — endre motivet der, ikke her. -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">

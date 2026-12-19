@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useState, type CSSProperties } from 'react'
 import { Portal } from './Ark'
+import { Dialog } from './Dialog'
 import { useArrangørsystem } from '../lib/arrangorsystem'
 import {
   HJELPEOMRÅDER,
@@ -79,14 +80,7 @@ export function HjelpDialog({
     : HJELPEOMRÅDER
 
   return (
-    <Portal>
-      <div className="overlegg" onClick={onLukk}>
-        <div
-          className="dialog hjelpedialog"
-          role="dialog"
-          aria-label="Hjelp og veiledninger"
-          onClick={(e) => e.stopPropagation()}
-        >
+    <Dialog label="Hjelp og veiledninger" className="hjelpedialog" onClose={onLukk}>
           {valgt ? (
             <article className="veiledning">
               <button
@@ -194,9 +188,7 @@ export function HjelpDialog({
               )}
             </>
           )}
-        </div>
-      </div>
-    </Portal>
+    </Dialog>
   )
 }
 

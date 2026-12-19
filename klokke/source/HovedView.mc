@@ -45,6 +45,11 @@ class HovedView extends WatchUi.View {
             (uiTimer as Timer.Timer).stop();
             uiTimer = null;
         }
+        if (spurTimer != null) {
+            (spurTimer as Timer.Timer).stop();
+            spurTimer = null;
+        }
+        frigiDreielerret();
     }
 
     // Ved oppstart: spør hva du skal gjøre — sjekk, utsetting, kontroll,
@@ -52,6 +57,11 @@ class HovedView extends WatchUi.View {
     // Aktiviteten tas opp først når modusen er valgt (ModusDelegate), eller
     // med en gang når det ikke er noe å velge. Kalles også fra tikket, så
     // spørsmålet kommer når postene er hentet etter en ny kobling.
+    (:ikkeArrangor)
+    function sporOmModus() as Void {
+    }
+
+    (:arrangor)
     function sporOmModus() as Void {
         if (Modell.nokkel == null || Sider.modusSpurt || spurTimer != null) {
             return;
@@ -69,6 +79,7 @@ class HovedView extends WatchUi.View {
         }
     }
 
+    (:arrangor)
     function spurModus() as Void {
         spurTimer = null;
         WatchUi.pushView(lagModusvalg(), new ModusDelegate(), WatchUi.SLIDE_UP);
@@ -76,6 +87,11 @@ class HovedView extends WatchUi.View {
 
     // Ved oppstart uten kobling: har løperen brukt en løpskode før, foreslås
     // det samme løpet med tittel og dato så man slipper å taste koden på nytt.
+    (:ikkeLoper)
+    function sporOmForrigeLop() as Void {
+    }
+
+    (:loper)
     function sporOmForrigeLop() as Void {
         if (Modell.nokkel != null || Lop.aktiv() || Lop.sistKode == null
                 || Sider.lopSpurt || spurTimer != null) {
@@ -86,6 +102,7 @@ class HovedView extends WatchUi.View {
         (spurTimer as Timer.Timer).start(method(:spurForrigeLop), 50, false);
     }
 
+    (:loper)
     function spurForrigeLop() as Void {
         spurTimer = null;
         visForrigeLopValg(WatchUi.SLIDE_UP);
@@ -95,9 +112,20 @@ class HovedView extends WatchUi.View {
         Sider.sjekkHold();
         sporOmModus();
         sporOmForrigeLop();
-        (Application.getApp() as KlokkeApp).getKartbilder().tikk();
-        if (Modell.nokkel != null && Modell.lat != null) {
-            WatchUi.requestUpdate();
+        tikkPoster();
+    }
+
+    (:ikkeArrangor)
+    function tikkPoster() as Void {
+    }
+
+    (:arrangor)
+    function tikkPoster() as Void {
+        if (Modell.nokkel != null) {
+            (Application.getApp() as KlokkeApp).getKartbilder().tikk();
+            if (Modell.lat != null && ((System.getTimer() & 768) == 0 || !Modell.visKart || (Modell.kursOpp && kanDreieKart()))) {
+                WatchUi.requestUpdate();
+            }
         }
     }
 
@@ -120,6 +148,23 @@ class HovedView extends WatchUi.View {
             tegnKobling(dc, midt, h, synk, fg, dempet, varsel);
             return;
         }
+        tegnPostskjerm(dc, synk, fg, bg, dempet, varsel, okFarge);
+    }
+
+    (:ikkeArrangor)
+    function tegnPostskjerm(dc as Graphics.Dc, synk as Synk, fg as Lang.Number, bg as Lang.Number,
+            dempet as Lang.Number, varsel as Lang.Number, okFarge as Lang.Number) as Void {
+    }
+
+    // Skjermen når klokka er koblet til et arrangement: posten du er på vei
+    // til, eller at alt er ferdig.
+    (:arrangor)
+    function tegnPostskjerm(dc as Graphics.Dc, synk as Synk, fg as Lang.Number, bg as Lang.Number,
+            dempet as Lang.Number, varsel as Lang.Number, okFarge as Lang.Number) as Void {
+        var w = dc.getWidth();
+        var h = dc.getHeight();
+        var midt = w / 2;
+        var lys = Modell.lystTema;
 
         var post = Modell.maal();
         if (post == null) {
@@ -235,6 +280,7 @@ class HovedView extends WatchUi.View {
 
     // Ferdigskjermen: hva som er ferdig øverst, og pil og avstand tilbake til
     // der økta startet. Nærmere enn `PAA_POSTEN_M` er du framme.
+    (:arrangor)
     function tegnTilStart(dc as Graphics.Dc, midt as Lang.Number, h as Lang.Number, start as Lang.Array,
             tekst as Lang.String, fg as Lang.Number, dempet as Lang.Number, okFarge as Lang.Number) as Void {
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
@@ -261,6 +307,7 @@ class HovedView extends WatchUi.View {
     }
 
     // En svak ring rundt hele skjermen, og en tydelig bue for det som er hentet.
+    (:arrangor)
     function tegnFramdrift(dc as Graphics.Dc, x as Lang.Number, y as Lang.Number, r as Lang.Number,
             andel as Lang.Float) as Void {
         if (dc has :setPenWidth) {
@@ -286,6 +333,7 @@ class HovedView extends WatchUi.View {
     // Kartbildet rundt posten, med trådkors der posten skal stå og en prikk
     // der du er. Bildet har kartets opp øverst, som papirkartet — eller
     // retningen du peker, på klokkene som kan dreie det.
+    (:arrangor)
     function tegnKartvisning(
         dc as Graphics.Dc,
         w as Lang.Number,
@@ -480,6 +528,7 @@ class HovedView extends WatchUi.View {
     }
 
     // Tekst på en svart, avrundet lapp, sentrert om (x, y).
+    (:arrangor)
     function tekstPaaLapp(
         dc as Graphics.Dc,
         x as Lang.Number,
@@ -512,6 +561,7 @@ class HovedView extends WatchUi.View {
 
     // Bredden en tekstlinje med midten i høyde `y` har: på en rund skjerm
     // korden der linjen er smalest, med litt luft på hver side.
+    (:arrangor)
     function plassI(dc as Graphics.Dc, y as Lang.Number, font as Graphics.FontType) as Lang.Number {
         var w = dc.getWidth();
         if (!erRundSkjerm) {
@@ -526,6 +576,7 @@ class HovedView extends WatchUi.View {
     }
 
     // Øverst i buen: klokkeslett og en liten farget GPS-prikk.
+    (:arrangor)
     function tegnKlokkeOgGps(dc as Graphics.Dc, midt as Lang.Number, h as Lang.Number, dempet as Lang.Number) as Void {
         var tid = System.getClockTime();
         var tekst = tid.hour.format("%02d") + ":" + tid.min.format("%02d");
@@ -550,6 +601,7 @@ class HovedView extends WatchUi.View {
     }
 
     // Statuslinje: modus (når ikke utsetting), antall igjen, manuelt valg og kø.
+    (:arrangor)
     function tegnStatus(
         dc as Graphics.Dc,
         midt as Lang.Number,
@@ -569,6 +621,7 @@ class HovedView extends WatchUi.View {
     }
 
     // Modus (når ikke utsetting), antall igjen, manuelt valg og kø.
+    (:arrangor)
     function statusTekst() as Lang.String {
         var igjen = Modell.antallGjenstaar();
         var tekst = "";
@@ -604,22 +657,19 @@ class HovedView extends WatchUi.View {
         dc.drawText(midt, (h * 0.22).toNumber(), Graphics.FONT_MEDIUM, "Koble klokka",
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
         dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-        var navn = Modell.hentLopernavn();
-        tegnAvsnitt(dc, midt, (h * 0.48).toNumber(), Graphics.FONT_XTINY,
-            navn.length() > 0
-                ? ("Løper: " + navn + "\nKoble klokke eller\ntast kode til løp.")
-                : "Koble klokke i appen,\neller koden til\net klokkeløp.");
+        tegnAvsnitt(dc, midt, (h * 0.48).toNumber(), Graphics.FONT_XTINY, koblingshjelp());
         dc.setColor(synk.feil != null ? varsel : fg, Graphics.COLOR_TRANSPARENT);
         // Uten gyldig serveradresse (verken i Connect IQ eller fra byggingen)
         // kan ingen kode brukes, så det sies tydelig før koden tastes.
         var startHint = synk.serverUrl().length() == 0
             ? (ServerUrl.erUgyldig() ? "Ugyldig serveradresse\ni Connect IQ." : "Sett serveradressen\ni Connect IQ.")
-            : Lop.sistKode != null ? "START: forrige / ny kode" : "START: tast koden";
+            : harForrigeLop() ? "START: forrige / ny kode" : "START: tast koden";
         tegnAvsnitt(dc, midt, (h * 0.78).toNumber(), Graphics.FONT_XTINY,
             synk.feil != null ? (synk.feil as Lang.String) : startHint);
     }
 
     // Pila mot posten, omgitt av en diskret kompassring med «N» for nord.
+    (:arrangor)
     function tegnPil(
         dc as Graphics.Dc,
         x as Lang.Number,
@@ -658,6 +708,7 @@ class HovedView extends WatchUi.View {
 
     // Avstand med tallfont for tallet og tekstfont for enheten («m» / «km»).
     // Garmin sine `FONT_NUMBER_*`-fonter mangler bokstaver som «m» og «k».
+    (:arrangor)
     function tegnAvstand(
         dc as Graphics.Dc,
         midt as Lang.Number,
@@ -686,6 +737,7 @@ class HovedView extends WatchUi.View {
     }
 
     // Teksten kappet én gang per post så den får plass på én linje.
+    (:arrangor)
     function kortCached(
         dc as Graphics.Dc,
         id as Lang.String,
@@ -740,7 +792,7 @@ class HovedDelegate extends SideDelegate {
                 WatchUi.requestUpdate();
                 return;
             }
-            if (Lop.sistKode != null) {
+            if (harForrigeLop()) {
                 visForrigeLopValg(WatchUi.SLIDE_LEFT);
             } else {
                 var velger = new TallView("Kode", "000000");
@@ -748,6 +800,15 @@ class HovedDelegate extends SideDelegate {
             }
             return;
         }
+        bekreftMaal();
+    }
+
+    (:ikkeArrangor)
+    function bekreftMaal() as Void {
+    }
+
+    (:arrangor)
+    function bekreftMaal() as Void {
         var post = Modell.maal();
         if (post != null) {
             var pid = post[Modell.ID] as Lang.String;
@@ -769,7 +830,67 @@ class HovedDelegate extends SideDelegate {
     }
 }
 
+// Det koblingsskjermen sier om hva koden er til.
+(:hel)
+function koblingshjelp() as Lang.String {
+    var navn = Modell.hentLopernavn();
+    return navn.length() > 0
+        ? ("Løper: " + navn + "\nKoble klokke eller\ntast kode til løp.")
+        : "Koble klokke i appen,\neller koden til\net klokkeløp.";
+}
+
+(:ikkeLoper)
+function koblingshjelp() as Lang.String {
+    return "Koble klokke i appen,\nog tast koden her.";
+}
+
+(:ikkeArrangor)
+function koblingshjelp() as Lang.String {
+    var navn = Modell.hentLopernavn();
+    return (navn.length() > 0 ? "Løper: " + navn + "\n" : "") + "Tast koden til\net klokkeløp.";
+}
+
+// Om klokka husker et løp fra før, som kan velges uten å taste koden.
+(:loper)
+function harForrigeLop() as Lang.Boolean {
+    return Lop.sistKode != null;
+}
+
+(:loper)
+function kobleForrigeLop() as Void {
+    if (Lop.sistKode != null) {
+        (Application.getApp() as KlokkeApp).getSynk().koble(Lop.sistKode as Lang.String);
+    }
+}
+
+// Raden med forrige løp i menyen før klokka er koblet.
+(:loper)
+function leggTilForrigeLop(meny as WatchUi.Menu2) as Void {
+    if (Lop.sistKode != null) {
+        var tittel = Lop.sistTittel.length() > 0 ? Lop.sistTittel : "Forrige løp";
+        var under = Lop.sistDato.length() > 0 ? (Lop.sistDato + " · " + (Lop.sistKode as Lang.String)) : (Lop.sistKode as Lang.String);
+        meny.addItem(new WatchUi.MenuItem(tittel, under, :sammeLop, {}));
+    }
+}
+
+// «Løp en løype» i menyen i postutsettingen: forrige løp, eller koden.
+(:loper)
+function leggTilLop(meny as WatchUi.Menu2) as Void {
+    meny.addItem(new WatchUi.MenuItem("Løp en løype", "Kode til klokkeløp", :lop, {}));
+}
+
+(:loper)
+function visLopskode() as Void {
+    if (Lop.sistKode != null) {
+        WatchUi.switchToView(lagForrigeLopMeny(), new ForrigeLopDelegate(), WatchUi.SLIDE_LEFT);
+    } else {
+        var velger = new TallView("Kode til løpet", "000000");
+        WatchUi.switchToView(velger, new TallDelegate(velger, new ForrigeLopDelegate().method(:onNyKode)), WatchUi.SLIDE_LEFT);
+    }
+}
+
 // Foreslår forrige løpskode med navn og dato, eller å taste ny kode.
+(:loper)
 function lagForrigeLopMeny() as WatchUi.Menu2 {
     var meny = new WatchUi.Menu2({ :title => "Samme løp?" });
     var kode = Lop.sistKode != null ? Lop.sistKode as Lang.String : "";
@@ -782,10 +903,12 @@ function lagForrigeLopMeny() as WatchUi.Menu2 {
     return meny;
 }
 
+(:loper)
 function visForrigeLopValg(overgang as WatchUi.SlideType) as Void {
     WatchUi.pushView(lagForrigeLopMeny(), new ForrigeLopDelegate(), overgang);
 }
 
+(:loper)
 class ForrigeLopDelegate extends WatchUi.Menu2InputDelegate {
     function initialize() {
         Menu2InputDelegate.initialize();
@@ -795,9 +918,7 @@ class ForrigeLopDelegate extends WatchUi.Menu2InputDelegate {
         var id = item.getId();
         if (id == :sammeLop) {
             WatchUi.popView(WatchUi.SLIDE_RIGHT);
-            if (Lop.sistKode != null) {
-                (Application.getApp() as KlokkeApp).getSynk().koble(Lop.sistKode as Lang.String);
-            }
+            kobleForrigeLop();
             return;
         }
         if (id == :nyKode) {
@@ -828,11 +949,7 @@ function visKoblingsmeny() as Void {
         ? "Ugyldig (endre i Connect IQ)"
         : (serverVis.length() > 0 ? serverVis : "Ikke satt (Connect IQ)");
     meny.addItem(new WatchUi.MenuItem("Server", serverUnder, :server, {}));
-    if (Lop.sistKode != null) {
-        var tittel = Lop.sistTittel.length() > 0 ? Lop.sistTittel : "Forrige løp";
-        var under = Lop.sistDato.length() > 0 ? (Lop.sistDato + " · " + (Lop.sistKode as Lang.String)) : (Lop.sistKode as Lang.String);
-        meny.addItem(new WatchUi.MenuItem(tittel, under, :sammeLop, {}));
-    }
+    leggTilForrigeLop(meny);
     meny.addItem(new WatchUi.ToggleMenuItem("Lyst tema", "Bedre i sollys", :lys, Modell.lystTema, {}));
     WatchUi.pushView(meny, new KoblingsmenyDelegate(), WatchUi.SLIDE_UP);
 }
@@ -856,9 +973,7 @@ class KoblingsmenyDelegate extends WatchUi.Menu2InputDelegate {
         }
         if (id == :sammeLop) {
             WatchUi.popView(WatchUi.SLIDE_DOWN);
-            if (Lop.sistKode != null) {
-                (Application.getApp() as KlokkeApp).getSynk().koble(Lop.sistKode as Lang.String);
-            }
+            kobleForrigeLop();
             return;
         }
         WatchUi.popView(WatchUi.SLIDE_DOWN);
@@ -866,6 +981,7 @@ class KoblingsmenyDelegate extends WatchUi.Menu2InputDelegate {
 }
 
 // Menyen, på langt trykk på OPP fra alle skjermene.
+(:arrangor)
 function visHovedmeny() as Void {
     var meny = new WatchUi.Menu2({ :title => Modell.tittel.length() > 0 ? Modell.tittel : "Meny" });
 
@@ -878,7 +994,7 @@ function visHovedmeny() as Void {
         meny.addItem(new WatchUi.MenuItem("Start aktiviteten", "Til Garmin Connect", :opptak, {}));
     }
     meny.addItem(new WatchUi.MenuItem("Marker her", "Kartfeil o.l.", :marker, {}));
-    meny.addItem(new WatchUi.MenuItem("Løp en løype", "Kode til klokkeløp", :lop, {}));
+    leggTilLop(meny);
     if (Modell.sistMerkeTid != null && Modell.arrangementId != null) {
         meny.addItem(new WatchUi.MenuItem("Skriv på telefon", "Siste markering", :skrivMerke, {}));
     }
@@ -934,11 +1050,7 @@ class JaNeiDelegate extends WatchUi.Menu2InputDelegate {
     function onSelect(item as WatchUi.MenuItem) as Void {
         var id = item.getId();
         if (id == :avslutt || id == :lagre || id == :forkastJa) {
-            // Et klokkeløp som er ferdig og sendt, er glemt når du avslutter.
-            // Et som ikke er det, venter til neste gang appen åpnes.
-            if (Lop.aktiv() && !Lop.iGang() && !Lop.usendt()) {
-                Lop.glem();
-            }
+            glemFerdigLop();
         }
         if (id == :avslutt) {
             Modell.glemStart();
@@ -971,6 +1083,7 @@ class JaNeiDelegate extends WatchUi.Menu2InputDelegate {
     }
 }
 
+(:arrangor)
 class MenyDelegate extends WatchUi.Menu2InputDelegate {
 
     function initialize() {
@@ -997,12 +1110,7 @@ class MenyDelegate extends WatchUi.Menu2InputDelegate {
             return;
         }
         if (id == :lop) {
-            if (Lop.sistKode != null) {
-                WatchUi.switchToView(lagForrigeLopMeny(), new ForrigeLopDelegate(), WatchUi.SLIDE_LEFT);
-            } else {
-                var velger = new TallView("Kode til løpet", "000000");
-                WatchUi.switchToView(velger, new TallDelegate(velger, method(:onLopKode)), WatchUi.SLIDE_LEFT);
-            }
+            visLopskode();
             return;
         }
         if (id == :navn) {
@@ -1087,10 +1195,6 @@ class MenyDelegate extends WatchUi.Menu2InputDelegate {
         WatchUi.popView(WatchUi.SLIDE_DOWN);
     }
 
-    function onLopKode(kode as Lang.String) as Void {
-        (Application.getApp() as KlokkeApp).getSynk().koble(kode);
-    }
-
     function onGaaTil(kode as Lang.String) as Void {
         var tall = kode.toNumber();
         if (tall != null) {
@@ -1102,6 +1206,7 @@ class MenyDelegate extends WatchUi.Menu2InputDelegate {
 
 // Postene sortert etter kode, med status og avstand. Som standard bare de som
 // gjenstår i aktiv modus; `alle` tar med de ferdige også.
+(:arrangor)
 function lagPostliste(alle as Lang.Boolean) as WatchUi.Menu2 {
     var tittel = alle ? "Alle poster" : Modell.modusNavn(Modell.modus) + ": igjen";
     var liste = new WatchUi.Menu2({ :title => tittel });
@@ -1129,6 +1234,7 @@ function lagPostliste(alle as Lang.Boolean) as WatchUi.Menu2 {
 }
 
 // Lista over postene: å velge en gjør den til den neste.
+(:arrangor)
 class PosterDelegate extends WatchUi.Menu2InputDelegate {
     function initialize() {
         Menu2InputDelegate.initialize();
@@ -1154,6 +1260,7 @@ class PosterDelegate extends WatchUi.Menu2InputDelegate {
 }
 
 // Trinnene arrangementet bruker, med den aktive valgt.
+(:arrangor)
 function lagModusvalg() as WatchUi.Menu2 {
     var sub = new WatchUi.Menu2({ :title => "Hva gjør du?" });
     var moduser = Modell.tilgjengeligeModuser();
@@ -1171,6 +1278,7 @@ function lagModusvalg() as WatchUi.Menu2 {
     return sub;
 }
 
+(:arrangor)
 class ModusDelegate extends WatchUi.Menu2InputDelegate {
     function initialize() {
         Menu2InputDelegate.initialize();
@@ -1210,6 +1318,15 @@ function kanDreieKart() as Lang.Boolean {
 // sparer minne.
 (:bitmapNy)
 var dreielerret as Graphics.BufferedBitmap or Null = null;
+
+(:bitmapNy)
+function frigiDreielerret() as Void {
+    dreielerret = null;
+}
+
+(:bitmapGammel)
+function frigiDreielerret() as Void {
+}
 
 // Tegner kartbildet med midten i (mx, my), dreid `dreid` radianer mot klokka
 // og forstørret `skala` ganger.

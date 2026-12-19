@@ -213,7 +213,9 @@ export class Løpssporlager {
       this.#stmt.knytt.run(nytt.løpId, nytt.resultat, info.id)
       return { ...info, resultat: nytt.resultat, løp: nytt.løpId }
     }
-    const punkter = flett(pakkUt(rad.punkter), nytt.punkter)
+    const flettet = flett(pakkUt(rad.punkter), nytt.punkter)
+    // Begrens sporet så ett løpsspor ikke kan vokse ubegrenset i basen.
+    const punkter = flettet.length > 50_000 ? flettet.slice(0, 50_000) : flettet
     this.#stmt.oppdater.run(
       nytt.navn,
       pakk(punkter),

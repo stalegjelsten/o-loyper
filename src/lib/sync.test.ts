@@ -320,4 +320,26 @@ describe('georefereringen', () => {
     expect((await syncNow(server.adapter, 'ev1', 'DELT')).georefEndret).toBe(true)
     expect(await db.getGeoref('ev1')).toEqual(nyere)
   })
+
+  it('beholder utboksen og henter georeferering når adapteren bare leser', async () => {
+    const db = await import('./db')
+    const { syncNow } = await import('./sync')
+    await db.putStatus('ev1', {
+      controlId: 'c1',
+      state: 'utsatt',
+      updatedAt: '2026-12-05T12:00:00.000Z',
+    })
+    expect(await db.countOutbox('ev1')).toBe(1)
+
+    const kunLes = {
+      id: 'les',
+      label: 'Kun les',
+      pull: async () => [],
+      pullGeoref: async () => ({ georef: kalibrering, at: '2026-12-05T16:00:00.000Z' }),
+    }
+    const res = await syncNow(kunLes, 'ev1', 'DELT')
+    expect(res.georefEndret).toBe(true)
+    expect(await db.getGeoref('ev1')).toEqual(kalibrering)
+    expect(await db.countOutbox('ev1')).toBe(1)
+  })
 })

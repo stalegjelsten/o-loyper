@@ -221,3 +221,72 @@ function rundtRingene(a: Punkt, b: Punkt, treff: { p: Punkt; fri: number }[]): P
   }
   return buer.flatMap((x) => x.punkter)
 }
+
+/** Lengden av hver arm i pila, som andel av postringens diameter. */
+export const PILARM_ANDEL = 0.3
+
+/**
+ * Pila som viser løperetningen på et strekk i oversikten: en vinkel (›) midt
+ * på den lengste biten som tegnes, med spissen i retningen strekket løpes.
+ * Gir de tre punktene (arm, spiss, arm), eller `null` når ingen bit er lang
+ * nok til at pila får plass med strek på begge sider.
+ */
+export function strekkpil(biter: Punkt[][], arm: number): Punkt[] | null {
+  let lengst: Punkt[] | null = null
+  let lengde = 0
+  for (const bit of biter) {
+    if (bit.length < 2) continue
+    const l = banelengde(bit)
+    if (l > lengde) {
+      lengst = bit
+      lengde = l
+    }
+  }
+  if (!lengst || arm <= 0 || lengde < 4 * arm) return null
+  // Vinkelen står midt på biten: spissen et halvt armlengde forbi midten.
+  const dybde = arm * Math.cos(VINKEL)
+  const mål = (lengde + dybde) / 2
+  let igjen = mål
+  for (let i = 1; i < lengst.length; i++) {
+    const a = lengst[i - 1]!
+    const b = lengst[i]!
+    const l = Math.hypot(b.x - a.x, b.y - a.y)
+    if (l < 1e-9) continue
+    if (igjen <= l || i === lengst.length - 1) {
+      const t = Math.min(igjen / l, 1)
+      const spiss = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+      // Retningen langs banen ved spissen, over et stykke like langt som pila,
+      // så en bue med tette knekkpunkter ikke vrir den.
+      const bak = punktPå(lengst, Math.max(0, mål - dybde))
+      const dx = spiss.x - bak.x
+      const dy = spiss.y - bak.y
+      const d = Math.hypot(dx, dy) || 1
+      const ux = dx / d
+      const uy = dy / d
+      const ben = (side: number) => {
+        const c = Math.cos(VINKEL)
+        const s = Math.sin(VINKEL) * side
+        // Bakover fra spissen, dreid ut til hver side.
+        return { x: spiss.x - arm * (ux * c - uy * s), y: spiss.y - arm * (uy * c + ux * s) }
+      }
+      return [ben(1), spiss, ben(-1)]
+    }
+    igjen -= l
+  }
+  return null
+}
+
+/** Halve åpningen i pila. */
+const VINKEL = (35 * Math.PI) / 180
+
+function punktPå(bane: Punkt[], s: number): Punkt {
+  let igjen = s
+  for (let i = 1; i < bane.length; i++) {
+    const a = bane[i - 1]!
+    const b = bane[i]!
+    const l = Math.hypot(b.x - a.x, b.y - a.y)
+    if (igjen <= l && l > 0) return { x: a.x + ((b.x - a.x) * igjen) / l, y: a.y + ((b.y - a.y) * igjen) / l }
+    igjen -= l
+  }
+  return bane[bane.length - 1]!
+}

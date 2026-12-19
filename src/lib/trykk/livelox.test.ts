@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { liveloxFiler, liveloxSider } from './livelox'
+import { LIVELOX_DPI, liveloxFiler, liveloxKartside, liveloxSider } from './livelox'
 import type { Paatrykk } from '../kartnorm'
 import type { Control, ControlKind, EventData } from '../types'
 
@@ -57,6 +57,36 @@ describe('Livelox', () => {
     expect(r.advarsler).toEqual(['A/lang: Skrift mangler'])
     const xml = new TextDecoder().decode(r.filer[1]!.data)
     expect(xml).toMatch(/<Position lng="[\d.]+" lat="[\d.]+"\/>/)
+  })
+
+  it('legger arket til «Alle poster» uten løyper rundt alle postene', () => {
+    const side = liveloxKartside(løp(), PAATRYKK)!
+    expect(side).toMatchObject({ løypeId: null, utenLøype: true })
+    expect(side).not.toHaveProperty('utenKart')
+    const u = side.utsnitt!
+    expect(u.minX).toBeLessThanOrEqual(0)
+    expect(u.maxX).toBeGreaterThanOrEqual(100)
+  })
+
+  it('tar med kartet som PNG med world-fil og .prj når motoren lager bilder', async () => {
+    const lagPdf = vi.fn(async () => ({ pdf: new Uint8Array([1]), advarsler: [[]] }))
+    const arkbilder = vi.fn(async () => ({
+      bilder: [{ data: new Uint8Array([2]), bredde: 10, høyde: 10, dpi: 250, kart: { minX: 0, maxY: 100, skala: 10 } }],
+      advarsler: [[]],
+    }))
+    const r = await liveloxFiler({ lagPdf, arkbilder }, løp(), PAATRYKK, {
+      tittel: 'Sommercup',
+      projeksjon: { epsg: 25832, affin: [10, 0, 0, 10, 500000, 6600000] },
+    })
+    expect(arkbilder).toHaveBeenCalledWith([expect.objectContaining({ utenLøype: true })], 'png', LIVELOX_DPI)
+    expect(r.filer.map((f) => f.navn)).toEqual([
+      'A-lang.pdf',
+      'Sommercup kart.png',
+      'Sommercup kart.pgw',
+      'Sommercup kart.prj',
+      'Sommercup løyper.xml',
+    ])
+    expect(r.advarsler).toEqual(['Kartet: oppløsningen er satt ned til 250 dpi, for arket er stort.'])
   })
 
   it('sier fra når ingen løype har noe å trykke', async () => {

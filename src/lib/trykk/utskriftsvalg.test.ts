@@ -5,6 +5,7 @@ import type { Control, Course, EventData } from '../types'
 import { TESTOPPSETT as STANDARDOPPSETT } from '../../test/klubbprofil'
 import {
   alleArk,
+  arkfordeling,
   arkMedMidt,
   arkMedVinduer,
   midtPåLøypa,
@@ -767,5 +768,30 @@ describe('medKartform', () => {
     expect(medKartform(ev, v, o, { grader: 90, frø: 'a' }, PAATRYKK).løypaPasser).toBe(false)
     expect(medKartform(ev, v, o, { grader: 180, frø: 'a' }, PAATRYKK).løypaPasser).toBe(true)
     expect(medKartform(ev, v, o, { speilet: true }, PAATRYKK).løypaPasser).toBe(true)
+  })
+})
+
+describe('arkfordeling', () => {
+  it('fyller de felles arkene i rekkefølge uten egne ark', () => {
+    expect(arkfordeling([false, false, false], 2)).toEqual([
+      { eget: false, sider: [0, 1] },
+      { eget: false, sider: [2] },
+    ])
+  })
+
+  it('gir en løype med eget ark et ark for seg, og lar de andre dele', () => {
+    // Kort, lang, kort, kort: de korte deler ark, den lange står alene etter arket den første korte åpnet.
+    expect(arkfordeling([false, true, false, false], 2)).toEqual([
+      { eget: false, sider: [0, 2] },
+      { eget: true, sider: [1] },
+      { eget: false, sider: [3] },
+    ])
+  })
+
+  it('gir bare egne ark når alle har eget ark', () => {
+    expect(arkfordeling([true, true], 4)).toEqual([
+      { eget: true, sider: [0] },
+      { eget: true, sider: [1] },
+    ])
   })
 })

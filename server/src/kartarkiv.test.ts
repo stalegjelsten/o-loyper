@@ -55,4 +55,35 @@ describe('Kartarkivdata', () => {
     arkiv.nyFil(id, 12, 'kolsas.ocd', omriss, { målestokk: 5000, norm: 'issprom2019' })
     expect(arkiv.finn(id)).toMatchObject({ målestokk: 5000, norm: 'annet', normAnnet: 'Skolekart' })
   })
+
+  it('rydder bort kart som aldri fikk fila si, men ikke de ferske', () => {
+    let nå = 1_000_000
+    const arkiv = new Kartarkivdata(new DatabaseSync(':memory:'), { nå: () => nå })
+    const felt = {
+      filnavn: 'kart.ocd',
+      beskrivelse: '',
+      synlig: 'admin' as const,
+      lagtTilAv: null,
+      kartinfo: null,
+      omriss: null,
+    }
+    const gammelt = arkiv.opprett({ ...felt, navn: 'Avbrutt' })
+    const ferdig = arkiv.opprett({ ...felt, navn: 'Ferdig' })
+    arkiv.klar(ferdig, 10)
+    nå += 25 * 60 * 60 * 1000
+    const ferskt = arkiv.opprett({ ...felt, navn: 'Lastes opp nå' })
+
+    expect(arkiv.ryddUferdige()).toEqual([gammelt])
+    expect(arkiv.finn(gammelt)).toBeNull()
+    expect(arkiv.finn(ferdig)).not.toBeNull()
+    expect(arkiv.finn(ferskt)).not.toBeNull()
+  })
+
+  it('tar bort tabellen med bakgrunnsbildene fra før', () => {
+    const db = new DatabaseSync(':memory:')
+    db.exec('create table kartarkivbilde (kart_id text primary key, jpeg blob)')
+    new Kartarkivdata(db)
+    const tabeller = db.prepare("select name from sqlite_master where type = 'table'").all() as { name: string }[]
+    expect(tabeller.map((t) => t.name)).toEqual(['kartarkiv'])
+  })
 })

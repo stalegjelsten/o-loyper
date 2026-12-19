@@ -31,8 +31,8 @@ export interface SyncAdapter {
   readonly label: string
   /** Henter alle kjente statuser for arrangementet. */
   pull(shareCode: string): Promise<ControlStatus[]>
-  /** Sender lokale endringer. Skal være idempotent. */
-  push(shareCode: string, statuses: ControlStatus[]): Promise<void>
+  /** Sender lokale endringer. Skal være idempotent. Utelatt når enheten bare leser. */
+  push?(shareCode: string, statuses: ControlStatus[]): Promise<void>
   /**
    * Kommentarer i kartet. Utelatt av backender som ikke støtter dem, slik at en
    * backend som bare kan status fortsatt kan brukes til det.
@@ -127,13 +127,14 @@ export async function syncNow(
   const annotasjoner = sisteAnnotasjonPerId(køet)
   const oppgaver = sisteOppgavePerId(køet)
 
-  // Kan ikke backenden ta kommentarer, blir de stående i kø framfor å
-  // forkastes: bytter man tjeneste senere, skal de fortsatt komme fram.
+  // Kan ikke backenden ta status, kommentarer eller oppgaver, blir de stående i kø
+  // framfor å forkastes: får brukeren tilgang eller bytter tjeneste senere, skal de fortsatt komme fram.
+  const kanStatus = Boolean(adapter.push)
   const kanKommentarer = Boolean(adapter.pushAnnotations)
   const kanOppgaver = Boolean(adapter.pushOppgaver)
 
   const sendinger: Promise<void>[] = []
-  if (statuser.length > 0) sendinger.push(adapter.push(shareCode, statuser))
+  if (kanStatus && statuser.length > 0) sendinger.push(adapter.push!(shareCode, statuser))
   if (kanKommentarer && annotasjoner.length > 0) {
     sendinger.push(adapter.pushAnnotations!(shareCode, annotasjoner))
   }
@@ -144,7 +145,7 @@ export async function syncNow(
 
   const åSlette = køet
     .filter((q) =>
-      q.annotation ? kanKommentarer : q.oppgave ? kanOppgaver : true,
+      q.annotation ? kanKommentarer : q.oppgave ? kanOppgaver : kanStatus,
     )
     .map((q) => q.id)
     .filter((id): id is number => id !== undefined)
@@ -167,10 +168,9 @@ export async function syncNow(
       : Promise.resolve(0),
   ])
 
-  const georefEndret =
-    adapter.pullGeoref && adapter.pushGeoref
-      ? await synkGeoref(adapter, eventId, shareCode)
-      : false
+  const georefEndret = adapter.pullGeoref
+    ? await synkGeoref(adapter, eventId, shareCode)
+    : false
 
   return {
     pushed: statuser.length,
@@ -220,7 +220,8 @@ async function synkGeoref(
   ])
   const valg = velgGeorefsynk(synk, Boolean(lokal), fjern, new Date().toISOString())
   if (valg.t === 'send') {
-    const gjeldende = await adapter.pushGeoref!(shareCode, {
+    if (!adapter.pushGeoref) return false
+    const gjeldende = await adapter.pushGeoref(shareCode, {
       georef: lokal ?? null,
       at: valg.at,
     })

@@ -92,6 +92,7 @@ interface Definisjon {
 export function lesFit(buffer: ArrayBuffer): Sporpunkt[] {
   const v = new DataView(buffer)
   const punkter: Sporpunkt[] = []
+  if (v.byteLength < 12) throw new Error('Fila er ikke en FIT-fil.')
   let start = 0
   while (start + 12 <= v.byteLength) {
     const hodelengde = v.getUint8(start)
@@ -129,19 +130,21 @@ function lesFitDel(v: DataView, fra: number, til: number, punkter: Sporpunkt[]) 
       // tiden i hodet.
       const lokal = (hode >> 5) & 0x03
       const forskyvning = hode & 0x1f
-      let tid = (sisteTid & ~0x1f) + forskyvning
+      let tid = ((sisteTid & ~0x1f) >>> 0) + forskyvning
       if (forskyvning < (sisteTid & 0x1f)) tid += 0x20
       sisteTid = tid
       const def = definisjoner.get(lokal)
       if (!def) throw new Error('Fila er skadet: data uten definisjon.')
-      p = lesData(v, p, def, tid, punkter, (t) => (sisteTid = t))
+      p = lesData(v, p, til, def, tid, punkter, (t) => (sisteTid = t))
     } else if (hode & 0x40) {
+      if (p + 5 > til) break
       const lokal = hode & 0x0f
       const medUtvikler = Boolean(hode & 0x20)
       const little = v.getUint8(p + 1) === 0
       const global = v.getUint16(p + 2, little)
       const antall = v.getUint8(p + 4)
       p += 5
+      if (p + antall * 3 > til) break
       const felt: Felt[] = []
       for (let i = 0; i < antall; i++) {
         felt.push({ nr: v.getUint8(p), størrelse: v.getUint8(p + 1) })
@@ -149,7 +152,9 @@ function lesFitDel(v: DataView, fra: number, til: number, punkter: Sporpunkt[]) 
       }
       let utvikler = 0
       if (medUtvikler) {
+        if (p + 1 > til) break
         const n = v.getUint8(p++)
+        if (p + n * 3 > til) break
         for (let i = 0; i < n; i++) {
           utvikler += v.getUint8(p + 1)
           p += 3
@@ -159,7 +164,7 @@ function lesFitDel(v: DataView, fra: number, til: number, punkter: Sporpunkt[]) 
     } else {
       const def = definisjoner.get(hode & 0x0f)
       if (!def) throw new Error('Fila er skadet: data uten definisjon.')
-      p = lesData(v, p, def, null, punkter, (t) => (sisteTid = t))
+      p = lesData(v, p, til, def, null, punkter, (t) => (sisteTid = t))
     }
   }
 }
@@ -168,6 +173,7 @@ function lesFitDel(v: DataView, fra: number, til: number, punkter: Sporpunkt[]) 
 function lesData(
   v: DataView,
   p: number,
+  til: number,
   def: Definisjon,
   komprimertTid: number | null,
   punkter: Sporpunkt[],
@@ -177,7 +183,7 @@ function lesData(
   let lon: number | null = null
   let tid = komprimertTid
   for (const f of def.felt) {
-    if (p + f.størrelse > v.byteLength) return v.byteLength
+    if (p + f.størrelse > til) return til
     if (f.nr === 253 && f.størrelse === 4) {
       const t = v.getUint32(p, def.little)
       if (t !== 0xffffffff) {

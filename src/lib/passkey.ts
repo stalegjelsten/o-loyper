@@ -12,7 +12,9 @@
  */
 
 export function fraBase64url(tekst: string): ArrayBuffer {
-  const rå = atob(tekst.replace(/-/g, '+').replace(/_/g, '/'))
+  const b64 = tekst.replace(/-/g, '+').replace(/_/g, '/')
+  const pad = b64 + '='.repeat((4 - (b64.length % 4)) % 4)
+  const rå = atob(pad)
   const byte = new Uint8Array(rå.length)
   for (let i = 0; i < rå.length; i++) byte[i] = rå.charCodeAt(i)
   return byte.buffer

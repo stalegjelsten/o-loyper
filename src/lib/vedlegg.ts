@@ -46,8 +46,9 @@ export function nyttVedlegg(
  * Klarer ikke nettleseren å lese bildet, sendes det som det er.
  */
 export async function krympBilde(fil: Blob): Promise<Blob> {
+  let bilde: ImageBitmap | null = null
   try {
-    const bilde = await createImageBitmap(fil, { imageOrientation: 'from-image' })
+    bilde = await createImageBitmap(fil, { imageOrientation: 'from-image' })
     const skala = Math.min(1, BILDE_MAKS_PX / Math.max(bilde.width, bilde.height))
     const bredde = Math.round(bilde.width * skala)
     const høyde = Math.round(bilde.height * skala)
@@ -57,13 +58,14 @@ export async function krympBilde(fil: Blob): Promise<Blob> {
     const ctx = lerret.getContext('2d')
     if (!ctx) return fil
     ctx.drawImage(bilde, 0, 0, bredde, høyde)
-    bilde.close()
     const krympet = await new Promise<Blob | null>((løs) =>
       lerret.toBlob(løs, 'image/jpeg', 0.82),
     )
     return krympet && krympet.size < fil.size ? krympet : fil
   } catch {
     return fil
+  } finally {
+    bilde?.close()
   }
 }
 
@@ -93,30 +95,42 @@ export interface Lydopptak {
 /** Starter et opptak fra mikrofonen. Spør om lov første gang. */
 export async function startLydopptak(): Promise<Lydopptak> {
   const strøm = await navigator.mediaDevices.getUserMedia({ audio: true })
-  const format = lydformat()
-  const opptaker = new MediaRecorder(strøm, format ? { mimeType: format } : undefined)
-  const biter: Blob[] = []
-  opptaker.addEventListener('dataavailable', (e) => {
-    if (e.data.size > 0) biter.push(e.data)
-  })
-  const start = Date.now()
-  opptaker.start(1000)
   const slipp = () => strøm.getTracks().forEach((spor) => spor.stop())
+  const format = lydformat()
+  let opptaker: MediaRecorder
+  const biter: Blob[] = []
+  try {
+    opptaker = new MediaRecorder(strøm, format ? { mimeType: format } : undefined)
+    opptaker.addEventListener('dataavailable', (e) => {
+      if (e.data.size > 0) biter.push(e.data)
+    })
+    opptaker.start(1000)
+  } catch (err) {
+    slipp()
+    throw err
+  }
+  const start = Date.now()
 
   return {
     stopp: () =>
       new Promise((løs) => {
-        opptaker.addEventListener(
-          'stop',
-          () => {
-            slipp()
-            // Medietypen uten kodek: det er den serveren tar imot og lagrer.
-            const type = (opptaker.mimeType || format || 'audio/webm').split(';')[0]
-            løs({ fil: new Blob(biter, { type }), sekunder: (Date.now() - start) / 1000 })
-          },
-          { once: true },
-        )
-        opptaker.stop()
+        const fullfør = () => {
+          slipp()
+          // Medietypen uten kodek: det er den serveren tar imot og lagrer.
+          const type = (opptaker.mimeType || format || 'audio/webm').split(';')[0]
+          løs({ fil: new Blob(biter, { type }), sekunder: (Date.now() - start) / 1000 })
+        }
+        if (opptaker.state === 'inactive') {
+          fullfør()
+          return
+        }
+        opptaker.addEventListener('stop', fullfør, { once: true })
+        opptaker.addEventListener('error', fullfør, { once: true })
+        try {
+          opptaker.stop()
+        } catch {
+          fullfør()
+        }
       }),
     avbryt: () => {
       try {

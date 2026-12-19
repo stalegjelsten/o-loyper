@@ -1,4 +1,4 @@
-import { X } from 'lucide-react'
+import { Ellipsis, Map as MapIcon, SendHorizontal, X } from 'lucide-react'
 import { ArkHank } from './Ark'
 import { Vedleggsrad } from './Vedleggsrad'
 import { useEffect, useRef, useState } from 'react'
@@ -19,11 +19,16 @@ export interface AnnotationSheetProps {
   mapScale: number
   /** Postkoden kommentaren gjelder, hvis den er knyttet til en post. */
   controlLabel?: string
+  /** Hva posten er («Stein»), så man ser hva kommentaren gjelder uten å lete. */
+  controlName?: string
+  /** Åpner posten kommentaren gjelder. */
+  onGåTilPost?: () => void
   /** `tilKarttegner` er avkrysningen slik den sto da det ble lagret. */
   onSave: (text: string, tilKarttegner: boolean) => void
   /** Krysser lappen av eller på som noe karttegneren skal ha, utenom redigering. */
   onTilKarttegner: (på: boolean) => void
-  onReply: (text: string) => void
+  /** `løs` er sann når svaret også løser kommentaren («Svar og løs»). */
+  onReply: (text: string, løs?: boolean) => void
   onToggleStatus: () => void
   onDelete: () => void
   onClose: () => void
@@ -54,6 +59,8 @@ export function AnnotationSheet({
   erUtkast,
   mapScale,
   controlLabel,
+  controlName,
+  onGåTilPost,
   onSave,
   onTilKarttegner,
   onReply,
@@ -73,6 +80,7 @@ export function AnnotationSheet({
   const [utkast, setUtkast] = useState(annotation.text)
   const [svar, setSvar] = useState('')
   const [tilKart, setTilKart] = useState(gjelderKartet(annotation))
+  const [meny, setMeny] = useState(false)
 
   // Panelet endrer høyde når teksten redigeres eller svar kommer til, og
   // kartet må vite om det for å holde kommentaren synlig over panelet.
@@ -97,7 +105,15 @@ export function AnnotationSheet({
     setRedigerer(erUtkast)
     setSvar('')
     setTilKart(annotation.kategori === 'kart')
+    setMeny(false)
   }, [annotation.id, annotation.text, annotation.kategori, erUtkast])
+
+  function sendSvar(løs = false) {
+    const tekst = svar.trim()
+    if (!tekst) return
+    onReply(tekst, løs)
+    setSvar('')
+  }
 
   const lengde = arrowLengthM(annotation.geometry, mapScale)
   const notat = erNotat(annotation)
@@ -137,14 +153,79 @@ export function AnnotationSheet({
         <span className="panel-kode" style={{ fontSize: '1.1rem' }}>
           {notat ? 'Notat' : 'Kommentar'}
         </span>
-        <span className="panel-rolle">
-          {form}
-          {controlLabel ? ` post ${controlLabel}` : null}
-          {lengde !== null ? ` ${Math.round(lengde)} m` : null}
+        {controlLabel &&
+          (onGåTilPost ? (
+            <button
+              className="lenkeknapp kommentar-post"
+              onClick={onGåTilPost}
+              title="Åpne posten"
+            >
+              {controlName ? `${controlLabel} ${controlName}` : `Post ${controlLabel}`}
+            </button>
+          ) : (
+            <span className="panel-rolle">
+              {controlName ? `${controlLabel} ${controlName}` : `post ${controlLabel}`}
+            </span>
+          ))}
+        {(form || lengde !== null) && (
+          <span className="panel-rolle">
+            {form}
+            {lengde !== null ? ` ${Math.round(lengde)} m` : null}
+          </span>
+        )}
+        <span className="panel-topp-knapper">
+          {!bareLes && !redigerer && (
+            <span className="kommentar-meny">
+              <button
+                className="panel-lukk"
+                onClick={() => setMeny((v) => !v)}
+                aria-haspopup="menu"
+                aria-expanded={meny}
+                aria-label="Mer"
+                title="Endre, flytt eller slett"
+              >
+                <Ellipsis aria-hidden="true" />
+              </button>
+              {meny && (
+                <div className="layoutmeny" role="menu" aria-label="Mer">
+                  <button
+                    role="menuitem"
+                    onClick={() => {
+                      setMeny(false)
+                      setRedigerer(true)
+                    }}
+                  >
+                    Endre teksten
+                  </button>
+                  <button
+                    role="menuitem"
+                    onClick={() => {
+                      setMeny(false)
+                      onToggleFlytt()
+                    }}
+                  >
+                    {flytter ? 'Ferdig flyttet' : form ? 'Flytt endene' : 'Flytt'}
+                  </button>
+                  <button
+                    role="menuitem"
+                    className="fare"
+                    onClick={() => {
+                      setMeny(false)
+                      if (confirm(notat ? 'Slette dette notatet?' : 'Slette denne kommentaren?')) {
+                        onDelete()
+                      }
+                    }}
+                  >
+                    Slett
+                  </button>
+                </div>
+              )}
+            </span>
+          )}
+          <button className="panel-lukk" onClick={onClose} aria-label="Lukk">
+            <X aria-hidden="true" />
+          </button>
         </span>
-        <button className="panel-lukk" onClick={onClose} aria-label="Lukk">
-          <X aria-hidden="true" />
-        </button>
       </div>
 
       {redigerer ? (
@@ -193,12 +274,35 @@ export function AnnotationSheet({
           <p className={`kommentar-tekst ${løst ? 'løst' : ''}`}>
             {annotation.text}
           </p>
-          <p className="kommentar-signatur">
-            {annotation.by ?? 'Ukjent'} · {tidspunkt(skrevetNår(annotation))}
-            {løst ? ' · løst' : ''}
-            {notat ? ' · notat' : ''}
-          </p>
-          {kartkryss}
+          <div className="kommentar-signaturlinje">
+            <p className="kommentar-signatur">
+              {annotation.by ?? 'Ukjent'} · {tidspunkt(skrevetNår(annotation))}
+              {løst ? ' · løst' : ''}
+              {notat ? ' · notat' : ''}
+            </p>
+            {/* Det de fleste kommentarer på en post ikke gjelder, så det står
+                lite og stille. Påslått lyser det, så karttegnerens lapper
+                kjennes igjen. */}
+            {bareLes ? (
+              tilKart && (
+                <span className="kartbryter pa" title={KARTFORKLARING}>
+                  <MapIcon aria-hidden="true" /> Gjelder kartet
+                </span>
+              )
+            ) : (
+              <button
+                className={`kartbryter${tilKart ? ' pa' : ''}`}
+                aria-pressed={tilKart}
+                title={KARTFORKLARING}
+                onClick={() => {
+                  setTilKart(!tilKart)
+                  onTilKarttegner(!tilKart)
+                }}
+              >
+                <MapIcon aria-hidden="true" /> Gjelder kartet
+              </button>
+            )}
+          </div>
 
           {annotation.replies.length > 0 && (
             <ul className="svar">
@@ -213,81 +317,77 @@ export function AnnotationSheet({
             </ul>
           )}
 
-          {!bareLes && (
-          <div className="felt" style={{ marginTop: 'var(--rom-2)' }}>
-            <label htmlFor="svar">Svar</label>
-            <input
-              id="svar"
-              type="text"
-              autoComplete="off"
-              placeholder="Skriv et svar"
-              value={svar}
-              onChange={(e) => setSvar(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && svar.trim()) {
-                  onReply(svar.trim())
-                  setSvar('')
-                }
-              }}
-            />
-          </div>
-          )}
-
           <Vedleggsrad
             vedlegg={annotation.vedlegg}
             adresse={vedleggsadresse}
             onLeggVed={onLeggVed}
             onSlett={onSlettVedlegg}
             bareLes={bareLes}
+            svarfelt={
+              bareLes ? undefined : (
+                <span className="svarfelt">
+                  <input
+                    type="text"
+                    aria-label="Svar"
+                    autoComplete="off"
+                    placeholder="Skriv et svar"
+                    value={svar}
+                    onChange={(e) => setSvar(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && svar.trim()) sendSvar()
+                    }}
+                  />
+                  <button
+                    className="ikon"
+                    disabled={!svar.trim()}
+                    onClick={() => sendSvar()}
+                    aria-label="Send svar"
+                    title="Send svar"
+                  >
+                    <SendHorizontal aria-hidden="true" />
+                  </button>
+                </span>
+              )
+            }
           />
 
           {flytter && (
-            <p className="hjelp" style={{ margin: 'var(--rom-2) 0 0' }}>
-              {form === 'pil'
-                ? 'Dra i knottene i kartet — «fra» der pila starter, «til» der den peker. Punktet ligger over fingeren, så du ser hvor det havner.'
-                : form === 'strekk'
-                  ? 'Dra i knottene i kartet for å rette start og slutt på strekket. Punktet ligger over fingeren, så du ser hvor det havner.'
-                  : 'Dra i knotten i kartet. Punktet ligger over fingeren, så du ser hvor det havner.'}
-            </p>
+            <>
+              <p className="hjelp" style={{ margin: 'var(--rom-2) 0 0' }}>
+                {form === 'pil'
+                  ? 'Dra i knottene i kartet — «fra» der pila starter, «til» der den peker. Punktet ligger over fingeren, så du ser hvor det havner.'
+                  : form === 'strekk'
+                    ? 'Dra i knottene i kartet for å rette start og slutt på strekket. Punktet ligger over fingeren, så du ser hvor det havner.'
+                    : 'Dra i knotten i kartet. Punktet ligger over fingeren, så du ser hvor det havner.'}
+              </p>
+              <div className="knapperad fyll">
+                <button aria-pressed onClick={onToggleFlytt}>
+                  Ferdig flyttet
+                </button>
+              </div>
+            </>
           )}
 
-          {!bareLes && (
-          <div className="knapperad">
-            <button
-              disabled={!svar.trim()}
-              onClick={() => {
-                onReply(svar.trim())
-                setSvar('')
-              }}
-            >
-              Send svar
-            </button>
-            {!notat && (
-              <button className={løst ? '' : 'gronn'} onClick={onToggleStatus}>
-                {løst ? 'Åpne igjen' : 'Marker som løst'}
-              </button>
-            )}
-            <button onClick={() => setRedigerer(true)}>Endre</button>
-            <button aria-pressed={flytter} onClick={onToggleFlytt}>
-              {flytter ? 'Ferdig flyttet' : form ? 'Flytt endene' : 'Flytt'}
-            </button>
-            <button
-              className="fare"
-              onClick={() => {
-                if (confirm(notat ? 'Slette dette notatet?' : 'Slette denne kommentaren?')) {
-                  onDelete()
-                }
-              }}
-            >
-              Slett
-            </button>
-          </div>
+          {/* Det ene man gjør med en kommentar: ordner det og sier fra. Med et
+              svar skrevet er det som regel «Rettet nå», så knappen gjør begge. */}
+          {!bareLes && !notat && !flytter && (
+            <div className="knapperad fyll kommentar-handling">
+              {løst ? (
+                <button onClick={onToggleStatus}>Åpne igjen</button>
+              ) : (
+                <button className="gronn" onClick={() => (svar.trim() ? sendSvar(true) : onToggleStatus())}>
+                  {svar.trim() ? 'Svar og løs' : 'Marker som løst'}
+                </button>
+              )}
+            </div>
           )}
         </>
       )}
     </div>
   )
 }
+
+const KARTFORKLARING = 'Tas med i rapporten til karttegneren, under Kart'
 
 /** Dato og klokkeslett, kort nok til å stå på én linje under teksten. */
 function tidspunkt(iso: string): string {

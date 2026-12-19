@@ -1212,6 +1212,11 @@ inn i proxyens nett (`PROXY_NETT`, standard `caddy_net`), og proxyen peker på
 videre det klienten skrev der (Caddy gjør det av seg selv), ellers kan
 bremsen på innloggingen omgås.
 
+Begge compose-filene kjører appen med skrivebeskyttet filsystem (`read_only`,
+bare datavolumet og `/tmp` kan skrives), uten kapabiliteter (`cap_drop: ALL`)
+og med `no-new-privileges`. I `docker-compose.yml` venter Caddy til
+helsesjekken i bildet svarer. CI starter bildet på samme måte.
+
 Én container, ingen database ved siden av. Så snart den er i gang, serverer den
 både appen og `/api/*` på 8080 inne i containeren. Basen er
 `o-loyper.sqlite` i datamappa; en base fra før navnebyttet
@@ -1316,9 +1321,10 @@ er én funksjon og én linje i `MÅTER`.
 
 Med Eventor sendes brukernavnet og passordet videre til Eventor sammen med
 klubbens API-nøkkel, og lagres aldri her. Bare medlemmer av klubben slipper
-inn. Rolletypen i `EVENTOR_ADMIN_ROLES` (standard 2) gjør en til administrator
-(se «Superadmin-modus» under). En bruker er inne i 180 dager; rollen og
-medlemskapet leses på nytt ved hver innlogging.
+inn. Rolletypen i `EVENTOR_ADMIN_ROLES` (standard 2) gjør en til administrator,
+og person-id-ene i `EVENTOR_SUPERADMIN_PERSONER` til superadministratorer (se
+«Roller på tjenesten» under). En bruker er inne i 180 dager; rollen fra Eventor
+og medlemskapet leses på nytt ved hver innlogging.
 
 Med `lokal` bor brukerne på serveren selv (`server/src/lokale.ts`). Ingen kan
 registrere seg: en administrator lager en invitasjonslenke under «Innlogging» →
@@ -1326,7 +1332,8 @@ registrere seg: en administrator lager en invitasjonslenke under «Innlogging» 
 navn, brukernavn og passord på sida lenka åpner. Lenka gjelder én gang, i to
 uker. Et glemt passord løses likt, med «Nytt passord» på brukeren — serveren
 har ingen e-post å sende noe med. Den første administratoren lages med en lenke
-serveren skriver i loggen ved oppstart, så lenge ingen administrator finnes:
+serveren skriver i loggen ved oppstart, så lenge ingen administrator finnes, og
+blir superadministrator:
 
 ```bash
 docker compose logs 2>&1 | grep -A1 'ingen administrator'
@@ -1335,7 +1342,79 @@ docker compose logs 2>&1 | grep -A1 'ingen administrator'
 Passordene lagres med scrypt og eget salt. Eieren av et arrangement kan søke
 opp de andre brukerne og gi dem tilgang.
 
-**Superadmin-modus.** En administrator er til vanlig som alle andre: hen ser og
+**Roller på tjenesten.** Ved siden av nivåene i hvert arrangement har en
+bruker en rolle på tjenesten (`ROLLER` i `src/lib/tilgang.ts`):
+
+| Rolle | Kan |
+| --- | --- |
+| Bruker | Logge inn, lage egne kart og løp, og åpne det hen har fått tilgang til. Ikke kartarkivet, uten at en administrator har gitt det |
+| Administrator | Styre brukerne (roller og kartarkivtilgang), kartarkivet, klubbens logoer og fargeoppsett og personvernet. Se hvilke arrangementer som ligger på serveren og hvem som har tilgang, be om tilgang, og slette dem — men ikke se løypene uten tilgang |
+| Superadministrator | Det samme, og superadmin-modus. Rollen kommer fra oppsettet og kan ikke endres i appen |
+
+En administrator blir en enten gjennom rollen i klubben i Eventor, eller ved
+at en administrator utnevner en under «Innlogging» → «Brukere og tilganger»
+(`BrukereDialog`, `PUT /api/brukere/:id`). Det som gis i appen
+(`brukere.admin_gitt`, `brukere.kartarkiv`), røres ikke av innloggingen;
+`brukere.rolle` er det kilden sier, og skrives over hver gang. Rollen fra
+Eventor kan ikke tas bort i appen, og en superadministrator kan ikke endres
+der i det hele tatt. Et medlem som ikke har logget inn ennå, kan legges inn fra
+medlemslista (`POST /api/brukere`), så det som gis, står klart.
+
+**Kartarkivet** er ikke for alle innloggede: en bruker ser kartene som er satt
+til «Alle med tilgang til kartarkivet» først når en administrator har krysset
+av «Kartarkiv» på hen (`Bruker.kartarkiv`, `harKartarkiv` i `api.ts`).
+Administratorene ser alltid alt. Med det felles passordet finnes ingen brukere
+å gi det til, og alle ser kartene som er lagt ut.
+
+**Bare bruke kartene.** Tilgangen til kartarkivet kan gis uten kartfilene
+(«Kartarkiv: bruke» i `BrukereDialog`, `brukere.kartfiler`,
+`Bruker.kartfiler`, `kanLasteNedKartfiler` i `adgang.ts`). Brukeren kan legge
+løyper på kartene og skrive ut, men får ikke OCAD-fila: en kartversjon fra
+kartarkivet (`MapRevision.arkivkart`, også de laget av den i
+kartredigereren) er låst hos hen (`lib/kartfilrett.ts`). Appen tilbyr ikke
+«Last ned» for den (Versjoner, Eksport, sikkerhetskopien), lagrer ikke fila i
+IndexedDB, men i minnet, og `db.getMap` henter den fra løpet på serveren
+(eller fra kartarkivet, når løpet ikke er delt og kartet er urørt) når den
+mangler. En ny kartversjon av et låst kart krever at løpet er delt. Serveren
+sender fila uten filnavn og med `no-store` (`harKartfiler` i `api.ts`), men
+den må til nettleseren for at kartet skal tegnes, så det stenger ikke for
+den som leter i utviklerverktøyene. Retten kommer fra `/api/okt`
+(`kartfiler`) og huskes på enheten. Kolonnen står på for alle fra før, så de
+som alt hadde kartarkivet, kan det de kunne.
+
+**Administratorene og arrangementene.** En administrator kan selv skulle løpe,
+og ser derfor ikke inn i arrangementer hen ikke står i tilgangslista til.
+«Arrangementer på serveren» (`ArrangementerDialog`, `GET /api/arrangementer`)
+viser bare navn, dato og hvem som har tilgang — aldri innholdet, og aldri
+delingsnøkkelen. «Be om tilgang» (`POST /api/arrangementer/:id/foresporsel`)
+legger en forespørsel til eierne, som får den som et spørsmål neste gang de
+åpner appen (`Tilgangsforesporsler`, `GET /api/tilgangsforesporsler`, svaret
+til `POST /api/events/:kode/tilgangsforesporsler/:brukerId`). «Slett»
+(`DELETE /api/arrangementer/:id`) skrives i loggen og legger arrangementet i
+papirkurven.
+
+**Papirkurven.** Et slettet arrangement får et tidspunkt i `events.slettet`
+(`Store.leggIPapirkurven`), og finnes fra da ikke for noen: oppslagene på
+nøkkelen og id-en (`finnArrangement`, `finnArrangementId`,
+`finnArrangementPåId`), listene i `brukere.ts` og klokkeløpene
+(`klokkelop.ts`) ser bort fra det, så verken appen, en klokke, en gjestelenke,
+resultatsidene eller arrangørsystemet kommer til det. Alt det eier, står
+urørt. En administrator ser papirkurven nederst i «Arrangementer på serveren»
+og gjenoppretter med `POST /api/arrangementer/:id/gjenopprett`. Etter
+`PAPIRKURV_DAGER` (30) sletter den faste oppryddingen det for godt
+(`Store.tømPapirkurven`, `slettArrangement`): versjonene, filene, vedleggene,
+statusene, sporene og klokkeløpene. Å dele et arrangement som ligger i
+papirkurven på nytt, avvises med 409 `i-papirkurven`.
+
+Med `VARSEL_URL` satt får arrangørsystemet et ping når et arrangement slettes
+(`arrangement-slettet`) og når det gjenopprettes (`arrangement-gjenopprettet`),
+med bare id-en, signert som de andre (`lagArrangementsvarsler` i `varsel.ts`).
+Mottakeren rydder bort koblingen sin ved det første; etter en gjenoppretting
+kobles løpet på nytt der. Et løp koblet fra arrangørsystemet får tilgangene sine
+derfra som før (`PUT /api/events/:kode/tilganger/tjeneste`); rollen på tjenesten
+endrer ikke nivået noen har i et arrangement.
+
+**Superadmin-modus.** En superadministrator er til vanlig som alle andre: hen ser og
 endrer bare arrangementene hen selv har laget eller fått tilgang til. Under
 «Innlogging» kan hen slå på superadmin-modus, og er da eier i alle
 arrangementene på serveren — også dem ingen står som eier av (som dem fra tida
@@ -1343,7 +1422,8 @@ med felles passord) og dem andre har lagret uten å dele — og ser dem under «
 serveren» på startsida. Så lenge modusen står på, ligger en dempet rød ramme rundt
 hele skjermen, med «Avslutt» øverst. Modusen ligger på økta: den gjelder bare
 nettleseren den ble slått på i, slår seg av selv etter åtte timer, og serveren
-skriver i loggen hver gang den slås på eller av.
+skriver i loggen hver gang den slås på eller av. En administrator har ikke
+modusen.
 
 En passnøkkel (passkey) er en snarvei til en bruker som alt finnes, ikke en måte
 for seg selv. Den som er logget inn, legger den til under «Innlogging» i menyen
@@ -1410,12 +1490,17 @@ Det er også dette som gjør oppryddingen billig: filer fra arrangementer som er
 over et år gamle slettes fra disk ved oppstart og deretter én gang i døgnet, uten
 at basen røres og uten noen `vacuum` etterpå. Radene blir liggende som
 historikk — en revisjon uten fil er en form serveren allerede kjenner, se
-`hasFile` i `api.ts`. Reglene står i `src/lib/opprydding.ts` og er de samme som
+`hasFile` i `ruter/versjoner.ts`. Reglene står i `src/lib/opprydding.ts` og er de samme som
 appen bruker på sin egen base; se [Gamle versjoner ryddes bort av seg
 selv](#gamle-versjoner-ryddes-bort-av-seg-selv). En Raspberry Pi kan stå i
 måneder uten omstart, så oppstarten alene ville ikke vært nok — og en cron-jobb
 ved siden av containeren ville vært en ting mer å sette opp, og en ting mer å
 glemme.
+
+Den samme jobben tar restene etter det som aldri ble ferdig eller er gått ut
+(`ryddRester` i `index.ts`): midlertidige filer fra avbrutte opplastinger
+(`*.tmp.<uuid>`, eldre enn et døgn), kart i kartarkivet som aldri fikk fila
+si, og utløpte økter og invitasjoner.
 
 ### Å dele et arrangement
 
@@ -1580,6 +1665,13 @@ logget inn, til verten gjør løpet offentlig (`lesNyttløp` i
 `lib/klokkelop.ts`; løp fra før valget fantes, beholder det de hadde).
 Klokka får vite det (`o` i oversikten) og sier «Del med klubben» i stedet
 for «Offentlig».
+
+Med en tjenestenøkkel kan et kartarkiv hos verten hente klokkeløpene, med
+navn, klubb, tider og spor, også fra et privat løp, og lista over
+arrangementene en person har tilgang til, med kartet og løypene (se «Et
+kartarkiv utenfor appen»). Erklæringen sier det når `TJENESTE_NOKKEL` er satt
+(`Personvernoppsett.tjenestenøkkel`), og at det som er hentet, ikke slettes
+der når det slettes her.
 
 Når en løper ber om innsyn eller sletting, søker administratoren på navnet
 eller Eventor-ID-en under «Innlogging» → «Innsyn og sletting for en løper …»
@@ -1770,6 +1862,224 @@ endret.
 kode og posisjon. Hver melding blir en vanlig status og flettes som fra en
 telefon, så en kø klokka har samlet uten dekning kan sendes når som helst, og
 gjerne to ganger.
+
+### Et kartarkiv utenfor appen
+
+Et kartarkiv hos verten (et eget system) kan bruke arrangementene som
+bakgrunnskart, og hente én løpers gjennomføring av et klokkeløp: kartet,
+løypa, strekktidene og GPS-sporet. Kartarkivet tegner løypene og sporene
+selv; herfra kommer bare data og et georeferert kartbilde uten løypetrykk.
+(Ikke det samme som kartarkivet i appen, `lib/kartarkiv.ts`.)
+
+**Arkivkartet tegnes av appen.** Serveren har verken georefereringen eller
+noe som tegner OCAD. Når noen som kan føre for laget (`kanFøreForLaget`), har
+et delt arrangement med kart og georeferering åpent, tegner appen ett JPEG
+av kartet (`useArkivkartSynk`, `src/lib/arkivkart.ts`): postene med 300 m
+rundt (`ARKIVKART_MARG_M`), rundet ut til et rutenett på 160 m
+(`arkivområde`), eller hele kartet når det ikke har poster. Oppløsningen er
+0,625 m/px når det går, ellers grovere så den lengste siden er høyst 4096
+piksler (`arkivkartstørrelse`), med JPEG-kvalitet 0,85 på hvit bunn.
+Arbeideren tegner det med meldingen `arkivkart`
+(`Utskriftsmotor.arkivkart`), og regner hjørnene med `overleggHjørner`.
+Merket (`fv`) regnes av kartversjonen, georefereringen og området, og appen
+spør `GET /api/events/:kode/arkivkart` (`{ fv }`, eller 404 med koden
+`ingen-arkivkart`) før den tegner. `PUT` samme sti (retten `felt`) tar
+`{ fv, bredde, hoyde, omrade: { minX, minY, maxX, maxY }, hjorner: { nw, ne,
+se, sw }, jpeg }`, med området i kartmillimeter, hjørnene som `[lat, lon]`
+og bildet i base64, høyst 8 MB (`MAKS_ARKIVKART_BYTE`), og erstatter det som
+var (tabellen `arkivkartbilde`). Et bilde som ikke lot seg tegne, prøves ikke
+igjen før merket endres, og en feil merkes ikke av resten av appen.
+
+Med området og hjørnene regner serveren kartmillimeter om til WGS84 uten
+projeksjonskode (`mmTilWgs84`, bilineært mellom hjørnene): det er slik
+løypene til et arrangement får posisjoner. Uten arkivkart har de ingen.
+
+**Rutene for kartarkivet** (`server/src/ruter/arkivkart.ts`) er bare for
+tjenestenøkkelen (`Authorization: Bearer <TJENESTE_NOKKEL>`): uten innlogging
+401, innlogget på annen måte 403. Parameterne heter ikke `:kode`, så sjekken
+av nivået i et arrangement i `lukket` ikke slår inn.
+
+- `GET /api/klokkelop/:lopskode/eksport` gir klokkeløpet med den sekssifrede
+  løpskoden som JSON:
+
+  ```json
+  {
+    "versjon": 1,
+    "kode": "123456",
+    "tittel": "Trening tirsdag",
+    "arrangement": "Sommercup 4",
+    "dato": "2026-07-29",
+    "offentlig": true,
+    "kanSes": true,
+    "kart": { "bredde": 3000, "hoyde": 2000,
+              "hjorner": { "nw": [59.91, 10.69], "ne": [59.91, 10.71],
+                           "se": [59.89, 10.71], "sw": [59.89, 10.69] } },
+    "loyper": [{ "id": "A", "navn": "A", "lengde": 3200, "poengloep": false,
+                 "poster": [["S1", 59.9, 10.7, "s"], ["31", 59.901, 10.7, "p"], ["F1", 59.9, 10.7, "m"]],
+                 "stemplingsposter": ["31", "F1"] }],
+    "resultater": [{ "id": "…", "navn": "Kari Nordmann", "klubb": "Heimby OK", "loype": "A",
+                     "start": 1762365600, "tider": [123, 456], "ferdig": true, "spor": true }]
+  }
+  ```
+
+  `dato` er arrangementets dato, ellers dagen løpet ble laget (norsk tid).
+  `kart` er arkivkartet til arrangementet løpet hører til, `null` til det
+  finnes. `tider` er sekunder fra start (`start`, sekunder siden 1970) til
+  hver kode i `stemplingsposter`, `null` uten stempling; posisjonen står ved
+  koden i `poster`. `klubb` er `null` når løperen ikke har oppgitt noen. Alle
+  resultatene er med, også brikketidene fra Eventor og spor fra filer, hver
+  med sin egen `id`.
+- `GET /api/klokkelop/:lopskode/eksport/kart.jpg` gir arkivkartet (404 før det
+  finnes).
+- `GET /api/klokkelop/:lopskode/eksport/spor/:resultatId.gpx` gir sporet til
+  et resultat som GPX (`.gpx` er valgfritt), 404 uten spor.
+- `GET /api/tjeneste/eventor/:personId/arrangementer` gir arrangementene
+  personen med den person-id-en i Eventor står i tilgangslista til (et
+  hvilket som helst nivå utenom «ingen», som i «På serveren» i appen). Rollen
+  gir ingenting: en administrator uten plass i lista får dem ikke. En ukjent
+  person får en tom liste, ikke 404. Det som ligger i papirkurven, er ikke med.
+
+  ```json
+  { "arrangementer": [
+    { "kode": "ABCD-EFGH", "tittel": "Sommercup 4", "dato": "2026-07-29",
+      "kart": { "bredde": 3000, "hoyde": 1500, "hjorner": { "nw": [59.91, 10.69], "…": "…" } },
+      "loyper": [{ "id": "A", "navn": "A", "lengde": 2400,
+                   "poster": [["S1", 59.91, 10.69, "s"], ["31", 59.9, 10.7, "p"], ["F1", 59.89, 10.71, "m"]] }] }
+  ] }
+  ```
+
+  `kode` er delingsnøkkelen, `dato` `null` når arrangementet ikke har noen.
+  Løypene er fra versjonen i bruk (den `iof.xml` gir), med postene i WGS84
+  regnet med arkivkartet; uten arkivkart er `kart` `null` og `loyper` tom.
+- `GET /api/tjeneste/eventor/:personId/arrangementer/:kode/arkivkart.jpg` gir
+  arkivkartet, men bare når personen har tilgang til arrangementet; ellers 404.
+
+**Kartene i kartarkivet i appen** kan også brukes der, til engangsløyper
+(under). Serveren har ingen bilder av dem: et bilde av kartet tegner appen
+hos personen som legger løypa, når den sendes, med løypa på (eller uten, når
+ingen løype er lagt). Bakgrunnsbildene en administrator tegnet før
+(`kartarkivbilde`), er borte; tabellen slettes ved oppstart.
+
+Hvilke kart en Eventor-person får, avgjøres av tilgangen hen har i
+kartarkivet her (`kartarkivFor` i `api.ts`, med `serKart`): en administrator
+får alle kartene, et medlem med retten til kartarkivet de som er lagt ut til
+alle og er georeferert, og andre ingen. Personen må dessuten fortsatt være
+medlem i klubben: stå i medlemslista (`Medlemsliste`, fra Eventor), eller,
+uten medlemsliste eller når Eventor ikke svarer, ha logget inn med Eventor
+her. Den som aldri har vært innom, har ingen bruker og får ingen kart.
+
+- `GET /api/tjeneste/eventor/:personId/kartarkiv` gir kartene for et medlem,
+  ellers en tom liste:
+
+  ```json
+  { "kart": [
+    { "id": "6f1c…", "navn": "Kolsås", "beskrivelse": "", "malestokk": 10000,
+      "omriss": [[10.48, 59.91], [10.52, 59.91], [10.52, 59.93]] }
+  ] }
+  ```
+
+  `omriss` er `[lon, lat]` som i appen, `malestokk` `null` når fila ikke sier
+  det.
+
+**Engangsløyper** (`src/lib/engangsloype.ts`, `server/src/engangsloyper.ts`,
+`server/src/ruter/engangsloyper.ts`): et medlem legger en løype på et kart fra
+kartarkivet her, og kartarkivet får den med en gang, uten at det lages noe
+arrangement på serveren. Det settes i gang fra kartarkivet, aldri fra appen:
+
+1. Kartarkivet bestiller med tjenestenøkkelen:
+   `POST /api/tjeneste/eventor/:personId/engangsloyper` med
+   `{ "kart": "<id>", "tittel": "Intervaller", "tilbake": "https://…" }`.
+   Personen må være medlem og kartet med i lista over (ellers 404), `tittel`
+   høyst 200 tegn (tom gir navnet på kartet) og `tilbake` en hel http(s)-adresse
+   på høyst 500 tegn (ellers 400). Svaret er `201 { "id": "<22 tegn>", "sti":
+   "/engangsloype/<id>" }`; id-en er 128 tilfeldige bit i base64url.
+2. Kartarkivet sender personen til `<SERVER_URL>/engangsloype/<id>`. Uten
+   innlogging står innloggingssida på den adressen, og appen åpner seg der
+   etterpå. Appen henter bestillingen (`GET /api/engangsloyper/:id`: `{ id,
+   kart, tittel, tilbake, sendt }`, bare for brukeren som har Eventor-id-en,
+   ellers 404) og kartfila (`GET /api/kartarkiv/:id/fil`, som brukeren får
+   uten kartarkivet så lenge bestillingen står, men alltid låst: uten
+   filnavn og med `no-store`). Den lager et arrangement på enheten
+   (`lagEngangsarrangement`: dagens dato, tittelen, bare Løyper,
+   `StoredEvent.engangsløype`), med kartet låst uansett retten til
+   kartfilene (`MapRevision.låst`), og åpner det. Det deles aldri: «Del»,
+   «Del med klubben» og klokka står ikke, og `delDette` avviser.
+3. Linja over kartet har «Send til kartarkivet», «Beskjær kartet» og
+   «Avbryt». «Beskjær kartet» åpner det vanlige verktøyet for
+   arbeidsområdet (`startBeskjæring`, `StoredEvent.kartkropp`), og står det
+   som «Endre beskjæring» når kartet er beskåret. Sendingen
+   (`sendEngangsløypene` i `lib/engangsarrangement.ts`) regner postene i hver
+   løype om til WGS84 med georefereringen som gjelder (`engangsløyperFra`,
+   som klokkeløpene), og tegner et bilde av hver løype i utskriftsarbeideren
+   (meldingen `løypebilde`, `Utskriftsmotor.løypebilde`): kartfeltet med
+   løypetrykket nøyaktig som utskriften tegner det (`løypetegning`: de samme
+   symbolene, numrene, strekkene, kuttene og de hvite feltene som dekker
+   terreng), men uten arket rundt — ingen ramme, tittel, tegnforklaring,
+   postbeskrivelse eller marg (`engangsside` i `lib/trykk/engangsbilder.ts`,
+   som bare tar med `kartfaste` layout). Feltet er utsnittet løypa får på
+   arket i Utskrift (husket på enheten, ellers fra løypefila, ellers
+   standardarket), utvidet så alle postene står med 15 mm luft på arket.
+   Er kartet beskåret, er arbeidsområdet hele bildet i stedet, for alle
+   løypene og for kartet uten løyper (`engangsområde` i `lib/engangsloype.ts`):
+   det brukeren har valgt å ta med;
+   dreining, speiling, rundt kart og maskering er aldri med. Bildet tegnes med
+   10 piksler per kartmillimeter (`ENGANGSBILDE_PX_PER_MM`, omtrent 254 dpi i
+   kartets målestokk), tynnere når den lengste siden ellers går over 8192
+   piksler eller bildet over 40 megapiksler (`engangsbildestørrelse`), som
+   JPEG med kvalitet 0,88 på hvit bunn. Hjørnene er hjørnene til området
+   bildet dekker i hele piksler, regnet gjennom georefereringen som gjelder
+   (`overleggHjørner`). Et bilde nettleseren ikke klarer å tegne, eller som
+   blir over 25 MB, prøves med 16 og så 6 megapiksler. Uten løyper sendes ett
+   bilde av hele kartet (eller arbeidsområdet) uten påtrykk, med id-en `kart` (`HELE_KARTET`), `navn`
+   tom, `lengde` 0, `poengloep` usann og ingen poster.
+
+   Hvert bilde lastes opp for seg, med en gang det er tegnet:
+   `PUT /api/engangsloyper/:id/bilder/:loype` med rått JPEG i kroppen
+   (`Content-Type: image/jpeg`, ellers 415; over 25 MB 413). Serveren sjekker
+   at det er et JPEG, leser bredden og høyden av rammehodet (`jpegMål` i
+   `lib/arkivkart.ts`; over 8192 piksler på en side eller 40 megapiksler gir
+   400), lagrer det i tabellen `engangsbilder` og svarer `{ bredde, hoyde }`.
+   Løype-id-en er `^[\w-]{1,64}$` (en id fra løypefila som ikke er det, får
+   `loype-<n>`); et nytt bilde av samme løype erstatter det forrige, og en
+   engangsløype har høyst 50 bilder (ellers 400 med koden
+   `for-mange-bilder`). Så sendes løypene:
+   `PUT /api/engangsloyper/:id/loyper` med `{ "loyper": [...] }`, hver med
+   `bilde: { bredde, hoyde, hjorner: { nw, ne, se, sw } }` (høyst 50 løyper
+   med 200 poster, hver id én gang). Serveren avviser (400) når en løype
+   mangler et opplastet bilde (`mangler-bilde`), når bredden eller høyden
+   ikke er den fila har (`feil-bildestorrelse`), eller når hjørnene ikke kan
+   være et kart (mer enn 0,5° mellom dem). Et nytt sending erstatter det
+   forrige, og bildene av løyper som ikke er med lenger, slettes. Mens det
+   tegnes og lastes opp, står det i linja hva som skjer. Går noe galt, står
+   arrangementet og feilen vises, så det kan sendes på nytt; ellers slettes
+   arrangementet på enheten, og appen går til `tilbake`. «Avbryt» gjør det
+   samme uten å sende.
+4. Kartarkivet henter løypene med `GET /api/tjeneste/engangsloyper/:id`:
+
+   ```json
+   { "id": "…", "kart": "6f1c…", "tittel": "Intervaller", "sendt": true,
+     "loyper": [{ "id": "1", "navn": "Kort", "lengde": 1800, "poengloep": false,
+                  "poster": [["S1", 59.92, 10.49, "s"], ["31", 59.921, 10.495, "p"], ["F1", 59.922, 10.5, "m"]],
+                  "bilde": { "bredde": 3000, "hoyde": 2000,
+                             "hjorner": { "nw": [59.93, 10.48], "ne": [59.93, 10.52],
+                                          "se": [59.91, 10.52], "sw": [59.91, 10.48] } } }] }
+   ```
+
+   Hver løype har samme form som i `loyper` i eksporten av et klokkeløp, uten
+   `stemplingsposter`, og med `bilde`; `loyper` er tom til `sendt` er sann.
+   Hjørnene er `[lat, lon]` for øverst til venstre, øverst til høyre, nederst
+   til høyre og nederst til venstre i bildet. Bildet hentes med
+   `GET /api/tjeneste/engangsloyper/:id/bilder/:loype.jpg` (`image/jpeg`,
+   `no-store`; 404 uten bilde). Så sletter kartarkivet bestillingen:
+   `DELETE /api/tjeneste/engangsloyper/:id` (204, også når den ikke finnes),
+   som også sletter bildene. Alle tre er bare for tjenestenøkkelen; en
+   bestilling som ikke finnes eller er gått ut, gir 404.
+
+En bestilling står høyst et døgn (`ENGANGSLØYPE_LEVETID_MS`): det som er
+eldre, slettes med bildene når noen spør, og av oppryddingen; appen sletter et
+arrangement for en bestilling som er gått ut, ved oppstart. Id-en står i
+stien, ikke i fragmentet som delingsnøkkelen: den gir ingenting uten
+innloggingen til personen den er bestilt for.
 
 ### Delelenka
 
@@ -1967,7 +2277,8 @@ src/lib/
 
 server/src/
   index.ts        prosessen: /api/* og den bygde appen
-  api.ts          endepunktene
+  api.ts          oppsettet, KREVER og GJEST, og konteksten rutene får
+  ruter/          endepunktene, én fil per ansvarsområde (se under)
   auth.ts         passordet, og kapselen som godkjenner en enhet
   innlogging.ts   sida en enhet som ikke er godkjent møter
   store.ts        SQLite for metadata, filer på disk
@@ -1975,6 +2286,39 @@ server/src/
   varsel.ts       pingene til arrangørsystemet: ny løypeversjon, og endret poststatus
   http.ts         ruter, kropp og svar — uten rammeverk
 ```
+
+### Rutene på serveren
+
+`byggRuter` i `server/src/api.ts` lager én kontekst (`byggKontekst`, typen
+`Rutekontekst`) med lagrene, `lukket` og `krev`, og hjelperne flere områder
+bruker, og gir den til hver modul i `server/src/ruter/`. En modul er en
+funksjon som tar konteksten og legger rutene sine:
+
+| Fil | Rutene |
+| --- | --- |
+| `innlogging.ts` | helsesjekken, økta, logg inn og ut, gjestekapselen, superadmin, passordbyttet og passnøklene |
+| `personvern.ts` | innsyn og sletting per løper (`/api/personvern`) |
+| `brukere.ts` | de lokale brukerne og invitasjonene |
+| `klubb.ts` | klubbens fargeoppsett, klubbprofilen, logoene og sponsorene |
+| `kartarkiv.ts` | kartarkivet |
+| `arrangement.ts` | `/api/konfig`, og å opprette, hente og endre et arrangement |
+| `tilgang.ts` | tilgangene, medlemslista, «mine arrangementer», administratorenes oversikt og forespørsler, og gjestelenkene |
+| `kartrapporter.ts` | rapportene til karttegneren |
+| `felt.ts` | status, kommentarer med vedlegg, posisjoner og loggspor, hvem som er inne, oppgavene |
+| `lopsspor.ts` | løpssporene til avspilling |
+| `klokke.ts` | Garmin-klokka: koblingen, oppsettet, kartbildene, pakka og det klokka sender |
+| `klokkelop.ts` | klokkeløpene, det klokka henter og sender i et løp, og sidene under `/lop` |
+| `sider.ts` | `/personvern` og `/kildekode` |
+| `versjoner.ts` | georefereringen og versjonene av kart og løyper |
+| `eksport.ts` | IOF XML og utkastene av klasseplanen |
+| `arkivkart.ts` | arkivkartet, og det et kartarkiv henter med tjenestenøkkelen: klokkeløpene og arrangementene til en Eventor-person |
+| `felles.ts` | tak for kroppene og rene hjelpere flere moduler bruker |
+
+`KREVER` og `GJEST` står samlet i `api.ts`, ikke ved rutene: de er hele svaret
+på hvem som får gjøre hva. En hjelper som bare én modul bruker, står i
+modulen; trenger en modul til den, flyttes den til konteksten. Serveren kjøres
+rett av Node, så importene har `.ts`-endelse, og konteksten importeres som
+type (`import type { Rutekontekst } from '../api.ts'`).
 
 ## Tester
 
