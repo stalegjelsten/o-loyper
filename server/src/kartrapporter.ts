@@ -61,10 +61,15 @@ export class Kartrapportlager {
     if (rad && rad.event_id !== eventId) return { ok: false, rapport: null }
     const står = rad ? (JSON.parse(rad.payload) as Kartrapport) : null
     if (står ? står.endret !== forrige : forrige !== undefined) return { ok: false, rapport: står }
+    let tid = this.#nå().getTime()
+    if (står) {
+      const forrigeTid = Date.parse(står.endret)
+      if (Number.isFinite(forrigeTid) && tid <= forrigeTid) tid = forrigeTid + 1
+    }
     const ny: Kartrapport = {
       ...rapport,
       opprettet: står?.opprettet ?? rapport.opprettet,
-      endret: this.#nå().toISOString(),
+      endret: new Date(tid).toISOString(),
     }
     if (av) ny.endretAv = av
     else delete ny.endretAv

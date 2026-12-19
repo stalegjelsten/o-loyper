@@ -1,4 +1,5 @@
 import { BareLes } from './BareLes'
+import { Dialog } from './Dialog'
 import { Check, ChevronDown, MessageSquare, NotebookPen, Pencil, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -14,7 +15,7 @@ import {
   type BeskrivelsesForslag,
   type Kartindeks,
 } from '../lib/kartgjenkjenning'
-import { KIND_LABEL, endretKode, visningskode } from '../lib/control'
+import { KIND_LABEL, endretKode, erEndretBeskrivelse, visningskode } from '../lib/control'
 import { beskrivPost } from '../lib/merking'
 import {
   STATE_LABEL,
@@ -46,7 +47,7 @@ import { norskDato } from '../lib/eksport'
 import { enheterPå } from '../lib/postoversikt'
 import { kreverKode } from '../lib/streng'
 import { KodeDialog } from './KodeDialog'
-import { ArkHank, Portal } from './Ark'
+import { ArkHank } from './Ark'
 import { Symbol, SymbolPicker } from './SymbolPicker'
 import type {
   Control,
@@ -138,6 +139,8 @@ export interface ControlSheetProps {
   /** Ny status. `kode` følger med når enheten viste seg å ha en annen kode. */
   onSetState: (state: ControlState, kode?: string) => void
   onEditDescriptions: (descriptions: DescriptionEntry[]) => void
+  /** Tar bort beskrivelsen rettet i felt, så løypefilas gjelder igjen. */
+  onResetDescriptions: () => void
   /** Ny postkode, eller undefined for å gå tilbake til løypefilas. */
   onEditCode: (code: string | undefined) => void
   /** Endrer utstyret posten trenger: antall enheter, stativ eller fot. */
@@ -206,6 +209,7 @@ export function ControlSheet({
   onResetPosition,
   onSetState,
   onEditDescriptions,
+  onResetDescriptions,
   onEditCode,
   onUtstyr,
   onAvkryss,
@@ -689,9 +693,17 @@ export function ControlSheet({
         key={`descriptiongrid-${control.id}`}
         descriptions={descriptions}
         forslag={forslag}
-        hurtigtaster="full"
+        hurtigtaster={bareLes ? undefined : 'full'}
         onChange={onEditDescriptions}
       />
+
+      {!bareLes && erEndretBeskrivelse(control, status) && (
+        <div className="knapperad">
+          <button onClick={onResetDescriptions}>
+            Tilbakestill beskrivelsen
+          </button>
+        </div>
+      )}
 
       {!bareLes && (
       <p className="hurtigtast-hint">
@@ -874,15 +886,8 @@ function AnnenDialog({
   const tilbyAv = forbi >= 2
 
   return (
-    <Portal>
-      <div className="overlegg" onClick={onAvbryt}>
-        <div
-          className="dialog"
-          role="dialog"
-          aria-label="Kontrollen skal gjøres av en annen"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <ArkHank onClose={onAvbryt} />
+    <Dialog label="Kontrollen skal gjøres av en annen" onClose={onAvbryt}>
+      <ArkHank onClose={onAvbryt} />
           <h2>{merkTekst(mål)}?</h2>
 
           <p>{påminnelse(mål, nårTekst(arbeidet.at))}</p>
@@ -908,9 +913,7 @@ function AnnenDialog({
             )}
             <button onClick={onAvbryt}>Avbryt</button>
           </div>
-        </div>
-      </div>
-    </Portal>
+    </Dialog>
   )
 }
 
@@ -1021,15 +1024,8 @@ function OppgaveDialog({
   const igjen = liste.filter((o) => !erAvkrysset(status, o.id)).length
 
   return (
-    <Portal>
-      <div className="overlegg" onClick={onAvbryt}>
-        <div
-          className="dialog"
-          role="dialog"
-          aria-label="Sjekkpunkter som ikke er huket av"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <ArkHank onClose={onAvbryt} />
+    <Dialog label="Sjekkpunkter som ikke er huket av" onClose={onAvbryt}>
+      <ArkHank onClose={onAvbryt} />
           <h2>{merkTekst(mål)}?</h2>
 
           <p>{gjenstårTekst(igjen, mål)}</p>
@@ -1055,9 +1051,7 @@ function OppgaveDialog({
             </button>
             <button onClick={onAvbryt}>Avbryt</button>
           </div>
-        </div>
-      </div>
-    </Portal>
+    </Dialog>
   )
 }
 
@@ -1596,10 +1590,11 @@ export function DescriptionGrid({
   forslag?: BeskrivelsesForslag[]
   /**
    * «full»: C–H åpner kolonne, Shift+C–H tømmer kolonne, 1–3 velger forslag
-   * (vanlig controlcheck-modus). «forslag»: bare 1–3, så løypeleggerens egne
-   * bokstavtaster får stå i fred.
+   * (postpanelet i Poster). «skift»: Shift+C–H åpner kolonne og 1–3 velger
+   * forslag, så løypeleggerens egne bokstavtaster (C, D, E, F, G, H) får stå
+   * i fred; en kolonne tømmes der i symbolvelgeren.
    */
-  hurtigtaster?: 'full' | 'forslag'
+  hurtigtaster?: 'full' | 'skift'
   onChange: (d: DescriptionEntry[]) => void
 }) {
   const [redigerer, setRedigerer] = useState<DescriptionBox | null>(null)
@@ -1627,13 +1622,17 @@ export function DescriptionGrid({
       return
     }
 
-    if (hurtigtaster !== 'full') return
     const bokstav = e.key.toUpperCase() as DescriptionBox
-    if (KOLONNETASTER.includes(bokstav)) {
+    if (!KOLONNETASTER.includes(bokstav)) return
+    if (hurtigtaster === 'skift') {
+      if (!e.shiftKey) return
       e.preventDefault()
-      if (e.shiftKey) oppdater(bokstav, null)
-      else setRedigerer(bokstav)
+      setRedigerer(bokstav)
+      return
     }
+    e.preventDefault()
+    if (e.shiftKey) oppdater(bokstav, null)
+    else setRedigerer(bokstav)
   }
 
   useEffect(() => {
@@ -1653,7 +1652,13 @@ export function DescriptionGrid({
               key={box}
               className="rute"
               onClick={() => setRedigerer(box)}
-              title={`Kolonne ${box} — ${KOLONNE_NAVN[box]}${hurtigtaster === 'full' ? ` (${box}, Shift+${box} tøm)` : ''}`}
+              title={`Kolonne ${box} — ${KOLONNE_NAVN[box]}${
+                hurtigtaster === 'full'
+                  ? ` (${box}, Shift+${box} tøm)`
+                  : hurtigtaster === 'skift'
+                    ? ` (Shift+${box})`
+                    : ''
+              }`}
               aria-label={`${KOLONNE_NAVN[box]}, kolonne ${box}${
                 entry ? `: ${entry.ref}` : ', tom'
               }`}

@@ -1,3 +1,4 @@
+import { inflateSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
 import { beregnBeskrivelsesSider, beskrivelsesPdf } from './beskrivelsesPdf'
 import type { Control, Course, EventData } from '../types'
@@ -77,5 +78,21 @@ describe('beskrivelsesPdf', () => {
       expect(res.sider).toBeGreaterThanOrEqual(1)
       expect(res.advarsler).toEqual([])
     }
+  })
+
+  it('tegner hvit bunn før svart postbeskrivelse så teksten ikke dekkes over', async () => {
+    const res = await beskrivelsesPdf(lagEvent(3), {
+      løyper: [{ løypeId: '1', kopier: 1 }],
+      ruteMm: 6,
+      modus: 'symboler',
+    })
+    const rå = Buffer.from(res.pdf)
+    const strømStart = rå.indexOf(Buffer.from('stream\n')) + 'stream\n'.length
+    const strømSlutt = rå.indexOf(Buffer.from('\nendstream'), strømStart)
+    const innhold = inflateSync(rå.subarray(strømStart, strømSlutt)).toString('latin1')
+    const hvit = innhold.indexOf('0 0 0 0 k')
+    const svart = innhold.indexOf('0 0 0 1 k')
+    expect(hvit).toBeGreaterThanOrEqual(0)
+    expect(svart).toBeGreaterThan(hvit)
   })
 })

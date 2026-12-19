@@ -27,7 +27,8 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
-      - run: npm test
+      # Med dekning, så tersklene i vitest.config.ts holdes.
+      - run: npm run test:coverage
       - run: npm run build
 
   docker:
@@ -46,7 +47,11 @@ jobs:
         run: docker build -t o-loyper:ci .
       - name: Serveren starter og svarer
         run: |
-          docker run -d --name o-loyper -p 8080:8080 -e APP_PASSORD=bare-for-ci o-loyper:ci
+          # Med den samme herdingen som compose-filene: skrivebeskyttet
+          # filsystem utenom datavolumet og /tmp, og ingen kapabiliteter.
+          docker run -d --name o-loyper -p 8080:8080 -e APP_PASSORD=bare-for-ci \
+            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
+            o-loyper:ci
           for i in $(seq 1 30); do
             curl -fsS http://127.0.0.1:8080/api/helse && exit 0
             sleep 1

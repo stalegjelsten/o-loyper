@@ -68,6 +68,8 @@ const erObjekt = (v: unknown): v is Record<string, unknown> => Boolean(v) && typ
 const erTall = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const erNavn = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 200
 
+const GYLDIGE_PAPIR = new Set(['a4-stående', 'a4-liggende', 'a3-stående', 'a3-liggende', 'utsnitt'])
+
 function lesUtgave(v: unknown): DeltUtgave {
   if (!erObjekt(v) || !erNavn(v.id) || !erNavn(v.navn)) throw new Error('En utgave mangler id eller navn.')
   const valg = v.valg
@@ -78,7 +80,7 @@ function lesUtgave(v: unknown): DeltUtgave {
     valg.målestokk <= 0 ||
     typeof valg.papir !== 'string' ||
     // Arket i løypefila er løypas eget; en utgave har alltid sitt.
-    valg.papir === 'fil'
+    !GYLDIGE_PAPIR.has(valg.papir)
   ) {
     throw new Error(`Utgaven «${v.navn}» har ikke et gyldig ark.`)
   }

@@ -77,10 +77,10 @@ export interface PostoversiktDialogProps extends OversiktArg {
   steg: ControlState[]
   /** Navnene appen har sett, som forslag. Se `kjenteNavn` i lib/tildeling.ts. */
   kjenteNavn: string[]
-  /** Gir et trinn på hver av postene til noen, eller frigir det. */
-  onTildel: (controlIds: string[], trinn: ControlState, navn?: string) => void
-  /** Setter samme status på hver av postene. */
-  onSettStatus: (controlIds: string[], state: ControlState) => void
+  /** Gir et trinn på hver av postene til noen, eller frigir det. Uten: kan bare leses. */
+  onTildel?: (controlIds: string[], trinn: ControlState, navn?: string) => void
+  /** Setter samme status på hver av postene. Uten: kan bare leses. */
+  onSettStatus?: (controlIds: string[], state: ControlState) => void
   /** Taggene som er kjent i arrangementet, som forslag. Se lib/tagger.ts. */
   kjenteTagger?: string[]
   /** Setter en tagg på hver av postene, eller tar den av. Uten: taggene kan bare leses. */
@@ -296,7 +296,7 @@ export function PostoversiktDialog({
   }
 
   const fordel = (til?: string) => {
-    if (valgt.size === 0) return
+    if (valgt.size === 0 || !onTildel) return
     onTildel([...valgt], trinn, til)
     tømUtvalg()
     setNavn('')
@@ -310,7 +310,7 @@ export function PostoversiktDialog({
   }
 
   const settStatus = () => {
-    if (valgt.size === 0) return
+    if (valgt.size === 0 || !onSettStatus) return
     onSettStatus([...valgt], nyStatus)
     tømUtvalg()
   }
@@ -471,23 +471,25 @@ export function PostoversiktDialog({
             {/* Statusen settes på hele utvalget på én gang. Det er runden som
                 faktisk skjer: fire poster ble hentet inn samtidig, og å måtte
                 åpne hver av dem i kartet for å si det er fire omveier. */}
-            <fieldset className="fordel-gruppe">
-              <legend>Sett status på postene</legend>
-              <select
-                value={nyStatus}
-                onChange={(e) => setNyStatus(e.target.value as ControlState)}
-                aria-label="Status"
-              >
-                {['problem', ...steg].map((s) => (
-                  <option key={s} value={s}>
-                    {STATE_LABEL[s as ControlState]}
-                  </option>
-                ))}
-              </select>
-              <button className="primar" onClick={settStatus}>
-                Sett status
-              </button>
-            </fieldset>
+            {onSettStatus && (
+              <fieldset className="fordel-gruppe">
+                <legend>Sett status på postene</legend>
+                <select
+                  value={nyStatus}
+                  onChange={(e) => setNyStatus(e.target.value as ControlState)}
+                  aria-label="Status"
+                >
+                  {['problem', ...steg].map((s) => (
+                    <option key={s} value={s}>
+                      {STATE_LABEL[s as ControlState]}
+                    </option>
+                  ))}
+                </select>
+                <button className="primar" onClick={settStatus}>
+                  Sett status
+                </button>
+              </fieldset>
+            )}
 
             {/* «Hardt underlag» på seks poster er ett håndgrep her, framfor
                 seks turer innom postpanelet. */}
@@ -521,46 +523,48 @@ export function PostoversiktDialog({
               </fieldset>
             )}
 
-            <fieldset className="fordel-gruppe">
-              <legend>Gi en oppgave til noen</legend>
-              <select
-                value={trinn}
-                onChange={(e) => setTrinn(e.target.value as ControlState)}
-                aria-label="Oppgave"
-              >
-                {fordelbare.map((s) => (
-                  <option key={s} value={s}>
-                    {oppgaveTekst(s)}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                list="oversikt-navn"
-                value={navn}
-                placeholder="Navn"
-                onChange={(e) => setNavn(e.target.value)}
-                onKeyDown={(e) =>
-                  e.key === 'Enter' && navn.trim() && fordel(navn.trim())
-                }
-                aria-label="Hvem"
-              />
-              <datalist id="oversikt-navn">
-                {kjenteNavn.map((n) => (
-                  <option key={n} value={n} />
-                ))}
-              </datalist>
-              <button
-                className="primar"
-                disabled={!navn.trim()}
-                onClick={() => fordel(navn.trim())}
-              >
-                Gi oppgaven
-              </button>
-              {/* Å frigi er like ofte det man vil: en fordeling som viste seg
-                  feil, skal kunne tas tilbake uten å måtte gjettes bort. */}
-              <button onClick={() => fordel(undefined)}>Frigi</button>
-            </fieldset>
+            {onTildel && (
+              <fieldset className="fordel-gruppe">
+                <legend>Gi en oppgave til noen</legend>
+                <select
+                  value={trinn}
+                  onChange={(e) => setTrinn(e.target.value as ControlState)}
+                  aria-label="Oppgave"
+                >
+                  {fordelbare.map((s) => (
+                    <option key={s} value={s}>
+                      {oppgaveTekst(s)}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  list="oversikt-navn"
+                  value={navn}
+                  placeholder="Navn"
+                  onChange={(e) => setNavn(e.target.value)}
+                  onKeyDown={(e) =>
+                    e.key === 'Enter' && navn.trim() && fordel(navn.trim())
+                  }
+                  aria-label="Hvem"
+                />
+                <datalist id="oversikt-navn">
+                  {kjenteNavn.map((n) => (
+                    <option key={n} value={n} />
+                  ))}
+                </datalist>
+                <button
+                  className="primar"
+                  disabled={!navn.trim()}
+                  onClick={() => fordel(navn.trim())}
+                >
+                  Gi oppgaven
+                </button>
+                {/* Å frigi er like ofte det man vil: en fordeling som viste seg
+                    feil, skal kunne tas tilbake uten å måtte gjettes bort. */}
+                <button onClick={() => fordel(undefined)}>Frigi</button>
+              </fieldset>
+            )}
           </div>
         )}
 
@@ -668,7 +672,10 @@ export function PostoversiktDialog({
                     <th scope="row">
                       <button
                         className="lenkeknapp"
-                        onClick={() => trykkRad(rad.controlId)}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          trykkRad(rad.controlId)
+                        }}
                       >
                         {rad.kode}
                       </button>

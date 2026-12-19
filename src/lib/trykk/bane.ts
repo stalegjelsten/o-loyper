@@ -258,6 +258,51 @@ export function punktVed(
   return { x: p.x[i]! + dx * t, y: p.y[i]! + dy * t, vinkel: Math.atan2(dy, dx) }
 }
 
+/**
+ * Hvor lang bit av linja hovedretningen regnes over, i kartets millimeter.
+ * Et stup kortere enn dette får én retning for alle taggene; på et lengre
+ * glattes svingene ut over så mye linje.
+ */
+export const HOVEDRETNING_MM = 4
+
+/**
+ * Retningen taggen ved lengden `s` skal stå vinkelrett på, i radianer som
+ * `punktVed`.
+ *
+ * Retningen er korden over en bit på `vindu` millimeter rundt taggen
+ * (skjøvet inn når den ville gått forbi en ende), men bare der linja buer
+ * bort fra taggene: der står taggene på innsiden av svingen og ville møttes.
+ * Buer linja mot taggene, som et stup rundt en knaus med taggene utover,
+ * stråler de ut fra buen, slik de skal, og står vinkelrett på stykket der
+ * de står. `side` er siden taggene står på, i symbolets rom: fortegnet til
+ * y i elementene (positiv y er venstre for linja, slik `tegnElementer`
+ * dreier dem); 0 når den ikke er kjent, og da gjelder korden overalt.
+ *
+ * Svinger biten så mye at korden er under halvparten av lengden (en U),
+ * betyr korden ikke noe, og retningen der taggen står, brukes som før.
+ */
+export function hovedretning(p: Polylinje, s: number, side = 0, vindu = HOVEDRETNING_MM): number {
+  const total = p.s[p.s.length - 1]!
+  const her = punktVed(p, s)
+  if (total <= 0) return her.vinkel
+  const bredde = Math.min(vindu, total)
+  const fra = Math.min(Math.max(s - bredde / 2, 0), total - bredde)
+  const a = punktVed(p, fra)
+  const b = punktVed(p, fra + bredde)
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const korde = Math.hypot(dx, dy)
+  if (korde < bredde / 2) return her.vinkel
+  if (side !== 0) {
+    // Hvor midten av biten ligger i forhold til korden: på taggenes side
+    // buer linja mot dem, og de stråler ut.
+    const m = punktVed(p, fra + bredde / 2)
+    const utbuling = (dx * (m.y - a.y) - dy * (m.x - a.x)) / korde
+    if (utbuling * side > 0) return her.vinkel
+  }
+  return Math.atan2(dy, dx)
+}
+
 /** Legger biten av linja mellom to lengder til en bane, som en egen delbane. */
 export function utdrag(p: Polylinje, fra: number, til: number, ut: Bane): void {
   const total = p.s[p.s.length - 1]!

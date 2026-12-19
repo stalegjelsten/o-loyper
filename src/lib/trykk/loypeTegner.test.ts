@@ -229,6 +229,51 @@ describe('tegnLøype: strekk og numre', () => {
   })
 })
 
+describe('tegnLøype: oversikten over alle gaflingene', () => {
+  const poster = [
+    post('s', 'start', 0, 0),
+    post('a', 'normal', 30, 0, '31'),
+    post('b', 'normal', 60, -20, '32'),
+    post('c', 'normal', 60, 20, '33'),
+    post('d', 'normal', 90, 0, '34'),
+    post('m', 'finish', 120, 0),
+  ]
+  const gafling = { type: 'gafling' as const, sluttLedd: 'l5', greiner: ['l2', 'l2b'] }
+  const løype: Course = {
+    id: '1',
+    name: 'A',
+    controlIds: ['s', 'a', 'b', 'd', 'm'],
+    lengthM: 1800,
+    førsteLedd: 'l1',
+    ledd: [
+      { id: 'l1', postId: 's', neste: 'l2' },
+      { id: 'l2', postId: 'a', neste: 'l3', gafling },
+      { id: 'l2b', postId: 'a', neste: 'l4', gafling },
+      { id: 'l3', postId: 'b', neste: 'l5' },
+      { id: 'l4', postId: 'c', neste: 'l5' },
+      { id: 'l5', postId: 'd', neste: 'l6' },
+      { id: 'l6', postId: 'm' },
+    ],
+  }
+  const event = arrangement({ controls: poster, courses: [løype] })
+
+  it('setter ikke nummer på postene i en grein, bare på dem alle løper', () => {
+    const { liste } = tegn(event, { løype })
+    const alle = [...liste.lag.values()].flatMap(tekster).map((t) => t.linjer[0])
+    expect(alle.sort()).toEqual(['1', '3'])
+  })
+
+  it('har en pil på hvert strekk', () => {
+    const { liste } = tegn(event, { løype })
+    // Pila er en delbane med tre punkter; et rett strekk har to.
+    const piler = [...liste.lag.values()]
+      .flatMap(streker)
+      .flatMap((s) => delbaner(s.bane))
+      .filter((d) => d.length === 9 && d[3] === LINJE && d[6] === LINJE)
+    expect(piler).toHaveLength(6)
+  })
+})
+
 describe('tegnLøype: lilla på kartet', () => {
   it('legger lilla under kartets mest brukte svart som standard', () => {
     const kart = new Tegneliste()

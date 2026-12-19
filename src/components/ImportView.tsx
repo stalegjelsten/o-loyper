@@ -1,4 +1,5 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { Dialog } from './Dialog'
 import { useArrangørsystem } from '../lib/arrangorsystem'
 import {
   BookOpen,
@@ -722,7 +723,7 @@ export function ImportView({
       location.reload()
       return
     }
-    // Finnes det noe nytt, dukker «Ny versjon er klar» opp av seg selv.
+    // Finnes det noe nytt, tar det over og laster sida på nytt av seg selv.
     setTimeout(() => setSjekkTekst('Ingen ny versjon'), 1500)
     setTimeout(() => setSjekkTekst('Se etter ny versjon'), 5000)
   }
@@ -1635,16 +1636,12 @@ export function ImportView({
 
       {/* Dialog: modulene til det nye */}
       {åpenDialog === 'moduler' && (
-        <Portal>
-          <div className="overlegg" onClick={lukkDialog}>
-            <div
-              className="dialog start-dialog modul-dialog"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="modul-tittel"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <ArkHank onClose={lukkDialog} />
+        <Dialog
+          labelledBy="modul-tittel"
+          className="start-dialog modul-dialog"
+          onClose={lukkDialog}
+        >
+          <ArkHank onClose={lukkDialog} />
               <div className="start-dialog-topp">
                 <h2 id="modul-tittel">Hva trenger du?</h2>
                 <button
@@ -1683,24 +1680,19 @@ export function ImportView({
                   <ChevronRight aria-hidden="true" />
                 </button>
               </div>
-            </div>
-          </div>
-        </Portal>
+        </Dialog>
       )}
 
       {/* Dialog: Nytt løp */}
       {åpenDialog === 'nytt' && (
-        <Portal>
-          <div className="overlegg" onClick={lukkDialog}>
-            <div
-              className="dialog start-dialog"
-              id="nytt-lop"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="nytt-lop-tittel"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <ArkHank onClose={lukkDialog} />
+        <Dialog
+          id="nytt-lop"
+          labelledBy="nytt-lop-tittel"
+          className="start-dialog"
+          onClose={busy ? undefined : lukkDialog}
+          lukkPåEscape={false}
+        >
+          <ArkHank onClose={busy ? () => {} : lukkDialog} />
               <div className="start-dialog-topp">
                 <h2 id="nytt-lop-tittel">
                   {venter
@@ -2144,24 +2136,19 @@ export function ImportView({
               </p>
               </>
               )}
-            </div>
-          </div>
-        </Portal>
+        </Dialog>
       )}
 
       {/* Dialog: Bli med på et delt arrangement */}
       {åpenDialog === 'blimed' && (
-        <Portal>
-          <div className="overlegg" onClick={lukkDialog}>
-            <div
-              className="dialog start-dialog"
-              id="bli-med"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="bli-med-tittel"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <ArkHank onClose={lukkDialog} />
+        <Dialog
+          id="bli-med"
+          labelledBy="bli-med-tittel"
+          className="start-dialog"
+          onClose={henter ? undefined : lukkDialog}
+          lukkPåEscape={false}
+        >
+          <ArkHank onClose={henter ? () => {} : lukkDialog} />
               <div className="start-dialog-topp">
                 <h2 id="bli-med-tittel">Bli med på et delt arrangement</h2>
                 <button
@@ -2220,9 +2207,7 @@ export function ImportView({
                   {henter ? 'Henter …' : 'Bli med'}
                 </button>
               </form>
-            </div>
-          </div>
-        </Portal>
+        </Dialog>
       )}
 
       {/* I en portal som «Nytt»-dialogen den åpnes fra, og montert etter den,
@@ -2281,22 +2266,24 @@ export function ImportView({
       )}
 
       {georefererer && map?.bilde && (
-        <Suspense fallback={null}>
-          <GeorefDialog
-            navn={map.name}
-            buffer={map.buffer}
-            størrelse={map.bilde}
-            målestokk={målestokkTall}
-            dpi={fastDpi}
-            sisteVisning={sisteVisning}
-            egenPosisjon={egenPosisjon}
-            onFerdig={(plassering) => {
-              setGeorefererer(false)
-              void submit(plassering, veiviserEtterGeoref)
-            }}
-            onClose={() => setGeorefererer(false)}
-          />
-        </Suspense>
+        <Portal>
+          <Suspense fallback={null}>
+            <GeorefDialog
+              navn={map.name}
+              buffer={map.buffer}
+              størrelse={map.bilde}
+              målestokk={målestokkTall}
+              dpi={fastDpi}
+              sisteVisning={sisteVisning}
+              egenPosisjon={egenPosisjon}
+              onFerdig={(plassering) => {
+                setGeorefererer(false)
+                void submit(plassering, veiviserEtterGeoref)
+              }}
+              onClose={() => setGeorefererer(false)}
+            />
+          </Suspense>
+        </Portal>
       )}
     </div>
   )

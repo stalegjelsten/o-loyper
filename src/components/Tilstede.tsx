@@ -121,7 +121,11 @@ export function TilstedeKnapp({ andre }: { andre: DeltTilstede[] }) {
   const ramme = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (!åpen) return
+    if (andre.length === 0 && åpen) setÅpen(false)
+  }, [andre.length, åpen])
+
+  useEffect(() => {
+    if (!åpen || andre.length === 0) return
     const utenfor = (e: PointerEvent) => {
       if (!ramme.current?.contains(e.target as Node)) setÅpen(false)
     }
@@ -134,7 +138,7 @@ export function TilstedeKnapp({ andre }: { andre: DeltTilstede[] }) {
       document.removeEventListener('pointerdown', utenfor)
       document.removeEventListener('keydown', esc)
     }
-  }, [åpen])
+  }, [åpen, andre.length])
 
   if (andre.length === 0) return null
   const inne = andre.filter((t) => t.inne)

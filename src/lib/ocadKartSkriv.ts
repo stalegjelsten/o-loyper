@@ -316,6 +316,8 @@ export async function skrivObjekter(
     const dv = fil.dv
     dv.setInt32(pos + H_SYM, o.sym, true)
     dv.setUint8(pos + H_TYPE, o.type)
+    // `utf16Enheter` skriver alltid UTF-16LE, som krever `H_UNICODE === 0` i OCAD.
+    if (o.tekst !== undefined || o.objektstreng !== undefined) dv.setUint8(pos + H_UNICODE, 0)
     dv.setInt16(pos + H_ANG, o.ang, true)
     if (H.endret !== undefined) dv.setFloat64(pos + H.endret, nå, true)
     dv.setUint32(pos + H.antall, o.punkter.length, true)
@@ -380,7 +382,8 @@ export async function skrivObjekter(
     const dv = fil.dv
     dv.setInt32(pos + H_SYM, o.sym, true)
     dv.setUint8(pos + H_TYPE, o.type)
-    dv.setUint8(pos + H_UNICODE, unicode)
+    // `utf16Enheter` skriver alltid UTF-16LE, som krever `H_UNICODE === 0` i OCAD.
+    dv.setUint8(pos + H_UNICODE, tekst.length > 0 || streng.length > 0 ? 0 : unicode)
     dv.setInt16(pos + H_ANG, o.ang, true)
     dv.setInt32(pos + H.farge, farge.hode, true)
     if (!mal && H.serverId !== undefined) dv.setInt32(pos + H.serverId, -1, true)

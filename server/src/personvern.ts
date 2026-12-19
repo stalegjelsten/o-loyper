@@ -22,6 +22,12 @@ export interface Personvernoppsett {
   /** Henter serveren brikketider fra Eventor (`EVENTOR_API_KEY`)? */
   eventorApi: boolean
   arrangørsystem: boolean
+  /**
+   * Har verten en tjenestenøkkel (`TJENESTE_NOKKEL`)? Da kan en annen tjeneste
+   * hos verten, som et kartarkiv, hente klokkeløpene og arrangementene en
+   * person har tilgang til (`ruter/arkivkart.ts`).
+   */
+  tjenestenøkkel?: boolean
 }
 
 const avsnitt = (tekst: string) => `<p>${tekst}</p>`
@@ -57,6 +63,11 @@ export function personvernside(o: Personvernoppsett): string {
       'Med en bruker på denne serveren lagres navnet ditt og brukernavnet. Passordet lagres bare som en saltet nøkkel (scrypt), og kan ikke leses tilbake.',
     )
   }
+  if (o.måter.includes('eventor') || o.måter.includes('lokal')) {
+    innlogging.push(
+      'På brukeren din lagres også rollen din på tjenesten (bruker eller administrator) og om du har tilgang til kartarkivet. Administratorene ser lista over brukerne med navn, rolle og når hver sist logget inn, og hvilke arrangementer som ligger på serveren og hvem som har tilgang til dem — ikke løypene. Ber en administrator om tilgang til et arrangement, lagres forespørselen med navnet og meldingen til eierne har svart. Et arrangement en administrator sletter, ligger i en papirkurv i 30 dager, med navnet på den som slettet det, før det slettes for godt med alt som hører til.',
+    )
+  }
   if (o.måter.includes('passkey')) {
     innlogging.push('Legger du til en passnøkkel, lagres bare den offentlige delen av den.')
   }
@@ -67,6 +78,7 @@ export function personvernside(o: Personvernoppsett): string {
   const andre: string[] = [
     'Bakgrunnskartene: velger du et kart fra Kartverket, OpenStreetMap, Esri (flyfoto) eller MapAnt, henter nettleseren kartflisene rett derfra. Den som leverer flisene, ser da IP-adressen din.',
     'Garmin: klokkeappen sender og henter alt gjennom Garmin Connect på telefonen din.',
+    'Kartverket, Miljødirektoratet og Forsvarsbygg: eiendommene i et kart i kartarkivet hentes av serveren fra Matrikkelen, med de statlig sikra friluftslivsområdene og Forsvarets skyte- og øvingsfelt. De får bare omrisset av kartet, ikke noe om deg. «Se eiendom» ved en eiendom åpner Kartverkets egen side.',
   ]
   if (o.måter.includes('eventor') || o.eventorApi) {
     andre.push(
@@ -76,6 +88,12 @@ export function personvernside(o: Personvernoppsett): string {
   if (o.arrangørsystem) {
     andre.push(
       'Arrangørsystemet: klubbens arrangørsystem får løypene, statusen på postene og hvem som har tilgang til arrangementet.',
+    )
+  }
+
+  if (o.tjenestenøkkel) {
+    andre.push(
+      'Andre tjenester hos verten, som et kartarkiv: med nøkkelen verten har gitt dem, kan de hente et klokkeløp med løypene, navnet og klubben til løperne, tidene ved postene og GPS-sporene, også fra et løp som ikke er offentlig. Med person-ID-en din i Eventor kan de også få lista over arrangementene du har tilgang til her, med kartet og løypene, så du kan bruke dem der. Er du medlem i klubben, kan de også få kartene i kartarkivet som er lagt ut, og be om en engangsløype for deg: da lagres person-ID-en din, kartet, løypene du sender og bildene av dem, her til tjenesten har hentet dem, og høyst et døgn. Det som er hentet, ligger der etter reglene til den tjenesten, og slettes ikke når det slettes her.',
     )
   }
 
@@ -99,6 +117,12 @@ export function personvernside(o: Personvernoppsett): string {
       'Det ligger så lenge arrangementet ligger. Kart- og løypefilene ryddes bort når arrangementet er et år gammelt; historikken står.',
       'Posisjonen din deles bare når du slår det på i appen, og bare med klubben i arrangementet. Sporet etter deg tas vare på i 12 timer.',
       'Mens et delt arrangement er åpent, ser de andre i det navnet ditt, hvor i appen du er, og om du har endringer som ikke er lagret eller sendt. Det holdes bare i minnet på serveren, og er borte litt over et minutt etter at du gikk ut — eller etter 12 timer, hvis du gikk fra noe som ikke var lagret eller sendt.',
+    ])}
+    <h3>Grunneiere i kartarkivet</h3>
+    ${liste([
+      'Til et kart i kartarkivet kan en administrator skrive inn hvem som eier eiendommene kartet dekker: navnet, telefon eller e-post, og en merknad, ved gårds- og bruksnummeret. Det skrives inn for hånd, til å be om lov før et løp.',
+      'Alle som ser kartet i arkivet, ser grunneierne. Det står til en administrator tar det bort, eller kartet tas ut av arkivet.',
+      'Eiendommene (gårds- og bruksnummer, bruksnavn og grenser) hentes fra Matrikkelen hos Kartverket, som er åpne data. Eierne hentes ikke derfra.',
     ])}
     <h3>Løp med klokka</h3>
     ${liste([

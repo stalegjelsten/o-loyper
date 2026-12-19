@@ -287,41 +287,45 @@ export function Avspilling({
     )
   }
 
-  useEffect(() => {
-    const vedTast = (e: KeyboardEvent) => {
-      const iGlideren = fartRef.current?.contains(e.target as Node) ?? false
-      if (e.key === 'Escape' && fartÅpen) {
-        setFartÅpen(false)
-        return
-      }
-      if ((iSkrivefelt(e.target) && !iGlideren) || e.metaKey || e.ctrlKey || e.altKey) return
-      // Pilene flytter glideren når den har fokus.
-      if (iGlideren && e.key.startsWith('Arrow')) return
-      const side = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
-      if (e.key === ' ') {
-        e.preventDefault()
-        klokke.veksle()
-      } else if (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_') {
-        e.preventDefault()
-        klokke.settFart(nesteFart(klokke.fart, e.key === '+' || e.key === '=' ? 1 : -1))
-      } else if (side && strekk && !e.shiftKey) {
-        e.preventDefault()
-        bytt(side)
-      } else if (side) {
-        e.preventDefault()
-        klokke.sett(klokke.t + (e.shiftKey && !strekk ? 60_000 : 10_000) * side)
-      } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-        e.preventDefault()
-        bytt(e.key === 'ArrowUp' ? -1 : 1)
-      } else if (e.key === 'Escape') {
-        if (visning) setVisning(false)
-        else if (strekk) heleLøpet()
-        else onLukk?.()
-      }
+  const vedTastRef = useRef<(e: KeyboardEvent) => void>(() => {})
+  vedTastRef.current = (e: KeyboardEvent) => {
+    const iGlideren = fartRef.current?.contains(e.target as Node) ?? false
+    if (e.key === 'Escape' && fartÅpen) {
+      setFartÅpen(false)
+      return
     }
-    window.addEventListener('keydown', vedTast)
-    return () => window.removeEventListener('keydown', vedTast)
-  })
+    if ((iSkrivefelt(e.target) && !iGlideren) || e.metaKey || e.ctrlKey || e.altKey) return
+    // Pilene flytter glideren når den har fokus.
+    if (iGlideren && e.key.startsWith('Arrow')) return
+    const side = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
+    if (e.key === ' ') {
+      e.preventDefault()
+      klokke.veksle()
+    } else if (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_') {
+      e.preventDefault()
+      if (valg.live) onValg({ ...valg, live: false })
+      klokke.settFart(nesteFart(klokke.fart, e.key === '+' || e.key === '=' ? 1 : -1))
+    } else if (side && strekk && !e.shiftKey) {
+      e.preventDefault()
+      bytt(side)
+    } else if (side) {
+      e.preventDefault()
+      if (valg.live) onValg({ ...valg, live: false })
+      klokke.sett(klokke.t + (e.shiftKey && !strekk ? 60_000 : 10_000) * side)
+    } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault()
+      bytt(e.key === 'ArrowUp' ? -1 : 1)
+    } else if (e.key === 'Escape') {
+      if (visning) setVisning(false)
+      else if (strekk) heleLøpet()
+      else onLukk?.()
+    }
+  }
+  useEffect(() => {
+    const lytter = (e: KeyboardEvent) => vedTastRef.current(e)
+    window.addEventListener('keydown', lytter)
+    return () => window.removeEventListener('keydown', lytter)
+  }, [])
 
   // Strekket som er valgt, holdes synlig i raden med alle strekkene.
   const valgtBrikke = useRef<HTMLButtonElement | null>(null)

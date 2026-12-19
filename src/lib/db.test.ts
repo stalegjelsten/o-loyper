@@ -766,3 +766,75 @@ describe('varig lagring', () => {
     expect(await beOmVarigLagring()).toBe(false)
   })
 })
+
+describe('kart fra kartarkivet uten retten til kartfilene', () => {
+  const tomLøype = (): EventData => ({
+    title: 'Kolsåsløpet',
+    mapFile: 'kolsas.ocd',
+    mapScale: 10000,
+    controls: [],
+    courses: [],
+  })
+
+  async function medArkivkart(rett: boolean) {
+    const db = await friskDb()
+    const kartfilrett = await import('./kartfilrett')
+    kartfilrett.settKartfilrett(rett)
+    const stored = await db.createEvent({
+      title: 'Kolsåsløpet',
+      eventDate: '2026-06-01',
+      event: tomLøype(),
+      courseFileName: 'løyper.ppen',
+      courseBuffer: new ArrayBuffer(8),
+      mapFileName: 'kolsas.ocd',
+      mapBuffer: new Uint8Array([1, 2, 3]).buffer,
+      arkivkart: 'k1',
+    })
+    const rå = await openDB('controlcheck')
+    const lagret = await rå.get('maps', stored.mapRevId)
+    rå.close()
+    return { db, kartfilrett, stored, lagret }
+  }
+
+  it('lagrer ikke fila på enheten, men holder den i minnet', async () => {
+    const { db, stored, lagret } = await medArkivkart(false)
+    expect(lagret).toBeUndefined()
+    const kart = await db.getMap(stored.mapRevId)
+    expect(new Uint8Array(kart!.buffer)).toEqual(new Uint8Array([1, 2, 3]))
+    expect(await db.listDownloadable(stored.id)).toContain(stored.mapRevId)
+  })
+
+  it('henter fila fra serveren igjen når den ikke er i minnet', async () => {
+    const { db, kartfilrett, stored } = await medArkivkart(false)
+    kartfilrett.glemIMinnet(stored.mapRevId)
+    const henter = vi.fn(async () => new Uint8Array([9]).buffer)
+    kartfilrett.settKartfilhenter(henter)
+    expect(new Uint8Array((await db.getMap(stored.mapRevId))!.buffer)).toEqual(new Uint8Array([9]))
+    expect(henter).toHaveBeenCalledTimes(1)
+    // Nå ligger den i minnet.
+    await db.getMap(stored.mapRevId)
+    expect(henter).toHaveBeenCalledTimes(1)
+
+    kartfilrett.glemIMinnet(stored.mapRevId)
+    kartfilrett.settKartfilhenter(async () => {
+      throw new Error('Fikk ikke kontakt med serveren.')
+    })
+    await expect(db.getMap(stored.mapRevId)).rejects.toThrow(kartfilrett.LÅST_UTEN_NETT)
+    kartfilrett.settKartfilhenter(null)
+  })
+
+  it('lagrer fila som før med retten, og rydder den bort når retten tas', async () => {
+    const { db, stored, lagret } = await medArkivkart(true)
+    expect(lagret).toBeDefined()
+    await db.ryddKartfilerEtterRett(false)
+    const rå = await openDB('controlcheck')
+    expect(await rå.get('maps', stored.mapRevId)).toBeUndefined()
+    rå.close()
+    // Den åpne fila står i minnet, så kartet kan vises videre.
+    expect(await db.getMap(stored.mapRevId)).toBeDefined()
+    await db.ryddKartfilerEtterRett(true)
+    const igjen = await openDB('controlcheck')
+    expect(await igjen.get('maps', stored.mapRevId)).toBeDefined()
+    igjen.close()
+  })
+})

@@ -192,6 +192,9 @@ export class Passnøkler {
     if (this.#brukere.passnøkkel(info.credential.id)) {
       throw new PasskeyFeil(409, 'Denne passnøkkelen er alt lagt til.', 'passnøkkel-finnes')
     }
+    if (this.#brukere.passnøkler(bruker.id).length >= MAKS_NØKLER) {
+      throw new PasskeyFeil(400, 'Du har allerede mange passnøkler. Slett en før du legger til en ny.', 'for-mange-nøkler')
+    }
 
     const visningsnavn =
       (typeof navn === 'string' ? navn.trim().slice(0, MAKS_NAVN) : '') || 'Passnøkkel'

@@ -1,0 +1,209 @@
+/* Sammenligningen av løypeversjoner: stor dialog med kartet til venstre og
+   endringene til høyre (under på smal skjerm). */
+.dialog.loypesammenligning {
+  max-width: min(84rem, 96vw);
+  width: 96vw;
+  height: 92vh;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-2);
+  overflow: hidden;
+  border-radius: 16px;
+  padding-bottom: var(--flatekant);
+}
+
+.loypesammenligning .ls-topp {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.loypesammenligning .ls-topp h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.loypesammenligning .ikonknapp {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--rom-1);
+  min-width: 2.2rem;
+  min-height: 2.2rem;
+}
+
+.loypesammenligning .ls-valg {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--rom-2);
+}
+
+.loypesammenligning .ls-felt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-0);
+  font-size: 0.8rem;
+  color: var(--tekst-svak);
+  min-width: 11rem;
+}
+
+.loypesammenligning .ls-felt select {
+  color: var(--tekst);
+}
+
+.loypesammenligning .ls-strek {
+  display: inline-block;
+  width: 1rem;
+  height: 3px;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+
+.loypesammenligning .ls-kropp {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: var(--rom-3);
+}
+
+.loypesammenligning .ls-kart {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  background: #fff;
+  border: 1px solid var(--kant);
+  border-radius: 10px;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+}
+
+.loypesammenligning .ls-kart svg {
+  display: block;
+}
+
+.loypesammenligning .ls-post {
+  cursor: pointer;
+}
+
+.loypesammenligning .ls-kartknapper {
+  position: absolute;
+  right: var(--rom-2);
+  bottom: var(--rom-2);
+  display: flex;
+  gap: var(--rom-1);
+}
+
+.loypesammenligning .ls-kartknapper button {
+  min-width: 2.2rem;
+  background: var(--bg);
+}
+
+.loypesammenligning .ls-kartstatus {
+  position: absolute;
+  left: var(--rom-2);
+  top: var(--rom-2);
+  margin: 0;
+  font-size: 0.8rem;
+  color: #555;
+  background: rgb(255 255 255 / 0.85);
+  padding: var(--rom-0) var(--rom-2);
+  border-radius: 6px;
+}
+
+.loypesammenligning .ls-panel {
+  width: 21rem;
+  flex-shrink: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-2);
+}
+
+.loypesammenligning .ls-oppsummering {
+  margin: 0;
+  font-size: 0.86rem;
+}
+
+.loypesammenligning .ls-løype {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-0);
+  font-size: 0.84rem;
+}
+
+.loypesammenligning .ls-løype small {
+  color: var(--tekst-svak);
+}
+
+.loypesammenligning .ls-brytere {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rom-1) var(--rom-3);
+  font-size: 0.84rem;
+}
+
+.loypesammenligning .ls-forklaring {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.78rem;
+  color: var(--tekst-svak);
+}
+
+.loypesammenligning .ls-forklaring li {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-1);
+}
+
+.loypesammenligning .ls-liste button {
+  display: flex;
+  align-items: baseline;
+  gap: var(--rom-2);
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: var(--rom-1);
+  font: inherit;
+  color: inherit;
+  min-height: 0;
+}
+
+.loypesammenligning .ls-liste button:hover,
+.loypesammenligning .ls-liste button.valgt {
+  border-color: var(--kant);
+  background: var(--bg-2);
+}
+
+@media (max-width: 760px) {
+  .dialog.loypesammenligning {
+    width: 100vw;
+    max-width: 100vw;
+    height: 100%;
+    max-height: 100%;
+    border-radius: 0;
+  }
+
+  .loypesammenligning .ls-kropp {
+    flex-direction: column;
+  }
+
+  .loypesammenligning .ls-kart {
+    flex: none;
+    height: 55%;
+  }
+
+  .loypesammenligning .ls-panel {
+    width: auto;
+    flex: 1;
+  }
+}

@@ -20,7 +20,7 @@ const personXml = (id: string, roller: string[], ekstra = '', klubb = '189') => 
   <OrganisationId>${klubb}</OrganisationId>
 </Person>`
 
-const oppsett = { organisasjonId: '189', adminRoller: ['2'], adminPersoner: [] as string[] }
+const oppsett = { organisasjonId: '189', adminRoller: ['2'], superadminPersoner: [] as string[] }
 
 describe('tolking av Eventor-personen', () => {
   it('leser navn, id, e-post, klubb og roller', () => {
@@ -86,12 +86,12 @@ describe('rollen fra Eventor', () => {
     expect(rolle(['5'], '4')).toBe('medlem')
   })
 
-  it('gjør personene verten har nevnt, til administratorer', () => {
+  it('gjør personene verten har nevnt, til superadministratorer', () => {
     const person = lesEventorPerson(personXml('4711', ['1']))
-    expect(rolleFraEventor(person, { ...oppsett, adminPersoner: ['4711'] })).toBe('admin')
+    expect(rolleFraEventor(person, { ...oppsett, superadminPersoner: ['4711'] })).toBe('superadmin')
     // Men ikke en som ikke hører til klubben.
     const fremmed = lesEventorPerson(personXml('4711', [], '', '4'))
-    expect(rolleFraEventor(fremmed, { ...oppsett, adminPersoner: ['4711'] })).toBeNull()
+    expect(rolleFraEventor(fremmed, { ...oppsett, superadminPersoner: ['4711'] })).toBeNull()
   })
 })
 

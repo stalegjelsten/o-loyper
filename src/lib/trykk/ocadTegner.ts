@@ -17,6 +17,7 @@ import type { Bane, Polylinje } from './bane'
 import {
   FLYTT,
   HJØRNE,
+  hovedretning,
   LINJE,
   LUKK,
   KURVE,
@@ -122,6 +123,13 @@ export interface OcadSymbol {
   cornerSymElements?: OcadElement[]
   startSymElements?: OcadElement[]
   endSymElements?: OcadElement[]
+  /**
+   * Appens eget, ikke fra fila: symbolene langs linja står vinkelrett på
+   * hovedretningen (`hovedretning` i bane.ts), ikke på stykket de står på,
+   * der linja svinger bort fra dem.
+   * Satt av `taggerEtterHovedretning` i symboljusteringen.
+   */
+  etterHovedretning?: boolean
 
   // Flate
   borderSym?: number
@@ -592,6 +600,17 @@ function tøm(k: Kontekst, samler: Samler): void {
 // --- Symbolelementer --------------------------------------------------------
 
 /**
+ * Siden symbolene langs en linje står på, i symbolets rom: fortegnet til
+ * punktet lengst fra linja (positiv y er venstre), eller 0 når de står likt
+ * på begge sider. Til `hovedretning`.
+ */
+function taggside(elementer: OcadElement[]): number {
+  let lengst = 0
+  for (const e of elementer) for (const c of e.coords) if (Math.abs(c[1]!) > Math.abs(lengst)) lengst = c[1]!
+  return Math.sign(lengst)
+}
+
+/**
  * Tegner elementene i et symbol — et punktsymbol, eller et av symbolene langs
  * en linje eller i et flatemønster — på et sted og i en retning.
  *
@@ -788,8 +807,9 @@ function tegnLinje(
         for (let j = 0; j < antall; j++) {
           const lengde = fra + pos + (j - (antall - 1) / 2) * avstand
           const sted = punktVed(p, lengde)
+          const vinkel = s.etterHovedretning ? hovedretning(p, lengde, taggside(hoved)) : sted.vinkel
           tegnElementer(
-            k, samler, hoved, sted.x, sted.y, sted.vinkel,
+            k, samler, hoved, sted.x, sted.y, vinkel,
             symbolskala(lengde / total), !!avta?.decSymbolWidth,
           )
         }
@@ -797,7 +817,8 @@ function tegnLinje(
       if (sekundær.length > 0 && mål.sekundært > 0) {
         for (const pos of m.sekundærsymboler) {
           const sted = punktVed(p, fra + pos)
-          tegnElementer(k, samler, sekundær, sted.x, sted.y, sted.vinkel)
+          const vinkel = s.etterHovedretning ? hovedretning(p, fra + pos, taggside(sekundær)) : sted.vinkel
+          tegnElementer(k, samler, sekundær, sted.x, sted.y, vinkel)
         }
       }
     }
@@ -1002,6 +1023,15 @@ function tegnFlate(k: Kontekst, s: OcadSymbol, o: OcadObjekt): void {
 }
 
 /**
+ * Tak på streker i én skravur og symboler i ett mønster. Et ekte kart er
+ * langt under: en flate over hele et A2-ark med 0,15 mm mellom symbolene er
+ * rundt hundre ganger mindre. En ødelagt fil — en avstand nær null, eller en
+ * koordinat langt ute — skal gi en flate uten mønster, ikke henge arbeideren.
+ */
+const MAKS_SKRAVURSTREKER = 200_000
+const MAKS_MØNSTERPUNKTER = 2_000_000
+
+/**
  * Parallelle streker som dekker en boks.
  *
  * Strekene ligger i et fast rutenett som går gjennom kartets origo, ikke
@@ -1034,6 +1064,7 @@ function skravur(
     minV = Math.min(minV, v)
     maxV = Math.max(maxV, v)
   }
+  if (!((maxV - minV) / avstand <= MAKS_SKRAVURSTREKER)) return
   for (let j = Math.ceil(minV / avstand); j * avstand <= maxV; j++) {
     const v = j * avstand
     ut.push(
@@ -1082,6 +1113,11 @@ function tegnMønster(
     minV = Math.min(minV, v)
     maxV = Math.max(maxV, v)
   }
+
+  // Også NaN og uendelig stopper her: sammenlikningen er da usann.
+  const rader = (maxV - minV + 2 * r) / høyde
+  const kolonner = (maxU - minU + 2 * r) / bredde
+  if (!(rader * kolonner <= MAKS_MØNSTERPUNKTER)) return
 
   // Ved fast radhøyde (variasjonY === 0) finner skannelinje-kryssing alle
   // gyldige intervaller langs u på én gang per rad, i stedet for punkt-i-polygon

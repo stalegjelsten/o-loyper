@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ArkHank } from './Ark'
+import { Dialog } from './Dialog'
 import { Modulvalg } from './Modulvalg'
 import { erBareKart, type Modul } from '../lib/moduler'
 
@@ -45,14 +46,13 @@ export function ModulerDialog({
 
   const trengerDato = 'Et kart uten løp får dette når det får en dato.'
   return (
-    <div className="overlegg" onClick={lagrer ? undefined : onClose}>
-      <div
-        className="dialog modul-dialog"
-        role="dialog"
-        aria-label="Moduler"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <ArkHank onClose={lagrer ? () => {} : onClose} />
+    <Dialog
+      label="Moduler"
+      className="modul-dialog"
+      onClose={lagrer ? undefined : onClose}
+      lukkPåEscape={false}
+    >
+      <ArkHank onClose={lagrer ? () => {} : onClose} />
         <h2>Moduler</h2>
         <p className="hjelp">
           Det løpet bruker av appen. Utskrift og Eksport er alltid med. Det du tar
@@ -91,7 +91,6 @@ export function ModulerDialog({
             {lagrer ? 'Lagrer …' : 'Lagre'}
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }

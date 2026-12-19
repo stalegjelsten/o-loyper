@@ -14,6 +14,7 @@ using Toybox.WatchUi;
 // står åpne. BACK lukker.
 
 // Pila og avstanden til posten klokka venter på.
+(:loper)
 class VeiView extends WatchUi.View {
 
     var timer as Timer.Timer or Null = null;
@@ -85,6 +86,7 @@ class VeiView extends WatchUi.View {
 }
 
 // Pila mot posten i en kompassring med «N», som på hovedskjermen.
+(:loper)
 function tegnVeipil(dc as Graphics.Dc, x as Lang.Number, y as Lang.Number, r as Lang.Number,
         peiling as Lang.Double, dempet as Lang.Number) as Void {
     var retning = Modell.klokkeretning();
@@ -113,6 +115,7 @@ function tegnVeipil(dc as Graphics.Dc, x as Lang.Number, y as Lang.Number, r as 
 }
 
 // BACK lukker. LAP-stemplingen hører til løpeskjermen.
+(:loper)
 class VeiDelegate extends WatchUi.BehaviorDelegate {
     function initialize() {
         BehaviorDelegate.initialize();
@@ -126,6 +129,7 @@ class VeiDelegate extends WatchUi.BehaviorDelegate {
 
 // Kartet med posten klokka venter på, og deg. START bytter mellom
 // forhåndsvisning og panorering; BACK lukker.
+(:loper :hel)
 class LopKartView extends WatchUi.MapView {
 
     var bla as Lang.Boolean = false;
@@ -208,6 +212,7 @@ class LopKartView extends WatchUi.MapView {
     }
 }
 
+(:loper :hel)
 class LopKartDelegate extends WatchUi.BehaviorDelegate {
 
     var view as LopKartView;
@@ -233,12 +238,14 @@ class LopKartDelegate extends WatchUi.BehaviorDelegate {
 }
 
 // Åpner en av hjelpeskjermene fra løpemenyen.
+(:loper)
 function visVei() as Void {
     WatchUi.pushView(new VeiView(), new VeiDelegate(), WatchUi.SLIDE_UP);
 }
 
 // O-kartet i fliser når klokka og løpet har det (Fliskart.mc), ellers
 // klokkens eget kart.
+(:loper :hel)
 function visLopKart() as Void {
     if (harFlisKart(true)) {
         visFlisKart(true, WatchUi.SLIDE_UP);

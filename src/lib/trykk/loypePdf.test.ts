@@ -2,7 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { målestokkTekst, type Paatrykk } from '../kartnorm'
 import { TESTOPPSETT as STANDARDOPPSETT } from '../../test/klubbprofil'
 import type { Control, EventData } from '../types'
-import { løypetegning, medArklayout, type Kartkilde, type Sidevalg } from './loypePdf'
+import {
+  fordelingFor,
+  løypetegning,
+  medArklayout,
+  påSamleark,
+  type Kartkilde,
+  type Løypetegning,
+  type Sidevalg,
+} from './loypePdf'
 import type { Primitiv, Strek, Tekst } from './tegneliste'
 import { arkMedVinduer } from './utskriftsvalg'
 
@@ -80,6 +88,36 @@ describe('medArklayout', () => {
     const a = await medArklayout([{ bredde: 297, høyde: 210, felt: [] }], samleark, [side('1')])
     expect(a[0]!.felt).toHaveLength(2)
   })
+
+  it('legger ikke oppsettet på en løype med eget ark, og fyller vinduene med de andre', async () => {
+    const tre = { ...EVENT, courses: [...EVENT.courses, { id: '3', name: 'Mellom', controlIds: ['s', 'a', 'm'], lengthM: 1500 }] }
+    const s = (id: string): Sidevalg => ({ ...side(id), event: tre })
+    const sider = [s('1'), { ...s('2'), egetArk: true }, s('3')]
+    const tomt = () => ({ bredde: 297, høyde: 210, felt: [] })
+    const a = await medArklayout([tomt(), tomt()], samleark, sider)
+    // Det felles arket har Lang og Mellom i vinduene; arket for Kort er urørt.
+    const vinduer = a[0]!.felt.slice(1).map((f) => tekster([...f.liste.lag.values()].flat()))
+    expect(vinduer[0]).toContain('Lang')
+    expect(vinduer[1]).toContain('Mellom')
+    expect(a[1]!.felt).toHaveLength(0)
+  })
+})
+
+describe('påSamleark', () => {
+  const tegning = (bredde: number, høyde: number) =>
+    ({ liste: {}, farger: [], side: { bredde, høyde, x: 0, y: 0 } }) as unknown as Løypetegning
+  const ark = { bredde: 297, høyde: 210, kolonner: 2, rader: 1 }
+
+  it('setter en løype med eget ark alene på arket den er tegnet for', () => {
+    const tegnet = [tegning(148.5, 210), tegning(210, 297), tegning(148.5, 210)]
+    const a = påSamleark(tegnet, ark, fordelingFor([{}, { egetArk: true }, {}], ark))
+    expect(a.map((x) => [x.bredde, x.høyde, x.felt.length])).toEqual([
+      [297, 210, 2],
+      [210, 297, 1],
+    ])
+    // Den andre korte står i det høyre feltet.
+    expect(a[0]!.felt[1]!.side.x).toBeCloseTo(148.5)
+  })
 })
 
 describe('løypetegning: speilvendt kart', () => {
@@ -104,5 +142,42 @@ describe('løypetegning: speilvendt kart', () => {
     expect(speilet.tekst.x).toBeCloseTo(80 - rett.tekst.x, 6)
     expect(speilet.tekst.vinkel).toBeCloseTo(0)
     expect(speilet.tekst.linjer).toEqual(rett.tekst.linjer)
+  })
+})
+
+describe('løypetegning: kartet uten løyper (Livelox)', () => {
+  const kilde = { t: 'raster', bilde: new ArrayBuffer(0), plassering: {} } as unknown as Kartkilde
+  const utsnitt = { minX: -20, minY: -20, maxX: 100, maxY: 60 }
+  const tittel = {
+    id: 't',
+    art: 'tekst',
+    punkter: [{ x: 0, y: 50 }, { x: 60, y: 45 }],
+    tekst: '$(EventTitle) $(CourseName)',
+    farge: 'black',
+    skrift: { navn: 'Arial', fet: false, kursiv: false, høyde: 3 },
+  } as const
+  const beskrivelse = { id: 'b', art: 'beskrivelse', punkter: [{ x: 70, y: 50 }, { x: 75, y: 50 }] } as const
+  const event: EventData = { ...EVENT, objekter: [tittel, beskrivelse] }
+  const tegn = async (utenLøype: boolean) => {
+    const t = await løypetegning(kilde, {
+      event,
+      løypeId: null,
+      paatrykk: PAATRYKK,
+      lilla: 'over',
+      utsnitt,
+      utenKart: true,
+      ...(utenLøype ? { utenLøype } : {}),
+    })
+    return [...t.liste.lag.values()].flat()
+  }
+
+  it('tegner layouten, men ikke postene, postbeskrivelsen eller løypenavnet', async () => {
+    const med = await tegn(false)
+    const uten = await tegn(true)
+    expect(tekster(med)).toContain('Klubbtrening Alle poster')
+    expect(tekster(uten).map((t) => t.trim())).toEqual(['Klubbtrening'])
+    // Postringene og postbeskrivelsen er streker; uten løype er det ingen.
+    expect(med.some((p) => p.t === 'strek')).toBe(true)
+    expect(uten.some((p) => p.t === 'strek')).toBe(false)
   })
 })

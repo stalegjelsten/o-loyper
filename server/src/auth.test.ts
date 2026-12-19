@@ -187,10 +187,19 @@ describe('brems mot gjetting', () => {
 })
 
 describe('klientadresse', () => {
-  it('bruker første ledd i x-forwarded-for bak proxyen', () => {
+  it('leser riktig ledd fra høyre i x-forwarded-for etter antall betrodde proxier', () => {
+    // Med 1 proxy (standard) kan ikke klienten forfalske adressen lengst til venstre.
     expect(
-      klientadresse(forespørsel({ 'x-forwarded-for': '203.0.113.9, 10.0.0.2' })),
+      klientadresse(forespørsel({ 'x-forwarded-for': '198.51.100.1, 203.0.113.9' })),
     ).toBe('203.0.113.9')
+    // Med 2 proxier teller vi to hopp fra høyre.
+    expect(
+      klientadresse(forespørsel({ 'x-forwarded-for': '198.51.100.1, 203.0.113.9, 10.0.0.2' }), 2),
+    ).toBe('203.0.113.9')
+    // Med 0 proxier ignoreres x-forwarded-for helt.
+    expect(
+      klientadresse(forespørsel({ 'x-forwarded-for': '203.0.113.9' }), 0),
+    ).toBe('10.0.0.1')
   })
 
   it('faller tilbake på adressen forbindelsen kom fra', () => {
@@ -202,6 +211,8 @@ describe('erSikker', () => {
   it('tror på x-forwarded-proto fra proxyen', () => {
     expect(erSikker(forespørsel({ 'x-forwarded-proto': 'https' }))).toBe(true)
     expect(erSikker(forespørsel({ 'x-forwarded-proto': 'http' }))).toBe(false)
+    expect(erSikker(forespørsel({ 'x-forwarded-proto': 'https, http' }), 1)).toBe(false)
+    expect(erSikker(forespørsel({ 'x-forwarded-proto': 'https' }), 0)).toBe(false)
   })
 
   it('ser på forbindelsen når proxyen ikke sier noe', () => {

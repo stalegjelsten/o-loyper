@@ -1,5 +1,6 @@
 import { Check, Link, Pencil, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { Dialog } from './Dialog'
 import { delelenke } from '../lib/deling'
 import {
   type Gjestelenke,
@@ -144,9 +145,8 @@ export function GjestelenkeDialog({ config, kode, løyper, onClose }: Gjestelenk
     skjema !== null && skjema.navn.trim().length > 0 && skjema.valgte.size > 0 && !jobber
 
   return (
-    <div className="overlegg">
-      <div className="dialog" role="dialog" aria-label="Lenker til enkelte løyper">
-        <h2>Lenker til enkelte løyper</h2>
+    <Dialog label="Lenker til enkelte løyper" onClose={onClose} lukkPåBakgrunn={false}>
+      <h2>Lenker til enkelte løyper</h2>
         <p className="hjelp">
           Send en løypekontrollør en lenke til bare de løypene hen skal se. Den som
           åpner lenka, ser ikke de andre løypene eller postene deres, og slipper
@@ -298,7 +298,6 @@ export function GjestelenkeDialog({ config, kode, løyper, onClose }: Gjestelenk
             Ferdig
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }

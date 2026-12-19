@@ -15,25 +15,35 @@ using Toybox.WatchUi;
 // det siste punktet føres posten til trinnet. Står noe ikke huket av, kommer
 // en side som sier hvor mange, og START bekrefter likevel — det er en
 // huskeliste, ikke en sperre, akkurat som i appen.
+(:arrangor)
 class SjekkView extends WatchUi.View {
 
     var postId as Lang.String;
     var medKode as Lang.Boolean;
-    // Indeksene i `Modell.sjekk` for trinnet, og hakket på hvert av dem.
-    var punkter as Lang.Array<Lang.Number>;
+    // Kopier av punktene (id og tekst) ved åpning, så en bakgrunnssynk som
+    // endrer `Modell.sjekk` ikke gir indeksfeil eller feil id.
+    var punktIder as Lang.Array<Lang.String>;
+    var punktTekster as Lang.Array<Lang.String>;
     var paa as Lang.Array<Lang.Boolean>;
-    // Punktet som vises; `punkter.size()` er oppsummeringen til slutt.
+    // Punktet som vises; `punktIder.size()` er oppsummeringen til slutt.
     var her as Lang.Number = 0;
 
     function initialize(id as Lang.String, kode as Lang.Boolean) {
         View.initialize();
         postId = id;
         medKode = kode;
-        punkter = Modell.sjekkFor(Modell.modus);
+        var indekser = Modell.sjekkFor(Modell.modus);
+        punktIder = [] as Lang.Array<Lang.String>;
+        punktTekster = [] as Lang.Array<Lang.String>;
         paa = [] as Lang.Array<Lang.Boolean>;
         var idx = Modell.finnIndeks(id);
-        for (var i = 0; i < punkter.size(); i++) {
-            paa.add(idx >= 0 && Modell.erHuket(idx, punkter[i]));
+        for (var i = 0; i < indekser.size(); i++) {
+            var sIdx = indekser[i];
+            if (sIdx >= 0 && sIdx < Modell.sjekk.size()) {
+                punktIder.add(Modell.sjekk[sIdx][Modell.SJEKK_ID] as Lang.String);
+                punktTekster.add(Modell.sjekk[sIdx][Modell.SJEKK_TEKST] as Lang.String);
+                paa.add(idx >= 0 && Modell.erHuket(idx, sIdx));
+            }
         }
     }
 
@@ -49,9 +59,9 @@ class SjekkView extends WatchUi.View {
 
     function huket() as Lang.Array<Lang.String> {
         var ut = [] as Lang.Array<Lang.String>;
-        for (var i = 0; i < punkter.size(); i++) {
+        for (var i = 0; i < punktIder.size(); i++) {
             if (paa[i]) {
-                ut.add(Modell.sjekk[punkter[i]][Modell.SJEKK_ID] as Lang.String);
+                ut.add(punktIder[i]);
             }
         }
         return ut;
@@ -73,7 +83,7 @@ class SjekkView extends WatchUi.View {
         dc.setColor(fg, bg);
         dc.clear();
 
-        var antall = punkter.size();
+        var antall = punktIder.size();
         if (her >= antall) {
             var ikke = antallIkke();
             dc.setColor(varsel, Graphics.COLOR_TRANSPARENT);
@@ -82,7 +92,7 @@ class SjekkView extends WatchUi.View {
             dc.drawText(midt, (h * 0.42).toNumber(), Graphics.FONT_SMALL, "er ikke huket av", senter);
             dc.setColor(okFarge, Graphics.COLOR_TRANSPARENT);
             dc.drawText(midt, (h * 0.62).toNumber(), Graphics.FONT_TINY,
-                "START: " + Modell.modusBekreftTekst(Modell.modus), senter);
+                Modell.modusBekreftTekst(Modell.modus), senter);
             dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
             dc.drawText(midt, (h * 0.76).toNumber(), Graphics.FONT_XTINY, "OPP: tilbake til lista", senter);
             dc.drawText(midt, (h * 0.86).toNumber(), Graphics.FONT_XTINY, "BACK: avbryt", senter);
@@ -95,7 +105,7 @@ class SjekkView extends WatchUi.View {
 
         // Teksten, brutt over så mange linjer som trengs, i den største
         // skrifta som får plass mellom overskriften og knappene.
-        var tekst = Modell.sjekk[punkter[her]][Modell.SJEKK_TEKST] as Lang.String;
+        var tekst = punktTekster[her];
         var topp = (h * 0.22).toNumber();
         var bunn = (h * 0.62).toNumber();
         var fonter = [ Graphics.FONT_SMALL, Graphics.FONT_TINY, Graphics.FONT_XTINY ] as Lang.Array<Graphics.FontDefinition>;
@@ -140,7 +150,8 @@ class SjekkView extends WatchUi.View {
         while (rest.length() > 0) {
             var mellom = rest.find(" ");
             var ord = mellom == null ? rest : rest.substring(0, mellom);
-            rest = mellom == null ? "" : rest.substring(mellom + 1, rest.length());
+            var neste = mellom == null ? "" : rest.substring(mellom + 1, rest.length());
+            rest = neste == null ? "" : neste;
             if (ord == null || ord.length() == 0) {
                 continue;
             }
@@ -159,6 +170,7 @@ class SjekkView extends WatchUi.View {
     }
 }
 
+(:arrangor)
 class SjekkDelegate extends WatchUi.BehaviorDelegate {
 
     var view as SjekkView;
@@ -170,7 +182,7 @@ class SjekkDelegate extends WatchUi.BehaviorDelegate {
 
     // START: huk av og gå videre. På oppsummeringen: bekreft likevel.
     function onSelect() as Lang.Boolean {
-        if (view.her >= view.punkter.size()) {
+        if (view.her >= view.punktIder.size()) {
             fullforPost(view.postId, view.huket(), view.medKode);
             return true;
         }
@@ -180,7 +192,7 @@ class SjekkDelegate extends WatchUi.BehaviorDelegate {
 
     // NED: ikke gjort (eller ta bort hakket), og videre.
     function onNextPage() as Lang.Boolean {
-        if (view.her >= view.punkter.size()) {
+        if (view.her >= view.punktIder.size()) {
             return true;
         }
         view.paa[view.her] = false;
@@ -189,7 +201,7 @@ class SjekkDelegate extends WatchUi.BehaviorDelegate {
 
     // OPP: forrige punkt. Fra oppsummeringen: det første som ikke er huket av.
     function onPreviousPage() as Lang.Boolean {
-        if (view.her >= view.punkter.size()) {
+        if (view.her >= view.punktIder.size()) {
             view.her = 0;
             for (var i = 0; i < view.paa.size(); i++) {
                 if (!view.paa[i]) {
@@ -214,7 +226,7 @@ class SjekkDelegate extends WatchUi.BehaviorDelegate {
     // når noe ikke er huket av.
     function videre() as Lang.Boolean {
         view.her++;
-        if (view.her >= view.punkter.size() && view.antallIkke() == 0) {
+        if (view.her >= view.punktIder.size() && view.antallIkke() == 0) {
             fullforPost(view.postId, view.huket(), view.medKode);
             return true;
         }

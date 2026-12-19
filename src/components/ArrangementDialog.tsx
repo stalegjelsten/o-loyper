@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { ArkHank } from './Ark'
+import { Dialog } from './Dialog'
 
 /**
  * Navn og dato på løpet.
@@ -44,14 +45,12 @@ export function ArrangementDialog({
   }
 
   return (
-    <div className="overlegg" onClick={lagrer ? undefined : onClose}>
-      <div
-        className="dialog"
-        role="dialog"
-        aria-label={kartprosjekt ? 'Navn, eller gjør om til løp' : 'Navn og dato'}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <ArkHank onClose={lagrer ? () => {} : onClose} />
+    <Dialog
+      label={kartprosjekt ? 'Navn, eller gjør om til løp' : 'Navn og dato'}
+      onClose={lagrer ? undefined : onClose}
+      lukkPåEscape={false}
+    >
+      <ArkHank onClose={lagrer ? () => {} : onClose} />
         <h2>{kartprosjekt ? 'Navn, eller gjør om til løp' : 'Navn og dato'}</h2>
         {kartprosjekt && (
           <p className="hjelp">
@@ -94,7 +93,6 @@ export function ArrangementDialog({
             {kartprosjekt && eventDate ? 'Gjør om til løp' : 'Lagre'}
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }

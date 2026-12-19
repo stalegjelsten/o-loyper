@@ -11,7 +11,7 @@
 import { kortKode, spesialnumre } from './control'
 import { erPoengløype, førsteNummer, poengForPost } from './etikett'
 import { allePostIderILøype, alleVarianter, harGafling } from './gafling'
-import { normForMålestokk, normmål, postringYtreMm } from './kartnorm'
+import { filnorm, normForMålestokk, normmål, postringYtreMm } from './kartnorm'
 import { legNøkkel, legOppslag, strekklengdeMm } from './legs'
 import { løypedeler } from './loypedeler'
 import { beskrivPost } from './merking'
@@ -437,7 +437,7 @@ const ALVOR_ORDEN: Record<FunnAlvor, number> = { feil: 0, advarsel: 1, info: 2 }
 export function kvalitetskontroll(event: EventData, valg: Kvalitetsvalg = {}): Kvalitetsfunn[] {
   const funn: Kvalitetsfunn[] = []
   const mPerMm = meterPerMm(event)
-  const norm = event.kartnorm ?? normForMålestokk(event.mapScale)
+  const norm = filnorm(event.kartnorm, event.mapScale) ?? normForMålestokk(event.mapScale)
   const erSprint = norm === 'issprom'
   const minStrekkM = valg.minStrekkM ?? (erSprint ? 25 : 40)
   const tettePosterM = valg.tettePosterM ?? (erSprint ? 20 : 50)

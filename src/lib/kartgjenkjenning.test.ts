@@ -123,6 +123,14 @@ describe('klassifiserSymbol og normgjenkjenning', () => {
     })
   })
 
+  it('tar ikke prikkene i steinete grunn for steiner', () => {
+    expect(klassifiserSymbol({ symNum: 210001, type: 1, description: 'Steinet grunn, enkeltsymbol' })).toBeNull()
+    expect(klassifiserSymbol({ symNum: 210000, type: 3, description: 'Steinet grunn' })).toMatchObject({
+      iof: '2.7',
+      rolle: 'flate',
+    })
+  })
+
   it('kjenner igjen eldre ISOM 2000-symbolsett og bruker riktig nummerering', () => {
     const isom2000: IndeksSymbol[] = [
       { symNum: 104000, type: 2 },
@@ -199,6 +207,21 @@ describe('punktdetaljer', () => {
     ])
     expect(describeControl(forslag[0]!.entries)).toBe('Søndre, stein')
   })
+
+  it('bruker bare kolonne C når den like detaljen står inne i postringen', () => {
+    const indeks = byggKartindeks(
+      [
+        { sym: 204000, objType: 1, coordinates: mm([50, 50]) },
+        { sym: 204000, objType: 1, coordinates: mm([50, 52.8]) },
+      ],
+      STANDARD_SYMBOLER,
+    )
+    expect(foreslaBeskrivelse(indeks, { x: 50, y: 50 })[0]?.entries).toEqual([{ box: 'D', ref: '2.4' }])
+    expect(foreslaBeskrivelse(indeks, { x: 50, y: 50 }, 3, { ringRadius: 3 })[0]?.entries).toEqual([
+      { box: 'C', ref: '0.1S' },
+      { box: 'D', ref: '2.4' },
+    ])
+  })
 })
 
 describe('linjedetaljer', () => {
@@ -270,6 +293,36 @@ describe('linjedetaljer', () => {
     )
     const forslag = foreslaBeskrivelse(indeks, { x: 50, y: 50.1 })
     expect(forslag[0]?.entries).toEqual([{ box: 'D', ref: '2.1' }])
+  })
+
+  it('gir et lite stup «ved foten» (12.11), og enden bare innenfor en femtedel av lengden', () => {
+    const indeks = byggKartindeks(
+      [{ sym: 201000, objType: 2, coordinates: mm([50, 50], [52, 50]) }],
+      STANDARD_SYMBOLER,
+    )
+    expect(foreslaBeskrivelse(indeks, { x: 50.6, y: 50.1 })[0]?.entries).toEqual([
+      { box: 'D', ref: '2.1' },
+      { box: 'G', ref: '12.11' },
+    ])
+    expect(foreslaBeskrivelse(indeks, { x: 50.2, y: 50.1 })[0]?.entries).toEqual([
+      { box: 'D', ref: '2.1' },
+      { box: 'G', ref: '12.7W' },
+    ])
+  })
+
+  it('velger stupet posten står på framfor to høydepunkter et stykke unna', () => {
+    const indeks = byggKartindeks(
+      [
+        { sym: 201000, objType: 2, coordinates: mm([49.9, 48.8], [49.9, 51.2]) },
+        { sym: 109000, objType: 1, coordinates: mm([49, 50]) },
+        { sym: 109000, objType: 1, coordinates: mm([51, 50]) },
+      ],
+      STANDARD_SYMBOLER,
+    )
+    expect(foreslaBeskrivelse(indeks, { x: 50, y: 50 })[0]?.entries).toEqual([
+      { box: 'D', ref: '2.1' },
+      { box: 'G', ref: '12.11' },
+    ])
   })
 })
 
@@ -443,6 +496,60 @@ describe('høydekurver', () => {
     const forslag = foreslaBeskrivelse(indeks, { x: 50, y: 52 })
     expect(forslag.map((f) => f.entries)).toContainEqual([{ box: 'D', ref: '1.3' }])
     expect(forslag.map((f) => f.entries)).toContainEqual([{ box: 'D', ref: '1.2' }])
+  })
+
+  it('foreslår søkk (1.3) på hvitt kart mellom to kurver som buer ut samme vei', () => {
+    const indeks = byggKartindeks(
+      [
+        { sym: 101000, objType: 2, coordinates: mm([46, 47.5], [50, 50.5], [54, 47.5]) },
+        { sym: 101000, objType: 2, coordinates: mm([46, 49.5], [50, 52.5], [54, 49.5]) },
+      ],
+      STANDARD_SYMBOLER,
+    )
+    expect(foreslaBeskrivelse(indeks, { x: 50, y: 51.5 })[0]?.entries).toEqual([{ box: 'D', ref: '1.3' }])
+  })
+
+  it('lar søkket gå foran en flate i det', () => {
+    const indeks = byggKartindeks(
+      [
+        { sym: 101000, objType: 2, coordinates: mm([46, 47.5], [50, 50.5], [54, 47.5]) },
+        { sym: 101000, objType: 2, coordinates: mm([46, 49.5], [50, 52.5], [54, 49.5]) },
+        { sym: 401000, objType: 3, coordinates: mm([49.5, 51], [50.5, 51], [50.5, 52], [49.5, 52], [49.5, 51]) },
+      ],
+      STANDARD_SYMBOLER,
+    )
+    expect(foreslaBeskrivelse(indeks, { x: 50, y: 51.5 })[0]?.entries).toEqual([{ box: 'D', ref: '1.3' }])
+  })
+
+  it('gir kolle (1.9) inne i en liten lukket kurve, foran søkk og flaten under', () => {
+    const oval: [number, number][] = []
+    for (let i = 0; i <= 24; i++) {
+      const a = (i / 24) * 2 * Math.PI
+      oval.push([50 + 0.5 * Math.cos(a), 51.5 + 0.6 * Math.sin(a)])
+    }
+    const indeks = byggKartindeks(
+      [
+        // Kurvene rundt buer ut på hver sin side av kollen, som i et søkk.
+        { sym: 101000, objType: 2, coordinates: mm([46, 47.5], [50, 50.5], [54, 47.5]) },
+        { sym: 101000, objType: 2, coordinates: mm([46, 49.5], [50, 52.5], [54, 49.5]) },
+        { sym: 101000, objType: 2, coordinates: mm(...oval) },
+        { sym: 401000, objType: 3, coordinates: mm([49.7, 51], [50.3, 51], [50.3, 52], [49.7, 52], [49.7, 51]) },
+      ],
+      STANDARD_SYMBOLER,
+    )
+    expect(foreslaBeskrivelse(indeks, { x: 50, y: 51.5 })[0]?.entries).toEqual([{ box: 'D', ref: '1.9' }])
+  })
+
+  it('gir rygg (1.2) når kurvene peker ned mot vann', () => {
+    const indeks = byggKartindeks(
+      [
+        { sym: 101000, objType: 2, coordinates: mm([46, 47.5], [50, 50.5], [54, 47.5]) },
+        { sym: 101000, objType: 2, coordinates: mm([46, 49.5], [50, 52.5], [54, 49.5]) },
+        { sym: 301000, objType: 3, coordinates: mm([44, 55], [56, 55], [56, 60], [44, 60], [44, 55]) },
+      ],
+      STANDARD_SYMBOLER,
+    )
+    expect(foreslaBeskrivelse(indeks, { x: 50, y: 51.5 })[0]?.entries).toEqual([{ box: 'D', ref: '1.2' }])
   })
 })
 

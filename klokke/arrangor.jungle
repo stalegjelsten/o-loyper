@@ -1,0 +1,31 @@
+project.manifest = manifest-arrangor.xml
+
+# «O-løyper arrangør»: den ene av de to små appene for klokkene med 128 kB,
+# som ikke har plass til hele appen. Alt merket `loper` holdes utenfor, og
+# o-kartet i fliser (`fliser`). Vedlikeholdes automatisk av
+# `./bygg.sh enheter`, og bygges med `./bygg.sh arrangor`.
+base.excludeAnnotations = bitmapNy;fliser;hel;loper;ikkeArrangor
+instinct3solar45mm.excludeAnnotations = bitmapGammel;fliser;hel;loper;ikkeArrangor
+instincte40mm.excludeAnnotations = bitmapGammel;fliser;hel;loper;ikkeArrangor
+instincte45mm.excludeAnnotations = bitmapGammel;fliser;hel;loper;ikkeArrangor
+
+# Startikonet i størrelsen klokka vil ha (launcherIcon i SDK-ens
+# compiler.json), laget av ikon/lag.sh eller `./bygg.sh enheter`. Klokkene
+# som ikke står her, tar 40 piksler fra resources/; 1-bits svart-hvitt-
+# klokker får ikonet uten bakgrunn.
+# Navnet på appen ligger i resources-arrangor/.
+enduro.resourcePath = $(enduro.resourcePath);resources-arrangor
+fenix5.resourcePath = $(fenix5.resourcePath);resources-arrangor
+fenix5s.resourcePath = $(fenix5s.resourcePath);resources-ikon-36;resources-arrangor
+fenix6.resourcePath = $(fenix6.resourcePath);resources-arrangor
+fenix6s.resourcePath = $(fenix6s.resourcePath);resources-arrangor
+fenixchronos.resourcePath = $(fenixchronos.resourcePath);resources-ikon-36;resources-arrangor
+fr245.resourcePath = $(fr245.resourcePath);resources-arrangor
+fr55.resourcePath = $(fr55.resourcePath);resources-ikon-35;resources-arrangor
+fr645.resourcePath = $(fr645.resourcePath);resources-arrangor
+fr935.resourcePath = $(fr935.resourcePath);resources-arrangor
+instinct3solar45mm.resourcePath = $(instinct3solar45mm.resourcePath);resources-ikon-sh-62;resources-arrangor
+instincte40mm.resourcePath = $(instincte40mm.resourcePath);resources-ikon-sh-52;resources-arrangor
+instincte45mm.resourcePath = $(instincte45mm.resourcePath);resources-ikon-sh-62;resources-arrangor
+venusq.resourcePath = $(venusq.resourcePath);resources-ikon-36;resources-arrangor
+vivoactive3.resourcePath = $(vivoactive3.resourcePath);resources-ikon-40x33;resources-arrangor

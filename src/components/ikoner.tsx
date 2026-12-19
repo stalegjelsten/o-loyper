@@ -66,6 +66,17 @@ export const IkonForbudtOmråde = createLucideIcon('ikon-forbudt-omrade', [
   ['path', { d: 'M16 3v18', key: 'c' }],
 ])
 
+/** Sperring: en tykk grense med krysskravert belte under, slik den trykkes. */
+export const IkonSperring = createLucideIcon('ikon-sperring', [
+  ['path', { d: 'M3 8h18', strokeWidth: '3.5', key: 'grense' }],
+  ['path', { d: 'M4 20 10 10', key: 'a1' }],
+  ['path', { d: 'M10 20 16 10', key: 'a2' }],
+  ['path', { d: 'M16 20 20 13.3', key: 'a3' }],
+  ['path', { d: 'M4 10 10 20', key: 'b1' }],
+  ['path', { d: 'M10 10 16 20', key: 'b2' }],
+  ['path', { d: 'M16 10 20 16.7', key: 'b3' }],
+])
+
 /** Midlertidig stengt område (ISSprOM 714): tett krysskravur med heltrukket kant. */
 export const IkonStengtOmråde = createLucideIcon('ikon-stengt-omrade', [
   ['rect', { x: '3', y: '3', width: '18', height: '18', rx: '1.5', key: 'ramme' }],

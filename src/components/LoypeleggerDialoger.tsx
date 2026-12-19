@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useArrangørsystem } from '../lib/arrangorsystem'
-import { Portal } from './Ark'
+import { Dialog } from './Dialog'
 import { lastNedFil } from '../lib/eksport'
 import { fileNameSafe } from '../lib/revisions'
 import {
@@ -77,15 +77,8 @@ export function Utseendedialog({
   const norm = normmål(paatrykk)
 
   return (
-    <Portal>
-      <div className="overlegg" onClick={onLukk}>
-        <div
-          className="dialog"
-          role="dialog"
-          aria-label="Utseende på løypepåtrykket"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <h2>Utseende på påtrykket</h2>
+    <Dialog label="Utseende på løypepåtrykket" onClose={onLukk}>
+      <h2>Utseende på påtrykket</h2>
 
           <dl className="nokkeltall">
             <div>
@@ -138,9 +131,7 @@ export function Utseendedialog({
               Ferdig
             </button>
           </div>
-        </div>
-      </div>
-    </Portal>
+    </Dialog>
   )
 }
 
@@ -190,17 +181,8 @@ export function OmnummererDialog({
       : `${eksempel.slice(0, 4).join(', ')} … ${eksempel.at(-1)}`
 
   return (
-    <Portal>
-      {/* Et klikk utenfor lukker ikke: det som er fylt inn her, lagres
-          først med knappen, og skulle ikke kunne viskes ut av en bom. */}
-      <div className="overlegg">
-        <div
-          className="dialog"
-          role="dialog"
-          aria-label="Omnummerer postkoder"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <h2>Omnummerer postkoder</h2>
+    <Dialog label="Omnummerer postkoder" onClose={onLukk} lukkPåBakgrunn={false}>
+      <h2>Omnummerer postkoder</h2>
           <p className="hjelp">
             Gir alle {antall} vanlige poster nye koder fra startkoden og oppover.
             Kan angres med ett trykk på Angre.
@@ -324,9 +306,7 @@ export function OmnummererDialog({
               Omnummerer
             </button>
           </div>
-        </div>
-      </div>
-    </Portal>
+    </Dialog>
   )
 }
 
@@ -429,7 +409,7 @@ export function BeskrivelsesPdfDialog({
     try {
       const { pdf } = await beskrivelsesPdf(event, valg)
       const filnavn = `${fileNameSafe(tittel || event.title)} postbeskrivelser.pdf`
-      lastNedFil(new Blob([pdf.buffer as ArrayBuffer], { type: 'application/pdf' }), filnavn)
+      lastNedFil(new Blob([pdf as BlobPart], { type: 'application/pdf' }), filnavn)
       onLukk()
     } catch (err) {
       setFeil(err instanceof Error ? err.message : String(err))
@@ -438,15 +418,12 @@ export function BeskrivelsesPdfDialog({
   }
 
   return (
-    <Portal>
-      <div className="overlegg" onClick={jobber ? undefined : onLukk}>
-        <div
-          className="dialog"
-          role="dialog"
-          aria-label="Løse postbeskrivelser som PDF"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <h2>Løse postbeskrivelser (PDF)</h2>
+    <Dialog
+      label="Løse postbeskrivelser som PDF"
+      onClose={jobber ? undefined : onLukk}
+      lukkPåEscape={false}
+    >
+      <h2>Løse postbeskrivelser (PDF)</h2>
           <p className="hjelp">
             Pakker flere striper side om side på A4 med vektor-symboler og klippemerker — klar til
             utskrift og kutting før start.
@@ -595,9 +572,7 @@ export function BeskrivelsesPdfDialog({
               {jobber ? 'Lager PDF …' : 'Last ned PDF'}
             </button>
           </div>
-        </div>
-      </div>
-    </Portal>
+    </Dialog>
   )
 }
 
@@ -644,11 +619,15 @@ export function StafettDialog({
   )
   const [skjulPåKart, setSkjulPåKart] = useState(Boolean(løype.skjulVarianterPåKart))
 
+  const maksEtapper = Math.max(1, etapper)
+  const gyldigeGreiner = Object.fromEntries(
+    Object.entries(etappeGreiner).filter(([, nr]) => nr >= 1 && nr <= maksEtapper),
+  )
   const forslag: StafettOppsett = {
     førsteLag: Math.max(1, førsteLag),
     lag: Math.max(0, lag),
-    etapper: Math.max(1, etapper),
-    ...(Object.keys(etappeGreiner).length > 0 ? { etappeGreiner } : {}),
+    etapper: maksEtapper,
+    ...(Object.keys(gyldigeGreiner).length > 0 ? { etappeGreiner: gyldigeGreiner } : {}),
   }
   const fordeling = useMemo(
     () => stafettFordeling(varianter, forslag),
@@ -663,17 +642,12 @@ export function StafettDialog({
   }
 
   return (
-    <Portal>
-      {/* Et klikk utenfor lukker ikke: det som er fylt inn her, lagres
-          først med knappen, og skulle ikke kunne viskes ut av en bom. */}
-      <div className="overlegg">
-        <div
-          className="dialog"
-          role="dialog"
-          aria-label={`Stafett og varianter for ${løype.name}`}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <h2>Stafett · {løype.name}</h2>
+    <Dialog
+      label={`Stafett og varianter for ${løype.name}`}
+      onClose={onLukk}
+      lukkPåBakgrunn={false}
+    >
+      <h2>Stafett · {løype.name}</h2>
           <p className="hjelp">
             Løypa har <strong>{varianter.length}</strong> varianter (
             {varianter.map((v) => v.kode).join(', ')}). Fordelingen lagres i `.ppen` og brukes
@@ -805,9 +779,7 @@ export function StafettDialog({
               Lagre stafettoppsett
             </button>
           </div>
-        </div>
-      </div>
-    </Portal>
+    </Dialog>
   )
 }
 
@@ -854,15 +826,8 @@ export function KlasserDialog({
   }
 
   return (
-    <Portal>
-      <div className="overlegg" onClick={onLukk}>
-        <div
-          className="dialog klasserdialog"
-          role="dialog"
-          aria-label="Klasser og løyper"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <h2>Klasser og løyper</h2>
+    <Dialog label="Klasser og løyper" className="klasserdialog" onClose={onLukk} lukkPåEscape={false}>
+      <h2>Klasser og løyper</h2>
           {onNivåer && (
             <p className="hjelp">
               Hvilke klasser passer på N-, C-, B- og A-nivå?{' '}
@@ -1005,8 +970,6 @@ export function KlasserDialog({
               Ferdig
             </button>
           </div>
-        </div>
-      </div>
-    </Portal>
+    </Dialog>
   )
 }

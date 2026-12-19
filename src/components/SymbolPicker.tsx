@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { ArkHank, Portal } from './Ark'
+import { ArkHank } from './Ark'
+import { Dialog } from './Dialog'
 import { KOLONNE_NAVN, symbolText } from '../lib/iof'
 import {
   RETNINGER,
@@ -170,15 +171,12 @@ export function SymbolPicker({
   }
 
   return (
-    <Portal>
-      <div className="overlegg" onClick={onClose}>
-        <div
-          className="dialog"
-          role="dialog"
-          aria-label={`Velg symbol for kolonne ${box}`}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <ArkHank onClose={onClose} />
+    <Dialog
+      label={`Velg symbol for kolonne ${box}`}
+      onClose={onClose}
+      onEscape={() => (søker ? endreSøk('') : onClose())}
+    >
+      <ArkHank onClose={onClose} />
           <h2>
             {KOLONNE_NAVN[box]} <span className="panel-rolle">· kolonne {box}</span>
           </h2>
@@ -269,8 +267,6 @@ export function SymbolPicker({
               Ferdig
             </button>
           </div>
-        </div>
-      </div>
-    </Portal>
+    </Dialog>
   )
 }

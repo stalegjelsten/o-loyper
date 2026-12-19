@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { Dialog } from './Dialog'
 import {
   Check,
   ChevronLeft,
@@ -462,14 +463,13 @@ export function OppsettVeiviser({
   const låst = lagrer || Boolean(synkFramdrift)
 
   return (
-    <div className="overlegg" onClick={låst ? undefined : onClose}>
-      <div
-        className="dialog veiviser"
-        role="dialog"
-        aria-label="Oppsettveiviser"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <ArkHank onClose={låst ? () => {} : onClose} />
+    <Dialog
+      label="Oppsettveiviser"
+      className="veiviser"
+      onClose={låst ? undefined : onClose}
+      lukkPåEscape={false}
+    >
+      <ArkHank onClose={låst ? () => {} : onClose} />
 
         <div className="veiviser-hode">
           <div>
@@ -1356,7 +1356,6 @@ export function OppsettVeiviser({
             )}
           </div>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }

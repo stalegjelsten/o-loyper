@@ -91,6 +91,22 @@ export function normForMålestokk(kartmålestokk: number): Kartnorm {
 }
 
 /**
+ * Normen løypefila oppgir, når den kan stemme med kartet — ellers `undefined`,
+ * så kartets målestokk avgjør (`normForMålestokk`).
+ *
+ * En fil som sier ISOM om et kart i 1:5 000 eller større, tas ikke på ordet.
+ * Purple Pen har ikke den gamle sprintnormen ISSOM 2007, så et sprintkart
+ * etter den står gjerne som «2000» eller «2017», og tomme filer appen selv
+ * har laget, sto som «2017» før kartet var lest. ISOM-målene gjelder ved
+ * 1:15 000, og på et sprintkart i 1:4 000 ble ringen og starttrekanten
+ * forstørret nesten fire ganger.
+ */
+export function filnorm(kartnorm: Kartnorm | undefined, kartmålestokk: number): Kartnorm | undefined {
+  if (kartnorm === 'isom' && normForMålestokk(kartmålestokk) === 'issprom') return undefined
+  return kartnorm
+}
+
+/**
  * Egne størrelser på påtrykket, som forhold til normens — 1 er normens mål.
  *
  * Slik gjør Purple Pen det: «Bruk IOF-standardstørrelser» kan slås av, og så

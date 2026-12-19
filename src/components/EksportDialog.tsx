@@ -1,4 +1,5 @@
 import { ArkHank } from './Ark'
+import { Dialog } from './Dialog'
 import { useMemo, useState } from 'react'
 import { feltendringer } from '../lib/commit'
 import { csvBlob, lastNedFil, oversiktFilnavn, pdfBlob } from '../lib/eksport'
@@ -35,8 +36,9 @@ export interface EksportDialogProps extends OversiktArg {
    */
   tilWgs84?: (x: number, y: number) => { lat: number; lon: number }
   /**
-   * Lager og laster ned ZIP-en til Livelox: løypetrykket uten kart per løype
-   * og IOF XML, se lib/trykk/livelox.ts. Mangler når kartfila ikke finnes.
+   * Lager og laster ned ZIP-en til Livelox: kartet uten løyper som
+   * georeferert PNG, løypetrykket uten kart per løype og IOF XML, se
+   * lib/trykk/livelox.ts. Mangler når kartfila ikke finnes.
    */
   onLivelox?: () => Promise<{ løyper: number; advarsler: string[] }>
   /**
@@ -64,6 +66,11 @@ export interface EksportDialogProps extends OversiktArg {
   gjeldendeFiler: Revision[]
   /** Versjoner det finnes en fil å laste ned for. Se db.listDownloadable. */
   nedlastbare: Set<string>
+  /**
+   * Kartversjoner fra kartarkivet brukeren bare kan bruke, ikke laste ned
+   * (`låsteVersjoner` i `lib/kartfilrett.ts`).
+   */
+  låste?: Set<string>
   onLastNedFil: (revisionId: string) => Promise<void>
   /**
    * Laster ned løypefila og kartet etter hverandre. Løypefila peker på kartet
@@ -110,6 +117,7 @@ export function EksportDialog({
   onKartbilde,
   gjeldendeFiler,
   nedlastbare,
+  låste,
   onLastNedFil,
   onLastNedBegge,
   onSomPurplePen,
@@ -224,11 +232,13 @@ export function EksportDialog({
   }
 
   const byttAutoNedlasting = async (på: boolean) => {
+    const forrige = autoNedlasting
     setAutoNedlasting(på)
     setFeil(null)
     try {
       await onLastNedVedLagring?.(på)
     } catch (e) {
+      setAutoNedlasting(forrige)
       setFeil(e instanceof Error ? e.message : 'Klarte ikke å laste ned filene.')
     }
   }
@@ -238,14 +248,12 @@ export function EksportDialog({
     : `alle postene i arrangementet, ${gpxAntall} i alt`
 
   return (
-    <div className="overlegg" onClick={onClose}>
-      <div
-        className="dialog eksport"
-        role="dialog"
-        aria-label={`Last ned filer fra ${naming.title}`}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <ArkHank onClose={onClose} />
+    <Dialog
+      label={`Last ned filer fra ${naming.title}`}
+      className="eksport"
+      onClose={onClose}
+    >
+      <ArkHank onClose={onClose} />
         <h2>Last ned filer</h2>
 
         {feil && <p className="feil">{feil}</p>}
@@ -305,10 +313,10 @@ export function EksportDialog({
           <Valg
             tittel="Til Livelox"
             forklaring={
-              'Løypetrykket uten kart, én PDF per løype på arket den har i Utskrift, og løypene som IOF XML, i én ZIP. Last opp alle filene i Livelox: ' +
+              'Kartet uten løyper som PNG i 300 dpi, med ramma og layouten arket «Alle poster» har i Utskrift, løypetrykket uten kart, én PDF per løype på arket den har i Utskrift, og løypene som IOF XML, i én ZIP. Last opp alle filene i Livelox: ' +
               (tilWgs84
-                ? 'postene har GPS-posisjon og legger seg på plass, '
-                : 'kartet er ikke georeferert, så postene må flyttes på plass der, ') +
+                ? 'kartet har world-fil og postene GPS-posisjon, så alt legger seg på plass, '
+                : 'kartet er ikke georeferert, så kartet og postene må legges på plass der, ') +
               'og kuttede ringer, forbudte områder og flyttede postnumre blir med. Postene står der de er satt ut.' +
               (liveloxSvar ? ` ${liveloxSvar}` : '')
             }
@@ -387,6 +395,7 @@ export function EksportDialog({
               revision={revision}
               naming={naming}
               finnes={nedlastbare.has(revision.id)}
+              bareBruk={låste?.has(revision.id) ?? false}
               jobber={jobber === revision.id}
               låst={jobber !== null}
               onClick={() => void hentFil(revision)}
@@ -487,8 +496,7 @@ export function EksportDialog({
             Lukk
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }
 
@@ -530,6 +538,7 @@ function Filvalg({
   revision,
   naming,
   finnes,
+  bareBruk,
   jobber,
   låst,
   onClick,
@@ -537,6 +546,8 @@ function Filvalg({
   revision: Revision
   naming: EventNaming
   finnes: boolean
+  /** Kartet er fra kartarkivet, og brukeren kan bare bruke det. */
+  bareBruk: boolean
   jobber: boolean
   låst: boolean
   onClick: () => void
@@ -554,7 +565,13 @@ function Filvalg({
         <strong>
           {hva} v{revision.n}
         </strong>
-        <small>{finnes ? navn : 'Fila ligger ikke på denne enheten.'}</small>
+        <small>
+          {bareBruk
+            ? 'Kartet er fra kartarkivet. Du kan legge løyper på det og skrive ut, men ikke laste ned kartfila.'
+            : finnes
+              ? navn
+              : 'Fila ligger ikke på denne enheten.'}
+        </small>
         {erOcadSkrevetAvAppen(revision) && (
           <small className="eksport-appfil">
             Skrevet av appen — ikke bruk den som ny originalfil
@@ -564,14 +581,16 @@ function Filvalg({
       {/* Knappeteksten er den samme på begge radene, og «Last ned, Last ned»
           sier ingenting til den som hører lista framfor å se den. Filnavnet
           står i `title` og i teksten ved siden av. */}
-      <button
-        disabled={!finnes || låst}
-        onClick={onClick}
-        title={navn}
-        aria-label={`Last ned ${hva.toLowerCase()} v${revision.n}`}
-      >
-        {jobber ? 'Laster ned …' : 'Last ned'}
-      </button>
+      {!bareBruk && (
+        <button
+          disabled={!finnes || låst}
+          onClick={onClick}
+          title={navn}
+          aria-label={`Last ned ${hva.toLowerCase()} v${revision.n}`}
+        >
+          {jobber ? 'Laster ned …' : 'Last ned'}
+        </button>
+      )}
     </div>
   )
 }

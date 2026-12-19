@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Portal } from './Ark'
+import { Dialog } from './Dialog'
 
 /** En gruppe hurtigtaster: tasten først, så hva den gjør. */
 export interface Tastegruppe {
@@ -24,15 +24,13 @@ export function Hurtigtaster({
   className?: string
 }) {
   return (
-    <Portal>
-      <div className={`overlegg${className ? ` ${className}` : ''}`} onClick={onLukk}>
-        <div
-          className="dialog hurtigtaster"
-          role="dialog"
-          aria-label="Hurtigtaster"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <h2>Hurtigtaster</h2>
+    <Dialog
+      label="Hurtigtaster"
+      className="hurtigtaster"
+      overleggClassName={className}
+      onClose={onLukk}
+    >
+      <h2>Hurtigtaster</h2>
           <div className="hurtigtaster-grupper">
             {grupper.map((g) => (
               <section key={g.gruppe}>
@@ -56,8 +54,6 @@ export function Hurtigtaster({
               Lukk
             </button>
           </div>
-        </div>
-      </div>
-    </Portal>
+    </Dialog>
   )
 }

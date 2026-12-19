@@ -17,6 +17,7 @@ using Toybox.WatchUi;
 // (KMZ) er stort nok til å leses; uten mål rammer det inn alle postene.
 // Egen posisjon tegner MapView selv når klokka har GPS. Dette er skjerm 2 av
 // tre, se Sider.mc.
+(:arrangor :hel)
 class KartView extends WatchUi.MapView {
 
     var erBlaModus as Lang.Boolean = false;
@@ -150,6 +151,7 @@ class KartView extends WatchUi.MapView {
 //
 // Postene som gjenstår står som merker (målet med rød blink), men styrer
 // ikke utsnittet. Ferdige poster er ikke med. START gir panorering og zoom.
+(:arrangor :hel)
 class SporKartView extends WatchUi.MapTrackView {
 
     // Halve bredden av utsnittet kartet åpner med, i meter.
@@ -242,6 +244,7 @@ class SporKartView extends WatchUi.MapTrackView {
 }
 
 // Postmerkene i kartskjermene.
+(:arrangor :hel)
 module Postmerker {
 
     // Tak på antall merker, så store arrangementer ikke sprenger minnet.
@@ -304,6 +307,7 @@ module Postmerker {
 // Skjerm 2. START bytter mellom forhåndsvisning og panorer/zoom; i
 // panoreringsmodus tar kartet knappene selv, og BACK går tilbake til
 // forhåndsvisningen. Ellers som de andre skjermene, se SideDelegate.
+(:arrangor :hel)
 class KartDelegate extends SideDelegate {
 
     var view as KartView or SporKartView;

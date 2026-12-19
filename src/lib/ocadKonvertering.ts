@@ -1,4 +1,5 @@
 import { erEndret } from './loypelegging'
+import { filnorm, normForMålestokk } from './kartnorm'
 import { hvorforIkkeOcad9 } from './ocadSkrivbar'
 import { skrivLøyperPpen } from './ppen'
 import { filId, postId } from './postid'
@@ -177,7 +178,12 @@ export function tilPurplePen(
   const { event: mål, nyId } = purplePenIder(event)
   const tom = byggUtkastPpen(
     event.title || 'Løyper',
-    { courses: [], sprint: event.kartnorm === 'issprom' },
+    {
+      courses: [],
+      // En OCAD-løypefil oppgir ingen norm; da avgjør kartets målestokk.
+      sprint:
+        (filnorm(event.kartnorm, event.mapScale) ?? normForMålestokk(event.mapScale)) === 'issprom',
+    },
     null,
     bareFilnavn(kartfil || event.mapFile || '') || undefined,
   )

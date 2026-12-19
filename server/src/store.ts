@@ -1,9 +1,12 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { DatabaseSync, type StatementSync } from 'node:sqlite'
 import {
+  copyFileSync,
+  createReadStream,
   createWriteStream,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -14,10 +17,12 @@ import { dirname, join } from 'node:path'
 import type { Readable } from 'node:stream'
 import type { Annotation } from '../../src/lib/annotations.ts'
 import type { Klokkeoppsett } from '../../src/lib/klokke.ts'
+import type { Arkivkartinfo } from '../../src/lib/arkivkart.ts'
 import type { Klokkekart } from '../../src/lib/klokkekart.ts'
 import type { Oppgave } from '../../src/lib/oppgaver.ts'
 import { erKlarForOpprydding, filerÅRydde } from '../../src/lib/opprydding.ts'
 import type { Revision } from '../../src/lib/revisions.ts'
+import type { Papirkurvrad } from '../../src/lib/tilgang.ts'
 import type { DeltGeoref } from '../../src/lib/georefsynk.ts'
 import type { ControlStatus, Georef } from '../../src/lib/types.ts'
 import type { Kartinfo } from '../../src/lib/kartinfo.ts'
@@ -150,6 +155,14 @@ create table if not exists revisions (
   at         text not null
 );
 
+-- Kartversjoner som er et kart i kartarkivet uten endringer: fila står én
+-- gang, i kartarkivet, og versjonen viser dit framfor å ha en kopi. Se
+-- lenkTilKartarkiv og løsArkivlenker i Store.
+create table if not exists arkivlenker (
+  revisjon_id text primary key references revisions (id) on delete cascade,
+  kart_id     text not null
+);
+
 -- Postenes posisjoner og arrangementets trinn, slik telefonen som koblet en
 -- klokke har regnet dem ut. Se src/lib/klokke.ts for hvorfor de kommer derfra.
 create table if not exists klokkeoppsett (
@@ -202,6 +215,21 @@ create table if not exists klokkebilde_stor (
   primary key (event_id, v, control_id)
 );
 
+-- Arkivkartet: kartet i arrangementet i ett JPEG, uten løypetrykk, med
+-- området i kartmillimeter og hjørnene i WGS84 (JSON, [lat, lon]). Tegnet av
+-- appen, og hentet av et kartarkiv med tjenestenøkkelen. Se
+-- src/lib/arkivkart.ts.
+create table if not exists arkivkartbilde (
+  event_id   text primary key references events (id) on delete cascade,
+  fv         text not null,
+  bredde     integer not null,
+  hoyde      integer not null,
+  omrade     text not null,
+  hjorner    text not null,
+  jpeg       blob not null,
+  oppdatert  integer not null
+);
+
 -- Den gjeldende georefereringen, delt mellom enhetene. payload er null når
 -- den er nullstilt og kartfilas egen gjelder. Se src/lib/georefsynk.ts.
 create table if not exists georef (
@@ -251,6 +279,10 @@ export function databasefil(datamappe: string): string {
   }
   return ny
 }
+
+/** Hvor lenge et slettet arrangement ligger i papirkurven før det slettes for godt. */
+export const PAPIRKURV_DAGER = 30
+const DØGN_MS = 24 * 60 * 60 * 1000
 
 export class Store implements Sporlagring {
   #db: DatabaseSync
@@ -317,9 +349,15 @@ export class Store implements Sporlagring {
     this.#leggTilKolonner()
 
     this.#stmt = {
-      finnArrangement: this.#db.prepare('select * from events where share_code = ?'),
-      finnArrangementId: this.#db.prepare('select id from events where share_code = ?'),
-      finnArrangementPåId: this.#db.prepare('select * from events where id = ?'),
+      finnArrangement: this.#db.prepare(
+        'select * from events where share_code = ? and slettet is null',
+      ),
+      finnArrangementId: this.#db.prepare(
+        'select id from events where share_code = ? and slettet is null',
+      ),
+      finnArrangementPåId: this.#db.prepare(
+        'select * from events where id = ? and slettet is null',
+      ),
       hentStatuser: this.#db.prepare('select payload from control_status where event_id = ?'),
       statusLes: this.#db.prepare(
         'select payload, updated_at from control_status where event_id = ? and control_id = ?',
@@ -434,6 +472,13 @@ export class Store implements Sporlagring {
    */
   #leggTilKolonner() {
     const kolonner = this.#db.prepare('pragma table_info(events)').all() as { name: string }[]
+    // Papirkurven: når arrangementet ble slettet, og av hvem. Et slettet
+    // arrangement ligger i basen til fristen er ute (`PAPIRKURV_DAGER`), men
+    // finnes ikke for noen: se `finnArrangement` og `leggIPapirkurven`.
+    if (!kolonner.some((k) => k.name === 'slettet')) {
+      this.#db.exec('alter table events add column slettet integer')
+      this.#db.exec('alter table events add column slettet_av text')
+    }
     if (!kolonner.some((k) => k.name === 'plan')) {
       this.#db.exec('alter table events add column plan text')
     }
@@ -875,6 +920,51 @@ export class Store implements Sporlagring {
     }
   }
 
+  /** Arkivkartet til arrangementet, uten bildet, eller `null`. Se src/lib/arkivkart.ts. */
+  hentArkivkartinfo(eventId: string): Arkivkartinfo | null {
+    const rad = this.#db
+      .prepare('select fv, bredde, hoyde, omrade, hjorner from arkivkartbilde where event_id = ?')
+      .get(eventId) as { fv: string; bredde: number; hoyde: number; omrade: string; hjorner: string } | undefined
+    if (!rad) return null
+    return {
+      fv: rad.fv,
+      bredde: Number(rad.bredde),
+      høyde: Number(rad.hoyde),
+      område: JSON.parse(rad.omrade) as Arkivkartinfo['område'],
+      hjørner: JSON.parse(rad.hjorner) as Arkivkartinfo['hjørner'],
+    }
+  }
+
+  /** Bildet i arkivkartet, som JPEG, eller `null`. */
+  hentArkivkartbilde(eventId: string): Buffer | null {
+    const rad = this.#db.prepare('select jpeg from arkivkartbilde where event_id = ?').get(eventId) as
+      | { jpeg: Uint8Array }
+      | undefined
+    return rad ? Buffer.from(rad.jpeg) : null
+  }
+
+  /** Bytter ut arkivkartet: det siste som ble tegnet, gjelder. */
+  skrivArkivkart(eventId: string, kart: Arkivkartinfo, jpeg: Buffer) {
+    this.#db
+      .prepare(
+        `insert into arkivkartbilde (event_id, fv, bredde, hoyde, omrade, hjorner, jpeg, oppdatert)
+         values (?, ?, ?, ?, ?, ?, ?, ?)
+         on conflict (event_id) do update set fv = excluded.fv, bredde = excluded.bredde,
+           hoyde = excluded.hoyde, omrade = excluded.omrade, hjorner = excluded.hjorner,
+           jpeg = excluded.jpeg, oppdatert = excluded.oppdatert`,
+      )
+      .run(
+        eventId,
+        kart.fv,
+        kart.bredde,
+        kart.høyde,
+        JSON.stringify(kart.område),
+        JSON.stringify(kart.hjørner),
+        jpeg,
+        Date.now(),
+      )
+  }
+
   // --- Kommentarer ---------------------------------------------------------
 
   hentAnnotasjoner(eventId: string): Annotation[] {
@@ -1000,7 +1090,7 @@ export class Store implements Sporlagring {
    * Gir `null` når id-en alt hører til et annet arrangement. Uten den sjekken
    * ville en ny sending skrevet arrangementet sitt inn i den andres rad, og
    * dermed gitt seg selv adgang til fila — revisjons-id-en alene skal ikke være
-   * nok til det, se `GET .../revisions/:id/file` i api.ts.
+   * nok til det, se `GET .../revisions/:id/file` i ruter/versjoner.ts.
    */
   skrivRevisjon(eventId: string, revisjon: Revision): Revision | null {
     const eier = this.#stmt.revisjonEier.get(revisjon.id) as
@@ -1033,6 +1123,7 @@ export class Store implements Sporlagring {
 
   skrivFil(revisjonId: string, innhold: Buffer) {
     writeFileSync(this.#filsti(revisjonId), innhold)
+    this.#utenArkivlenke(revisjonId)
     this.#bumpForRevisjon(revisjonId)
   }
 
@@ -1050,8 +1141,92 @@ export class Store implements Sporlagring {
     maksBytes: number,
   ): Promise<number | 'for-stor'> {
     const skrevet = await this.#strømTilFil(this.#filsti(revisjonId), strøm, maksBytes)
-    if (typeof skrevet === 'number' && skrevet > 0) this.#bumpForRevisjon(revisjonId)
+    if (typeof skrevet === 'number' && skrevet > 0) {
+      this.#utenArkivlenke(revisjonId)
+      this.#bumpForRevisjon(revisjonId)
+    }
     return skrevet
+  }
+
+  // --- Kartversjoner som viser til kartarkivet -------------------------------
+  //
+  // Et løp laget av et kart i kartarkivet, uten endringer i kartet, trenger
+  // ikke en kopi av fila: versjonen viser til arkivfila (`arkivlenker`), og
+  // `filInfo`, `harFil` og `lesFil` gir den som om den var versjonens egen.
+  // Fila i arkivet er ikke fast — en administrator kan bytte den eller ta
+  // kartet ut — så før det skjer, får hver versjon som viser dit, sin egen
+  // kopi (`løsArkivlenker`). Løpet står da på det samme kartet som før.
+
+  /** Kartet i kartarkivet versjonen viser til, eller null. */
+  #arkivlenke(revisjonId: string): string | null {
+    const rad = this.#db
+      .prepare('select kart_id from arkivlenker where revisjon_id = ?')
+      .get(revisjonId) as { kart_id: string } | undefined
+    return rad?.kart_id ?? null
+  }
+
+  #utenArkivlenke(revisjonId: string) {
+    this.#db.prepare('delete from arkivlenker where revisjon_id = ?').run(revisjonId)
+  }
+
+  /**
+   * Lar versjonen vise til fila til kartet i kartarkivet framfor å ha sin egen.
+   * Den som kaller, har sjekket at fila er den samme (`kartarkivfilSha256`).
+   */
+  lenkTilKartarkiv(revisjonId: string, kartId: string) {
+    this.#kartarkivsti(kartId)
+    rmSync(this.#filsti(revisjonId), { force: true })
+    this.#db
+      .prepare(
+        `insert into arkivlenker (revisjon_id, kart_id) values (?, ?)
+         on conflict (revisjon_id) do update set kart_id = excluded.kart_id`,
+      )
+      .run(revisjonId, kartId)
+    this.#bumpForRevisjon(revisjonId)
+  }
+
+  /** Om versjonen viser til kartarkivet framfor å ha en egen fil. */
+  erArkivlenket(revisjonId: string): boolean {
+    return this.#arkivlenke(revisjonId) !== null
+  }
+
+  /**
+   * Gir hver versjon som viser til kartet, sin egen kopi av fila, før fila
+   * byttes eller kartet tas ut av arkivet.
+   */
+  løsArkivlenker(kartId: string): number {
+    const rader = this.#db
+      .prepare('select revisjon_id from arkivlenker where kart_id = ?')
+      .all(kartId) as { revisjon_id: string }[]
+    if (rader.length === 0) return 0
+    const kilde = this.#kartarkivsti(kartId)
+    const finnes = existsSync(kilde)
+    for (const { revisjon_id } of rader) {
+      if (finnes) copyFileSync(kilde, this.#filsti(revisjon_id))
+      this.#utenArkivlenke(revisjon_id)
+      this.#bumpForRevisjon(revisjon_id)
+    }
+    return rader.length
+  }
+
+  #sjekksummer = new Map<string, { size: number; mtimeMs: number; sha256: string }>()
+
+  /** SHA-256 av fila til kartet i kartarkivet, som heks, eller null. */
+  async kartarkivfilSha256(id: string): Promise<string | null> {
+    const info = this.kartarkivfilInfo(id)
+    if (!info) return null
+    const kjent = this.#sjekksummer.get(id)
+    if (kjent && kjent.size === info.size && kjent.mtimeMs === info.mtimeMs) return kjent.sha256
+    const hash = createHash('sha256')
+    await new Promise<void>((løs, avvis) => {
+      createReadStream(info.sti)
+        .on('data', (bit) => hash.update(bit))
+        .on('end', () => løs())
+        .on('error', avvis)
+    })
+    const sha256 = hash.digest('hex')
+    this.#sjekksummer.set(id, { size: info.size, mtimeMs: info.mtimeMs, sha256 })
+    return sha256
   }
 
   // --- Vedlegg: bilder og lydklipp på kommentarene ---------------------------
@@ -1080,6 +1255,15 @@ export class Store implements Sporlagring {
     maksBytes: number,
   ): Promise<number | 'for-stor'> {
     const sti = this.#vedleggssti(eventId, id)
+    try {
+      const s = statSync(sti)
+      if (s.isFile()) {
+        strøm.resume()
+        return s.size
+      }
+    } catch {
+      // Finnes ikke ennå.
+    }
     mkdirSync(dirname(sti), { recursive: true })
     const skrevet = await this.#strømTilFil(sti, strøm, maksBytes)
     if (typeof skrevet === 'number' && skrevet > 0) writeFileSync(`${sti}.type`, type)
@@ -1103,6 +1287,8 @@ export class Store implements Sporlagring {
   ): Promise<number | 'for-stor'> {
     const sti = this.#kartarkivsti(id)
     mkdirSync(dirname(sti), { recursive: true })
+    // Løpene som viser til fila, skal stå på kartet de ble laget med.
+    this.løsArkivlenker(id)
     return this.#strømTilFil(sti, strøm, maksBytes)
   }
 
@@ -1117,6 +1303,7 @@ export class Store implements Sporlagring {
   }
 
   slettKartarkivfil(id: string) {
+    this.løsArkivlenker(id)
     rmSync(this.#kartarkivsti(id), { force: true })
   }
 
@@ -1201,6 +1388,11 @@ export class Store implements Sporlagring {
         strøm.on('aborted', () => {
           feil(new Error('Opplastingen ble avbrutt.'))
         })
+        strøm.on('close', () => {
+          if (!ferdig && !forStor && !strøm.readableEnded) {
+            feil(new Error('Opplastingen ble avbrutt.'))
+          }
+        })
       })
     } catch (err) {
       rydd()
@@ -1224,11 +1416,12 @@ export class Store implements Sporlagring {
     const sti = this.#filsti(revisjonId)
     try {
       const s = statSync(sti)
-      if (!s.isFile()) return null
-      return { sti, size: s.size, mtimeMs: s.mtimeMs }
+      if (s.isFile()) return { sti, size: s.size, mtimeMs: s.mtimeMs }
     } catch {
-      return null
+      // Ingen egen fil: kanskje den viser til kartarkivet.
     }
+    const kart = this.#arkivlenke(revisjonId)
+    return kart ? this.kartarkivfilInfo(kart) : null
   }
 
   #bumpForRevisjon(revisjonId: string) {
@@ -1250,21 +1443,122 @@ export class Store implements Sporlagring {
     try {
       return readFileSync(sti)
     } catch {
-      return null
+      const info = this.filInfo(revisjonId)
+      return info ? readFileSync(info.sti) : null
     }
   }
 
   harFil(revisjonId: string): boolean {
-    const sti = this.#filsti(revisjonId)
-    try {
-      return statSync(sti).isFile()
-    } catch {
-      return false
+    return this.filInfo(revisjonId) !== null
+  }
+
+  // --- Papirkurven ---------------------------------------------------------
+  //
+  // Å slette et arrangement er å legge det i papirkurven: raden får et
+  // tidspunkt i `slettet`, og fra da finner ingen av oppslagene det — verken
+  // på nøkkelen, på id-en, i listene eller fra en klokke eller en gjestelenke.
+  // Alt det eier, står urørt, så det kan gjenopprettes helt. Først når
+  // fristen er ute, slettes det for godt (`tømPapirkurven`).
+
+  /** Om id-en eller nøkkelen hører til et arrangement i papirkurven. */
+  iPapirkurven(id: string, shareCode: string): boolean {
+    return (
+      this.#db
+        .prepare(
+          'select 1 from events where (id = ? or share_code = ?) and slettet is not null',
+        )
+        .get(id, shareCode) !== undefined
+    )
+  }
+
+  /** Legger arrangementet i papirkurven. Sier om det fantes og ikke alt lå der. */
+  leggIPapirkurven(eventId: string, av: string, nå = Date.now()): boolean {
+    const koder = this.#db
+      .prepare('select share_code from events where id = ?')
+      .all(eventId) as { share_code: string }[]
+    const lagt =
+      this.#db
+        .prepare('update events set slettet = ?, slettet_av = ? where id = ? and slettet is null')
+        .run(nå, av, eventId).changes > 0
+    for (const { share_code } of koder) this.#idPerKode.delete(share_code)
+    return lagt
+  }
+
+  /** Tar arrangementet ut av papirkurven. Sier om det lå der. */
+  gjenopprett(eventId: string): boolean {
+    return (
+      this.#db
+        .prepare(
+          'update events set slettet = null, slettet_av = null where id = ? and slettet is not null',
+        )
+        .run(eventId).changes > 0
+    )
+  }
+
+  /** Det som ligger i papirkurven, det sist slettede først. */
+  papirkurv(): Papirkurvrad[] {
+    return (
+      this.#db
+        .prepare(
+          `select id, title, event_date, slettet, slettet_av from events
+           where slettet is not null order by slettet desc`,
+        )
+        .all() as Record<string, unknown>[]
+    ).map((rad) => ({
+      id: rad.id as string,
+      title: rad.title as string,
+      eventDate: rad.event_date as string,
+      slettet: rad.slettet as number,
+      slettetAv: (rad.slettet_av as string | null) ?? '',
+      slettes: (rad.slettet as number) + PAPIRKURV_DAGER * DØGN_MS,
+    }))
+  }
+
+  /**
+   * Sletter for godt det som har ligget i papirkurven lenger enn fristen.
+   * Gir hvor mange.
+   */
+  tømPapirkurven(nå = Date.now()): number {
+    const gamle = this.#db
+      .prepare('select id from events where slettet is not null and slettet <= ?')
+      .all(nå - PAPIRKURV_DAGER * DØGN_MS) as { id: string }[]
+    let antall = 0
+    for (const { id } of gamle) if (this.slettArrangement(id)) antall++
+    return antall
+  }
+
+  /**
+   * Sletter arrangementet for godt, med alt som hører til: versjonene og filene deres,
+   * vedleggene, statusene, sporene, klokkeløpene og tilgangene (radene følger
+   * arrangementet, `on delete cascade`). Kan ikke angres. Sier om det fantes.
+   * Rutene sletter aldri rett hit: de legger i papirkurven, og denne tømmer den.
+   */
+  slettArrangement(eventId: string): boolean {
+    const versjoner = this.#db
+      .prepare('select id from revisions where event_id = ?')
+      .all(eventId) as { id: string }[]
+    const koder = this.#db
+      .prepare('select share_code from events where id = ?')
+      .all(eventId) as { share_code: string }[]
+    const slettet = this.#db.prepare('delete from events where id = ?').run(eventId).changes > 0
+    if (!slettet) return false
+    for (const { share_code } of koder) this.#idPerKode.delete(share_code)
+    for (const { id } of versjoner) {
+      try {
+        rmSync(this.#filsti(id), { force: true })
+      } catch {
+        // En id som ikke er en uuid, har aldri hatt en fil.
+      }
     }
+    if (/^[\w-]{1,80}$/.test(eventId)) {
+      rmSync(join(this.#filmappe, 'vedlegg', eventId), { recursive: true, force: true })
+    }
+    return true
   }
 
   slettFil(revisjonId: string) {
     rmSync(this.#filsti(revisjonId), { force: true })
+    this.#utenArkivlenke(revisjonId)
     this.#bumpForRevisjon(revisjonId)
   }
 
@@ -1284,7 +1578,7 @@ export class Store implements Sporlagring {
    * Nyeste versjon av hver art beholdes, sammen med de som er i bruk — det er
    * dem en ny enhet får når den blir med på nøkkelen. Radene i basen blir
    * liggende: de er historikken, og en revisjon uten fil er en form serveren
-   * allerede kjenner, se `hasFile` i api.ts. Regelen selv står i
+   * allerede kjenner, se `hasFile` i ruter/versjoner.ts. Regelen selv står i
    * `src/lib/opprydding.ts`, delt med appen.
    *
    * Filene ligger på disk framfor som blober i basen, og det er nettopp derfor
@@ -1338,7 +1632,43 @@ export class Store implements Sporlagring {
 
     return { arrangementer, filer, bytes }
   }
+
+  /**
+   * Sletter midlertidige filer (`<fil>.tmp.<uuid>`) etter opplastinger som
+   * aldri ble ferdige — serveren ble stoppet midt i en, eller disken var full.
+   * En opplasting som går nå, har en fersk fil, så bare de som er eldre enn
+   * `eldreEnnMs`, tas.
+   */
+  ryddMidlertidigeFiler(nå = Date.now(), eldreEnnMs = 24 * 60 * 60 * 1000): number {
+    let slettet = 0
+    const gå = (mappe: string) => {
+      let innhold: import('node:fs').Dirent[]
+      try {
+        innhold = readdirSync(mappe, { withFileTypes: true })
+      } catch {
+        return
+      }
+      for (const post of innhold) {
+        const sti = join(mappe, post.name)
+        if (post.isDirectory()) gå(sti)
+        else if (post.isFile() && MIDLERTIDIG.test(post.name)) {
+          try {
+            if (nå - statSync(sti).mtimeMs < eldreEnnMs) continue
+            rmSync(sti, { force: true })
+            slettet++
+          } catch {
+            // Borte alt, eller ikke vår å slette: neste runde prøver igjen.
+          }
+        }
+      }
+    }
+    gå(this.#filmappe)
+    return slettet
+  }
 }
+
+/** Navnet `#strømTilFil` gir fila mens den skrives. */
+const MIDLERTIDIG = /\.tmp\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function tilArrangement(rad: Record<string, unknown>): DelingsArrangement {
   return {

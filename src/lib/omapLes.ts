@@ -433,7 +433,9 @@ function avkodXml(s: string): string {
         const kode = ent[1] === 'x' || ent[1] === 'X'
           ? parseInt(ent.slice(2), 16)
           : parseInt(ent.slice(1), 10)
-        return Number.isFinite(kode) ? String.fromCodePoint(kode) : `&${ent};`
+        return Number.isInteger(kode) && kode >= 0 && kode <= 0x10ffff
+          ? String.fromCodePoint(kode)
+          : `&${ent};`
       }
     }
   })
@@ -527,7 +529,11 @@ function lesXml(xml: string, lytter: XmlLytter): void {
       }
       const navn = xml.slice(navnStart, p)
       while (p < n && (xml.charCodeAt(p) === 0x20 || xml.charCodeAt(p) === 0x09)) p++
-      if (xml.charCodeAt(p) !== 0x3d /* '=' */) continue
+      if (xml.charCodeAt(p) !== 0x3d /* '=' */) {
+        // Et løst tegn (f.eks. `/` uten `>`) gir tomt attributtnavn; gå videre så løkka ikke henger.
+        if (p === navnStart) p++
+        continue
+      }
       p++
       while (p < n && (xml.charCodeAt(p) === 0x20 || xml.charCodeAt(p) === 0x09)) p++
       const sitat = xml.charCodeAt(p)

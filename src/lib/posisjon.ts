@@ -239,7 +239,7 @@ export function avstandM(
   const h =
     Math.sin(dLat / 2) ** 2 +
     Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2
-  return 2 * R * Math.asin(Math.sqrt(h))
+  return 2 * R * Math.asin(Math.sqrt(Math.min(1, h)))
 }
 
 /**
@@ -486,6 +486,14 @@ export class Posisjonslager {
   }
 
   hent(arrangement: string, nå: number): DeltPosisjon[] {
+    if (this.#per.size > 100) {
+      for (const [arr, l] of this.#per) {
+        for (const [enhet, p] of l) {
+          if (nå - Date.parse(p.tid) >= MAKS_ALDER_MS) l.delete(enhet)
+        }
+        if (l.size === 0) this.#per.delete(arr)
+      }
+    }
     const liste = this.#per.get(arrangement)
     if (!liste) return []
     for (const [enhet, p] of liste) {

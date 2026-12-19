@@ -1,761 +1,131 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import './Kartredigerer.css'
-import type { CSSProperties, ReactNode, RefObject } from 'react'
-import type { Feature, FeatureCollection } from 'geojson'
-import type { FilterSpecification, GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
+import type { Feature } from 'geojson'
 import {
-  ArrowLeftRight,
-  ChevronsLeft,
-  ClipboardPen,
-  Copy,
-  Footprints,
-  Ellipsis,
-  Keyboard,
-  Layers,
-  LayoutGrid,
-  List,
-  Magnet,
-  Maximize2,
-  MessageSquareText,
-  MousePointer2,
-  Move,
-  PanelRightClose,
-  PanelRightOpen,
-  PenTool,
-  Pipette,
-  Redo2,
-  RotateCcw,
-  RotateCw,
-  Scissors,
-  SlidersHorizontal,
-  SquareDashedMousePointer,
-  Trash2,
-  Undo2,
-  X,
-  ZoomIn,
-  ZoomOut,
+ArrowLeftRight,
+ChevronsLeft,
+ClipboardPen,
+Copy,
+Ellipsis,
+Footprints,
+Keyboard,
+Layers,
+Magnet,
+Maximize2,
+MessageSquareText,
+PanelRightClose,
+PanelRightOpen,
+Redo2,
+RotateCcw,
+RotateCw,
+SlidersHorizontal,
+Trash2,
+Undo2,
+X,
+ZoomIn,
+ZoomOut
 } from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
-import {
-  Ikon90Modus,
-  IkonBuer,
-  IkonByttSymbol,
-  IkonFjernPunkt,
-  IkonLagHull,
-  IkonNyttPunkt,
-  IkonRedigerPunkter,
-  IkonRetteVinkler,
-  IkonSlåSammen,
-} from './ikoner'
-import { Hurtigtaster } from './Hurtigtaster'
-import { KartversjonVarselDialog, skalVarsleOmOriginalfil } from './OriginalfilVarsel'
-import type { Tastegruppe } from './Hurtigtaster'
-import { MapView } from './MapView'
-import { useAltKeyRef, useShiftKeyRef } from './editorHooks'
-import { rettMotNaboer } from '../lib/rettLinje'
-import { lesStreng, skrivStreng } from '../lib/lagring'
-import type { Kartspor, Kropp } from './MapView'
-import { mmToSynth, synthToMm } from '../lib/geo'
-import { åpneKartredigering } from '../lib/ocadMap'
-import type { Kartredigering, Kartsymbol } from '../lib/ocadMap'
-import { kanRedigeres, ocadVersjon } from '../lib/ocadVersjon'
-import { omapFormat } from '../lib/omapLes'
-import {
-  FLATEOBJEKT,
-  LINJEOBJEKT,
-  PUNKTOBJEKT,
-  TOMT_UTKAST,
-  angret,
-  antallEndringer,
-  avstandTil,
-  avstandTilKant,
-  endringslogg,
-  erKontrollpunkt,
-  erTomt,
-  erstattet,
-  flyttet,
-  gjeldende,
-  gjort,
-  gjortOm,
-  hullMed,
-  klippFlate,
-  klippLinje,
-  kontrollarmer,
-  låstVinkel,
-  ankernaboer,
-  medBuer,
-  medEndret,
-  medFlyttetPunkt,
-  medHull,
-  medNytt,
-  medNyttPunkt,
-  medVinkel,
-  midtenAv,
-  dreidOm,
-  rettvinklet,
-  rettvinkletPunkt,
-  nyHistorikk,
-  nærmesteSted,
-  objekterI,
-  objekterVed,
-  boksRundt,
-  polylinjer,
-  punkthåndtak,
-  punktVed,
-  slåttSammen,
-  snappPunkt,
-  snudd,
-  utenHull,
-  utenObjekt,
-  utenPunkt,
-  vinkelI,
-} from '../lib/kartobjekt'
-import type {
-  Boks,
-  Historikk,
-  Kartendringer,
-  Kartobjekt,
-  Kartutkast,
-  SnappTreff,
-  Tegnepunkt,
-} from '../lib/kartobjekt'
-import { useBredSkjerm } from '../lib/skjerm'
-import {
-  medIRetting,
-  medRetting,
-  medRettingskommentar,
-  rettingFor,
-  rettingene,
-  utenIRetting,
-  utenRetting,
-  ventende,
-} from '../lib/kartretting'
-import { UNDERLAG, underlag } from '../lib/bakgrunnskart'
+import type { FilterSpecification,GeoJSONSource,Map as MapLibreMap } from 'maplibre-gl'
+import type { CSSProperties } from 'react'
+import { memo,useCallback,useEffect,useMemo,useRef,useState } from 'react'
+import { erNotat,skrevetNår } from '../lib/annotations'
 import type { UnderlagId } from '../lib/bakgrunnskart'
-import { STANDARD_BAKGRUNN_JUSTERING, kobleBakgrunnslag } from './bakgrunnslag'
-import type { BakgrunnJustering, Bakgrunnslag } from './bakgrunnslag'
-import type { Kartutsnitt } from '../lib/sistevisning'
-import type { Paatrykk } from '../lib/kartnorm'
-import { minstemålsgrunnlag, underMinstemål } from '../lib/minstemal'
-import { erNotat, skrevetNår } from '../lib/annotations'
+import { UNDERLAG,underlag } from '../lib/bakgrunnskart'
 import { norskDato } from '../lib/eksport'
-import type { Annotation } from '../lib/annotations'
-import type { Georef } from '../lib/types'
-
-/**
- * Kartredigereren: bakgrunnskartet redigeres objekt for objekt.
- *
- * Kartet tegnes fra kartfila slik det står, og utkastet legges oppå: objektene
- * som er slettet eller endret skjules i grunnkartet, og de nye og endrede
- * tegnes i et eget lag med de samme symbolene. Slik ser man kartet som det
- * blir, uten at hele fila må leses på nytt for hvert grep.
- *
- * Ingenting skrives til kartfila før «Lag kartversjon». Da patches endringene
- * inn i en kopi av fila (lib/ocadKartSkriv.ts), og kopien blir en ny
- * kartversjon — med en liste over hva som ble endret, til karttegneren.
- */
-
-interface Props {
-  /** Den felles toppbaren, og områdevelgeren nederst på en telefon. */
-  hode: ReactNode
-  fot?: ReactNode
-  /**
-   * Knappen først i verktøyraden, som åpner det som hører til området:
-   * kartversjonene, kalibreringen, beskjæringen og kartopplysningene.
-   */
-  meny?: ReactNode
-  /**
-   * En dialog ligger over redigereren, eller den står skjult bak et annet
-   * område. Da skal ikke hurtigtastene her gjøre noe med kartet.
-   */
-  opptatt?: boolean
-  /** Kartversjonen som redigeres. */
-  kartRevId: string
-  hentKart: () => Promise<ArrayBuffer>
-  /** Utkastet som lå lagret på enheten, om det hører til denne kartversjonen. */
-  start: Kartutkast | null
-  onUtkast: (utkast: Kartutkast | null) => void
-  onLagre: (buffer: ArrayBuffer, endringer: Kartendringer) => Promise<void>
-  nesteVersjon: number
-  paatrykk: Paatrykk
-  visMålestokk: boolean
-  onVekslMålestokk?: () => void
-  kropp: Kropp | null
-  /**
-   * Georefereringen som gjelder. Uten den vet ikke appen hvor kartet ligger,
-   * og det kan ikke legges et bakgrunnskart under det.
-   */
-  georef: Georef | null
-  /**
-   * Loggsporene som er slått på: lagets spor fra utsettingen og opplastede
-   * GPX-filer. Valget er det samme som i hovedkartet, se SporDialog.
-   */
-  spor: Kartspor[]
-  /** Åpner valget av hvilke spor som vises. */
-  onVelgSpor: () => void
-  /**
-   * Kommentarene og notatene i kartet som er merket «Gjelder kartet» — det
-   * karttegneren skal rette. Vises over tegningen når de er slått på.
-   */
-  kartkommentarer: Annotation[]
-  /** Løser en kartkommentar, eller åpner en løst igjen. */
-  onByttStatus: (id: string) => void
-}
-
-/**
- * Verktøyene. «velg» tar hele objekter, «punkt» bare punktene i dem. «klipp»
- * deler linjer og flater, «bytt» gir objektene symbolet som er valgt i lista,
- * og «plukk» henter symbolet fra et objekt i kartet. «nyttpunkt», «slåsammen»
- * og «hull» gjelder det valgte objektet, og går tilbake til «velg» når de er brukt.
- */
-type Verktøy =
-  | 'velg'
-  | 'flytt'
-  | 'roter'
-  | 'punkt'
-  | 'tegn'
-  | 'klipp'
-  | 'bytt'
-  | 'plukk'
-  | 'nyttpunkt'
-  | 'slåsammen'
-  | 'hull'
-
-/** Hva et drag i kartet flytter: hele objektet, eller ett punkt i det. */
-type Drag = { punkt: number | null; fra: { x: number; y: number }; dx: number; dy: number }
-
-/** Høyreklikk-menyen i kartet, plassert ved pekeren. */
-type Kontekstmeny = { x: number; y: number; kartX: number; kartY: number }
-
-/**
- * Et drag med «Roter»: midten det dreies om, retningen fra midten der draget
- * begynte, og hvor mange grader mot klokka det er dreid så langt.
- */
-type Dreiing = { cx: number; cy: number; fra: number; grader: number; til: { x: number; y: number } }
-
-/** Shift under dreiingen låser den til hele 15 grader. */
-const DREIESTEG = 15
-const INGEN_KOMMENTARER: Annotation[] = []
-const INGEN_SYMBOLER: Kartsymbol[] = []
-const TOM: FeatureCollection = { type: 'FeatureCollection', features: [] }
-
-const UTKASTKILDE = 'kart-utkast'
-const MERKEKILDE = 'kart-merke'
-/** Hvor nær et trykk må være for å treffe, i skjermpiksler. */
-const TREFF_PX = 9
-/**
- * Står flere punkter enn dette i synsfeltet, vises de ikke som håndtak; da er
- * det for tett uansett. Zoomer man inn, kommer de fram.
- */
-const MAKS_PUNKTHÅNDTAK = 400
-
-const BUEVALG = 'kartredigerer-buer'
-function lestBuevalg(): boolean {
-  return lesStreng(BUEVALG) === '1'
-}
-
-const RETTMODUSVALG = 'kartredigerer.rettmodus'
-/** Om 90°-modus er på når redigereren åpnes. Huskes på enheten. */
-export function lestRettModus(): boolean {
-  return lesStreng(RETTMODUSVALG) === '1'
-}
-
-const SNAPPVALG = 'kartredigerer.snapp'
-/** Om magnetisk snapping til punkter og linjer er på. På til den slås av. */
-export function lestSnapp(): boolean {
-  return lesStreng(SNAPPVALG) !== '0'
-}
-
-const PANELBREDDE = 'kartredigerer.panelbredde'
-const MIN_PANELBREDDE = 240
-const MAKS_PANELBREDDE = 520
-const SIDESPALTE_SAMMEN = 'kartredigerer.sidespalte.sammen'
-function lestPanelbredde(): number | null {
-  const v = Number(lesStreng(PANELBREDDE))
-  return v >= MIN_PANELBREDDE && v <= MAKS_PANELBREDDE ? v : null
-}
-
-/**
- * Tegner skarpe markører for ankerpunkter (firkant) og bézierhåndtak (sirkel),
- * så de to skilles på både form og farge — som i OCAD og vektorprogrammer.
- */
-function lagMarkørbilde(
-  form: 'firkant' | 'sirkel',
-  fyll: string,
-  kant: string,
-  størrelse: number,
-  skala = 2,
-): { width: number; height: number; data: Uint8Array } | null {
-  if (typeof document === 'undefined') return null
-  const b = Math.round(størrelse * skala)
-  const canvas = document.createElement('canvas')
-  canvas.width = b
-  canvas.height = b
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return null
-  ctx.scale(skala, skala)
-  if (form === 'firkant') {
-    const s = størrelse - 5
-    const o = (størrelse - s) / 2
-    ctx.fillStyle = 'rgba(255,255,255,0.9)'
-    ctx.fillRect(o - 1.5, o - 1.5, s + 3, s + 3)
-    ctx.fillStyle = fyll
-    ctx.strokeStyle = kant
-    ctx.lineWidth = 2
-    ctx.fillRect(o, o, s, s)
-    ctx.strokeRect(o, o, s, s)
-  } else {
-    const m = størrelse / 2
-    const r = (størrelse - 6) / 2
-    ctx.beginPath()
-    ctx.arc(m, m, r + 1.8, 0, Math.PI * 2)
-    ctx.fillStyle = 'rgba(255,255,255,0.92)'
-    ctx.fill()
-    ctx.beginPath()
-    ctx.arc(m, m, r, 0, Math.PI * 2)
-    ctx.fillStyle = fyll
-    ctx.fill()
-    ctx.strokeStyle = kant
-    ctx.lineWidth = 2
-    ctx.stroke()
-  }
-  const img = ctx.getImageData(0, 0, b, b)
-  return { width: b, height: b, data: new Uint8Array(img.data.buffer) }
-}
-
-/** Hindrer at klikk på verktøyknapper stjeler tastaturfokus fra kartet. */
-const utenFokus = (e: { preventDefault: () => void }) => e.preventDefault()
-
-/** Om symbolvelgeren viser ikoner eller en liste med navn. Huskes på enheten. */
-const SYMBOLVISNING = 'kartredigerer.symbolvisning'
-
-function lestSymbolvisning(): 'ikoner' | 'liste' {
-  return lesStreng(SYMBOLVISNING) === 'liste' ? 'liste' : 'ikoner'
-}
-
-/**
- * Bakgrunnskartet under det som tegnes, og hvor mye orienteringskartet dekker
- * det. Huskes på enheten, som de andre valgene i redigereren.
- */
-const BAKGRUNNSVALG = 'kartredigerer.bakgrunn'
-const BAKGRUNN_JUSTERING = 'kartredigerer.bakgrunn.justering'
-const KARTDEKKEVNE = 'kartredigerer.kartdekkevne'
-const VIS_KOMMENTARER = 'kartredigerer.kommentarer'
-const RETTINGSMODUS = 'kartredigerer.kartretting'
-
-/** «Kartretting» er av til den slås på, og valget huskes på enheten. */
-function lestRettingsmodus(): boolean {
-  return lesStreng(RETTINGSMODUS) === 'på'
-}
-
-/** Justeringene på bakgrunnskartet (dekkevne, metning, kontrast, lysstyrke). */
-export function lestBakgrunnJustering(): BakgrunnJustering {
-  const rå = lesStreng(BAKGRUNN_JUSTERING)
-  if (!rå) return STANDARD_BAKGRUNN_JUSTERING
-  try {
-    const p = JSON.parse(rå) as Partial<BakgrunnJustering>
-    const tall = (v: unknown, std: number, min: number, maks: number) =>
-      typeof v === 'number' && Number.isFinite(v) ? Math.max(min, Math.min(maks, v)) : std
-    return {
-      dekkevne: tall(p.dekkevne, STANDARD_BAKGRUNN_JUSTERING.dekkevne, 0, 1),
-      metning: tall(p.metning, STANDARD_BAKGRUNN_JUSTERING.metning, -1, 1),
-      kontrast: tall(p.kontrast, STANDARD_BAKGRUNN_JUSTERING.kontrast, -1, 1),
-      lysstyrke: tall(p.lysstyrke, STANDARD_BAKGRUNN_JUSTERING.lysstyrke, -0.5, 0.5),
-    }
-  } catch {
-    return STANDARD_BAKGRUNN_JUSTERING
-  }
-}
-
-/**
- * Kartkommentarene er av til de slås på, og valget huskes på enheten: de
- * dekker kartet man retter, og trengs bare når man går gjennom dem.
- */
-export function lestVisKommentarer(): boolean {
-  return lesStreng(VIS_KOMMENTARER) === 'på'
-}
-
-function lestBakgrunn(): UnderlagId | null {
-  const v = lesStreng(BAKGRUNNSVALG)
-  return v && v !== 'av' ? underlag(v).id : null
-}
-
-function lestKartdekkevne(): number {
-  const v = Number(lesStreng(KARTDEKKEVNE))
-  return v > 0 && v <= 1 ? v : 0.6
-}
-
-function husk(nøkkel: string, verdi: string) {
-  skrivStreng(nøkkel, verdi)
-}
-
-/** Ikonet til et symbol, eller fargen dets mens ikonet tegnes. */
-function Symbolikon({ s, url }: { s: Kartsymbol; url: string | undefined }) {
-  return url ? (
-    <img className="kartred-ikon" src={url} alt="" draggable={false} />
-  ) : (
-    <span className="kartred-ikon kartred-ikon-tom">
-      <span className="kartred-farge" style={{ background: s.farge }} />
-    </span>
-  )
-}
-
-const TYPENAVN: Record<number, string> = { 1: 'Punkt', 2: 'Linje', 3: 'Flate' }
-const TYPE_BESTEMT: Record<number, string> = { 1: 'punktet', 2: 'linja', 3: 'flata' }
-const MAC = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform)
-const MOD = MAC ? '⌘' : 'Ctrl+'
-
-/**
- * Verktøyene i paletten: ikonet, navnet, hurtigtasten og setningen som står i
- * verktøytipset. Tastene følger det som er vanlig i tegneprogrammer — V for
- * pila, A for punktene, P for pennen — så de sitter i fingrene fra før.
- */
-interface Verktøyinfo {
-  id:
-    | 'velg'
-    | 'flere'
-    | 'flytt'
-    | 'roter'
-    | 'punkt'
-    | 'tegn'
-    | 'rett'
-    | 'buer'
-    | 'snapp'
-    | 'klipp'
-    | 'bytt'
-    | 'plukk'
-  ikon: LucideIcon
-  navn: string
-  tast: string
-  hjelp: string
-}
-
-const VERKTØY: Verktøyinfo[] = [
-  {
-    id: 'velg',
-    ikon: MousePointer2,
-    navn: 'Velg',
-    tast: 'V',
-    hjelp: 'Trykk på et objekt for å velge det. Dra for å flytte det eller punktene i det. Shift gir rette linjer: vannrett, loddrett eller 45°.',
-  },
-  {
-    id: 'flere',
-    ikon: SquareDashedMousePointer,
-    navn: 'Velg flere',
-    tast: 'M',
-    hjelp: 'Trykk på objekter for å legge dem til, eller dra en ramme rundt dem. Shift gjør det samme.',
-  },
-  {
-    id: 'flytt',
-    ikon: Move,
-    navn: 'Flytt',
-    tast: 'T',
-    hjelp: 'Dra i et objekt hvor som helst, også inne i en flate, for å flytte det. Shift låser til 45°/90°.',
-  },
-  {
-    id: 'roter',
-    ikon: RotateCw,
-    navn: 'Roter',
-    tast: 'R',
-    hjelp: 'Dra rundt midten for å dreie det som er valgt — punkter, linjer og flater. Shift låser til 15°.',
-  },
-  {
-    id: 'punkt',
-    ikon: IkonRedigerPunkter,
-    navn: 'Rediger punkter',
-    tast: 'A',
-    hjelp: 'Flytt enkeltpunkter i en linje eller flate, uten å flytte hele objektet. Shift legger punktet så stykket blir vannrett, loddrett eller 45°.',
-  },
-  {
-    id: 'tegn',
-    ikon: PenTool,
-    navn: 'Tegn',
-    tast: 'P',
-    hjelp: 'Tegn et nytt objekt med symbolet som er valgt i lista. Høyreklikk eller Enter avslutter.',
-  },
-  {
-    id: 'rett',
-    ikon: Ikon90Modus,
-    navn: '90°-modus',
-    tast: 'O',
-    hjelp: 'Første side setter retningen; hvert neste stykke låses i 90°. Perfekt til hus, murer og gjerder.',
-  },
-  {
-    id: 'buer',
-    ikon: IkonBuer,
-    navn: 'Buer',
-    tast: 'B',
-    hjelp: 'Hold og dra for å sette et punkt med en kurve gjennom. Et trykk uten å dra gir et hjørne.',
-  },
-  {
-    id: 'klipp',
-    ikon: Scissors,
-    navn: 'Klipp',
-    tast: 'K',
-    hjelp: 'Del en linje i to, eller en flate med et snitt tvers over.',
-  },
-  {
-    id: 'bytt',
-    ikon: IkonByttSymbol,
-    navn: 'Bytt symbol',
-    tast: 'S',
-    hjelp: 'Gi objektene du trykker på, symbolet som er valgt i lista.',
-  },
-  {
-    id: 'plukk',
-    ikon: Pipette,
-    navn: 'Plukk symbol',
-    tast: 'E',
-    hjelp: 'Trykk på et objekt i kartet for å hente symbolet dets og tegne videre med det.',
-  },
-  {
-    id: 'snapp',
-    ikon: Magnet,
-    navn: 'Snapp',
-    tast: 'G',
-    hjelp: `Lås nye og flyttede punkter til eksisterende punkter og linjer. Hold ${MAC ? '⌥' : 'Alt'} for å slå midlertidig av/på.`,
-  },
-]
-
-const HURTIGTASTER: Tastegruppe[] = [
-  {
-    gruppe: 'Verktøy',
-    taster: [
-      ...VERKTØY.map((v): [string, string] => [v.tast, v.navn]),
-      [`F  ·  /  ·  ${MOD}F`, 'Finn symbol (Enter velger første treff)'],
-      ['X', 'Bytt til forrige brukte symbol'],
-    ],
-  },
-  {
-    gruppe: 'Mens du tegner',
-    taster: [
-      ['O', 'Slå 90°-modus av og på'],
-      ['B', 'Slå buer (Bézier) av og på'],
-      ['G', 'Slå magnetisk snapping av og på'],
-      ['⇧ (hold)', 'Lås retning til 45°/90° (også når et punkt eller objekt dras)'],
-      [MAC ? '⌥ (hold)' : 'Alt (hold)', 'Slå snapping midlertidig av eller på'],
-      ['Enter  ·  Høyreklikk', 'Fullfør linje eller flate'],
-      ['⌫', 'Ta bort siste punkt'],
-      ['Esc', 'Avbryt'],
-    ],
-  },
-  {
-    gruppe: 'Kartet',
-    taster: [
-      ['Mellomrom + dra', 'Panorer kartet uansett verktøy'],
-      ['Midtknapp + dra', 'Panorer kartet uansett verktøy'],
-      ['← ↑ → ↓', 'Panorer kartet (⇧ for lengre)'],
-      ['+  ·  −', 'Zoom inn og ut'],
-      [`0  ·  ${MOD}0`, 'Tilpass hele kartet'],
-      ['1', 'Zoom til valgt objekt'],
-      ['L', 'Vis / skjul bakgrunnskart'],
-      ['W  ·  ⇧L', 'Skjul / vis O-kartet over bakgrunnskartet'],
-      [',  ·  .', 'Mindre / mer opasitet på O-kartet'],
-    ],
-  },
-  {
-    gruppe: 'Det som er valgt',
-    taster: [
-      [MAC ? '⌥ + piler' : 'Alt + piler', 'Dytt valgt objekt eller punkt (⇧ for lengre)'],
-      ['⇧ + klikk / dra', 'Velg flere eller trekk ramme'],
-      ['Høyreklikk', 'Hurtigmeny for valgt objekt'],
-      [`${MOD}C  ·  ${MOD}V`, 'Kopier og lim inn ved pekeren'],
-      [`D  ·  ${MOD}D`, 'Dupliser'],
-      ['Q', 'Rette vinkler i linja eller flata'],
-      ['N', 'Nytt punkt i linja eller flata'],
-      ['H', 'Lag hull i flata'],
-      ['J', 'Slå sammen med en annen linje'],
-      ['I', 'Snu retningen på linja'],
-      ['⌫  ·  Delete', 'Slett objektet, eller punktet som er valgt'],
-      ['Esc', 'Fjern valget'],
-    ],
-  },
-  {
-    gruppe: 'Arbeidet',
-    taster: [
-      [`${MOD}Z`, 'Angre'],
-      [`${MOD}⇧Z  ·  ${MOD}Y`, 'Gjør om'],
-      [`${MOD}S`, 'Lag kartversjon'],
-      ['C', 'Kartretting av og på (samle endringer under én kommentar)'],
-      [`${MOD}Enter`, 'Lagre kartrettingen (i kommentarfeltet)'],
-      [`${MOD}B`, 'Vis eller skjul sidepanelet'],
-      ['?', 'Vis hurtigtastene'],
-    ],
-  },
-]
-
-/** Hjelpetekstene for den som er ny: på til de skjules, og husket på enheten. */
-const VIS_HJELP = 'kartredigerer.hjelp'
-function lestVisHjelp(): boolean {
-  return lesStreng(VIS_HJELP) !== 'av'
-}
-
-/**
- * Verktøytipset: navnet, hurtigtasten og en setning om hva verktøyet gjør.
- * Kommer straks pekeren står over knappen, så ikonene forklarer seg selv.
- */
-function Tips({ navn, tast, children }: { navn: string; tast?: string; children?: ReactNode }) {
-  return (
-    <span className="verktøytips" aria-hidden="true">
-      <span className="verktøytips-hode">
-        <b>{navn}</b>
-        {tast && <span className="verktøytips-tast">{tast}</span>}
-      </span>
-      {children && <span className="verktøytips-tekst">{children}</span>}
-    </span>
-  )
-}
-
-const Symbolvelger = memo(function Symbolvelger({
-  symboler,
-  ikoner,
-  verktøy,
-  valgtSymbol,
-  sistBrukte,
-  bredSkjerm,
-  søkefelt,
-  onVelg,
-}: {
-  symboler: Kartsymbol[]
-  ikoner: Map<number, string>
-  verktøy: Verktøy
-  valgtSymbol: Kartsymbol | null
-  sistBrukte: Kartsymbol[]
-  bredSkjerm: boolean
-  søkefelt: RefObject<HTMLInputElement | null>
-  onVelg: (s: Kartsymbol) => void
-}) {
-  const [søk, setSøk] = useState('')
-  const [visning, setVisning] = useState(lestSymbolvisning)
-  const [pekSymbol, setPekSymbol] = useState<Kartsymbol | null>(null)
-  const byttVisning = (v: 'ikoner' | 'liste') => {
-    setVisning(v)
-    husk(SYMBOLVISNING, v)
-  }
-  const visteSymboler = useMemo(() => {
-    const treff = søk.trim().toLowerCase()
-    if (!treff) return symboler
-    return symboler.filter(
-      (s) => s.nummer.startsWith(treff) || s.navn.toLowerCase().includes(treff),
-    )
-  }, [symboler, søk])
-  const erValgAktivt = verktøy === 'tegn' || verktøy === 'bytt'
-  const vist = pekSymbol ?? (erValgAktivt ? valgtSymbol : null)
-
-  return (
-    <section className="kartred-symboler" aria-label="Symboler">
-      <div className="kartred-søkerad">
-        <input
-          ref={søkefelt}
-          type="search"
-          value={søk}
-          onChange={(e) => setSøk(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && visteSymboler.length > 0) {
-              e.preventDefault()
-              onVelg(visteSymboler[0]!)
-              setSøk('')
-              søkefelt.current?.blur()
-            }
-          }}
-          placeholder={bredSkjerm ? 'Finn symbol (F)' : 'Finn symbol: nummer eller navn'}
-          aria-label="Finn symbol"
-        />
-        <div className="kartred-visning" role="group" aria-label="Visning">
-          <button
-            onMouseDown={utenFokus}
-            aria-pressed={visning === 'ikoner'}
-            onClick={() => byttVisning('ikoner')}
-            aria-label="Vis symbolene som ikoner"
-            title="Ikoner"
-          >
-            <LayoutGrid aria-hidden="true" />
-          </button>
-          <button
-            onMouseDown={utenFokus}
-            aria-pressed={visning === 'liste'}
-            onClick={() => byttVisning('liste')}
-            aria-label="Vis symbolene som liste med navn"
-            title="Liste"
-          >
-            <List aria-hidden="true" />
-          </button>
-        </div>
-      </div>
-      {sistBrukte.length > 0 && !søk.trim() && (
-        <div className="kartred-nylige" aria-label="Sist brukte symboler">
-          <span className="kartred-nylige-tittel">
-            Sist brukt{sistBrukte.length >= 2 && bredSkjerm ? ' (X)' : ''}
-          </span>
-          <div className="kartred-nylige-rad" onPointerLeave={() => setPekSymbol(null)}>
-            {sistBrukte.map((s) => (
-              <button
-                key={s.sym}
-                onMouseDown={utenFokus}
-                aria-pressed={erValgAktivt && valgtSymbol?.sym === s.sym}
-                aria-label={`${s.nummer} ${s.navn}`}
-                onClick={() => onVelg(s)}
-                onPointerEnter={() => setPekSymbol(s)}
-                title={`${s.nummer} ${s.navn} (${TYPENAVN[s.type]?.toLowerCase()})`}
-              >
-                <Symbolikon s={s} url={ikoner.get(s.sym)} />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-      {visning === 'ikoner' ? (
-        <>
-          <ul className="kartred-rutenett" onPointerLeave={() => setPekSymbol(null)}>
-            {visteSymboler.map((s) => (
-              <li key={s.sym}>
-                <button
-                  onMouseDown={utenFokus}
-                  aria-pressed={erValgAktivt && valgtSymbol?.sym === s.sym}
-                  aria-label={`${s.nummer} ${s.navn}`}
-                  onClick={() => onVelg(s)}
-                  onPointerEnter={() => setPekSymbol(s)}
-                  onFocus={() => setPekSymbol(s)}
-                  title={`${s.nummer} ${s.navn} (${TYPENAVN[s.type]?.toLowerCase()})`}
-                >
-                  <Symbolikon s={s} url={ikoner.get(s.sym)} />
-                </button>
-              </li>
-            ))}
-          </ul>
-          <p className="kartred-symbolnavn" aria-live="polite">
-            {vist ? (
-              <>
-                <span className="kartred-nummer">{vist.nummer}</span> {vist.navn}{' '}
-                <span className="kartred-type">{TYPENAVN[vist.type]}</span>
-              </>
-            ) : (
-              `${visteSymboler.length} symboler`
-            )}
-          </p>
-        </>
-      ) : (
-        <ul className="kartred-liste">
-          {visteSymboler.map((s) => (
-            <li key={s.sym}>
-              <button
-                onMouseDown={utenFokus}
-                aria-pressed={erValgAktivt && valgtSymbol?.sym === s.sym}
-                onClick={() => onVelg(s)}
-                title={`${verktøy === 'bytt' ? 'Bytt til' : 'Tegn'} ${s.navn.toLowerCase()}`}
-              >
-                <Symbolikon s={s} url={ikoner.get(s.sym)} />
-                <span className="kartred-nummer">{s.nummer}</span>
-                <span className="kartred-navn">{s.navn}</span>
-                <span className="kartred-type">{TYPENAVN[s.type]}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  )
-})
+import { mmToSynth,synthToMm } from '../lib/geo'
+import type {
+Boks,
+Historikk,
+Kartobjekt,
+Kartutkast,
+SnappTreff,
+Tegnepunkt
+} from '../lib/kartobjekt'
+import {
+FLATEOBJEKT,
+LINJEOBJEKT,
+PUNKTOBJEKT,
+TOMT_UTKAST,
+angret,
+ankernaboer,
+antallEndringer,
+avstandTil,
+avstandTilKant,
+boksRundt,
+dreidOm,
+endringslogg,
+erKontrollpunkt,
+erTomt,
+erstattet,
+flyttet,
+gjeldende,
+gjort,
+gjortOm,
+hullMed,
+klippFlate,
+klippLinje,
+kontrollarmer,
+låstVinkel,
+medBuer,
+medEndret,
+medFlyttetPunkt,
+medHull,
+medNytt,
+medNyttPunkt,
+medVinkel,
+midtenAv,
+nyHistorikk,
+nærmesteSted,
+objekterI,
+objekterVed,
+polylinjer,
+punktVed,
+punkthåndtak,
+rettvinklet,
+rettvinkletPunkt,
+slåttSammen,
+snappPunkt,
+snudd,
+utenHull,
+utenObjekt,
+utenPunkt,
+vinkelI,
+} from '../lib/kartobjekt'
+import {
+medIRetting,
+medRetting,
+medRettingskommentar,
+rettingFor,
+rettingene,
+utenIRetting,
+utenRetting,
+ventende,
+} from '../lib/kartretting'
+import { lesStreng,skrivStreng } from '../lib/lagring'
+import { minstemålsgrunnlag,underMinstemål } from '../lib/minstemal'
+import type { Kartredigering,Kartsymbol } from '../lib/ocadMap'
+import { åpneKartredigering } from '../lib/ocadMap'
+import { kanRedigeres,ocadVersjon } from '../lib/ocadVersjon'
+import { omapFormat } from '../lib/omapLes'
+import { rettMotNaboer } from '../lib/rettLinje'
+import type { Kartutsnitt } from '../lib/sistevisning'
+import { useBredSkjerm } from '../lib/skjerm'
+import { Hurtigtaster } from './Hurtigtaster'
+import './Kartredigerer.css'
+import { type Drag,type Dreiing,type Kontekstmeny,type Props,type Verktøy,BAKGRUNNSVALG,BAKGRUNN_JUSTERING,BUEVALG,DREIESTEG,HURTIGTASTER,INGEN_KOMMENTARER,INGEN_SYMBOLER,KARTDEKKEVNE,MAC,MAKS_PANELBREDDE,MAKS_PUNKTHÅNDTAK,MERKEKILDE,MIN_PANELBREDDE,MOD,PANELBREDDE,RETTINGSMODUS,RETTMODUSVALG,SIDESPALTE_SAMMEN,SNAPPVALG,Symbolikon,Symbolvelger,TOM,TREFF_PX,TYPENAVN,TYPE_BESTEMT,Tips,UTKASTKILDE,VERKTØY,VIS_HJELP,VIS_KOMMENTARER,husk,lagMarkørbilde,lestBakgrunn,lestBakgrunnJustering,lestBuevalg,lestKartdekkevne,lestPanelbredde,lestRettModus,lestRettingsmodus,lestSnapp,lestVisHjelp,lestVisKommentarer,utenFokus } from './KartredigererHjelpere'
+import { MapView } from './MapView'
+import { KartversjonVarselDialog,skalVarsleOmOriginalfil } from './OriginalfilVarsel'
+import type { BakgrunnJustering,Bakgrunnslag } from './bakgrunnslag'
+import { STANDARD_BAKGRUNN_JUSTERING,kobleBakgrunnslag } from './bakgrunnslag'
+import { useAltKeyRef,useShiftKeyRef } from './editorHooks'
+import {
+Ikon90Modus,
+IkonBuer,
+IkonFjernPunkt,
+IkonLagHull,
+IkonNyttPunkt,
+IkonRetteVinkler,
+IkonSlåSammen
+} from './ikoner'
+export { lestBakgrunnJustering,lestRettModus,lestSnapp,lestVisKommentarer } from './KartredigererHjelpere'
 
 export default memo(function Kartredigerer({
   hode,
@@ -1152,24 +522,34 @@ export default memo(function Kartredigerer({
     },
     [onUtkast],
   )
+  const avbrytVentendeLagring = useCallback(() => {
+    if (lagreTimer.current !== null) {
+      clearTimeout(lagreTimer.current)
+      lagreTimer.current = null
+    }
+    ventendeUtkast.current = null
+  }, [])
+
   const angre = useCallback(() => {
     grep.current = null
-    setHistorikk((h) => {
-      const ny = angret(h)
-      if (ny !== h) onUtkast(erTomt(ny.nå) ? null : ny.nå)
-      return ny
-    })
+    avbrytVentendeLagring()
+    const ny = angret(historikk)
+    if (ny !== historikk) {
+      setHistorikk(ny)
+      onUtkast(erTomt(ny.nå) ? null : ny.nå)
+    }
     setValgtPunkt(null)
-  }, [onUtkast])
+  }, [historikk, onUtkast, avbrytVentendeLagring])
   const gjørOm = useCallback(() => {
     grep.current = null
-    setHistorikk((h) => {
-      const ny = gjortOm(h)
-      if (ny !== h) onUtkast(erTomt(ny.nå) ? null : ny.nå)
-      return ny
-    })
+    avbrytVentendeLagring()
+    const ny = gjortOm(historikk)
+    if (ny !== historikk) {
+      setHistorikk(ny)
+      onUtkast(erTomt(ny.nå) ? null : ny.nå)
+    }
     setValgtPunkt(null)
-  }, [onUtkast])
+  }, [historikk, onUtkast, avbrytVentendeLagring])
 
   // --- Kartlagene ---
   const grunnfiltre = useRef(new Map<string, FilterSpecification | undefined>())
@@ -2620,6 +2000,7 @@ export default memo(function Kartredigerer({
       const buffer = await red.skriv(medTekst)
       await onLagre(buffer, endringslogg(medTekst, kartRevId, fraFila))
       setRettingstekst('')
+      avbrytVentendeLagring()
       // Endringene står nå i kartfila, og den nye versjonen leses inn. Angre
       // går ikke tilbake over en lagret versjon; den forrige ligger i Versjoner.
       setHistorikk(nyHistorikk(TOMT_UTKAST))
@@ -2636,6 +2017,7 @@ export default memo(function Kartredigerer({
 
   const forkast = () => {
     if (!window.confirm('Forkaste alle endringene i kartet som ikke er lagret som versjon?')) return
+    avbrytVentendeLagring()
     setHistorikk(nyHistorikk(TOMT_UTKAST))
     onUtkast(null)
     setValgt(null)

@@ -30,7 +30,7 @@ import type { Trykkvalg } from './utskriftsvalg'
 export function klubbinnstillingId(navn: string): string {
   const slug = navn
     .toLowerCase()
-    .normalize('NFKD')
+    .normalize('NFC')
     .replace(/[^a-z0-9æøå]+/g, '-')
     .replace(/^-|-$/g, '')
   return `klubb-${slug || 'utskrift'}`
@@ -148,9 +148,9 @@ export function klubbutskriftDetaljer(k: Klubbutskrift, kartmålestokk: number):
       const høyst = k.perGruppe?.[g.gruppe] ?? k.strek
       if (høyst === null) continue
       const eksempler = mindre
-        .map((m) => kartmålestokk / m)
-        .filter((f) => f > høyst)
-        .map((f, i) => `${tall(høyst)} i stedet for ${tall(f)} i ${målestokkTekst(mindre[i]!)}`)
+        .map((m) => ({ m, f: kartmålestokk / m }))
+        .filter(({ f }) => f > høyst)
+        .map(({ m, f }) => `${tall(høyst)} i stedet for ${tall(f)} i ${målestokkTekst(m)}`)
       ut.push(
         `${g.navn}: strekene blir høyst ${tall(høyst)} ganger så tykke som i kartfila${eksempler.length > 0 ? ` (${eksempler.join(', ')})` : ''}. Resten av kartet forstørres fullt.`,
       )

@@ -266,6 +266,11 @@ function parseSymboler(doc: Document): Kartsymbol[] {
       const farge = [...el.children].find((c) => c.tagName === 'appearance')?.getAttribute('color')
       if (farge && farge !== KUTTFARGE) symbol.farge = farge
     }
+    // Sperringer (lib/sperring.ts): grensa med bredden på beltet, og beltet.
+    const belte = Number(el.getAttribute('layout-barrier-width'))
+    if (art === 'forbudt-grense' && belte > 0) symbol.sperrebelte = belte
+    const sperring = el.getAttribute('layout-barrier-of')
+    if (art === 'forbudt-område' && sperring) symbol.sperring = sperring
     // Uten løypeliste står objektet i alle løyper.
     const { løyper, deler } = parseLøypeRef(el, true)
     if (løyper.length > 0) symbol.løyper = løyper
@@ -2609,6 +2614,10 @@ function skrivSymboler(rot: Element, før: EventData, mål: EventData): void {
     else el.removeAttribute('orientation')
     if (s.art === 'kutt') el.setAttribute('layout-cut', 'true')
     else el.removeAttribute('layout-cut')
+    if (s.sperrebelte) el.setAttribute('layout-barrier-width', tallTekst(s.sperrebelte))
+    else el.removeAttribute('layout-barrier-width')
+    if (s.sperring !== undefined) el.setAttribute('layout-barrier-of', s.sperring)
+    else el.removeAttribute('layout-barrier-of')
     const ny = (navn: string) => settInn(el!, lagElement(el!, navn), null)
     if (s.art === 'kutt') {
       // Som en linje Purple Pen tegner selv: strekkenes bredde, i kuttets farge.

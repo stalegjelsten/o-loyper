@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { AnnotationSheet, type AnnotationSheetProps } from './AnnotationSheet'
 import type { Annotation } from '../lib/annotations'
@@ -44,10 +44,9 @@ describe('kommentarpanelet for den som har innsyn', () => {
     expect(screen.getByText('Flytter posten til steinen')).toBeInTheDocument()
 
     expect(screen.queryByLabelText('Svar')).not.toBeInTheDocument()
-    for (const navn of ['Send svar', 'Marker som løst', 'Endre', 'Flytt', 'Slett', /Bilde/]) {
+    for (const navn of ['Send svar', 'Marker som løst', 'Mer', /bilde/i, /Gjelder kartet/]) {
       expect(screen.queryByRole('button', { name: navn })).not.toBeInTheDocument()
     }
-    expect(screen.getByRole('checkbox', { name: /Gjelder kartet/ })).toBeDisabled()
     // Veien ut står igjen.
     expect(screen.getByRole('button', { name: 'Lukk' })).toBeEnabled()
   })
@@ -56,7 +55,33 @@ describe('kommentarpanelet for den som har innsyn', () => {
     oppsett()
     expect(screen.getByLabelText('Svar')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Marker som løst' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Slett' })).toBeEnabled()
-    expect(screen.getByRole('checkbox', { name: /Gjelder kartet/ })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /Gjelder kartet/ })).toHaveAttribute('aria-pressed', 'false')
+    // Slett ligger bak «⋯».
+    expect(screen.queryByRole('menuitem', { name: 'Slett' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Mer' }))
+    expect(screen.getByRole('menuitem', { name: 'Slett' })).toBeEnabled()
+    expect(screen.getByRole('menuitem', { name: 'Endre teksten' })).toBeEnabled()
+  })
+
+  it('sender svaret og løser kommentaren i ett grep', () => {
+    const props = oppsett()
+    expect(screen.getByRole('button', { name: 'Send svar' })).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Svar'), { target: { value: 'Rettet nå' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Svar og løs' }))
+    expect(props.onReply).toHaveBeenCalledWith('Rettet nå', true)
+    expect(props.onToggleStatus).not.toHaveBeenCalled()
+  })
+
+  it('slår «Gjelder kartet» på med én gang', () => {
+    const props = oppsett()
+    fireEvent.click(screen.getByRole('button', { name: /Gjelder kartet/ }))
+    expect(props.onTilKarttegner).toHaveBeenCalledWith(true)
+  })
+
+  it('viser posten i hodet og åpner den', () => {
+    const onGåTilPost = vi.fn()
+    oppsett({ controlLabel: '62', controlName: 'Stein', onGåTilPost })
+    fireEvent.click(screen.getByRole('button', { name: '62 Stein' }))
+    expect(onGåTilPost).toHaveBeenCalled()
   })
 })

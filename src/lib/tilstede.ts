@@ -152,6 +152,19 @@ export class Tilstedelager {
 
   /** De andre enhetene i arrangementet, de som er inne først. */
   hent(eventId: string, nå: number, unntatt?: string): DeltTilstede[] {
+    if (this.arrangementer.size > 100) {
+      for (const [ev, enh] of this.arrangementer) {
+        if (ev === eventId) continue
+        for (const [e, o] of enh) {
+          const alder = nå - o.tid
+          const inne = o.melding.inne && alder < INNE_MS
+          if (!inne && (!harUtestående(o.melding) || alder >= HUSK_MS) && alder >= INNE_MS) {
+            enh.delete(e)
+          }
+        }
+        if (enh.size === 0) this.arrangementer.delete(ev)
+      }
+    }
     const enheter = this.arrangementer.get(eventId)
     if (!enheter) return []
     const ut: DeltTilstede[] = []

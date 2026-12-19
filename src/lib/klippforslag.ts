@@ -323,8 +323,8 @@ export function foreslåStrekklipp(
     lengde += l
   }
   const n = px.length
-  const første = Math.ceil((valg.fraKutt ?? 0) / STEG_MM)
-  const siste = Math.floor((lengde - (valg.tilKutt ?? 0)) / STEG_MM)
+  const første = Math.max(0, Math.ceil((valg.fraKutt ?? 0) / STEG_MM))
+  const siste = Math.min(n - 1, Math.floor((lengde - (valg.tilKutt ?? 0)) / STEG_MM))
   if (siste - første < 2) return []
 
   const nære = new Set<number>()
@@ -449,7 +449,7 @@ export function foreslåStrekklipp(
 
   return rekker(klipt)
     .filter(([, a]) => a * STEG_MM >= MINSTE_STREKKLIPP_MM / 2)
-    .map(([s, a]) => ({ fra: (s - 0.5) * STEG_MM, lengde: a * STEG_MM }))
+    .map(([s, a]) => ({ fra: Math.max(0, (s - 0.5) * STEG_MM), lengde: a * STEG_MM }))
 }
 
 /** Forslaget i `liste` som dekker stedet `langs` millimeter ut i strekket, eller -1. */

@@ -5,7 +5,7 @@ import { createHmac } from 'node:crypto'
  * laget har ført noe på postene (`lagStatusvarsler` nederst).
  *
  * Arrangørsystemet kan spørre etter løypene når som helst, se `/iof.xml` i
- * `api.ts`, men da må den spørre ofte for å være fersk. Pinget snur det: vi
+ * `ruter/eksport.ts`, men da må den spørre ofte for å være fersk. Pinget snur det: vi
  * sier fra i det øyeblikket peket flyttes, og mottakeren henter fila når den
  * selv vil.
  *
@@ -125,6 +125,30 @@ export function lagVarsler(
   oppsett: VarselOppsett,
 ): (varsel: Versjonsvarsel) => Promise<void> {
   return (varsel) => sendPing(oppsett, HENDELSE, varsel)
+}
+
+/** Arrangementet er slettet (lagt i papirkurven), og finnes ikke for noen. */
+export const SLETTET_HENDELSE = 'arrangement-slettet'
+/** Arrangementet er tatt ut av papirkurven igjen. */
+export const GJENOPPRETTET_HENDELSE = 'arrangement-gjenopprettet'
+
+/**
+ * Lager funksjonen som sier fra at et arrangement er slettet eller
+ * gjenopprettet.
+ *
+ * Et arrangørsystem som har koblet et løp til arrangementet, ville ellers
+ * stått med en kobling som peker på ingenting, og spurt etter løypene til
+ * evig tid. Pinget bærer bare id-en, som de andre; mottakeren rydder bort
+ * koblingen sin. Blir arrangementet gjenopprettet, sies det også fra, men å
+ * koble løpet på nytt er mottakerens sak.
+ */
+export function lagArrangementsvarsler(
+  oppsett: VarselOppsett,
+): (hendelse: 'slettet' | 'gjenopprettet', eventId: string) => Promise<void> {
+  return (hendelse, eventId) =>
+    sendPing(oppsett, hendelse === 'slettet' ? SLETTET_HENDELSE : GJENOPPRETTET_HENDELSE, {
+      eventId,
+    })
 }
 
 /**

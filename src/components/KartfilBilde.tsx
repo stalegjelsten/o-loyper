@@ -106,7 +106,11 @@ function Bildevisning({ url }: { url: string }) {
         ref={flate}
         className="kartfilbilde-flate"
         onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId)
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId)
+          } catch {
+            // Pekeren er ikke lenger aktiv.
+          }
           drag.current = [...drag.current.filter((p) => p.id !== e.pointerId), { id: e.pointerId, x: e.clientX, y: e.clientY }]
           if (drag.current.length === 2) {
             const [a, b] = drag.current
@@ -120,12 +124,14 @@ function Bildevisning({ url }: { url: string }) {
           const dy = e.clientY - forrige.y
           forrige.x = e.clientX
           forrige.y = e.clientY
-          if (drag.current.length === 2 && knip.current) {
+          if (drag.current.length === 2 && knip.current && knip.current.avstand > 0) {
             const [a, b] = drag.current
             const r = e.currentTarget.getBoundingClientRect()
             const avstand = Math.hypot(a!.x - b!.x, a!.y - b!.y)
-            const mål = (knip.current.z * avstand) / knip.current.avstand
-            zoom(mål / (utsnitt?.z ?? mål), (a!.x + b!.x) / 2 - r.left, (a!.y + b!.y) / 2 - r.top)
+            if (avstand > 0) {
+              const mål = (knip.current.z * avstand) / knip.current.avstand
+              zoom(mål / (utsnitt?.z ?? mål), (a!.x + b!.x) / 2 - r.left, (a!.y + b!.y) / 2 - r.top)
+            }
             return
           }
           setUtsnitt((u) => (u ? { ...u, x: u.x + dx, y: u.y + dy } : u))

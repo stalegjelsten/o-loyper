@@ -2,7 +2,8 @@
 import { lesKart, løypetegning, løyperPdf, løyperPåArk, rasterBitmap, utskriftsark, type Kartkilde, type Sidevalg } from './loypePdf'
 import { kartfaste, objekterIVisningen } from '../layoutverktoy'
 import type { Arkbilde, Forespørsel, Svar } from './utskriftMotor'
-import { kartfarger, ocadNordlinjegitter, tegnOcad } from './ocadTegner'
+import type { Samleark } from './utskriftsvalg'
+import { kartfarger, ocadNordlinjegitter, tegnOcad, type Karttegning } from './ocadTegner'
 import { omapKartfarger, omapNordlinjegitter, tegnOmap } from './omapTegner'
 import { kartsymboler } from './symboljustering'
 import { mørkekartFor } from './morkekart'
@@ -11,8 +12,10 @@ import { klippTil } from './tegneliste'
 import { arkTilLerret, arketIKartet, tilLerret, type Boks } from './tilLerret'
 import { tegnKlokkebilder, tegnKlokkefliser } from './klokkebildeTegner'
 import { lagKml, lagZip, planleggGarminkart } from '../garminkart'
-import { mmToWgs84, wgs84ToMm } from '../geo'
-import { hvittTilGjennomsiktig, overleggStørrelse } from '../overlegg'
+import { haversineM, mmToWgs84, wgs84ToMm } from '../geo'
+import { hvittTilGjennomsiktig, overleggHjørner, overleggStørrelse } from '../overlegg'
+import { arkivkartstørrelse, somArkivhjørner } from '../arkivkart'
+import { ENGANGSBILDE_KVALITET, engangsbildestørrelse, engangsområde } from '../engangsloype'
 import { bildestørrelse } from '../worldfil'
 
 /**
@@ -67,18 +70,60 @@ async function delILag(
   bredde: number,
   høyde: number,
 ): Promise<{ kart: ImageBitmap; layout: ImageBitmap }> {
-  const { event, løypeId } = side
-  // Et speilvendt kart er lagt om på samme måte som et dreid.
-  const dreid = (side.rotasjon?.grader ?? 0) % 360 !== 0 || side.speilet === true
-  const påKartet = kartfaste(objekterIVisningen(event.objekter, løypeId, side.del), løypeId, { dreid })
-  const bareKart = { ...side, event: { ...event, objekter: (event.objekter ?? []).filter((o) => påKartet.has(o.id)) } }
+  const bareKart = bareKartet(side)
   const kartlerret = await tilLerret(await løypetegning(kart, { ...bareKart, utsnitt: område }), område, skala, bredde, høyde)
   const tegn = async (s: Sidevalg) =>
     (await tilLerret(await løypetegning(kart, { ...s, utsnitt: område, utenKart: true }), område, skala, bredde, høyde, false))
       .getContext('2d')!
       .getImageData(0, 0, bredde, høyde)
-  const med = await tegn(side)
-  const uten = await tegn(bareKart)
+  const layout = await createImageBitmap(utenDetLike(await tegn(side), await tegn(bareKart)))
+  return { kart: kartlerret.transferToImageBitmap(), layout }
+}
+
+/**
+ * Det samme for løypene på et felles ark: kartene i feltene, og layouten —
+ * løypenes egen og den som står felles på arket — for seg.
+ */
+async function arkILag(
+  kart: Kartkilde,
+  sider: Sidevalg[],
+  samleark: Samleark,
+  skala: number,
+): Promise<{ kart: ImageBitmap; layout: ImageBitmap }> {
+  const { layout: _, ...utenLayout } = samleark
+  const bareKart = sider.map(bareKartet)
+  const første = async (ss: Sidevalg[], sa: Samleark) => {
+    const a = (await løyperPåArk(kart, ss, sa)).ark[0]
+    if (!a) throw new Error('Det er ingen løyper på arket.')
+    return a
+  }
+  const kartlerret = await arkTilLerret(await første(bareKart, utenLayout), skala)
+  const tegn = async (ss: Sidevalg[], sa: Samleark) => {
+    const l = await arkTilLerret(
+      await første(
+        ss.map((s) => ({ ...s, utenKart: true })),
+        sa,
+      ),
+      skala,
+      false,
+    )
+    return l.getContext('2d')!.getImageData(0, 0, l.width, l.height)
+  }
+  const layout = await createImageBitmap(utenDetLike(await tegn(sider, samleark), await tegn(bareKart, utenLayout)))
+  return { kart: kartlerret.transferToImageBitmap(), layout }
+}
+
+/** Siden med bare det som ligger på kartet: løypa og layout som dekker terrenget. */
+function bareKartet(side: Sidevalg): Sidevalg {
+  const { event, løypeId } = side
+  // Et speilvendt kart er lagt om på samme måte som et dreid.
+  const dreid = (side.rotasjon?.grader ?? 0) % 360 !== 0 || side.speilet === true
+  const påKartet = kartfaste(objekterIVisningen(event.objekter, løypeId, side.del), løypeId, { dreid })
+  return { ...side, event: { ...event, objekter: (event.objekter ?? []).filter((o) => påKartet.has(o.id)) } }
+}
+
+/** `med` gjennomsiktig der det er (nesten) likt `uten`: det som bare står i `med`. */
+function utenDetLike(med: ImageData, uten: ImageData): ImageData {
   const p = med.data
   const q = uten.data
   for (let i = 0; i < p.length; i += 4) {
@@ -87,8 +132,7 @@ async function delILag(
       12
     if (lik) p[i + 3] = 0
   }
-  const layout = await createImageBitmap(med)
-  return { kart: kartlerret.transferToImageBitmap(), layout }
+  return med
 }
 
 self.onmessage = async (ev: MessageEvent<Forespørsel>) => {
@@ -117,9 +161,14 @@ self.onmessage = async (ev: MessageEvent<Forespørsel>) => {
       const r = await løyperPåArk(kart, f.sider, f.samleark)
       const første = r.ark[0]
       if (!første) throw new Error('Det er ingen løyper på arket.')
-      const lerret = await arkTilLerret(første, f.piksler / Math.max(første.bredde, første.høyde))
+      const skala = f.piksler / Math.max(første.bredde, første.høyde)
+      const lerret = await arkTilLerret(første, skala)
+      const lag = f.lag ? await arkILag(kart, f.sider, f.samleark, skala) : undefined
       const bilde = lerret.transferToImageBitmap()
-      svar({ t: 'forhånd', id: f.id, ok: true, bilde, advarsler: r.advarsler.flat() }, [bilde])
+      svar(
+        { t: 'forhånd', id: f.id, ok: true, bilde, advarsler: r.advarsler.flat(), ...(lag ? { lag } : {}) },
+        lag ? [bilde, lag.kart, lag.layout] : [bilde],
+      )
       return
     }
     if (f.t === 'mørke') {
@@ -187,6 +236,99 @@ self.onmessage = async (ev: MessageEvent<Forespørsel>) => {
       lerret.height = 0
       const png = new Uint8Array(await blob.arrayBuffer())
       svar({ t: 'overlegg', id: f.id, ok: true, png, område }, [png.buffer as ArrayBuffer])
+      return
+    }
+    if (f.t === 'arkivkart') {
+      // Arkivkartet, se lib/arkivkart.ts: et rektangel av kartet, eller hele,
+      // uten løypetrykk, på hvit bunn.
+      const hele =
+        f.område || kart.t === 'raster' ? null : kart.t === 'omap' ? tegnOmap(kart.omap) : tegnOcad(kart.ocad)
+      const o = f.område ?? (hele ? hele.utstrekning : rasterUtstrekning(kart))
+      const t =
+        hele ??
+        (kart.t === 'raster'
+          ? await tegnRaster(kart.bilde, kart.plassering, o, await rasterBitmap(kart).catch(() => undefined))
+          : kart.t === 'omap'
+            ? tegnOmap(kart.omap, o)
+            : tegnOcad(kart.ocad, o))
+      const tilWgs84 = (x: number, y: number) => mmToWgs84(f.georef, x, y)
+      // Målestokken i terrenget, målt midt i området.
+      const cx = (o.minX + o.maxX) / 2
+      const cy = (o.minY + o.maxY) / 2
+      const a = tilWgs84(cx, cy)
+      const b = tilWgs84(cx + 10, cy)
+      const meterPerMm = haversineM(a.lat, a.lon, b.lat, b.lon) / 10
+      const størrelse = arkivkartstørrelse((o.maxX - o.minX) * meterPerMm, (o.maxY - o.minY) * meterPerMm)
+      if (!størrelse) throw new Error('Kartet har ingen utstrekning å tegne.')
+      const { bredde, høyde } = størrelse
+      const lerret = await tilLerret(t, o, bredde / (o.maxX - o.minX), bredde, høyde)
+      try {
+        const blob = await lerret.convertToBlob({ type: 'image/jpeg', quality: f.kvalitet })
+        const jpeg = new Uint8Array(await blob.arrayBuffer())
+        const hjørner = somArkivhjørner(overleggHjørner(o, tilWgs84))
+        svar(
+          { t: 'arkivkart', id: f.id, ok: true, bilde: { jpeg, område: o, bredde, høyde, hjørner } },
+          [jpeg.buffer as ArrayBuffer],
+        )
+      } finally {
+        lerret.width = 0
+        lerret.height = 0
+      }
+      return
+    }
+    if (f.t === 'løypebilde') {
+      // Bildet av en engangsløype, se lib/trykk/engangsbilder.ts: kartfeltet
+      // med løypetrykket, eller hele kartet uten, på hvit bunn.
+      const hele =
+        f.side || kart.t === 'raster'
+          ? null
+          : kart.t === 'omap'
+            ? tegnOmap(kart.omap, undefined, { kropp: kart.kropp })
+            : tegnOcad(kart.ocad, undefined, { kropp: kart.kropp })
+      // Et beskåret kart (arbeidsområdet) er hele bildet, med og uten løype.
+      const ønsket = engangsområde(
+        f.side?.utsnitt ?? (hele ? hele.utstrekning : innenfor(rasterUtstrekning(kart), kart.kropp)),
+        kart.kropp,
+      )
+      const størrelse = engangsbildestørrelse(ønsket.maxX - ønsket.minX, ønsket.maxY - ønsket.minY, f.maksPiksler)
+      if (!størrelse) throw new Error('Kartet har ingen utstrekning å tegne.')
+      const { skala, bredde, høyde } = størrelse
+      // Området bildet dekker i hele piksler, fra øvre venstre hjørne: da
+      // stemmer hjørnene med bildet.
+      const o: Boks = {
+        minX: ønsket.minX,
+        maxY: ønsket.maxY,
+        maxX: ønsket.minX + bredde / skala,
+        minY: ønsket.maxY - høyde / skala,
+      }
+      let t: Pick<Karttegning, 'liste' | 'farger'>
+      if (f.side) {
+        t = await løypetegning(kart, { ...f.side, utsnitt: o })
+      } else if (hele) {
+        t = hele
+      } else {
+        const r = await tegnRaster(
+          (kart as RasterKilde).bilde,
+          (kart as RasterKilde).plassering,
+          o,
+          await rasterBitmap(kart as RasterKilde).catch(() => undefined),
+        )
+        if (kart.kropp) klippTil(r.liste, kart.kropp)
+        t = r
+      }
+      const lerret = await tilLerret(t, o, skala, bredde, høyde)
+      try {
+        const blob = await lerret.convertToBlob({ type: 'image/jpeg', quality: ENGANGSBILDE_KVALITET })
+        const jpeg = new Uint8Array(await blob.arrayBuffer())
+        const hjørner = somArkivhjørner(overleggHjørner(o, (x, y) => mmToWgs84(f.georef, x, y)))
+        svar(
+          { t: 'løypebilde', id: f.id, ok: true, bilde: { jpeg, område: o, bredde, høyde, hjørner } },
+          [jpeg.buffer as ArrayBuffer],
+        )
+      } finally {
+        lerret.width = 0
+        lerret.height = 0
+      }
       return
     }
     if (f.t === 'arkbilder') {
@@ -281,32 +423,40 @@ self.onmessage = async (ev: MessageEvent<Forespørsel>) => {
       const lerret = await tilLerret(t, område, skala, bredde, høyde)
       const filer: { navn: string; data: Uint8Array }[] = []
       const brukt: typeof plan.fliser = []
-      for (const flis of plan.fliser) {
-        const bit = new OffscreenCanvas(flis.bredde, flis.høyde)
-        const b = bit.getContext('2d')
-        if (!b) throw new Error('Nettleseren kan ikke tegne kartet.')
-        b.fillStyle = '#fff'
-        b.fillRect(0, 0, flis.bredde, flis.høyde)
-        b.imageSmoothingQuality = 'high'
-        b.setTransform(...flis.matrise)
-        b.drawImage(lerret, 0, 0)
-        b.setTransform(1, 0, 0, 1, 0, 0)
-        // Helt hvite fliser utenfor kartet koster av klokkas tak uten å vise noe.
-        const px = b.getImageData(0, 0, flis.bredde, flis.høyde).data
-        let innhold = false
-        for (let i = 0; i < px.length; i += 4) {
-          if (px[i]! < 250 || px[i + 1]! < 250 || px[i + 2]! < 250) {
-            innhold = true
-            break
+      try {
+        for (const flis of plan.fliser) {
+          const bit = new OffscreenCanvas(flis.bredde, flis.høyde)
+          try {
+            const b = bit.getContext('2d')
+            if (!b) throw new Error('Nettleseren kan ikke tegne kartet.')
+            b.fillStyle = '#fff'
+            b.fillRect(0, 0, flis.bredde, flis.høyde)
+            b.imageSmoothingQuality = 'high'
+            b.setTransform(...flis.matrise)
+            b.drawImage(lerret, 0, 0)
+            b.setTransform(1, 0, 0, 1, 0, 0)
+            // Helt hvite fliser utenfor kartet koster av klokkas tak uten å vise noe.
+            const px = b.getImageData(0, 0, flis.bredde, flis.høyde).data
+            let innhold = false
+            for (let i = 0; i < px.length; i += 4) {
+              if (px[i]! < 250 || px[i + 1]! < 250 || px[i + 2]! < 250) {
+                innhold = true
+                break
+              }
+            }
+            if (!innhold) continue
+            const blob = await bit.convertToBlob({ type: 'image/jpeg', quality: 0.82 })
+            filer.push({ navn: `files/${flis.navn}.jpg`, data: new Uint8Array(await blob.arrayBuffer()) })
+            brukt.push(flis)
+          } finally {
+            bit.width = 0
+            bit.height = 0
           }
         }
-        if (!innhold) continue
-        const blob = await bit.convertToBlob({ type: 'image/jpeg', quality: 0.82 })
-        filer.push({ navn: `files/${flis.navn}.jpg`, data: new Uint8Array(await blob.arrayBuffer()) })
-        brukt.push(flis)
+      } finally {
+        lerret.width = 0
+        lerret.height = 0
       }
-      lerret.width = 0
-      lerret.height = 0
       if (brukt.length === 0) throw new Error('Kartet ble helt hvitt.')
       const kml = new TextEncoder().encode(lagKml(f.tittel, brukt))
       // doc.kml først i arkivet, som Garmin venter.
@@ -317,7 +467,8 @@ self.onmessage = async (ev: MessageEvent<Forespørsel>) => {
     // Forhåndsvisning: området rundt arket, så kartet utenfor synes også.
     const t = await løypetegning(kart, { ...f.side, utsnitt: f.område })
     const o = f.område
-    const skala = f.piksler / Math.max(o.maxX - o.minX, o.maxY - o.minY)
+    const maksSide = Math.max(o.maxX - o.minX, o.maxY - o.minY)
+    const skala = maksSide > 0 ? f.piksler / maksSide : 1
     const bredde = Math.max(1, Math.round((o.maxX - o.minX) * skala))
     const høyde = Math.max(1, Math.round((o.maxY - o.minY) * skala))
     const lerret = await tilLerret(t, o, skala, bredde, høyde)

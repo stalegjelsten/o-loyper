@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { ControlSheet, type ControlSheetProps } from './ControlSheet'
+import { ControlSheet, DescriptionGrid, type ControlSheetProps } from './ControlSheet'
 import { byggKartindeks } from '../lib/kartgjenkjenning'
 import { STEG, aktiveSteg } from '../lib/status'
 import type { Annotation } from '../lib/annotations'
@@ -66,6 +66,7 @@ function grunnprops(): ControlSheetProps {
     },
     onToggleMove: vi.fn(),
     onResetPosition: vi.fn(),
+    onResetDescriptions: vi.fn(),
     onSetState: vi.fn(),
     onEditDescriptions: vi.fn(),
     onEditCode: vi.fn(),
@@ -91,6 +92,40 @@ function oppsett(over: Partial<ControlSheetProps> = {}) {
       rerender(<ControlSheet {...props} control={control} />),
   }
 }
+
+describe('beskrivelse rettet i felt', () => {
+  it('tilbakestiller en beskrivelse som er endret', async () => {
+    const bruker = userEvent.setup()
+    const props = oppsett({
+      status: {
+        controlId: 'c1',
+        state: 'planlagt',
+        descriptions: [{ box: 'D', ref: '1.3' }],
+      },
+    })
+    await bruker.click(
+      screen.getByRole('button', { name: 'Tilbakestill beskrivelsen' }),
+    )
+    expect(props.onResetDescriptions).toHaveBeenCalled()
+  })
+
+  it('tilbyr ingen tilbakestilling når beskrivelsen er som i fila', () => {
+    // Samme kolonner i en annen rekkefølge er ingen endring.
+    oppsett({
+      status: {
+        controlId: 'c1',
+        state: 'planlagt',
+        descriptions: [
+          { box: 'G', ref: '12.1NE' },
+          { box: 'D', ref: '2.4' },
+        ],
+      },
+    })
+    expect(
+      screen.queryByRole('button', { name: 'Tilbakestill beskrivelsen' }),
+    ).not.toBeInTheDocument()
+  })
+})
 
 describe('kolonnene i postbeskrivelsen', () => {
   it('navngir hver kolonne, ikke bare bokstaven', () => {
@@ -1620,6 +1655,36 @@ describe('forslag til postbeskrivelse fra kartet', () => {
       screen.queryByRole('dialog', { name: 'Velg symbol for kolonne D' }),
     ).toBeNull()
     expect(onEditDescriptions).not.toHaveBeenCalled()
+  })
+})
+
+describe('postbeskrivelsen i løypeleggeren', () => {
+  it('åpner kolonne med Shift+C–H, men lar C–H alene og Shift+G være', async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    render(
+      <DescriptionGrid
+        descriptions={[{ box: 'D', ref: '2.4' }]}
+        hurtigtaster="skift"
+        onChange={onChange}
+      />,
+    )
+
+    // Bokstavene alene er løypeleggerens verktøy.
+    await user.keyboard('d')
+    expect(screen.queryByRole('dialog', { name: 'Velg symbol for kolonne D' })).toBeNull()
+
+    // Shift+D åpner kolonnen, og tømmer den ikke.
+    await user.keyboard('{Shift>}D{/Shift}')
+    expect(screen.getByRole('dialog', { name: 'Velg symbol for kolonne D' })).toBeInTheDocument()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('gjør ingenting uten hurtigtaster', async () => {
+    const user = userEvent.setup()
+    render(<DescriptionGrid descriptions={[]} onChange={vi.fn()} />)
+    await user.keyboard('{Shift>}D{/Shift}')
+    expect(screen.queryByRole('dialog', { name: 'Velg symbol for kolonne D' })).toBeNull()
   })
 })
 

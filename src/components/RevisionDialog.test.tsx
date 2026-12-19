@@ -55,6 +55,7 @@ function oppsett(over: Partial<RevisionDialogProps> = {}) {
     edits: [],
     openAnnotations: [],
     onCommit: vi.fn().mockResolvedValue([]),
+    onForkast: vi.fn(),
     onAddCourse: vi.fn().mockResolvedValue(undefined),
     onAddMap: vi.fn().mockResolvedValue(undefined),
     onActivate: vi.fn().mockResolvedValue(undefined),
@@ -105,6 +106,25 @@ describe('endringer gjort i appen', () => {
     // Bare plukkeboksen for rettelsen, ingen boks om kommentarer.
     expect(screen.getAllByRole('checkbox')).toHaveLength(1)
     expect(screen.getByRole('checkbox', { name: 'Ta med 31' })).toBeChecked()
+  })
+
+  it('forkaster en rettelse først når det er bekreftet', async () => {
+    const bruker = userEvent.setup()
+    const props = oppsett({ edits: [FLYTTET, NY_KODE] })
+
+    await bruker.click(
+      screen.getByRole('button', { name: 'Forkast rettelsen på 32' }),
+    )
+    expect(props.onForkast).not.toHaveBeenCalled()
+
+    await bruker.click(screen.getByRole('button', { name: 'Avbryt' }))
+    expect(props.onForkast).not.toHaveBeenCalled()
+
+    await bruker.click(
+      screen.getByRole('button', { name: 'Forkast rettelsen på 32' }),
+    )
+    await bruker.click(screen.getByRole('button', { name: 'Forkast rettelsen' }))
+    expect(props.onForkast).toHaveBeenCalledWith('32')
   })
 
   it('tar bare med rettelsene som er plukket', async () => {

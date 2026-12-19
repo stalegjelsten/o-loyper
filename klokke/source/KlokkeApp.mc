@@ -28,6 +28,7 @@ class KlokkeApp extends Application.AppBase {
     const SYNK_MS = 15000;
 
     var synk as Synk or Null = null;
+    (:arrangor)
     var kartbilder as Kartbilder or Null = null;
     // Om appen er startet i forgrunnen, og ikke bare som bakgrunnstjenesten.
     var forgrunn as Lang.Boolean = false;
@@ -45,7 +46,7 @@ class KlokkeApp extends Application.AppBase {
     (:typecheck(disableBackgroundCheck))
     function startForgrunn() as Void {
         forgrunn = true;
-        kartbilder = new Kartbilder();
+        lagKartbilder();
         // Bakgrunnen er meldt av så lenge appen er åpen: det er appen som sender.
         try {
             Background.deleteTemporalEvent();
@@ -53,8 +54,7 @@ class KlokkeApp extends Application.AppBase {
         }
         Modell.last();
         Modell.flyttLopernavn();
-        Lop.last();
-        Lopsspor.last();
+        lastLop();
         synk = new Synk();
         startPosisjon();
         // Ingenting tas opp før du har valgt hva du gjør: modusen i
@@ -150,8 +150,15 @@ class KlokkeApp extends Application.AppBase {
         }
     }
 
+    (:loper)
     function getServiceDelegate() as [ System.ServiceDelegate ] {
         return [ new Bakgrunn() ];
+    }
+
+    // Uten klokkeløp er det ingenting å sende i bakgrunnen.
+    (:ikkeLoper)
+    function getServiceDelegate() as [ System.ServiceDelegate ] {
+        return [ new System.ServiceDelegate() ];
     }
 
     (:typecheck(disableBackgroundCheck))
@@ -185,7 +192,7 @@ class KlokkeApp extends Application.AppBase {
             (synk as Synk).nullstillServerUrl();
             (synk as Synk).feil = null;
             // En ny løpskode i innstillingene kobler med en gang.
-            (synk as Synk).nesteKodeforsokMs = 0;
+            (synk as Synk).nullstillKodeforsok();
             (synk as Synk).kobleFraInnstilling();
         }
         WatchUi.requestUpdate();
@@ -203,9 +210,18 @@ class KlokkeApp extends Application.AppBase {
         return synk as Synk;
     }
 
-    (:typecheck(disableBackgroundCheck))
+    (:arrangor :typecheck(disableBackgroundCheck))
     function getKartbilder() as Kartbilder {
         return kartbilder as Kartbilder;
+    }
+
+    (:arrangor :typecheck(disableBackgroundCheck))
+    function lagKartbilder() as Void {
+        kartbilder = new Kartbilder();
+    }
+
+    (:ikkeArrangor)
+    function lagKartbilder() as Void {
     }
 
     (:typecheck(disableBackgroundCheck))
@@ -213,9 +229,6 @@ class KlokkeApp extends Application.AppBase {
         if (!forgrunn) {
             startForgrunn();
         }
-        if (Lop.aktiv()) {
-            return [ new LopView(), new LopDelegate() ];
-        }
-        return [ new HovedView(), new HovedDelegate() ];
+        return forsteSkjerm();
     }
 }

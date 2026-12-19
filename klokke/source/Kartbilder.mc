@@ -31,6 +31,7 @@ using Toybox.WatchUi;
 // ber om et utsnitt på skjermens størrelse i fire farger, og holder bare det
 // ene bildet de viser. Med fire farger i paletten tar bildet to biter per
 // piksel: 14 kB på en skjerm på 240 × 240, mot 57 kB med alle 64.
+(:arrangor)
 class Kartbilder {
 
     // Så mange bilder holdes i minnet. Et bilde på 280 x 280 med 64 farger
@@ -289,7 +290,16 @@ class Kartbilder {
                 // Ellers venter den til biten før er tegnet, og neste hentes
                 // først da: høyst én bit venter, så ingen går tapt.
                 if (rader == null) {
-                    tegnDel(w, h, f, r);
+                    if (!tegnDel(w, h, f, r)) {
+                        ventende = null;
+                        stoppTegning();
+                        lerret = null;
+                        henter = null;
+                        feiletId = id;
+                        feiletTid = System.getTimer();
+                        WatchUi.requestUpdate();
+                        return;
+                    }
                     if (f + r.size() < h) {
                         hentDel(f + r.size());
                     }
@@ -360,11 +370,17 @@ class Kartbilder {
     // Gjør klar en bit. Den første lager bildet. Selve tegningen skjer bare
     // i `tikk`, høyst `LOP_PER_TIKK` løp om gangen: mer i samme kall utløser
     // klokkas vakthund («Code Executed Too Long»).
-    function tegnDel(w as Lang.Number, h as Lang.Number, f as Lang.Number, r as Lang.Array) as Void {
+    function tegnDel(w as Lang.Number, h as Lang.Number, f as Lang.Number, r as Lang.Array) as Lang.Boolean {
         if (lerret == null || f == 0) {
             // Med skjermens 64 farger som palett tar bildet en byte per
             // piksel framfor to; med fire farger en fjerdedel av det.
-            var b = lagBilde(w, h, palett == null ? farger : palett as Lang.Array<Lang.Number>);
+            var b;
+            try {
+                b = lagBilde(w, h, palett == null ? farger : palett as Lang.Array<Lang.Number>);
+            } catch (e) {
+                lerret = null;
+                return false;
+            }
             side = w;
             var dc = b.getDc();
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_WHITE);
@@ -375,6 +391,7 @@ class Kartbilder {
         rader = r;
         radStart = f;
         nesteRad = 0;
+        return true;
     }
 
     // Kalles av hovedvisningens tidtaker.
@@ -495,7 +512,7 @@ class Kartbilder {
         for (var i = 0; i < n; i += 2) {
             var f = verdi(tegn[i]);
             var lengde = verdi(tegn[i + 1]) + 1;
-            if (f != HVIT) {
+            if (f != HVIT && f >= 0 && f < farger.size()) {
                 var farge = farger[f];
                 dc.setColor(farge, farge);
                 dc.fillRectangle(x, y, lengde, 1);

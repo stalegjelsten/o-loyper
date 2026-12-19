@@ -43,6 +43,11 @@ export class HttpFeil extends Error {
 
 export class Ruter {
   #ruter: Rute[] = []
+  #før?: (req: IncomingMessage, res: ServerResponse) => boolean
+
+  constructor(valg: { før?: (req: IncomingMessage, res: ServerResponse) => boolean } = {}) {
+    this.#før = valg.før
+  }
 
   legg(metode: string, mønster: string, handler: Handler) {
     this.#ruter.push({
@@ -73,11 +78,14 @@ export class Ruter {
     const deler = url.pathname.split('/').filter(Boolean)
 
     for (const rute of this.#ruter) {
-      if (rute.metode !== req.method) continue
+      if (rute.metode !== req.method && !(req.method === 'HEAD' && rute.metode === 'GET')) {
+        continue
+      }
       const mønster = rute.deler
       if (!passer(mønster, deler)) continue
 
       try {
+        if (this.#før && this.#før(req, res)) return true
         await rute.handler({ req, res, params: parametre(mønster, deler), url })
       } catch (feil) {
         if (res.headersSent) {

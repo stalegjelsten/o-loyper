@@ -5,6 +5,7 @@ import type { Kartfarge } from '../fargejustering'
 import type { Kartsymbol } from './symboljustering'
 import type { Mørkekart } from '../kartmorke'
 import type { Kartkropp } from '../kartkropp'
+import type { Arkivhjørner } from '../arkivkart'
 
 /** Meldingene til utskriftsarbeideren, se `utskrift.worker.ts`. */
 export type Forespørsel =
@@ -19,7 +20,15 @@ export type Forespørsel =
       lag?: boolean
     }
   | { t: 'pdf'; id: number; sider: Sidevalg[]; tittel: string; samleark?: Samleark }
-  | { t: 'forhåndArk'; id: number; sider: Sidevalg[]; samleark: Samleark; piksler: number }
+  | {
+      t: 'forhåndArk'
+      id: number
+      sider: Sidevalg[]
+      samleark: Samleark
+      piksler: number
+      /** Tegn også kartet og layouten hver for seg, se `Forhåndsvisning.lag`. */
+      lag?: boolean
+    }
   | { t: 'klokkebilder'; id: number; flate: Klokkeflate; utsnitt: Klokkeutsnitt[] }
   | {
       t: 'klokkefliser'
@@ -31,6 +40,8 @@ export type Forespørsel =
     }
   | { t: 'garminkart'; id: number; georef: Georef; tittel: string }
   | { t: 'overlegg'; id: number; maksSide: number }
+  | { t: 'arkivkart'; id: number; georef: Georef; område: Boks | null; kvalitet: number }
+  | { t: 'løypebilde'; id: number; side: Sidevalg | null; georef: Georef; maksPiksler: number }
   | { t: 'bilde'; id: number; format: 'png' | 'jpeg'; dpi: number }
   | { t: 'arkbilder'; id: number; sider: Sidevalg[]; samleark?: Samleark; format: 'png' | 'jpeg'; dpi: number }
   | { t: 'farger'; id: number }
@@ -52,6 +63,8 @@ export type Svar =
   | { t: 'klokkefliser'; id: number; ok: true; fliser: [string, Uint8Array][] }
   | { t: 'garminkart'; id: number; ok: true; kmz: Uint8Array; fliser: number; mpp: number }
   | { t: 'overlegg'; id: number; ok: true; png: Uint8Array; område: Boks }
+  | { t: 'arkivkart'; id: number; ok: true; bilde: Arkivkartbilde }
+  | { t: 'løypebilde'; id: number; ok: true; bilde: Arkivkartbilde }
   | { t: 'bilde'; id: number; ok: true; bilde: Kartbilde }
   | { t: 'arkbilder'; id: number; ok: true; bilder: Arkbilde[]; advarsler: string[][] }
   | { t: 'farger'; id: number; ok: true; farger: Kartfarge[] }
@@ -59,7 +72,21 @@ export type Svar =
   | { t: 'nordlinjer'; id: number; ok: true; avstand: number | null }
   | { t: 'mørke'; id: number; ok: true; mørke: Mørkekart | null }
   | {
-      t: 'forhånd' | 'pdf' | 'klokkebilder' | 'klokkefliser' | 'garminkart' | 'overlegg' | 'bilde' | 'arkbilder' | 'farger' | 'symboler' | 'nordlinjer' | 'mørke'
+      t:
+        | 'forhånd'
+        | 'pdf'
+        | 'klokkebilder'
+        | 'klokkefliser'
+        | 'garminkart'
+        | 'overlegg'
+        | 'arkivkart'
+        | 'løypebilde'
+        | 'bilde'
+        | 'arkbilder'
+        | 'farger'
+        | 'symboler'
+        | 'nordlinjer'
+        | 'mørke'
       id: number
       ok: false
       feil: string
@@ -76,6 +103,19 @@ export interface Kartbilde {
   høyde: number
   /** Om oppløsningen måtte settes ned for at bildet skulle få plass. */
   nedskalert: boolean
+}
+
+/**
+ * Arkivkartet slik arbeideren tegnet det, se lib/arkivkart.ts, og bildet av
+ * en engangsløype (`Utskriftsmotor.løypebilde`). Hjørnene er hjørnene til
+ * `område`, og bildet dekker det nøyaktig.
+ */
+export interface Arkivkartbilde {
+  jpeg: Uint8Array
+  område: Boks
+  bredde: number
+  høyde: number
+  hjørner: Arkivhjørner
 }
 
 /** Ett ark av utskriften som bilde, se `Utskriftsmotor.arkbilder`. */
@@ -144,7 +184,7 @@ export interface Utskriftsmotor {
    * Det første felles arket løypene fyller, slik det står i PDF-en, `piksler`
    * på den lengste leden. Området er arket i millimeter, med y oppover.
    */
-  forhåndsvisArk?(sider: Sidevalg[], samleark: Samleark, piksler: number): Promise<Forhåndsvisning>
+  forhåndsvisArk?(sider: Sidevalg[], samleark: Samleark, piksler: number, lag?: boolean): Promise<Forhåndsvisning>
   /** Én PDF med en side per løype, eller med løypene i felt på felles ark. */
   lagPdf(
     sider: Sidevalg[],
@@ -170,6 +210,19 @@ export interface Utskriftsmotor {
    * flyfoto, se lib/overlegg.ts. `område` er bildets utstrekning i kart-mm.
    */
   overlegg(maksSide: number): Promise<{ png: Uint8Array; område: Boks }>
+  /**
+   * Arkivkartet, se lib/arkivkart.ts: `område` (kart-mm), eller hele kartet
+   * når det er `null`, uten løypetrykk, på hvit bunn, som JPEG.
+   */
+  arkivkart?(georef: Georef, område: Boks | null, kvalitet: number): Promise<Arkivkartbilde>
+  /**
+   * Bildet av en engangsløype, se lib/trykk/engangsbilder.ts: kartfeltet i
+   * `side.utsnitt` med løypetrykket slik utskriften tegner det, uten arket
+   * rundt, eller hele kartet uten løypetrykk når `side` er `null`. JPEG i
+   * `ENGANGSBILDE_PX_PER_MM`, tynnere når bildet ellers ville fått mer enn
+   * `maksPiksler` piksler eller en side over `ENGANGSBILDE_MAKS_SIDE`.
+   */
+  løypebilde?(side: Sidevalg | null, georef: Georef, maksPiksler: number): Promise<Arkivkartbilde>
   /**
    * Utskriften som bilder framfor PDF, ett per ark: det samme som `lagPdf`
    * legger på hver side.
@@ -218,16 +271,25 @@ export function workerMotor(
     if (ev.data.ok) v.resolve(ev.data)
     else v.reject(new Error(ev.data.feil))
   }
-  worker.onerror = (ev) => {
-    const feil = new Error(ev.message || 'Utskriften stoppet.')
+  const stoppAlle = (feil: Error) => {
+    if (!kartFeil) kartFeil = feil
     for (const v of venter.values()) v.reject(feil)
     venter.clear()
   }
+  worker.onerror = (ev) => {
+    stoppAlle(new Error(ev.message || 'Utskriften stoppet.'))
+  }
+  worker.onmessageerror = () => {
+    stoppAlle(new Error('Utskriften ga et uleselig svar.'))
+  }
 
   const kartet = hentKart().then(
-    (kart) => worker.postMessage({ t: 'kart', kart, raster, ...(kropp ? { kropp } : {}) } satisfies Forespørsel, [kart]),
+    (kart) => {
+      if (kartFeil) return
+      worker.postMessage({ t: 'kart', kart, raster, ...(kropp ? { kropp } : {}) } satisfies Forespørsel, [kart])
+    },
     (err: unknown) => {
-      kartFeil = err instanceof Error ? err : new Error('Fant ikke kartfila.')
+      stoppAlle(err instanceof Error ? err : new Error('Fant ikke kartfila.'))
     },
   )
 
@@ -247,13 +309,14 @@ export function workerMotor(
       if (s.t !== 'forhånd' || !s.ok) throw new Error('Uventet svar.')
       return { bilde: s.bilde, område, advarsler: s.advarsler, ...(s.lag ? { lag: s.lag } : {}) }
     },
-    async forhåndsvisArk(sider, samleark, piksler) {
-      const s = await send((id) => ({ t: 'forhåndArk', id, sider, samleark, piksler }))
+    async forhåndsvisArk(sider, samleark, piksler, lag) {
+      const s = await send((id) => ({ t: 'forhåndArk', id, sider, samleark, piksler, ...(lag ? { lag } : {}) }))
       if (s.t !== 'forhånd' || !s.ok) throw new Error('Uventet svar.')
       return {
         bilde: s.bilde,
         område: { minX: 0, minY: 0, maxX: samleark.bredde, maxY: samleark.høyde },
         advarsler: s.advarsler,
+        ...(s.lag ? { lag: s.lag } : {}),
       }
     },
     async lagPdf(sider, tittel, samleark) {
@@ -280,6 +343,16 @@ export function workerMotor(
       const s = await send((id) => ({ t: 'overlegg', id, maksSide }))
       if (s.t !== 'overlegg' || !s.ok) throw new Error('Uventet svar.')
       return { png: s.png, område: s.område }
+    },
+    async arkivkart(georef, område, kvalitet) {
+      const s = await send((id) => ({ t: 'arkivkart', id, georef, område, kvalitet }))
+      if (s.t !== 'arkivkart' || !s.ok) throw new Error('Uventet svar.')
+      return s.bilde
+    },
+    async løypebilde(side, georef, maksPiksler) {
+      const s = await send((id) => ({ t: 'løypebilde', id, side, georef, maksPiksler }))
+      if (s.t !== 'løypebilde' || !s.ok) throw new Error('Uventet svar.')
+      return s.bilde
     },
     async arkbilder(sider, format, dpi, samleark) {
       const s = await send((id) => ({ t: 'arkbilder', id, sider, format, dpi, ...(samleark ? { samleark } : {}) }))
@@ -312,9 +385,8 @@ export function workerMotor(
       return s.mørke
     },
     avslutt() {
+      stoppAlle(new Error('Utskriften ble lukket.'))
       worker.terminate()
-      for (const v of venter.values()) v.reject(new Error('Utskriften ble lukket.'))
-      venter.clear()
     },
   }
 }

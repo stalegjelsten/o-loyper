@@ -3,11 +3,13 @@ import type { OcadKoordinat } from '../kartsymboler'
 import {
   FLYTT,
   HJØRNE,
+  HOVEDRETNING_MM,
   KURVE,
   LINJE,
   LUKK,
   SEKSJON,
   forskyv,
+  hovedretning,
   innenfor,
   ocadBane,
   ocadPolylinjer,
@@ -140,5 +142,45 @@ describe('sirkel, omriss og innenfor', () => {
     expect(innenfor(ringer, 2, 2)).toBe(true)
     expect(innenfor(ringer, 5, 5)).toBe(false)
     expect(innenfor(ringer, 12, 5)).toBe(false)
+  })
+})
+
+describe('hovedretning', () => {
+  const grader = (v: number) => Math.round((v * 180) / Math.PI)
+
+  it('gir et kort stup med knekk én retning, korden fra ende til ende', () => {
+    // 1 mm bortover og 1 mm ned: stykkene går 0° og 90°, korden 45°.
+    const p = polylinje([0, 1, 1], [0, 0, 1])
+    expect(grader(punktVed(p, 0.1).vinkel)).toBe(0)
+    expect(grader(hovedretning(p, 0.1))).toBe(45)
+    expect(grader(hovedretning(p, 1.9))).toBe(45)
+  })
+
+  it('følger et langt stup, og glatter bare svingen', () => {
+    const lang = HOVEDRETNING_MM * 3
+    const p = polylinje([0, lang, lang], [0, 0, lang])
+    expect(grader(hovedretning(p, 1))).toBe(0)
+    expect(grader(hovedretning(p, lang * 2 - 1))).toBe(90)
+    const iSvingen = grader(hovedretning(p, lang))
+    expect(iSvingen).toBeGreaterThan(0)
+    expect(iSvingen).toBeLessThan(90)
+  })
+
+  it('lar taggene stråle ut fra en bue, og retter dem på innsiden', () => {
+    // En halvsirkel over toppen, fra (-1, 0) til (1, 0): buer mot venstre
+    // side (positiv y i symbolet), og korden går rett bortover.
+    const t = Array.from({ length: 33 }, (_, i) => Math.PI - (i * Math.PI) / 32)
+    const p = polylinje(t.map(Math.cos), t.map(Math.sin))
+    for (const s of [0.1, 0.8, 1.6, 2.5]) {
+      // Taggene utover (et stup rundt en knaus): vinkelrett på buen.
+      expect(hovedretning(p, s, 1)).toBeCloseTo(punktVed(p, s).vinkel)
+      // Taggene innover: vinkelrett på korden, så de ikke møtes.
+      expect(hovedretning(p, s, -1)).toBeCloseTo(0)
+    }
+  })
+
+  it('bruker stykket taggen står på når linja går rundt (en U)', () => {
+    const p = polylinje([0, 0, 1, 1], [1, 0, 0, 1])
+    expect(hovedretning(p, 1.5)).toBeCloseTo(punktVed(p, 1.5).vinkel)
   })
 })

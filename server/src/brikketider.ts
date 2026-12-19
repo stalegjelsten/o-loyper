@@ -379,7 +379,11 @@ async function fraEventor(
   }
   if (svar.status === 404) throw new IkkeKoblet('Fant ikke løpet i Eventor. Sjekk lenka.')
   if (!svar.ok) throw new EventorNede(`Eventor svarte med en feil (${svar.status}). Prøv igjen om litt.`)
-  return svar.text()
+  try {
+    return await svar.text()
+  } catch {
+    throw new EventorNede('Fikk ikke lest svaret fra Eventor. Prøv igjen om litt.')
+  }
 }
 
 async function fraArrangørsystem(

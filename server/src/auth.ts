@@ -225,6 +225,8 @@ export class Portvakt {
     if (!nøkkel) return null
     const deler = nøkkel.split('.')
     if (deler.length !== 6 || deler[0] !== 'l1') return null
+    const utstedt = Number(deler[3])
+    if (!Number.isFinite(utstedt) || this.#nå() - utstedt > ØKT_LEVETID_MS) return null
     if (!likeHemmeligheter(this.#signatur(deler.slice(0, 5).join('.')), deler[5])) {
       return null
     }
@@ -251,6 +253,18 @@ export class Portvakt {
   }
 
   registrerFeil(avsender: string) {
+    if (this.#feilforsøk.size > 1000) {
+      const grense = this.#nå() - BREMS_VINDU_MS
+      for (const [k, tider] of this.#feilforsøk) {
+        if (k === ALLE) continue
+        if (!tider.some((t) => t > grense)) this.#feilforsøk.delete(k)
+      }
+      // Fortsatt over taket: kast eldste avsender så forfalskede IP-er ikke fyller minnet.
+      for (const k of this.#feilforsøk.keys()) {
+        if (this.#feilforsøk.size <= 1000) break
+        if (k !== ALLE) this.#feilforsøk.delete(k)
+      }
+    }
     for (const nøkkel of [avsender, ALLE]) {
       this.#feilforsøk.set(nøkkel, [...this.#ferske(nøkkel), this.#nå()])
     }
@@ -329,25 +343,41 @@ export function lesCookie(
 /**
  * Hvem som spør, så langt vi kan vite det.
  *
- * Bak proxyen har alle forespørsler proxyens adresse, og `x-forwarded-for` er
- * det eneste som skiller enhetene fra hverandre. Hodet kan forfalskes av den som
- * kommer utenom proxyen — derfor er ikke dette alene bremsen, se `BREMS_TOTALT`.
+ * Bak én eller flere omvendte proxier har alle forespørsler proxyens adresse,
+ * og `x-forwarded-for` skiller enhetene fra hverandre. Vi teller `antallProxier`
+ * hopp fra høyre (standard 1), slik at en klient ikke kan forfalske adressen
+ * ved å sende sitt eget `x-forwarded-for`-hode foran det proxyen legger til.
+ * Med `antallProxier = 0` stoler vi ikke på hodet i det hele tatt.
  */
-export function klientadresse(req: IncomingMessage): string {
-  const videresendt = req.headers['x-forwarded-for']
-  const første = (Array.isArray(videresendt) ? videresendt[0] : videresendt)
-    ?.split(',')[0]
-    ?.trim()
-  return første || req.socket.remoteAddress || 'ukjent'
+export function klientadresse(req: IncomingMessage, antallProxier = 1): string {
+  if (antallProxier > 0) {
+    const videresendt = req.headers['x-forwarded-for']
+    const rå = Array.isArray(videresendt) ? videresendt.join(',') : videresendt
+    const adresser = rå
+      ?.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (adresser && adresser.length > 0) {
+      const indeks = Math.max(0, adresser.length - antallProxier)
+      return adresser[indeks]
+    }
+  }
+  return req.socket.remoteAddress || 'ukjent'
 }
 
 /** Kom forespørselen over HTTPS? Se `Portvakt.øktCookie`. */
-export function erSikker(req: IncomingMessage): boolean {
-  const protokoll = req.headers['x-forwarded-proto']
-  const første = (Array.isArray(protokoll) ? protokoll[0] : protokoll)
-    ?.split(',')[0]
-    ?.trim()
-    .toLowerCase()
-  if (første) return første === 'https'
+export function erSikker(req: IncomingMessage, antallProxier = 1): boolean {
+  if (antallProxier > 0) {
+    const protokoll = req.headers['x-forwarded-proto']
+    const rå = Array.isArray(protokoll) ? protokoll.join(',') : protokoll
+    const verdier = rå
+      ?.split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+    if (verdier && verdier.length > 0) {
+      const indeks = Math.max(0, verdier.length - antallProxier)
+      return verdier[indeks] === 'https'
+    }
+  }
   return 'encrypted' in req.socket
 }

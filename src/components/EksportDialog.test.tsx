@@ -204,7 +204,7 @@ describe('til Livelox', () => {
   it('lager filene og sier hvor mange løyper det ble', async () => {
     const onLivelox = vi.fn().mockResolvedValue({ løyper: 3, advarsler: [] })
     oppsett({ onLivelox, tilWgs84: () => ({ lat: 60, lon: 10 }) })
-    expect(screen.getByText(/GPS-posisjon og legger seg på plass/)).toBeInTheDocument()
+    expect(screen.getByText(/postene GPS-posisjon, så alt legger seg på plass/)).toBeInTheDocument()
     await userEvent.click(knapp(/Last ned til Livelox/))
     expect(onLivelox).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(screen.getByText(/3 løyper lastet ned/)).toBeInTheDocument())
@@ -212,6 +212,6 @@ describe('til Livelox', () => {
 
   it('sier fra når kartet ikke er georeferert', () => {
     oppsett({ onLivelox: vi.fn() })
-    expect(screen.getByText(/postene må flyttes på plass der/)).toBeInTheDocument()
+    expect(screen.getByText(/kartet og postene må legges på plass der/)).toBeInTheDocument()
   })
 })

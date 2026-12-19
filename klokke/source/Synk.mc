@@ -39,20 +39,31 @@ class Synk {
     // Hvor mange meldinger som er underveis til serveren akkurat nå.
     var sendt as Lang.Number = 0;
 
-    // Backoff og tilkoblingstilstand.
-    var nesteForsokMs as Lang.Number = 0;
+    // Backoff og tilkoblingstilstand (wrap-sikre start/varighet-par:
+    // `System.getTimer()` er 32-bits med fortegn og slår over etter 24,85 dager).
+    var forsokStartMs as Lang.Number = 0;
+    var forsokVenteMs as Lang.Number = 0;
     var intervallMs as Lang.Number = BASE_INTERVALL_MS;
     var haddeTelefon as Lang.Boolean = true;
     // Hvor mange sporpunkter som er underveis, se `Modell.fjernSpor`.
     var sporSendt as Lang.Number = 0;
+    // Løpenummer på aktiv forespørsel, så forsinkede svar etter tidsavbrudd
+    // ikke sletter neste sporbit eller overskriver nyere forespørsler.
+    var kallId as Lang.Number = 0;
+    var sporKallId as Lang.Number = -1;
     var cachedServerUrl as Lang.String or Null = null;
     // Koden som nettopp ble sendt til `/api/klokke/koble`, så løpet kan huskes.
     var sistKobletKode as Lang.String = "";
     // Løpskoden fra innstillingene som er sendt, og når den kan prøves igjen
     // etter et svar som ikke sa noe om koden (nettfeil). Se `kobleFraInnstilling`.
     var innstiltKode as Lang.String = "";
-    var nesteKodeforsokMs as Lang.Number = 0;
+    var kodeforsokStartMs as Lang.Number = 0;
+    var harKodeforsokVente as Lang.Boolean = false;
     const KODEFORSOK_MS = 60000;
+
+    function nullstillKodeforsok() as Void {
+        harKodeforsokVente = false;
+    }
 
     function initialize() {
         haddeTelefon = harTelefon();
@@ -83,6 +94,7 @@ class Synk {
         if (opptatt && (System.getTimer() - opptattSiden) > OPPTATT_TIMEOUT_MS) {
             opptatt = false;
             sendt = 0;
+            kallId++;
             feil = "Tidsavbrudd mot telefon.";
         }
     }
@@ -93,7 +105,7 @@ class Synk {
         if (naaHar && !haddeTelefon) {
             // Telefonen kom tilbake — synk med en gang.
             haddeTelefon = true;
-            nesteForsokMs = 0;
+            forsokVenteMs = 0;
             intervallMs = BASE_INTERVALL_MS;
             kjorNaa();
             return;
@@ -113,7 +125,7 @@ class Synk {
         if (opptatt) {
             return;
         }
-        if (System.getTimer() < nesteForsokMs) {
+        if (forsokVenteMs > 0 && (System.getTimer() - forsokStartMs) < forsokVenteMs) {
             return;
         }
         kjor();
@@ -121,7 +133,7 @@ class Synk {
 
     // Tvinger fram en umiddelbar synk (ved oppstart, avkryssing eller fra meny).
     function kjorNaa() as Void {
-        nesteForsokMs = 0;
+        forsokVenteMs = 0;
         intervallMs = BASE_INTERVALL_MS;
         kjor();
     }
@@ -137,16 +149,34 @@ class Synk {
             WatchUi.requestUpdate();
             return;
         }
-        // Et klokkeløp tar over så lenge det varer: postutsettingen venter.
+        if (!kjorLopet()) {
+            kjorPostene();
+        }
+    }
+
+    // Et klokkeløp tar over så lenge det varer: postutsettingen venter. Sporet
+    // fra et løp som er over, sendes også før den fortsetter. Svarer om løpet
+    // tok runden.
+    (:loper)
+    function kjorLopet() as Lang.Boolean {
         if (Lop.aktiv()) {
             kjorLop();
-            return;
+            return true;
         }
-        // Sporet fra et løp som er over, sendes før postutsettingen fortsetter.
         if (Lopsspor.venter() > 0) {
             sendSpor();
-            return;
+            return true;
         }
+        return false;
+    }
+
+    (:ikkeLoper)
+    function kjorLopet() as Lang.Boolean {
+        return false;
+    }
+
+    (:arrangor)
+    function kjorPostene() as Void {
         if (Modell.nokkel == null) {
             return;
         }
@@ -157,10 +187,15 @@ class Synk {
         }
     }
 
+    (:ikkeArrangor)
+    function kjorPostene() as Void {
+    }
+
     function markerStart() as Void {
         opptatt = true;
         opptattSiden = System.getTimer();
         kallGenerasjon = Modell.generasjon;
+        kallId++;
     }
 
     function markerOk() as Void {
@@ -169,12 +204,14 @@ class Synk {
         // Regnet fra da kallet startet, ikke fra svaret: ellers kommer neste
         // tikk et øyeblikk for tidlig, hoppes over, og klokka spør bare hvert
         // minutt.
-        nesteForsokMs = opptattSiden + intervallMs - SLINGRING_MS;
+        forsokStartMs = opptattSiden;
+        forsokVenteMs = intervallMs - SLINGRING_MS;
     }
 
     function markerFeil(tekst as Lang.String) as Void {
         feil = tekst;
-        nesteForsokMs = System.getTimer() + intervallMs;
+        forsokStartMs = System.getTimer();
+        forsokVenteMs = intervallMs;
         intervallMs = intervallMs * 2;
         if (intervallMs > MAKS_INTERVALL_MS) {
             intervallMs = MAKS_INTERVALL_MS;
@@ -188,6 +225,11 @@ class Synk {
     // kode: «lopskodeBrukt» i Storage er koden serveren har svart på (koblet,
     // eller avvist som ukjent), så den samme koden ikke kobler igjen når løpet
     // er avsluttet. Et løp som er i gang, avbrytes aldri.
+    (:ikkeLoper)
+    function kobleFraInnstilling() as Void {
+    }
+
+    (:loper)
     function kobleFraInnstilling() as Void {
         var kode = Modell.hentLopskode();
         if (kode.length() == 0 || Lop.aktiv()) {
@@ -197,14 +239,16 @@ class Synk {
         if (brukt instanceof Lang.String && brukt.equals(kode)) {
             return;
         }
-        if (!harTelefon() || serverUrl().length() == 0 || System.getTimer() < nesteKodeforsokMs) {
+        if (!harTelefon() || serverUrl().length() == 0
+                || (harKodeforsokVente && (System.getTimer() - kodeforsokStartMs) < KODEFORSOK_MS)) {
             return;
         }
         sjekkOpptattTimeout();
         if (opptatt) {
             return;
         }
-        nesteKodeforsokMs = System.getTimer() + KODEFORSOK_MS;
+        kodeforsokStartMs = System.getTimer();
+        harKodeforsokVente = true;
         // Spørsmålet om forrige løp skal ikke dukke opp over løpet som kobles.
         Sider.lopSpurt = true;
         innstiltKode = kode;
@@ -255,38 +299,20 @@ class Synk {
         }
         var fraInnstilling = innstiltKode.length() > 0 && innstiltKode.equals(sistKobletKode);
         if (fraInnstilling && (svarkode == 200 || svarkode == 401)) {
-            Application.Storage.setValue("lopskodeBrukt", innstiltKode);
+            try {
+                Application.Storage.setValue("lopskodeBrukt", innstiltKode);
+            } catch (e) {
+                // Fullt lager: koden prøves heller én gang til enn å krasje appen.
+            }
             innstiltKode = "";
         }
-        if (svarkode == 200 && data instanceof Lang.Dictionary && data["nokkel"] instanceof Lang.String
-                && data["lop"] != null) {
-            // Koden til et klokkeløp: løpet tar over skjermen, og koblingen
-            // til et arrangement blir liggende til løpet er avsluttet.
+        if (svarkode == 200 && data instanceof Lang.Dictionary && data["nokkel"] instanceof Lang.String) {
             markerOk();
-            var lt = data["tittel"];
-            var ld = data["dato"];
-            var tittelTekst = (lt instanceof Lang.String) ? lt : null;
-            var datoTekst = (ld instanceof Lang.String) ? ld : null;
-            if (sistKobletKode.length() > 0) {
-                Lop.huskLop(sistKobletKode, tittelTekst, datoTekst);
+            if (data["lop"] != null) {
+                kobletLop(data);
+            } else {
+                kobletArrangement(data);
             }
-            Lop.begynn(data["nokkel"] as Lang.String, tittelTekst);
-            // Ingenting tas opp før løperen starter klokka eller forlater starten.
-            Sider.side = Sider.HOVED;
-            Sider.loypeSpurt = false;
-            Sider.navnSpurt = false;
-            Sider.vis(WatchUi.SLIDE_IMMEDIATE);
-            kjorLop();
-        } else if (svarkode == 200 && data instanceof Lang.Dictionary && data["nokkel"] instanceof Lang.String) {
-            markerOk();
-            var t = data["tittel"];
-            var eid = data["eid"];
-            Modell.settNokkel(
-                data["nokkel"] as Lang.String,
-                (t instanceof Lang.String) ? t : null,
-                (eid instanceof Lang.String) ? eid : null
-            );
-            hentPakke();
         } else if (svarkode == 401) {
             feil = fraInnstilling ? "Ukjent løpskode\ni innstillingene." : "Ukjent kode.";
         } else if (svarkode == 409) {
@@ -299,8 +325,53 @@ class Synk {
         WatchUi.requestUpdate();
     }
 
+    // Koden til et klokkeløp: løpet tar over skjermen, og koblingen til et
+    // arrangement blir liggende til løpet er avsluttet.
+    (:loper)
+    function kobletLop(data as Lang.Dictionary) as Void {
+        var lt = data["tittel"];
+        var ld = data["dato"];
+        var tittelTekst = (lt instanceof Lang.String) ? lt : null;
+        var datoTekst = (ld instanceof Lang.String) ? ld : null;
+        if (sistKobletKode.length() > 0) {
+            Lop.huskLop(sistKobletKode, tittelTekst, datoTekst);
+        }
+        Lop.begynn(data["nokkel"] as Lang.String, tittelTekst);
+        // Ingenting tas opp før løperen starter klokka eller forlater starten.
+        Sider.side = Sider.HOVED;
+        Sider.loypeSpurt = false;
+        Sider.navnSpurt = false;
+        Sider.vis(WatchUi.SLIDE_IMMEDIATE);
+        kjorLop();
+    }
+
+    // Den lille appen med postutsettingen kan ikke løpe en løype.
+    (:ikkeLoper)
+    function kobletLop(data as Lang.Dictionary) as Void {
+        feil = "Koden er til et løp.\nBruk O-løyper løper.";
+    }
+
+    (:arrangor)
+    function kobletArrangement(data as Lang.Dictionary) as Void {
+        var t = data["tittel"];
+        var eid = data["eid"];
+        Modell.settNokkel(
+            data["nokkel"] as Lang.String,
+            (t instanceof Lang.String) ? t : null,
+            (eid instanceof Lang.String) ? eid : null
+        );
+        hentPakke();
+    }
+
+    // Den lille appen med klokkeløpene har ingen postutsetting.
+    (:ikkeArrangor)
+    function kobletArrangement(data as Lang.Dictionary) as Void {
+        feil = "Koden er til poster.\nBruk O-løyper arrangør.";
+    }
+
     // --- Postene --------------------------------------------------------------
 
+    (:arrangor)
     function hentPakke() as Void {
         if (Modell.nokkel == null) {
             return;
@@ -343,6 +414,7 @@ class Synk {
         );
     }
 
+    (:arrangor)
     function onPakke(
         svarkode as Lang.Number,
         data as Lang.Dictionary or Lang.String or PersistedContent.Iterator or Null
@@ -375,6 +447,7 @@ class Synk {
 
     // --- Avkryssingene --------------------------------------------------------
 
+    (:arrangor)
     function sendKo() as Void {
         if (Modell.nokkel == null || Modell.ko.size() == 0) {
             return;
@@ -399,6 +472,7 @@ class Synk {
         );
     }
 
+    (:arrangor)
     function onSendt(
         svarkode as Lang.Number,
         data as Lang.Dictionary or Lang.String or PersistedContent.Iterator or Null
@@ -432,6 +506,7 @@ class Synk {
     }
 
     // Det løpet trenger nå: løypene, postene i den valgte, eller å sende tidene.
+    (:loper)
     function kjorLop() as Void {
         var nk = Lop.nokkel;
         if (nk == null || opptatt) {
@@ -502,6 +577,7 @@ class Synk {
 
     // Sender den eldste biten av sporet, med nøkkelen til løpet den hører
     // til. Se Lopsspor.mc.
+    (:loper)
     function sendSpor() as Void {
         var b = Lopsspor.eldste();
         if (b == null) {
@@ -509,6 +585,7 @@ class Synk {
             return;
         }
         markerStart();
+        sporKallId = kallId;
         Communications.makeWebRequest(
             serverUrl() + "/api/klokke/lop/spor",
             Lopsspor.melding(b),
@@ -524,10 +601,17 @@ class Synk {
         );
     }
 
+    (:loper)
     function onSporSendt(
         svarkode as Lang.Number,
         data as Lang.Dictionary or Lang.String or PersistedContent.Iterator or Null
     ) as Void {
+        // Et forsinket svar fra en tidligere forespørsel som alt fikk tidsavbrudd
+        // skal ikke slette neste usendte sporbit.
+        if (sporKallId != kallId) {
+            return;
+        }
+        sporKallId = -1;
         opptatt = false;
         if (svarkode == 200 || svarkode == 400 || svarkode == 401 || svarkode == 409) {
             // Sendt, eller avvist for godt (ødelagt bit, løpet er slettet
@@ -549,11 +633,14 @@ class Synk {
     // --- Strekktidene etter løpet ------------------------------------------------
 
     // Forsøket strekktidene er spurt om for, så svaret havner riktig.
+    (:loper)
     var strekkNokkel as Lang.String = "";
+    (:loper)
     var strekkForsok as Lang.Number = 0;
 
     // Henter strekktidene til det siste løpet (`Lop.forrige`) med nøkkelen
     // det ble løpt med, se `klokkestrekk` i src/lib/klokkestrekk.ts.
+    (:loper)
     function hentStrekk() as Void {
         var f = Lop.forrige;
         if (f == null) {
@@ -582,6 +669,7 @@ class Synk {
         );
     }
 
+    (:loper)
     function onStrekk(
         svarkode as Lang.Number,
         data as Lang.Dictionary or Lang.String or PersistedContent.Iterator or Null
@@ -605,14 +693,18 @@ class Synk {
     }
 
     // Versjonen av løpet som er underveis til serveren.
+    (:loper)
     var lopSendt as Lang.Number = 0;
 
+    (:loper)
     function markerOkUtenKall() as Void {
         var aktivtLop = Lop.iGang() && !Lop.privat;
         intervallMs = aktivtLop ? LIVE_INTERVALL_MS : BASE_INTERVALL_MS;
-        nesteForsokMs = System.getTimer() + intervallMs - SLINGRING_MS;
+        forsokStartMs = System.getTimer();
+        forsokVenteMs = intervallMs - SLINGRING_MS;
     }
 
+    (:loper)
     function onLop(
         svarkode as Lang.Number,
         data as Lang.Dictionary or Lang.String or PersistedContent.Iterator or Null
@@ -636,6 +728,7 @@ class Synk {
         WatchUi.requestUpdate();
     }
 
+    (:loper)
     function onLopSendt(
         svarkode as Lang.Number,
         data as Lang.Dictionary or Lang.String or PersistedContent.Iterator or Null
@@ -662,6 +755,7 @@ class Synk {
         WatchUi.requestUpdate();
     }
 
+    (:loper)
     function vedLopFeil(svarkode as Lang.Number) as Void {
         if (svarkode == 401) {
             markerFeil("Løpet finnes ikke lenger.");
@@ -680,6 +774,7 @@ class Synk {
     // med tastaturet. Garmin Connect viser et varsel på telefonen, og siden
     // åpnes når du trykker på det. Markeringen sendes først, så den er på
     // serveren når siden spør etter den.
+    (:arrangor)
     function aapneMerke() as Void {
         var tid = Modell.sistMerkeTid;
         var eid = Modell.arrangementId;
@@ -705,6 +800,7 @@ class Synk {
 
     // --- Feil -----------------------------------------------------------------
 
+    (:arrangor)
     function vedFeil(svarkode as Lang.Number) as Void {
         if (svarkode == 401) {
             Modell.mistNokkel();

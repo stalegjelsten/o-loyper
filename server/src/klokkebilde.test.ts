@@ -263,3 +263,25 @@ describe('raderEtterStørrelse', () => {
     expect(raderEtterStørrelse([rad(20000)], 0, 70)).toBe(1)
   })
 })
+
+describe('lesPng sikkerhet', () => {
+  it('avviser kort IHDR og urimelig store dimensjoner uten å kaste', () => {
+    const kortIhdr = Uint8Array.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0, 0, 0, 4, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 0,
+      0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0, 0, 0, 0,
+    ])
+    expect(lesPng(kortIhdr)).toBeNull()
+
+    const enorm = Uint8Array.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
+      0, 0, 0x40, 0, // bredde = 16384
+      0, 0, 0x40, 0, // høyde = 16384
+      8, 6, 0, 0, 0,
+      0, 0, 0, 0,
+      0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0, 0, 0, 0,
+    ])
+    expect(lesPng(enorm)).toBeNull()
+  })
+})

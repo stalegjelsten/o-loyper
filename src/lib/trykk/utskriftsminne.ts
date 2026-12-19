@@ -42,6 +42,7 @@ function lesValg(v: unknown): Utskriftsvalg | null {
     ...(midt ? { midt } : {}),
     ...(lagtVed ? { lagtVed } : {}),
     ...(layoutFlytt ? { layoutFlytt } : {}),
+    ...(o.egetArk === true ? { egetArk: true } : {}),
   }
 }
 

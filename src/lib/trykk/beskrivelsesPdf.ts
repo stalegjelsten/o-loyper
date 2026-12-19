@@ -73,9 +73,11 @@ const FARGE_KLIPP = 2
 const FARGE_SVART = 3
 
 const FARGER: Farge[] = [
-  { nummer: FARGE_HVIT, navn: 'Hvit bunn', cmyk: [0, 0, 0, 0], orden: 1 },
+  // Laveste orden tegnes sist (øverst), se `pdfSkriver.ts`: hvit bunn først,
+  // klippemerker oppå, og selve postbeskrivelsen øverst.
+  { nummer: FARGE_HVIT, navn: 'Hvit bunn', cmyk: [0, 0, 0, 0], orden: 3 },
   { nummer: FARGE_KLIPP, navn: 'Klippemerker', cmyk: [0, 0, 0, 0.35], orden: 2 },
-  { nummer: FARGE_SVART, navn: 'Postbeskrivelse', cmyk: [0, 0, 0, 1], orden: 3 },
+  { nummer: FARGE_SVART, navn: 'Postbeskrivelse', cmyk: [0, 0, 0, 1], orden: 1 },
 ]
 
 /**

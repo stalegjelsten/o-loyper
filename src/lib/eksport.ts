@@ -94,7 +94,7 @@ function csvFelt(verdi: string): string {
   // notat som «-5 m fra stien» kommer ut som #NAVN?. Et mellomrom foran gjør
   // det til tekst igjen. Rene tall får stå — «-3» skal fortsatt kunne summeres.
   const trygg =
-    /^[=+\-@]/.test(verdi) && !/^[+-]?\d+([.,]\d+)?$/.test(verdi)
+    /^[=+\-@\t\r]/.test(verdi) && !/^[+-]?\d+([.,]\d+)?$/.test(verdi)
       ? ` ${verdi}`
       : verdi
   if (!/[";\r\n]/.test(trygg)) return trygg

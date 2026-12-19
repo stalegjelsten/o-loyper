@@ -1,4 +1,5 @@
 import { ArkHank } from './Ark'
+import { Dialog } from './Dialog'
 import { useState } from 'react'
 import { displayName, isComplete, type Person } from '../lib/user'
 
@@ -53,14 +54,8 @@ export function NameDialog({ person, onSave, onClose }: NameDialogProps) {
   }
 
   return (
-    <div className="overlegg" onClick={onClose}>
-      <div
-        className="dialog"
-        role="dialog"
-        aria-label="Hvem er du?"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {onClose && <ArkHank onClose={onClose} />}
+    <Dialog label="Hvem er du?" onClose={onClose} lukkPåEscape={false}>
+      {onClose && <ArkHank onClose={onClose} />}
         <h2>Hvem er du?</h2>
         <p className="hjelp">
           Navnet settes på kommentarene du skriver, versjonene du laster opp og
@@ -120,7 +115,6 @@ export function NameDialog({ person, onSave, onClose }: NameDialogProps) {
           </button>
           {onClose && <button onClick={onClose}>Avbryt</button>}
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }

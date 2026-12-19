@@ -215,7 +215,14 @@ export function lesEventorOppsett(miljø: Record<string, string | undefined>): E
     organisasjonId,
     // Rolletype 2 er den de som administrerer klubben i Eventor, har.
     adminRoller: adminRoller.length > 0 ? adminRoller : ['2'],
-    adminPersoner: liste(miljø.EVENTOR_ADMIN_PERSONER),
+    // `EVENTOR_ADMIN_PERSONER` er navnet fra før administratorene kunne
+    // utnevnes i appen. De som står der, er de verten selv har pekt ut.
+    superadminPersoner: [
+      ...new Set([
+        ...liste(miljø.EVENTOR_SUPERADMIN_PERSONER),
+        ...liste(miljø.EVENTOR_ADMIN_PERSONER),
+      ]),
+    ],
     url: miljø.EVENTOR_URL?.trim().replace(/\/+$/, '') || EVENTOR_URL,
   }
 }

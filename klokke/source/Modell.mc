@@ -31,11 +31,15 @@ module Modell {
     const PAA_POSTEN_M = 15.0;
     const PAA_POSTEN_M2 = 225.0;
     // Så langt unna må du før samme post kan varsle igjen.
+    (:arrangor)
     const FORLATT_M = 40.0;
+    (:arrangor)
     const FORLATT_M2 = 1600.0;
     // Lengste postbeskrivelse som lagres.
+    (:arrangor)
     const MAKS_BESKRIVELSE = 60;
     // Antall poster per nøkkel i `Application.Storage`.
+    (:arrangor)
     const BLOKK_STR = 25;
 
     const METER_PER_GRAD = 111195.0;
@@ -43,22 +47,32 @@ module Modell {
     // Loggsporet: et punkt hvert 5. sekund når du har flyttet deg 10 m, og
     // ellers hvert halve minutt. Punktene sendes med neste spørring etter
     // postene, se `Synk.hentPakke`, og venter her til serveren har fått dem.
+    (:arrangor)
     const SPOR_MIN_MS = 5000;
+    (:arrangor)
     const SPOR_MIN_M = 10.0;
+    (:arrangor)
     const SPOR_MAKS_MS = 30000;
     // Flere ventende punkter enn dette (ti minutter i løp), og de eldste faller
     // ut: klokka har lite minne, og et spor med et hull er bedre enn en krasj.
+    (:arrangor)
     const SPOR_MAKS_PUNKTER = 120;
 
     var nokkel as Lang.String or Null = null;
+    (:arrangor)
     var arrangementId as Lang.String or Null = null;
+    (:arrangor)
     var tittel as Lang.String = "";
+    (:arrangor)
     var merke as Lang.String or Null = null;
+    (:arrangor)
     var geomMerke as Lang.String or Null = null;
+    (:arrangor)
     var steg as Lang.Array<Lang.String> = [ "planlagt", "utsatt" ];
     // Kartbildene rundt postene: `v` (versjon), `r` (side i piksler), `mpp`
     // (meter per piksel) og `g` (avbildningen fra grader til piksler). Se
     // src/lib/klokkekart.ts. `null` når telefonen ikke har tegnet dem.
+    (:arrangor)
     var kart as Lang.Dictionary or Null = null;
     // Om hovedskjermen viser kartbildet (når det finnes) eller bare pila.
     var visKart as Lang.Boolean = true;
@@ -68,29 +82,41 @@ module Modell {
     // En kort beskjed i statuslinja, og når den forsvinner.
     var beskjed as Lang.String or Null = null;
     var beskjedTil as Lang.Number = 0;
+    (:arrangor)
     var poster as Lang.Array<Lang.Array> = [];
+    (:arrangor)
     var ko as Lang.Array<Lang.Dictionary> = [];
+    (:arrangor)
     var antallBlokker as Lang.Number = 0;
 
     // Metadata for to-person-kontroll og «Bare mine»-filter.
     // `egenUtsatt` er oppslag indeks -> true; `tildeltMeg` er modus -> (indeks -> true).
+    (:arrangor)
     var egenUtsatt as Lang.Dictionary<Lang.Number, Lang.Boolean> = {};
+    (:arrangor)
     var tildeltMeg as Lang.Dictionary<Lang.String, Lang.Dictionary<Lang.Number, Lang.Boolean> > = {};
 
     // Sjekkpunktene arrangementet har satt opp, som `[id, trinn, tekst]` i den
     // rekkefølgen lista leses — se `o` i `Klokkepakke`. Klokka viser dem for
     // modusen når en post bekreftes (SjekkView.mc).
+    (:arrangor)
     const SJEKK_ID = 0;
+    (:arrangor)
     const SJEKK_TRINN = 1;
+    (:arrangor)
     const SJEKK_TEKST = 2;
+    (:arrangor)
     var sjekk as Lang.Array<Lang.Array> = [];
     // Hakkene på postene: postindeks -> indekser i `sjekk`.
+    (:arrangor)
     var hakk as Lang.Dictionary<Lang.Number, Lang.Array<Lang.Number> > = {};
 
     // Brukerinnstillinger på klokka.
     var modus as Lang.String = "utsatt";
+    (:arrangor)
     var modusRang as Lang.Number = 4;
     // Økes når poster, status, modus eller tildeling endres (for cache i visninger).
+    (:arrangor)
     var dataVersjon as Lang.Number = 0;
     // Står på fra start: den som har fått poster, skal bare se dem. Uten
     // tildelinger på aktivt trinn har filteret ingen virkning (se `harMine`).
@@ -101,6 +127,7 @@ module Modell {
     // løpet, så klokka ikke piper i kapp med postenheten.
     var pipPost as Lang.Boolean = true;
     // Posisjonsdeling til laget: på ved oppstart, kan slås av i menyen.
+    (:arrangor)
     var delPosisjon as Lang.Boolean = true;
 
     // Økes hver gang kobling/arrangement endres, så gamle nettverkssvar ignoreres.
@@ -112,9 +139,12 @@ module Modell {
     // Der økta startet: første brukbare posisjon. Når postene er ferdige,
     // viser klokka vei tilbake hit — til bilen, som regel. Lagres, så en app
     // som blir lukket og åpnet igjen midt i økta, husker det.
+    (:arrangor)
     var startLat as Lang.Double or Null = null;
+    (:arrangor)
     var startLon as Lang.Double or Null = null;
     // Et lagret startpunkt eldre enn dette hører til en annen økt.
+    (:arrangor)
     const START_MAKS_S = 43200;
     var cosLat as Lang.Double = 1.0d;
     var kvalitet as Lang.Number = Position.QUALITY_NOT_AVAILABLE;
@@ -122,6 +152,7 @@ module Modell {
     var kurs as Lang.Float or Null = null;
 
     // Sporpunktene som venter på å bli sendt, flatt: lat, lon, getTimer(), …
+    (:arrangor)
     var spor as Lang.Array<Lang.Numeric> = [] as Lang.Array<Lang.Numeric>;
 
     // Glattet kompassretning (sirkulær EMA i enhetssirkel-koordinater).
@@ -131,27 +162,26 @@ module Modell {
     // Posten som er valgt for hånd, eller `null` når klokka viser den nærmeste.
     var valgt as Lang.String or Null = null;
     // Postene det alt er dirret for, så klokka ikke dirrer hvert sekund.
+    (:arrangor)
     var varslet as Lang.Dictionary<Lang.String, Lang.Boolean> = {};
 
     // Siste avkryssing i denne økta, så brukeren kan angre fra menyen.
+    (:arrangor)
     var sistId as Lang.String or Null = null;
+    (:arrangor)
     var sistKode as Lang.String = "";
+    (:arrangor)
     var sistForrigeStatus as Lang.String = "planlagt";
+    (:arrangor)
     var sistForrigeKode as Lang.String = "";
+    (:arrangor)
     var sistMeldingTid as Lang.Number = 0;
 
     // --- Lagring og lasting ---------------------------------------------------
 
     function last() as Void {
-        var lagretNokkel = Application.Storage.getValue("nokkel");
-        nokkel = (lagretNokkel instanceof Lang.String) ? lagretNokkel : null;
-
         var innst = Application.Storage.getValue("innst");
         if (innst instanceof Lang.Dictionary) {
-            var m = innst["modus"];
-            if (m instanceof Lang.String) {
-                oppdaterModus(m);
-            }
             var lys = innst["lys"];
             if (lys instanceof Lang.Boolean) {
                 lystTema = lys;
@@ -160,21 +190,39 @@ module Modell {
             if (pip instanceof Lang.Boolean) {
                 pipPost = pip;
             }
-            // Ny nøkkel: under «mine» ligger `false` lagret fra da filteret var
-            // av som standard, og det skal ikke holde det av nå.
-            var mine = innst["bm"];
-            if (mine instanceof Lang.Boolean) {
-                bareMine = mine;
-            }
-            var vk = innst["kart"];
-            if (vk instanceof Lang.Boolean) {
-                visKart = vk;
-            }
-            var ko0 = innst["kurs"];
-            if (ko0 instanceof Lang.Boolean) {
-                kursOpp = ko0;
-            }
+            lastPostvalg(innst as Lang.Dictionary);
         }
+        lastPoster();
+    }
+
+    // Valgene som bare gjelder postutsettingen.
+    (:arrangor)
+    function lastPostvalg(innst as Lang.Dictionary) as Void {
+        var m = innst["modus"];
+        if (m instanceof Lang.String) {
+            oppdaterModus(m);
+        }
+        // Ny nøkkel: under «mine» ligger `false` lagret fra da filteret var
+        // av som standard, og det skal ikke holde det av nå.
+        var mine = innst["bm"];
+        if (mine instanceof Lang.Boolean) {
+            bareMine = mine;
+        }
+        var vk = innst["kart"];
+        if (vk instanceof Lang.Boolean) {
+            visKart = vk;
+        }
+        var ko0 = innst["kurs"];
+        if (ko0 instanceof Lang.Boolean) {
+            kursOpp = ko0;
+        }
+    }
+
+    // Koblingen til arrangementet, postene og køen, slik de sto sist.
+    (:arrangor)
+    function lastPoster() as Void {
+        var lagretNokkel = Application.Storage.getValue("nokkel");
+        nokkel = (lagretNokkel instanceof Lang.String) ? lagretNokkel : null;
 
         var start = Application.Storage.getValue("start");
         if (start instanceof Lang.Array && start.size() == 3 && erTall(start[0] as Lang.Object or Null)
@@ -390,6 +438,7 @@ module Modell {
         return ut != null ? ut : "";
     }
 
+    (:arrangor)
     function lagreKo() as Void {
         try {
             Application.Storage.setValue("ko", ko as Application.Storage.ValueType);
@@ -399,6 +448,7 @@ module Modell {
         }
     }
 
+    (:arrangor)
     function lagrePakke() as Void {
         var forrige = antallBlokker;
         var nyAntall = (poster.size() + BLOKK_STR - 1) / BLOKK_STR;
@@ -447,6 +497,7 @@ module Modell {
         }
     }
 
+    (:arrangor)
     function slettPakkeLagring(antall as Lang.Number) as Void {
         Application.Storage.deleteValue("meta");
         Application.Storage.deleteValue("kart");
@@ -462,6 +513,7 @@ module Modell {
     //
     // Er det et annet arrangement enn sist, kastes postene og køen: en
     // avkryssing fra forrige løp har ingenting å gjøre i dette.
+    (:arrangor)
     function settNokkel(ny as Lang.String, navn as Lang.String or Null, eid as Lang.String or Null) as Void {
         generasjon++;
         var samme = false;
@@ -498,6 +550,7 @@ module Modell {
 
     // Nøkkelen gjelder ikke lenger. Postene og køen blir liggende: kobles
     // klokka til det samme arrangementet igjen, går avkryssingene ut da.
+    (:arrangor)
     function mistNokkel() as Void {
         generasjon++;
         nokkel = null;
@@ -505,6 +558,7 @@ module Modell {
     }
 
     // Glemmer alt: nøkkelen, postene og køen.
+    (:arrangor)
     function kobleFra() as Void {
         generasjon++;
         nokkel = null;
@@ -533,6 +587,7 @@ module Modell {
     }
 
     // Tar imot en full pakke fra serveren.
+    (:arrangor)
     function settPakke(data as Lang.Dictionary) as Void {
         var t = data["t"];
         if (t instanceof Lang.String) {
@@ -562,6 +617,7 @@ module Modell {
     }
 
     // Kartet fra pakka, eller `null` når det mangler eller ikke ser riktig ut.
+    (:arrangor)
     function lesKart(k as Lang.Object or Null) as Lang.Dictionary or Null {
         if (!(k instanceof Lang.Dictionary)) {
             return null;
@@ -599,6 +655,13 @@ module Modell {
 
     // Kartflisene fra klokkeløpet: `{ fv, fl, g }`, se `klokkeløpsoversikt`
     // i server/src/klokkelop.ts. `null` når løpet ikke har noen.
+    (:ikkeFliser)
+    function lesFliskilde(k as Lang.Object or Null) as Lang.Dictionary or Null {
+        return null;
+    }
+
+    // Bare klokkene som viser o-kartet i fliser (Fliskart.mc), tar vare på den.
+    (:fliser)
     function lesFliskilde(k as Lang.Object or Null) as Lang.Dictionary or Null {
         if (!(k instanceof Lang.Dictionary)) {
             return null;
@@ -626,6 +689,7 @@ module Modell {
     }
 
     // Fra grader til piksler i kartflaten, se `avbild` i src/lib/klokkekart.ts.
+    (:arrangor)
     function tilPiksel(la as Lang.Double, lo as Lang.Double) as [Lang.Double, Lang.Double] or Null {
         if (kart == null) {
             return null;
@@ -638,6 +702,7 @@ module Modell {
 
     // En retning i terrenget (radianer fra nord) som vinkel på kartbildet,
     // regnet fra «opp» med klokka. Kartets opp er sjelden helt nord.
+    (:arrangor)
     function retningPaaKart(retning as Lang.Double) as Lang.Double or Null {
         if (kart == null) {
             return null;
@@ -652,6 +717,7 @@ module Modell {
 
     // Velger posten med denne koden som den neste. Gjenstående poster i aktiv
     // modus går foran, så en kode som finnes to ganger gir den som er igjen.
+    (:arrangor)
     function velgKode(tall as Lang.Number) as Lang.Boolean {
         var reserve = null as Lang.String or Null;
         for (var i = 0; i < poster.size(); i++) {
@@ -700,14 +766,17 @@ module Modell {
         }
         // Et strekk som er i gang, står der så lenge det varer: det er lett å
         // glemme at klokka fortsatt måler.
-        if (beskjed == null && strekkKat != null) {
-            return "Strekk " + strekkLengde().toNumber().toString() + " m";
-        }
-        return beskjed;
+        return beskjed == null ? strekkBeskjed() : beskjed;
+    }
+
+    (:arrangor)
+    function strekkBeskjed() as Lang.String or Null {
+        return strekkKat != null ? "Strekk " + strekkLengde().toNumber().toString() + " m" : null;
     }
 
     // Tar imot en kompakt delta-oppdatering (bare statusstreng + evt. eu/tm).
     // Gir `false` hvis lengden ikke stemmer og full pakke bør hentes i stedet.
+    (:arrangor)
     function settDelta(data as Lang.Dictionary) as Lang.Boolean {
         var st = data["st"];
         if (!(st instanceof Lang.String)) {
@@ -734,6 +803,7 @@ module Modell {
         return true;
     }
 
+    (:arrangor)
     function tegnTilStatus(c as Lang.Char) as Lang.String {
         if (c == 'p') { return "planlagt"; }
         if (c == 's') { return "sjekket"; }
@@ -747,6 +817,7 @@ module Modell {
         return "planlagt";
     }
 
+    (:arrangor)
     function lesStrengListe(inn as Lang.Array) as Lang.Array<Lang.String> {
         var ut = [] as Lang.Array<Lang.String>;
         for (var i = 0; i < inn.size(); i++) {
@@ -757,6 +828,7 @@ module Modell {
         return ut;
     }
 
+    (:arrangor)
     function lesPoster(inn as Lang.Array) as Lang.Array<Lang.Array> {
         var ut = [] as Lang.Array<Lang.Array>;
         for (var i = 0; i < inn.size(); i++) {
@@ -774,6 +846,7 @@ module Modell {
         return ut;
     }
 
+    (:arrangor)
     function settMetaIndekser(euInn as Lang.Object or Null, tmInn as Lang.Object or Null) as Void {
         egenUtsatt = {};
         if (euInn instanceof Lang.Array) {
@@ -805,6 +878,7 @@ module Modell {
     }
 
     // Sjekkpunktene fra pakka: bare de som har id, trinn og tekst.
+    (:arrangor)
     function lesSjekk(inn as Lang.Array) as Lang.Array<Lang.Array> {
         var ut = [] as Lang.Array<Lang.Array>;
         for (var i = 0; i < inn.size(); i++) {
@@ -820,6 +894,7 @@ module Modell {
     }
 
     // Hakkene fra pakka eller lagringen: `[postindeks, sjekkindeks, …]`.
+    (:arrangor)
     function settHakk(inn as Lang.Object or Null) as Void {
         hakk = {};
         if (!(inn instanceof Lang.Array)) {
@@ -842,6 +917,7 @@ module Modell {
         }
     }
 
+    (:arrangor)
     function eksporterHakk() as Lang.Array<Lang.Array<Lang.Number> > {
         var ut = [] as Lang.Array<Lang.Array<Lang.Number> >;
         var nokler = hakk.keys();
@@ -855,6 +931,7 @@ module Modell {
     }
 
     // Indeksene i `sjekk` for sjekkpunktene på et trinn.
+    (:arrangor)
     function sjekkFor(trinn as Lang.String) as Lang.Array<Lang.Number> {
         var ut = [] as Lang.Array<Lang.Number>;
         for (var i = 0; i < sjekk.size(); i++) {
@@ -866,6 +943,7 @@ module Modell {
     }
 
     // Om sjekkpunktet står huket av på posten.
+    (:arrangor)
     function erHuket(postIndeks as Lang.Number, sjekkIndeks as Lang.Number) as Lang.Boolean {
         var paa = hakk[postIndeks];
         return paa != null && paa.indexOf(sjekkIndeks) >= 0;
@@ -873,6 +951,7 @@ module Modell {
 
     // Setter hakkene på trinnet for posten til akkurat de med id i `ider`, og
     // lar hakkene på andre trinn stå — som serveren gjør med meldingen.
+    (:arrangor)
     function huk(postIndeks as Lang.Number, trinn as Lang.String, ider as Lang.Array<Lang.String>) as Void {
         if (postIndeks < 0) {
             return;
@@ -900,10 +979,12 @@ module Modell {
         }
     }
 
+    (:arrangor)
     function eksporterIndeksListe(sett as Lang.Dictionary<Lang.Number, Lang.Boolean>) as Lang.Array<Lang.Number> {
         return sett.keys();
     }
 
+    (:arrangor)
     function eksporterTildelt() as Lang.Dictionary<Lang.String, Lang.Array<Lang.Number> > {
         var ut = {} as Lang.Dictionary<Lang.String, Lang.Array<Lang.Number> >;
         var nokler = tildeltMeg.keys();
@@ -917,6 +998,7 @@ module Modell {
         return ut;
     }
 
+    (:arrangor)
     function leggPaaKo() as Void {
         for (var i = 0; i < ko.size(); i++) {
             var m = ko[i];
@@ -940,6 +1022,7 @@ module Modell {
         }
     }
 
+    (:arrangor)
     function finnIndeks(id as Lang.String) as Lang.Number {
         for (var i = 0; i < poster.size(); i++) {
             var pid = poster[i][ID];
@@ -950,6 +1033,7 @@ module Modell {
         return -1;
     }
 
+    (:arrangor)
     function finn(id as Lang.String) as Lang.Array or Null {
         var idx = finnIndeks(id);
         return idx >= 0 ? poster[idx] : null;
@@ -957,6 +1041,7 @@ module Modell {
 
     // --- Arbeidsmodus og tildeling --------------------------------------------
 
+    (:arrangor)
     function tilgjengeligeModuser() as Lang.Array<Lang.String> {
         var ut = [] as Lang.Array<Lang.String>;
         for (var i = 0; i < steg.size(); i++) {
@@ -971,11 +1056,13 @@ module Modell {
         return ut;
     }
 
+    (:arrangor)
     function oppdaterModus(nyModus as Lang.String) as Void {
         modus = nyModus;
         modusRang = trinnRang(nyModus);
     }
 
+    (:arrangor)
     function sikreGyldigModus() as Void {
         var mulige = tilgjengeligeModuser();
         for (var i = 0; i < mulige.size(); i++) {
@@ -987,6 +1074,7 @@ module Modell {
         oppdaterModus("utsatt");
     }
 
+    (:arrangor)
     function settModus(nyModus as Lang.String) as Void {
         oppdaterModus(nyModus);
         valgt = null;
@@ -995,6 +1083,7 @@ module Modell {
         lagreInnstillinger();
     }
 
+    (:arrangor)
     function modusNavn(m as Lang.String) as Lang.String {
         if (m.equals("sjekket")) { return "Sjekk"; }
         if (m.equals("merket")) { return "Merking"; }
@@ -1007,6 +1096,7 @@ module Modell {
     }
 
     // Statusen en post har, som i appen.
+    (:arrangor)
     function statusNavn(s as Lang.String) as Lang.String {
         if (s.equals("planlagt")) { return "Planlagt"; }
         if (s.equals("sjekket")) { return "Sjekket"; }
@@ -1021,6 +1111,7 @@ module Modell {
     }
 
     // Indeksene til postene, sortert etter kode (tall først, så resten).
+    (:arrangor)
     function indekserEtterKode() as Lang.Array<Lang.Number> {
         var n = poster.size();
         var ut = new Lang.Array<Lang.Number>[n];
@@ -1043,12 +1134,14 @@ module Modell {
         return ut;
     }
 
+    (:arrangor)
     function kodeRang(i as Lang.Number) as Lang.Number {
         var kode = poster[i][KODE];
         var tall = kode instanceof Lang.String ? (kode as Lang.String).toNumber() : null;
         return tall != null ? tall : 100000 + i;
     }
 
+    (:arrangor)
     function modusKort(m as Lang.String) as Lang.String {
         if (m.equals("sjekket")) { return "SJEKK"; }
         if (m.equals("merket")) { return "MERK"; }
@@ -1060,6 +1153,7 @@ module Modell {
         return "";
     }
 
+    (:arrangor)
     function modusBekreftTekst(m as Lang.String) as Lang.String {
         if (m.equals("sjekket")) { return "START: sjekket"; }
         if (m.equals("merket")) { return "START: merket"; }
@@ -1071,6 +1165,7 @@ module Modell {
         return "START: bekreft";
     }
 
+    (:arrangor)
     function modusOverskrift(m as Lang.String) as Lang.String {
         if (m.equals("sjekket")) { return "Postplass OK?"; }
         if (m.equals("merket")) { return "Merking ferdig?"; }
@@ -1082,6 +1177,7 @@ module Modell {
         return "Bekreft post";
     }
 
+    (:arrangor)
     function modusFerdigTekst(m as Lang.String) as Lang.String {
         if (m.equals("utsatt")) { return "Alle poster er satt ut"; }
         if (m.equals("kontrollert")) { return "Alle poster kontrollert"; }
@@ -1089,6 +1185,7 @@ module Modell {
         return "Alt ferdig (" + modusNavn(m) + ")";
     }
 
+    (:arrangor)
     function trinnRang(s as Lang.String) as Lang.Number {
         if (s.equals("problem")) { return -1; }
         if (s.equals("planlagt")) { return 0; }
@@ -1102,20 +1199,24 @@ module Modell {
         return 0;
     }
 
+    (:arrangor)
     function harMine() as Lang.Boolean {
         return tildeltMeg.hasKey(modus);
     }
 
+    (:arrangor)
     function erMin(indeks as Lang.Number) as Lang.Boolean {
         var sett = tildeltMeg[modus];
         return sett != null && sett.hasKey(indeks);
     }
 
+    (:arrangor)
     function erEgenUtsatt(postId as Lang.String) as Lang.Boolean {
         var idx = finnIndeks(postId);
         return idx >= 0 && egenUtsatt.hasKey(idx);
     }
 
+    (:arrangor)
     function gjenstaarForRang(post as Lang.Array, maalRang as Lang.Number) as Lang.Boolean {
         var s = post[STATUS];
         if (!(s instanceof Lang.String)) {
@@ -1135,11 +1236,13 @@ module Modell {
     }
 
     // Om posten fortsatt gjenstår i gjeldende modus (uten tildelingsfilter).
+    (:arrangor)
     function gjenstaarStatus(post as Lang.Array) as Lang.Boolean {
         return gjenstaarForRang(post, modusRang);
     }
 
     // Om posten på `indeks` skal med (tar hensyn til «Bare mine»-filteret).
+    (:arrangor)
     function gjenstaarIndeks(indeks as Lang.Number) as Lang.Boolean {
         if (!gjenstaarStatus(poster[indeks])) {
             return false;
@@ -1150,6 +1253,7 @@ module Modell {
         return true;
     }
 
+    (:arrangor)
     function antallGjenstaar() as Lang.Number {
         var n = 0;
         for (var i = 0; i < poster.size(); i++) {
@@ -1161,6 +1265,7 @@ module Modell {
     }
 
     // Hvor mange poster som gjenstår i en modus, uten filteret «bare mine».
+    (:arrangor)
     function antallGjenstaarI(m as Lang.String) as Lang.Number {
         var maalRang = trinnRang(m);
         var n = 0;
@@ -1172,6 +1277,7 @@ module Modell {
         return n;
     }
 
+    (:arrangor)
     function antallGjenstaarUtenFilter() as Lang.Number {
         var n = 0;
         for (var i = 0; i < poster.size(); i++) {
@@ -1182,6 +1288,7 @@ module Modell {
         return n;
     }
 
+    (:arrangor)
     function utstyrPaa(post as Lang.Array) as Lang.String or Null {
         if (post.size() > UTSTYR && post[UTSTYR] instanceof Lang.String) {
             var u = post[UTSTYR] as Lang.String;
@@ -1206,11 +1313,18 @@ module Modell {
         lat = grader[0].toDouble();
         lon = grader[1].toDouble();
         cosLat = Math.cos(Math.toRadians(lat as Lang.Double)).toDouble();
-        leggTilStrekk();
         var fart = info.speed;
         if (info.heading != null && fart != null && fart > 0.5) {
             kurs = info.heading;
         }
+        return vedPosisjon();
+    }
+
+    // Det postutsettingen gjør med en ny posisjon: strekket som markeres,
+    // startpunktet, loggsporet, og om du er framme ved en post.
+    (:arrangor)
+    function vedPosisjon() as Lang.Boolean {
+        leggTilStrekk();
         // Ikke utløs ankomstvarsel når GPS-en bare har «POOR» kvalitet (ofte 30–50 m feil).
         if (kvalitet < Position.QUALITY_USABLE) {
             return false;
@@ -1229,6 +1343,7 @@ module Modell {
     }
 
     // Tar vare på posisjonen som et sporpunkt, når det er tid for et nytt.
+    (:arrangor)
     function leggTilSpor() as Void {
         if (!delPosisjon || nokkel == null || lat == null || lon == null) {
             return;
@@ -1259,6 +1374,7 @@ module Modell {
     // Sporpunktene som tekst til serveren: «sek,lat,lon;…», eldste først, der
     // sek er hvor mange sekunder siden punktet ble tatt. Klokka og serveren
     // trenger ikke være enige om hva klokka er: bare om hvor lenge siden.
+    (:arrangor)
     function sporTekst(antall as Lang.Number) as Lang.String {
         var naa = System.getTimer();
         var tekst = "";
@@ -1275,6 +1391,7 @@ module Modell {
     }
 
     // Serveren har fått de `antall` eldste punktene.
+    (:arrangor)
     function fjernSpor(antall as Lang.Number) as Void {
         var n = antall * 3;
         spor = n >= spor.size() ? [] as Lang.Array<Lang.Numeric> : spor.slice(n, null);
@@ -1292,6 +1409,7 @@ module Modell {
 
     // Startpunktet som en «post» med bare posisjon, til `avstand` og
     // `peiling`. `null` til klokka har hatt en brukbar posisjon.
+    (:arrangor)
     function startpunkt() as Lang.Array or Null {
         if (startLat == null || startLon == null) {
             return null;
@@ -1300,6 +1418,7 @@ module Modell {
     }
 
     // Økta er avsluttet med vilje: neste økt får sitt eget startpunkt.
+    (:arrangor)
     function glemStart() as Void {
         startLat = null;
         startLon = null;
@@ -1349,6 +1468,7 @@ module Modell {
         return Math.atan2(glattY as Lang.Double, glattX as Lang.Double).toDouble();
     }
 
+    (:arrangor)
     function sjekkFramme() as Lang.Boolean {
         var naermesteNyId = null as Lang.String or Null;
         var naermesteD2 = PAA_POSTEN_M2 + 1.0;
@@ -1384,6 +1504,7 @@ module Modell {
     // --- Hvilken post klokka viser (O(N) uten allokeringer) -------------------
 
     // Nærmeste gjenstående post i O(N) uten å bygge noen sortert kopi.
+    (:arrangor)
     function naermeste() as Lang.Array or Null {
         var beste = null as Lang.Array or Null;
         var besteD2 = null as Lang.Double or Null;
@@ -1405,6 +1526,7 @@ module Modell {
 
     // De `maks` nærmeste gjenstående postene, sortert nærmest først.
     // O(N) i praksis (tidlig avvisning mot k-te avstand) og allokerer bare inntil `maks` plasser.
+    (:arrangor)
     function naermesteIndekser(maks as Lang.Number) as Lang.Array<Lang.Number> {
         if (maks <= 0 || poster.size() == 0) {
             return [] as Lang.Array<Lang.Number>;
@@ -1449,6 +1571,7 @@ module Modell {
 
     // Sortert liste av indekser (in-place insertion sort — ingen slice-kopiering).
     // Brukes bare ved blaing og kart, ikke på hver skjermoppdatering.
+    (:arrangor)
     function gjenstaaendeIndekser() as Lang.Array<Lang.Number> {
         var n = antallGjenstaar();
         if (n == 0) {
@@ -1483,6 +1606,7 @@ module Modell {
 
     // Posten klokka viser vei til: den valgte (hvis den fortsatt gjenstår),
     // ellers den nærmeste som gjenstår. `null` når alt er gjort.
+    (:arrangor)
     function maal() as Lang.Array or Null {
         if (valgt != null) {
             var idx = finnIndeks(valgt as Lang.String);
@@ -1496,6 +1620,7 @@ module Modell {
 
     // Rangeringen til valgt post (1-indeksert), eller 0 når klokka følger nærmeste.
     // O(N) uten allokering.
+    (:arrangor)
     function valgtPlass() as Lang.Number {
         if (valgt == null) {
             return 0;
@@ -1525,6 +1650,7 @@ module Modell {
     }
 
     // Blar til en post lenger unna (+1) eller nærmere (-1).
+    (:arrangor)
     function bla(retning as Lang.Number) as Void {
         var liste = gjenstaaendeIndekser();
         if (liste.size() == 0) {
@@ -1561,6 +1687,7 @@ module Modell {
     // `huket` er id-ene til sjekkpunktene som ble huket av på trinnet, når
     // klokka viste sjekklista; `null` når den ikke gjorde det, og da rører
     // serveren ikke hakkene.
+    (:arrangor)
     function merkPost(postId as Lang.String, nyStatus as Lang.String, nyKode as Lang.String or Null,
             huket as Lang.Array<Lang.String> or Null) as Void {
         var idx = finnIndeks(postId);
@@ -1614,12 +1741,14 @@ module Modell {
 
     // Tidspunktet for siste markering i økta. Det er det lenka til telefonen
     // peker på markeringen med, se `merkeFraLenke` i src/lib/klokkemerke.ts.
+    (:arrangor)
     var sistMerkeTid as Lang.Number or Null = null;
 
     // Markerer stedet du står (kartfeil, sti, vegetasjon …), så det blir en
     // kommentar i løypeleggingen. Går i samme kø som avkryssingene — uten
     // `id`, så serveren skiller dem fra hverandre, se src/lib/klokkemerke.ts.
     // Gir `false` når klokka ikke har en fersk posisjon å markere.
+    (:arrangor)
     function merkHer(kategori as Lang.String) as Lang.Boolean {
         var noyaktighet = noyaktighetM();
         if (lat == null || lon == null || noyaktighet == null) {
@@ -1645,21 +1774,29 @@ module Modell {
     // løypeleggingen. Se `Klokkemerke` i src/lib/klokkemerke.ts.
 
     // Kategorien til strekket som er i gang, eller `null`.
+    (:arrangor)
     var strekkKat as Lang.String or Null = null;
     // Når det startet, i sekunder siden 1970. Blir markeringens tidspunkt.
+    (:arrangor)
     var strekkTid as Lang.Number = 0;
     // Nøyaktigheten ved start, i meter.
+    (:arrangor)
     var strekkNoy as Lang.Number = 0;
     // Punktene så langt, flatt: lat, lon, lat, lon … Det første er starten.
+    (:arrangor)
     var strekkPunkter as Lang.Array<Lang.Double> = [] as Lang.Array<Lang.Double>;
+    (:arrangor)
     var strekkLengdeSum as Lang.Double = 0.0d;
 
     // Så tett punktene tas, og hvor mange det kan bli før hvert andre
     // tynnes bort. 80 punkter er under to kB i køen.
+    (:arrangor)
     const STREKK_MIN_M = 10.0d;
+    (:arrangor)
     const STREKK_MAKS = 80;
 
     // Starter et strekk der du står. `false` uten GPS-posisjon.
+    (:arrangor)
     function startStrekk(kategori as Lang.String) as Lang.Boolean {
         var noyaktighet = noyaktighetM();
         if (lat == null || lon == null || noyaktighet == null) {
@@ -1674,6 +1811,7 @@ module Modell {
     }
 
     // Legger posisjonen til strekket, når du har flyttet deg langt nok.
+    (:arrangor)
     function leggTilStrekk() as Void {
         var n = strekkPunkter.size();
         if (strekkKat == null || n < 2 || lat == null || lon == null) {
@@ -1705,13 +1843,22 @@ module Modell {
         }
     }
 
-    // Lengden så langt, i meter, langs punktene.
+    // Lengden så langt, i meter, langs punktene inkludert fram til der du står.
+    (:arrangor)
     function strekkLengde() as Lang.Double {
+        var n = strekkPunkter.size();
+        if (lat != null && lon != null && n >= 2) {
+            var siste = avstandM(strekkPunkter[n - 2], strekkPunkter[n - 1], lat as Lang.Double, lon as Lang.Double);
+            if (siste >= 2.0d) {
+                return strekkLengdeSum + siste;
+            }
+        }
         return strekkLengdeSum;
     }
 
     // Avslutter strekket der du står, og legger det i køen. `false` når det
     // ikke ble noe av: uten GPS, eller kortere enn ett punkt til.
+    (:arrangor)
     function avsluttStrekk() as Lang.Boolean {
         if (strekkKat == null) {
             return false;
@@ -1740,6 +1887,7 @@ module Modell {
         return true;
     }
 
+    (:arrangor)
     function avbrytStrekk() as Void {
         strekkKat = null;
         strekkPunkter = [] as Lang.Array<Lang.Double>;
@@ -1754,12 +1902,14 @@ module Modell {
         return Math.sqrt(nord * nord + ost * ost).toDouble();
     }
 
+    (:arrangor)
     function kanAngre() as Lang.Boolean {
         return sistId != null && finn(sistId as Lang.String) != null;
     }
 
     // Angrer siste avkryssing. `sendtAntall` er hvor mange meldinger foran i
     // køen som akkurat nå er underveis til serveren og derfor ikke må slettes.
+    (:arrangor)
     function angreSiste(sendtAntall as Lang.Number) as Lang.Boolean {
         if (sistId == null) {
             return false;
@@ -1831,6 +1981,7 @@ module Modell {
     }
 
     // Tar bort de `antall` første fra køen, etter at serveren har tatt dem imot.
+    (:arrangor)
     function kvitter(antall as Lang.Number) as Void {
         if (antall >= ko.size()) {
             ko = [] as Lang.Array<Lang.Dictionary>;
@@ -1863,5 +2014,33 @@ module Modell {
         if (Attention has :playTone) {
             Attention.playTone(Attention.TONE_SUCCESS);
         }
+    }
+
+    // --- Uten postutsetting (O-løyper løper, se Smaa.mc) -------------------------
+
+    (:ikkeArrangor)
+    function lastPostvalg(innst as Lang.Dictionary) as Void {
+    }
+
+    (:ikkeArrangor)
+    function lastPoster() as Void {
+    }
+
+    (:ikkeArrangor)
+    function vedPosisjon() as Lang.Boolean {
+        return false;
+    }
+
+    (:ikkeArrangor)
+    function strekkBeskjed() as Lang.String or Null {
+        return null;
+    }
+
+    (:ikkeArrangor)
+    function glemStart() as Void {
+    }
+
+    (:ikkeArrangor)
+    function kobleFra() as Void {
     }
 }

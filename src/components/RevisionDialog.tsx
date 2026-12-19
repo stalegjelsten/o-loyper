@@ -61,6 +61,11 @@ export interface RevisionDialogProps {
   plan?: Klasseplan | null
   /** Revisjonene det finnes en fil å laste ned for. */
   downloadable: Set<string>
+  /**
+   * Kartversjoner fra kartarkivet brukeren bare kan bruke, ikke laste ned
+   * (`låsteVersjoner` i `lib/kartfilrett.ts`): de har ingen «Last ned».
+   */
+  låste?: Set<string>
   statuses: Map<string, ControlStatus>
   /** Rettelser gjort i felt som ennå ikke står i løypa. */
   edits: Feltendring[]
@@ -77,6 +82,11 @@ export interface RevisionDialogProps {
     note: string | undefined,
     løsKommentarer: boolean,
   ) => Promise<string[]>
+  /**
+   * Forkaster rettelsene fra felt på én post: ringen, koden og beskrivelsen
+   * går tilbake til det løypefila sier.
+   */
+  onForkast: (controlId: string) => void
   onAddCourse: (
     fileName: string,
     event: EventData,
@@ -124,6 +134,11 @@ export interface RevisionDialogProps {
    * `Kartsammenligning`. Uten den vises ikke knappen.
    */
   onSammenlign?: (revId: string) => void
+  /**
+   * Åpner løypeversjonene i samme kart (`Loypesammenligning`), med `revId`
+   * mot versjonen i bruk. Uten `revId` velges paret der.
+   */
+  onSammenlignLøyper?: (revId?: string) => void
   /** Det samme for en kartfil som er valgt, men ikke tatt i bruk ennå. */
   onSammenlignNy?: (fileName: string, buffer: ArrayBuffer) => void
 }
@@ -153,10 +168,12 @@ export function RevisionDialog({
   naming,
   plan,
   downloadable,
+  låste,
   statuses,
   edits,
   openAnnotations,
   onCommit,
+  onForkast,
   onAddCourse,
   onAddMap,
   bildekart,
@@ -168,6 +185,7 @@ export function RevisionDialog({
   onClose,
   omfang,
   onSammenlign,
+  onSammenlignLøyper,
   onSammenlignNy,
   slipp = null,
 }: RevisionDialogProps) {
@@ -435,6 +453,7 @@ export function RevisionDialog({
           // uten den fila på enheten er det ingenting å skrive i.
           harLøypefil={downloadable.has(current.id)}
           jobber={jobber}
+          onForkast={onForkast}
           onCommit={(valgte, notat, løsKommentarer) =>
             kjør('Skriver rettelsene inn i løypefila …', async () => {
               glemMerknader()
@@ -450,6 +469,18 @@ export function RevisionDialog({
 
         {/* --- Løyperevisjoner --- */}
         <p className="gruppe-tittel">Løypefil</p>
+        {onSammenlignLøyper && (
+          <div className="knapperad" style={{ marginBottom: 'var(--rom-2)' }}>
+            <button
+              data-omvisning="sammenlign-loyper"
+              disabled={Boolean(jobber)}
+              title="Se to versjoner av løypene i samme kart, eller utkastet mot versjonen i bruk"
+              onClick={() => onSammenlignLøyper()}
+            >
+              Sammenlign løypeversjoner
+            </button>
+          </div>
+        )}
         {løyper.map((rev) => {
           const erAktiv = rev.id === current.id
           const diff = vist === rev.id ? diffCourses(rev.event, current.event) : null
@@ -507,6 +538,15 @@ export function RevisionDialog({
                     onClick={() => setVist(vist === rev.id ? null : rev.id)}
                   >
                     {vist === rev.id ? 'Skjul endringer' : 'Vis endringer'}
+                  </button>
+                )}
+                {!erAktiv && onSammenlignLøyper && (
+                  <button
+                    disabled={Boolean(jobber)}
+                    title={`Versjon ${rev.n} og versjonen i bruk i samme kart`}
+                    onClick={() => onSammenlignLøyper(rev.id)}
+                  >
+                    Sammenlign i kartet
                   </button>
                 )}
                 {!erAktiv && (
@@ -654,6 +694,7 @@ export function RevisionDialog({
                   revision={rev}
                   naming={naming}
                   downloadable={downloadable}
+                  bareBruk={låste?.has(rev.id) ?? false}
                   jobber={jobber}
                   onDownload={() => void kjør('Laster ned …', () => onDownload(rev.id))}
                 />
@@ -914,6 +955,7 @@ function Feltendringer({
   harLøypefil,
   jobber,
   onCommit,
+  onForkast,
 }: {
   edits: Feltendring[]
   openAnnotations: Annotation[]
@@ -928,6 +970,7 @@ function Feltendringer({
     note: string | undefined,
     løsKommentarer: boolean,
   ) => Promise<boolean>
+  onForkast: (controlId: string) => void
 }) {
   // Null betyr «ikke rørt», og da vises forslaget. Et tomt felt brukeren selv
   // har tømt, skal ikke fylles på nytt.
@@ -941,6 +984,11 @@ function Feltendringer({
    * uten at noen valgte det.
    */
   const [fravalgte, setFravalgte] = useState<ReadonlySet<string>>(new Set())
+  /**
+   * Posten som venter på at forkastingen bekreftes. Rettelsen er gjort i
+   * skogen og kan ikke hentes tilbake, så ett trykk er ikke nok.
+   */
+  const [forkaster, setForkaster] = useState<string | null>(null)
 
   if (edits.length === 0) return null
 
@@ -987,6 +1035,29 @@ function Feltendringer({
                   <small>{beskrivFeltendring(endring)}</small>
                 </span>
               </label>
+              {forkaster === endring.controlId ? (
+                <span className="knapperad">
+                  <button
+                    className="fare"
+                    disabled={!!jobber}
+                    onClick={() => {
+                      onForkast(endring.controlId)
+                      setForkaster(null)
+                    }}
+                  >
+                    Forkast rettelsen
+                  </button>
+                  <button onClick={() => setForkaster(null)}>Avbryt</button>
+                </span>
+              ) : (
+                <button
+                  disabled={!!jobber}
+                  aria-label={`Forkast rettelsen på ${endring.label}`}
+                  onClick={() => setForkaster(endring.controlId)}
+                >
+                  Forkast
+                </button>
+              )}
             </li>
           )
         })}
@@ -1111,16 +1182,19 @@ function LastNed({
   revision,
   naming,
   downloadable,
+  bareBruk = false,
   jobber,
   onDownload,
 }: {
   revision: Revision
   naming: EventNaming
   downloadable: Set<string>
+  /** Et kart fra kartarkivet brukeren bare kan bruke, se `lib/kartfilrett.ts`. */
+  bareBruk?: boolean
   jobber: string | null
   onDownload: () => void
 }) {
-  if (!downloadable.has(revision.id)) return null
+  if (!downloadable.has(revision.id) || bareBruk) return null
 
   const navn = revisionFileName(
     revision,

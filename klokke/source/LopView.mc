@@ -14,6 +14,7 @@ using Toybox.WatchUi;
 //
 // Ingen pil og ingen avstand til posten: det er orientering, og klokka
 // stempler bare.
+(:loper)
 class LopView extends WatchUi.View {
 
     var timer as Timer.Timer or Null = null;
@@ -36,6 +37,10 @@ class LopView extends WatchUi.View {
         if (timer != null) {
             (timer as Timer.Timer).stop();
             timer = null;
+        }
+        if (spurTimer != null) {
+            (spurTimer as Timer.Timer).stop();
+            spurTimer = null;
         }
     }
 
@@ -256,7 +261,8 @@ class LopView extends WatchUi.View {
             // Poengene stort, og tida med trekket over. Ikke i mål, eller
             // for sent, gir ingen plass (se poengFor i src/lib/klokkelop.ts).
             var ps = Lop.poengstatus();
-            mangler = Lop.tider[Lop.tider.size() - 1] < 0 ? 1 : 0;
+            var antTider = Lop.tider.size();
+            mangler = (antTider > 0 && Lop.tider[antTider - 1] < 0) ? 1 : 0;
             topp = mangler > 0 ? "Ikke i mål" : stort + (ps[1] > 0 ? " −" + ps[1] + " p" : "");
             stort = ps[2].toString();
         }
@@ -315,6 +321,7 @@ class LopView extends WatchUi.View {
 // Bygger på SideDelegate, som skiller kort og langt trykk: langt trykk på
 // START setter aktiviteten på pause (`pauseIAktiviteten` i Sider.mc), OPP/NED
 // blar, og langt trykk på OPP er menyen i løpet.
+(:loper)
 class LopDelegate extends SideDelegate {
 
     function initialize() {
@@ -388,6 +395,7 @@ class LopDelegate extends SideDelegate {
 }
 
 // LAP før start: gjør klar til å starte løpet manuelt, eller angrer.
+(:loper)
 function vedStartLap() as Void {
     if (Lop.erKlar()) {
         Lop.avbrytKlar();
@@ -402,6 +410,7 @@ function vedStartLap() as Void {
 
 // Pausemeny når løperen trykker START mens aktiviteten tas opp.
 // «Fortsett» står øverst og er valgt, så et nytt trykk på START setter i gang igjen.
+(:loper)
 function visPauseMeny() as Void {
     var meny = new WatchUi.Menu2({ :title => "Pause" });
     meny.addItem(new WatchUi.MenuItem("Fortsett", "Gjenoppta aktiviteten", :fortsett, {}));
@@ -416,6 +425,7 @@ function visPauseMeny() as Void {
     WatchUi.pushView(meny, new PauseMenyDelegate(), WatchUi.SLIDE_UP);
 }
 
+(:loper)
 class PauseMenyDelegate extends WatchUi.Menu2InputDelegate {
     function initialize() {
         Menu2InputDelegate.initialize();
@@ -479,15 +489,69 @@ class NavnLagrer {
         if (lagret.length() > 0) {
             Modell.visBeskjed("Navn: " + lagret);
         }
-        if (Lop.aktiv() && Lop.start > 0) {
-            Lop.endret();
-            (Application.getApp() as KlokkeApp).getSynk().kjorNaa();
-        }
+        navnEndret();
         WatchUi.requestUpdate();
     }
 }
 
+// Et nytt navn midt i et løp sendes med en gang.
+(:loper)
+function navnEndret() as Void {
+    if (Lop.aktiv() && Lop.start > 0) {
+        Lop.endret();
+        (Application.getApp() as KlokkeApp).getSynk().kjorNaa();
+    }
+}
+
+// Det appen leser inn om klokkeløpene når den åpnes.
+(:loper)
+function lastLop() as Void {
+    Lop.last();
+    Lopsspor.last();
+}
+
+// Skjermen appen åpner i, og den OPP og NED kommer tilbake til: løpet når
+// et er valgt, ellers postutsettingen (eller koblingen).
+(:loper)
+function forsteSkjerm() as [ WatchUi.Views, WatchUi.InputDelegates ] {
+    if (Lop.aktiv()) {
+        return [ new LopView(), new LopDelegate() ];
+    }
+    return [ new HovedView(), new HovedDelegate() ];
+}
+
+// BACK er LAP i et klokkeløp: løpeskjermen kommer fram, klar til å bekrefte
+// start (før start) eller stemple posten for hånd (underveis). Svarer om
+// trykket er tatt.
+(:loper)
+function lapILop() as Lang.Boolean {
+    if (Lop.iGang()) {
+        if (!Lop.erKlar()) {
+            vedLap();
+        }
+    } else if (Lop.aktiv() && Lop.start <= 0 && Lop.poster != null) {
+        if (!Lop.erKlar()) {
+            vedStartLap();
+        }
+    } else {
+        return false;
+    }
+    Sider.side = Sider.HOVED;
+    Sider.vis(WatchUi.SLIDE_IMMEDIATE);
+    return true;
+}
+
+// Et klokkeløp som er ferdig og sendt, er glemt når du avslutter. Et som
+// ikke er det, venter til neste gang appen åpnes.
+(:loper)
+function glemFerdigLop() as Void {
+    if (Lop.aktiv() && !Lop.iGang() && !Lop.usendt()) {
+        Lop.glem();
+    }
+}
+
 // LAP midt i løpet: gjør klar til å stemple neste post, eller angrer.
+(:loper)
 function vedLap() as Void {
     if (Lop.erKlar()) {
         Lop.avbrytKlar();
@@ -502,6 +566,7 @@ function vedLap() as Void {
 
 // Velger løype: med flere er det en meny, med én går klokka rett til
 // spørsmålet om sporet.
+(:loper)
 function velgLoype(overgang as WatchUi.SlideType) as Void {
     var o = Lop.oversikt;
     if (o != null && o.size() == 1) {
@@ -515,6 +580,7 @@ function velgLoype(overgang as WatchUi.SlideType) as Void {
 // (resultatlista, avspilling og resultatsida), eller holdes privat? Privat
 // stempler klokka som ellers, men ingenting sendes (`Lop.usendt`,
 // Lopsspor.mc): for den som bare vil ha stemplingene for seg selv.
+(:loper)
 function lagSporvalg() as WatchUi.Menu2 {
     var meny = new WatchUi.Menu2({ :title => "Løpet ditt" });
     var her = Lop.instans.length() > 0 ? Lop.instans : "serveren";
@@ -528,6 +594,7 @@ function lagSporvalg() as WatchUi.Menu2 {
 
 // Klassene i løypa (fjerde felt i oversikten), når den har flere: da
 // spør klokka hvilken løperen løper, så resultatene fordeles på klasser.
+(:loper)
 function klasserI(indeks as Lang.Number) as Lang.Array<Lang.String> {
     var o = Lop.oversikt;
     if (o != null && indeks >= 0 && indeks < o.size()) {
@@ -540,6 +607,7 @@ function klasserI(indeks as Lang.Number) as Lang.Array<Lang.String> {
 }
 
 // Etter løypa: klassen, når løypa har flere, og så spørsmålet om sporet.
+(:loper)
 function etterLoype(indeks as Lang.Number, overgang as WatchUi.SlideType) as Void {
     var klasser = klasserI(indeks);
     if (klasser.size() > 1) {
@@ -559,6 +627,7 @@ function etterLoype(indeks as Lang.Number, overgang as WatchUi.SlideType) as Voi
     }
 }
 
+(:loper)
 class KlassevalgDelegate extends WatchUi.Menu2InputDelegate {
     var indeks as Lang.Number;
     var klasser as Lang.Array<Lang.String>;
@@ -579,6 +648,7 @@ class KlassevalgDelegate extends WatchUi.Menu2InputDelegate {
     }
 }
 
+(:loper)
 class SporvalgDelegate extends WatchUi.Menu2InputDelegate {
     var indeks as Lang.Number;
     var klasse as Lang.String;
@@ -598,6 +668,7 @@ class SporvalgDelegate extends WatchUi.Menu2InputDelegate {
 }
 
 // Løypene i løpet, med antall poster og lengde.
+(:loper)
 function lagLoypevalg() as WatchUi.Menu2 {
     var meny = new WatchUi.Menu2({ :title => "Velg løype" });
     var o = Lop.oversikt;
@@ -621,6 +692,7 @@ function lagLoypevalg() as WatchUi.Menu2 {
     return meny;
 }
 
+(:loper)
 class LoypevalgDelegate extends WatchUi.Menu2InputDelegate {
     function initialize() {
         Menu2InputDelegate.initialize();
@@ -643,8 +715,10 @@ class LoypevalgDelegate extends WatchUi.Menu2InputDelegate {
 // Har serveren sporet, er tidene flyttet dit du var nærmest posten
 // (`klokkestrekk` på serveren); stemplinger for hånd står som de var.
 // Svaret kan komme mens lista står oppe: da tegnes den på nytt.
+(:loper)
 var strekkApen as Lang.Boolean = false;
 
+(:loper)
 function visStrekktider(overgang as WatchUi.SlideType, bytt as Lang.Boolean) as Void {
     // Hent på nytt: de andre kan ha kommet i mål siden sist.
     if (!Lop.iGang()) {
@@ -660,12 +734,14 @@ function visStrekktider(overgang as WatchUi.SlideType, bytt as Lang.Boolean) as 
 }
 
 // Svaret fra serveren kom: lista tegnes på nytt, om den står oppe.
+(:loper)
 function oppdaterStrekktider() as Void {
     if (strekkApen) {
         WatchUi.switchToView(lagStrekktider(), new StrekktiderDelegate(), WatchUi.SLIDE_IMMEDIATE);
     }
 }
 
+(:loper)
 function lagStrekktider() as WatchUi.Menu2 {
     var f = Lop.forrige;
     var navn0 = f != null && f["n"] instanceof Lang.String ? f["n"] as Lang.String : "";
@@ -724,6 +800,7 @@ function lagStrekktider() as WatchUi.Menu2 {
     return meny;
 }
 
+(:loper)
 class StrekktiderDelegate extends WatchUi.Menu2InputDelegate {
     function initialize() {
         Menu2InputDelegate.initialize();
@@ -741,6 +818,7 @@ class StrekktiderDelegate extends WatchUi.Menu2InputDelegate {
 }
 
 // Menyen i løpet, på langt trykk på OPP.
+(:loper)
 function visLopMeny() as Void {
     var meny = new WatchUi.Menu2({ :title => Lop.tittel.length() > 0 ? Lop.tittel : "Løp" });
     if (Opptak.erPause()) {
@@ -793,6 +871,7 @@ function visLopMeny() as Void {
 }
 
 // Et ja/nei-spørsmål i løpet, med «Nei» først og valgt, som `visJaNei`.
+(:loper)
 function visLopJaNei(tittel as Lang.String, jaTekst as Lang.String, jaUnder as Lang.String,
         handling as Lang.Symbol) as Void {
     var meny = new WatchUi.Menu2({ :title => tittel });
@@ -801,6 +880,7 @@ function visLopJaNei(tittel as Lang.String, jaTekst as Lang.String, jaUnder as L
     WatchUi.pushView(meny, new LopMenyDelegate(), WatchUi.SLIDE_UP);
 }
 
+(:loper)
 class LopMenyDelegate extends WatchUi.Menu2InputDelegate {
     function initialize() {
         Menu2InputDelegate.initialize();

@@ -7,6 +7,7 @@ using Toybox.WatchUi;
 //
 // Holder postens id framfor en direkte array-referanse, så en bakgrunnssynk
 // mens skjermen står åpen ikke kan føre til oppdatering av et forkastet objekt.
+(:arrangor)
 class BekreftView extends WatchUi.View {
 
     var postId as Lang.String;
@@ -103,6 +104,7 @@ class BekreftView extends WatchUi.View {
     }
 }
 
+(:arrangor)
 class BekreftDelegate extends WatchUi.BehaviorDelegate {
 
     var postId as Lang.String;
@@ -167,6 +169,7 @@ class BekreftDelegate extends WatchUi.BehaviorDelegate {
 // Fører posten til trinnet i modusen, og erstatter skjermen som står øverst
 // (bekreftelsen eller sjekklista). Med `medKode` spør tallvelgeren først
 // etter koden som henger der, med postens kode som utgangspunkt.
+(:arrangor)
 function fullforPost(postId as Lang.String, huket as Lang.Array<Lang.String> or Null,
         medKode as Lang.Boolean) as Void {
     if (medKode) {
@@ -189,6 +192,7 @@ function fullforPost(postId as Lang.String, huket as Lang.Array<Lang.String> or 
 }
 
 // Tar imot koden fra tallvelgeren og fører posten til trinnet med den.
+(:arrangor)
 class Kodemottak {
 
     var postId as Lang.String;

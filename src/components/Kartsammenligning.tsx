@@ -621,7 +621,7 @@ export function Kartsammenligning({
   }, [markeringer, klar])
 
   useEffect(() => {
-    kart.current.forEach((m) => m && klar && merkValgt(m, valgt))
+    kart.current.forEach((m, side) => m && klar[side] && merkValgt(m, valgt))
   }, [valgt, klar, markeringer])
 
   /** Zoomer begge kartene inn på forskjellen nr. `i` i `liste`, med litt terreng rundt. */
@@ -1273,6 +1273,7 @@ function Glidestrek({ verdi, onEndre }: { verdi: number; onEndre: (v: number) =>
     const flate = ref.current?.parentElement
     if (!flate) return
     const r = flate.getBoundingClientRect()
+    if (r.width <= 0) return
     onEndre(Math.max(0, Math.min(100, ((clientX - r.left) / r.width) * 100)))
   }
   return (
@@ -1292,7 +1293,11 @@ function Glidestrek({ verdi, onEndre }: { verdi: number; onEndre: (v: number) =>
       }}
       onPointerDown={(e) => {
         e.preventDefault()
-        e.currentTarget.setPointerCapture(e.pointerId)
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId)
+        } catch {
+          // Pekeren er ikke lenger aktiv.
+        }
       }}
       onPointerMove={(e) => {
         if (e.currentTarget.hasPointerCapture(e.pointerId)) flytt(e.clientX)

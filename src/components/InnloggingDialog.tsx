@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { erAvbrutt, foreslåNavn, harNøkkelFraFør, støtterPasskey } from '../lib/passkey'
+import { ArrangementerDialog } from './ArrangementerDialog'
 import { BrukereDialog } from './BrukereDialog'
+import { Dialog } from './Dialog'
 import { KartarkivDialog } from './KartarkivDialog'
 import { PersonvernDialog } from './PersonvernDialog'
 import {
@@ -14,7 +16,7 @@ import {
   type ServerConfig,
   type Økt,
 } from '../lib/server'
-import type { Passnøkkel } from '../lib/tilgang'
+import { erAdmin, type Passnøkkel, ROLLENAVN } from '../lib/tilgang'
 
 export interface InnloggingDialogProps {
   config: ServerConfig
@@ -29,8 +31,10 @@ export interface InnloggingDialogProps {
  *
  * Finnes bare der serveren kjenner brukerne (Eventor eller egne brukere), ikke
  * med det felles passordet. En bruker med passordet sitt her kan bytte det, og
- * en administrator kommer herfra til brukerne og invitasjonene (`BrukereDialog`),
- * og slår superadmin-modus på og av (`SuperadminVarsel` tegner ramma). En passnøkkel legges til på enheten man sitter med, og gjør at
+ * en administrator kommer herfra til brukerne (`BrukereDialog`: rollene,
+ * kartarkivet og invitasjonene), oversikten over arrangementene på serveren
+ * (`ArrangementerDialog`), kartarkivet og personvernet. En superadministrator
+ * slår superadmin-modus på og av (`SuperadminVarsel` tegner ramma). En passnøkkel legges til på enheten man sitter med, og gjør at
  * den slipper passordet neste gang — se `server/src/passkey.ts`. Lista viser
  * alle nøklene, også de som ligger på andre enheter, så en telefon som er
  * borte kan tas ut herfra.
@@ -43,6 +47,7 @@ export function InnloggingDialog({ config, navn, onClose }: InnloggingDialogProp
   const [passord, setPassord] = useState({ gammelt: '', nytt: '', gjenta: '' })
   const [byttet, setByttet] = useState(false)
   const [brukere, setBrukere] = useState(false)
+  const [arrangementer, setArrangementer] = useState(false)
   const [kartarkiv, setKartarkiv] = useState(false)
   const [personvern, setPersonvern] = useState(false)
   const [nyttNavn, setNyttNavn] = useState(() => foreslåNavn())
@@ -128,6 +133,10 @@ export function InnloggingDialog({ config, navn, onClose }: InnloggingDialogProp
     )
   }
 
+  if (arrangementer) {
+    return <ArrangementerDialog config={config} onClose={() => setArrangementer(false)} />
+  }
+
   if (personvern) {
     return <PersonvernDialog config={config} onClose={() => setPersonvern(false)} />
   }
@@ -137,9 +146,8 @@ export function InnloggingDialog({ config, navn, onClose }: InnloggingDialogProp
   }
 
   return (
-    <div className="overlegg">
-      <div className="dialog" role="dialog" aria-label="Innlogging">
-        <h2>Innlogging</h2>
+    <Dialog label="Innlogging" onClose={onClose} lukkPåBakgrunn={false}>
+      <h2>Innlogging</h2>
         <p className="hjelp">
           Du er logget inn som <strong>{navn}</strong>.
         </p>
@@ -234,19 +242,37 @@ export function InnloggingDialog({ config, navn, onClose }: InnloggingDialogProp
           </>
         )}
 
-        {økt?.lokale && økt.bruker?.rolle === 'admin' && (
+        {erAdmin(økt?.bruker) && økt?.bruker && (
           <>
             <h3>Brukere</h3>
             <p className="hjelp">
-              Du er administrator: du inviterer nye brukere og styrer dem som finnes.
+              Du er {ROLLENAVN[økt.bruker.rolle].toLowerCase()}: du velger hvem som er
+              administratorer og hvem som ser kartarkivet
+              {økt.lokale ? ', og inviterer nye brukere' : ''}.
             </p>
             <div className="knapperad">
-              <button onClick={() => setBrukere(true)}>Brukere og invitasjoner …</button>
+              <button onClick={() => setBrukere(true)}>
+                {økt.lokale ? 'Brukere og invitasjoner …' : 'Brukere og tilganger …'}
+              </button>
             </div>
           </>
         )}
 
-        {økt?.bruker?.rolle === 'admin' && (
+        {erAdmin(økt?.bruker) && (
+          <>
+            <h3>Arrangementer</h3>
+            <p className="hjelp">
+              Se hvilke arrangementer som ligger på serveren og hvem som har tilgang, be om
+              tilgang, eller rydd bort dem som ikke skal ligge der. Løypene ser du ikke uten
+              tilgang.
+            </p>
+            <div className="knapperad">
+              <button onClick={() => setArrangementer(true)}>Arrangementer på serveren …</button>
+            </div>
+          </>
+        )}
+
+        {erAdmin(økt?.bruker) && (
           <>
             <h3>Kartarkiv</h3>
             <p className="hjelp">
@@ -259,7 +285,7 @@ export function InnloggingDialog({ config, navn, onClose }: InnloggingDialogProp
         )}
 
         {/* Administratoren svarer for personvernet. Se `/api/personvern`. */}
-        {økt?.bruker?.rolle === 'admin' && (
+        {erAdmin(økt?.bruker) && (
           <>
             <h3>Personvern</h3>
             <p className="hjelp">
@@ -314,8 +340,7 @@ export function InnloggingDialog({ config, navn, onClose }: InnloggingDialogProp
             Logg ut
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }
 

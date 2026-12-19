@@ -30,6 +30,7 @@ using Toybox.Time;
 // Løpet lever ved siden av koblingen til et arrangement (Modell) og tar over
 // skjermen så lenge det varer. Alt lagres, så et løp overlever at appen
 // lukkes og åpnes igjen.
+(:loper)
 module Lop {
 
     // Feltene i en post, i rekkefølgen serveren sender dem.
@@ -546,14 +547,24 @@ module Lop {
         return Time.now().value() - start;
     }
 
-    // Tiden i mål, eller ved siste stemplede post.
+    // Tiden i mål, eller høyeste tid blant de stemplede postene (i poengløype
+    // kan postene stemples i fri rekkefølge).
     function sluttid() as Lang.Number {
-        for (var i = tider.size() - 1; i >= 0; i--) {
-            if (tider[i] >= 0) {
-                return tider[i];
+        var n = tider.size();
+        if (n == 0) {
+            return 0;
+        }
+        var p = poster;
+        if (p != null && n == p.size() && "m".equals(p[n - 1][ART] as Lang.String) && tider[n - 1] >= 0) {
+            return tider[n - 1];
+        }
+        var maks = 0;
+        for (var i = 0; i < n; i++) {
+            if (tider[i] > maks) {
+                maks = tider[i];
             }
         }
-        return 0;
+        return maks;
     }
 
     function nestePost() as Lang.Array or Null {
@@ -599,12 +610,18 @@ module Lop {
                 }
             }
         }
+        if (poster == null) {
+            return false;
+        }
         var p = poster as Lang.Array<Lang.Array>;
+        if (p.size() == 0) {
+            return false;
+        }
         if (erPoeng()) {
             if (sjekkPoeng(p)) {
                 return true;
             }
-        } else {
+        } else if (neste >= 0 && neste < p.size()) {
             var d = avstand(p[neste]);
             if (d != null && d <= radius) {
                 stemple(false);
@@ -616,7 +633,7 @@ module Lop {
         // stemplet og du har vært et stykke unna, så oppvarming gjennom start
         // og mål ikke avslutter løpet.
         var mi = p.size() - 1;
-        if ((mi > neste || erPoeng()) && "m".equals(p[mi][ART] as Lang.String) && harStempletPost()) {
+        if ((mi > neste || erPoeng()) && "m".equals(p[mi][ART] as Lang.String)) {
             var dm = avstand(p[mi]);
             if (dm != null) {
                 var unna = radius * 2 > 50 ? radius * 2 : 50;
@@ -624,7 +641,7 @@ module Lop {
                     forlotMaal = true;
                     lagre();
                 }
-                if (forlotMaal && dm <= radius) {
+                if (harStempletPost() && forlotMaal && dm <= radius) {
                     neste = mi;
                     stemple(false);
                     return true;
@@ -768,7 +785,7 @@ module Lop {
         }
         var t = Time.now().value() - start;
         tider[neste] = t;
-        if (manuell) {
+        if (manuell && manuelle.indexOf(neste) < 0) {
             manuelle.add(neste);
         }
         var kode = p[neste][KODE] as Lang.String;
@@ -776,8 +793,8 @@ module Lop {
         sistPost = p[neste];
         sistManuell = manuell;
         sistVisTil = System.getTimer() + VIS_MANUELL_MS;
-        // I en poengløype står `neste` til den neste posisjonen velger den
-        // nærmeste som er igjen, og løpet er over i mål eller når alt er tatt.
+        // I en poengløype velges neste ustemplede post med en gang (også uten
+        // GPS), så løperen ikke blir stående fast på samme post ved manuell stempling.
         var poengLop = erPoeng();
         if (!poengLop) {
             neste++;
@@ -785,6 +802,15 @@ module Lop {
             if (hjelpApen && neste < p.size() && hjelp.indexOf(neste) < 0) {
                 hjelp.add(neste);
             }
+        } else if (!maal) {
+            var nesteUstemplet = p.size() - 1;
+            for (var i = 0; i < p.size(); i++) {
+                if (tider[i] < 0 && !"m".equals(p[i][ART] as Lang.String)) {
+                    nesteUstemplet = i;
+                    break;
+                }
+            }
+            neste = nesteUstemplet;
         }
         Opptak.runde();
         var ps = poengLop ? poengstatus() : null;

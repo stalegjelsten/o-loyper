@@ -1,469 +1,159 @@
-import type { Klubbfargekobling } from '../lib/klubbfarger'
 import {
-  ArrowDown,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUp,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
-  Hand,
-  LayoutGrid,
-  Plus,
-  Scissors,
-  TriangleExclamationPoint,
-  X,
+ArrowDown,
+ArrowLeft,
+ArrowRight,
+ArrowUp,
+ChevronDown,
+ChevronLeft,
+ChevronRight,
+ChevronsLeft,
+ChevronsRight,
+Hand,
+LayoutGrid,
+Plus,
+Scissors,
+TriangleExclamationPoint,
+X,
 } from 'lucide-react'
-import { IkonFlyttIRamma, IkonFlyttRamma } from './ikoner'
-import './Utskriftsmodus.css'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect,useLayoutEffect,useMemo,useRef,useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Portal } from './Ark'
-import { useMellomrom } from '../lib/skjerm'
-import { iKartvinduet } from '../lib/layoutverktoy'
-import { Kartfarger } from './Kartfarger'
-import { Foldbolk } from './Foldbolk'
-import { Kartsymboler } from './Kartsymboler'
-import { rensSymboljustering, type Kartsymbol, type Symboljustering } from '../lib/trykk/symboljustering'
+import { lastNedFil } from '../lib/eksport'
 import {
-  NORDLINJEFARGER,
-  NORMAVSTAND_M,
-  NORMNAVN,
-  TETTHETER,
-  endrerNordlinjene,
-  nordlinjeavstand,
-  tetthetEtterNormen,
-  rensNordlinjevalg,
-  utenKlippVed,
-  type Nordlinjeklipp,
-  type Nordlinjevalg,
+rensJustering,
+type Fargejustering,
+type Fargeoppsett,
+type Kartfarge,
+} from '../lib/fargejustering'
+import { alleVarianter,harGafling,stafettFordeling,variantLøype } from '../lib/gafling'
+import { georeferertBilde,lastNedFiler,type Nedlasting } from '../lib/georefbilde'
+import { VANLIGE_MALESTOKKER,målestokkTekst,normForMålestokk,type Paatrykk } from '../lib/kartnorm'
+import { iKartvinduet } from '../lib/layoutverktoy'
+import { delNavn,harKartvending,løypedeler } from '../lib/loypedeler'
+import { useMellomrom } from '../lib/skjerm'
+import { harKorridor,trykketErTreningskart } from '../lib/treningskart'
+import { sammeDelte } from '../lib/trykk/delteUtgaver'
+import {
+MINSTE_DIAMETER_MM,
+graderLangsLøypa,
+rensKartform,
+sirkelradius,
+størsteDiameter,
+tilfeldigKartform,
+type Kartform,
+} from '../lib/trykk/dreining'
+import { FORMER,omrissFraSvg } from '../lib/trykk/formmaske'
+import {
+FILTERGRUPPER,
+FORHÅNDSVALG,
+forhåndsvalgFor,
+rensKartfilter,
+type Filtergruppe,
+type Kartfilter,
+} from '../lib/trykk/kartfilter'
+import type { Sidevalg } from '../lib/trykk/loypePdf'
+import type { Lilla } from '../lib/trykk/loypeTegner'
+import {
+NORDLINJEFARGER,
+NORMAVSTAND_M,
+NORMNAVN,
+TETTHETER,
+endrerNordlinjene,
+nordlinjeavstand,
+rensNordlinjevalg,
+tetthetEtterNormen,
+utenKlippVed,
+type Nordlinjeklipp,
+type Nordlinjevalg,
 } from '../lib/trykk/nordlinjevalg'
 import {
-  rensJustering,
-  type Fargejustering,
-  type Fargeoppsett,
-  type Kartfarge,
-} from '../lib/fargejustering'
-import { lastNedFil } from '../lib/eksport'
-import { lesJson, lesStreng, skrivJson, skrivStreng } from '../lib/lagring'
-import { VANLIGE_MALESTOKKER, målestokkTekst, normForMålestokk, type Paatrykk } from '../lib/kartnorm'
-import { alleVarianter, harGafling, stafettFordeling, variantLøype } from '../lib/gafling'
-import { delNavn, harKartvending, løypedeler } from '../lib/loypedeler'
-import type { Lilla } from '../lib/trykk/loypeTegner'
-import type { Sidevalg } from '../lib/trykk/loypePdf'
-import type { Kartoppsett } from '../lib/kartoppsett'
-import { standardoppsett, mineOppsett } from '../lib/kartoppsettBibliotek'
-import { klubbprofil } from '../lib/klubbprofil'
-import { workerMotor, type Forhåndsvisning, type Utskriftsmotor } from '../lib/trykk/utskriftMotor'
-import type { Kartkropp } from '../lib/kartkropp'
-import {
-  PAPIRNAVN,
-  arkIKartet,
-  arkmidt,
-  arkMedVinduer,
-  feltplass,
-  feltstørrelse,
-  hvittBarePåArket,
-  perArk,
-  papirvalg,
-  passendeMålestokk,
-  pdfFilnavn,
-  plassertUtskrift,
-  layoutFlyttFor,
-  sammeArk,
-  samleark,
-  samlenavn,
-  samletFilnavn,
-  skriverkant,
-  standardvalg,
-  utskriftsoppsett,
-  løypepunkter,
-  medKartform,
-  type Boks,
-  type Papirvalg,
-  type Samlevalg,
-  type Utskriftsoppsett,
-  layoutForUtskrift,
-  type Trykkvalg,
-  type Utskriftsvalg,
-} from '../lib/trykk/utskriftsvalg'
-import {
-  STREKGRUPPER,
-  lagreStrekvalg,
-  lesStrekvalg,
-  MINSTE_STREKFORSTØRRELSE,
-  type Pergruppe,
-  type Strekgruppe,
-  type Strektynning,
+MINSTE_STREKFORSTØRRELSE,
+STREKGRUPPER,
+lagreStrekvalg,
+lesStrekvalg,
+type Pergruppe,
+type Strekgruppe,
+type Strektynning,
 } from '../lib/trykk/strektynning'
+import { rensSymboljustering,type Kartsymbol,type Symboljustering } from '../lib/trykk/symboljustering'
+import { MASKER,rensMaske,type Teknikkmaske } from '../lib/trykk/teknikkmaske'
 import {
-  FILTERGRUPPER,
-  FORHÅNDSVALG,
-  forhåndsvalgFor,
-  rensKartfilter,
-  type Filtergruppe,
-  type Kartfilter,
-} from '../lib/trykk/kartfilter'
+INGEN_UTGAVER,
+aktivInnstilling,
+delNøkkel,
+delteUtgaver,
+fraProfiler,
+innstillingFor,
+ledigInnstillingsnavn,
+ledigUtgavenavn,
+medDelte,
+medEndretUtgave,
+medNyInnstilling,
+medNyeUtgaver,
+medOppdatertInnstilling,
+medUtgavenøkler,
+nyUtgaveId,
+paatrykkMed,
+sammeInnstilling,
+sammeTrykk,
+trykkFra,
+utenInnstilling,
+utenUtgave,
+utgaveFor,
+utgavenavn,
+utgavenøkkel,
+type Utskriftsutgaver,
+} from '../lib/trykk/utgaver'
+import { workerMotor,type Forhåndsvisning,type Utskriftsmotor } from '../lib/trykk/utskriftMotor'
 import {
-  graderLangsLøypa,
-  MINSTE_DIAMETER_MM,
-  rensKartform,
-  sirkelradius,
-  størsteDiameter,
-  tilfeldigKartform,
-  type Kartform,
-} from '../lib/trykk/dreining'
-import { harKorridor, trykketErTreningskart } from '../lib/treningskart'
-import { MASKER, rensMaske, type Teknikkmaske } from '../lib/trykk/teknikkmaske'
-import { FORMER, omrissFraSvg } from '../lib/trykk/formmaske'
-import { Blindevalg, Golfvalg } from './Maskevalg'
-import { KarthuskDialog } from './KarthuskDialog'
-import type { Kartinfo } from '../lib/kartinfo'
-import {
-  profilark,
-  sammePåtrykk,
-  valgFraProfil,
-  type Profilpaatrykk,
-  type Utskriftsprofiler,
+profilark,
+sammePåtrykk,
+valgFraProfil,
+type Profilpaatrykk
 } from '../lib/trykk/utskriftsprofil'
 import {
-  INGEN_UTGAVER,
-  aktivInnstilling,
-  delNøkkel,
-  delteUtgaver,
-  medDelte,
-  fraProfiler,
-  innstillingFor,
-  ledigInnstillingsnavn,
-  ledigUtgavenavn,
-  medEndretUtgave,
-  medNyInnstilling,
-  medNyeUtgaver,
-  medOppdatertInnstilling,
-  medUtgavenøkler,
-  nyUtgaveId,
-  paatrykkMed,
-  sammeInnstilling,
-  sammeTrykk,
-  trykkFra,
-  utenInnstilling,
-  utenUtgave,
-  utgaveFor,
-  utgavenavn,
-  utgavenøkkel,
-  type Utskriftsutgaver,
-} from '../lib/trykk/utgaver'
-import { sammeDelte } from '../lib/trykk/delteUtgaver'
-import type { Control, EventData, Georef, Punkt, Rasterplassering, Utskrift } from '../lib/types'
-import { BILDE_DPI, FORMATNAVN, huskFilformat, lesFilformat, tilProjeksjon, type Filformat } from '../lib/worldfil'
-import { georeferertBilde, lastNedFiler, type Nedlasting } from '../lib/georefbilde'
-
-export interface UtskriftsmodusProps {
-  tittel: string
-  /** Løypene slik de står akkurat nå — også det som ikke er lagret. */
-  event: EventData
-  /** Løypa som er valgt der utskriften åpnes fra. `null` er alle postene. */
-  løypeId: string | null
-  /** Variant som er valgt for en gaflet løype (f.eks. «AB»), eller `null`/utelatt. */
-  variant?: string | null
-  /** Del som er valgt for en flerdelt løype (0 = Del 1), eller `null`/utelatt. */
-  del?: number | null
-  paatrykk: Paatrykk
-  /** Opplysningene om bakgrunnskartet, til plassholdere i oppsettet. */
-  kartinfo?: Kartinfo | null
-  /** Løpsdatoen (`ÅÅÅÅ-MM-DD`), til plassholderen `$(EventDate)`. */
-  løpsdato?: string | null
-  /** Henter kartfila. Den ligger i basen, og leses én gang når modusen åpnes. */
-  hentKart: () => Promise<ArrayBuffer>
-  /** Hvor kartbildet ligger i kartrommet, når kartet er et bilde. */
-  raster?: Rasterplassering
-  /**
-   * Georefereringen. Lagres utskriften som bilde, får hvert ark med ett felt
-   * en world-fil ved siden av, se lib/worldfil.ts.
-   */
-  georef?: Georef | null
-  /**
-   * Arbeidsområdet (`StoredEvent.kartkropp`), i kart-millimeter: kartet
-   * utenfor tegnes ikke, verken i forhåndsvisningen, PDF-en eller bildene.
-   */
-  kropp?: Kartkropp | null
-  /** Lager motoren som tegner. Byttes ut i tester; ellers en worker. */
-  lagMotor?: () => Utskriftsmotor
-  /**
-   * Valgene fra sist utskriften var åpen, per løype — også et ark som er
-   * flyttet. Nøkkelen er løypas id, og `''` for alle postene.
-   */
-  husket?: Record<string, Utskriftsvalg>
-  onHusk?: (valg: Record<string, Utskriftsvalg>) => void
-  /**
-   * Lagrer arkets plassering, målestokk og størrelse i løypefila — eller tar
-   * det bort med `undefined` — for én eller flere løyper/deler på én gang.
-   */
-  onLagreUtsnitt?: (
-    utsnitt: {
-      løypeId: string | null
-      del?: number | null
-      utskrift: Utskrift | undefined
-      /** Hvor langt layouten må flyttes for å bli stående på arket, i kartets millimeter. */
-      /** Midten av arket layouten stod på før arket ble dratt. */
-      lagtVed?: Punkt
-    }[],
-  ) => void
-  /**
-   * Endringene i kartets farger, fra arrangementet (`StoredEvent.kartfarger`).
-   * Settes her, og lagres med `onFargejustering`; `undefined` er kartfilas farger.
-   */
-  fargejustering?: Fargejustering
-  /** Fargeoppsettene å velge mellom (`StoredEvent.kartfargeoppsett`). */
-  fargeoppsett?: Fargeoppsett[]
-  onFargejustering?: (justering: Fargejustering | undefined, oppsett: Fargeoppsett[]) => void
-  /** Klubbens fargeoppsett: serveren og arkivkartet, se `lib/klubbfarger.ts`. */
-  klubbfarger?: Klubbfargekobling
-  /**
-   * Forhåndsvisningen står som en rute ved siden av kartet i Layout, i
-   * stedet for å dekke appen. Løypa følger den som er valgt i Layout, et ark
-   * som dras, lagres rett i løypefila, og valgene står i `panelMål` (en fane i
-   * sidespalta). Esc er redigererens.
-   */
-  innebygd?: boolean
-  /** Der valgene for utskriften tegnes når forhåndsvisningen er innebygd. */
-  panelMål?: HTMLElement | null
-  /**
-   * Der «Lag PDF» tegnes når valgene står i `panelMål` i en spalte som ruller
-   * samlet: en linje som står fast nederst i spalta. Uten den står linja
-   * nederst i panelet.
-   */
-  knappMål?: HTMLElement | null
-  /**
-   * Der den øvre delen av valgene tegnes — løyper og utgaver, ark, målestokk og
-   * plassering — når det som ligger på arket (layouten), skal stå mellom den
-   * og trykket. Uten den står alt samlet i `panelMål`.
-   */
-  toppMål?: HTMLElement | null
-  /** Innebygd på telefon: valgene står under forhåndsvisningen, i samme fane. */
-  panelUnder?: boolean
-  /**
-   * Innebygd på bred skjerm: linja over venstre rute, der man bytter mellom
-   * layouten og trykket, symbolene, treningskart og kartets farger
-   * (`Arbeidsvisning`). Med den står de bolkene i `arbeidsMål` i stedet for i
-   * sidespalta, og spalta viser bare hva de står på, med en lenke dit.
-   */
-  arbeidslinjeMål?: HTMLElement | null
-  /** Flaten over kartet i venstre rute, der valgene tegnes når de vises der. */
-  arbeidsMål?: HTMLElement | null
-  arbeidsvisning?: Arbeidsvisning
-  onArbeidsvisning?: (visning: Arbeidsvisning) => void
-  /**
-   * Utgavene av hver løype og de lagrede utskriftsinnstillingene
-   * (`StoredEvent.utskriftsutgaver`, se lib/trykk/utgaver.ts). Uten
-   * `onUtgaver` vises de ikke. Det laget endrer, kommer inn her mens
-   * utskriften står åpen.
-   */
-  utgaver?: Utskriftsutgaver
-  onUtgaver?: (utgaver: Utskriftsutgaver) => void
-  /** De gamle utskriftsoppsettene, som gjøres om til utgaver og innstillinger når `utgaver` mangler. */
-  profiler?: Utskriftsprofiler
-  /**
-   * Kartpåtrykket som gjelder nå — symbolstørrelse, norm, strekbredde — så
-   * lagrede innstillinger kan huske det, og `onPåtrykk` for å sette det når
-   * innstillinger tas i bruk for alle løypene.
-   */
-  påtrykk?: Profilpaatrykk
-  onPåtrykk?: (påtrykk: Profilpaatrykk) => void
-  /** Åpner Kartpåtrykk, der symbolstørrelsen og normen settes. */
-  onKartpåtrykk?: () => void
-  /**
-   * Valgene i Kartpåtrykk. Med dem står påtrykket som en bolk i «Trykk og
-   * symboler» i venstre rute, ved siden av trykket og symbolene, og
-   * «Kartpåtrykk …» åpner ikke dialogen (`onKartpåtrykk`) der.
-   */
-  kartpåtrykk?: ReactNode
-  /**
-   * Om valgene for treningskart står framme (`lib/treningskart.ts`). Uten
-   * `onTreningskart` vises de alltid; det som er i bruk, vises uansett.
-   */
-  treningskart?: boolean
-  onTreningskart?: (på: boolean) => void
-  /** Spesialkart er valgt bort som modul: bolken vises bare når noe alt er i bruk. */
-  skjulTreningskart?: boolean
-  /** Velger verktøyet «Korridor» i redigereren ved siden av. */
-  onKorridor?: () => void
-  /** Velger skrapepenselen i kartet, til forenklingskart. */
-  onPensel?: () => void
-  /** Knapper for å plassere arket i kartet, fra redigereren ved siden av. */
-  plassering?: ReactNode
-  /**
-   * Innebygd: en løype (variant, del) som velges her, velges i Layout også,
-   * så forhåndsvisningen og redigereren alltid viser den samme.
-   */
-  onVelgLøype?: (løypeId: string | null, variant: string | null, del: number | null) => void
-  /**
-   * Innebygd: formen på kartet for løypa som er åpen (dreid, speilvendt,
-   * rundt), så arket kan tegnes slik i kartet ved siden av.
-   */
-  onKartform?: (form: Kartform | undefined) => void
-  /**
-   * Innebygd og lagt sammen: bare en smal stripe med en pil står igjen, og
-   * forhåndsvisningen tegnes ikke. Valgene står i `panelMål` som før.
-   */
-  sammen?: boolean
-  /** Folder ut en sammenlagt forhåndsvisning. Innebygd legger `onLukk` den sammen. */
-  onVis?: () => void
-  onLukk: () => void
-}
-
-const LILLA: { verdi: Lilla; navn: string; hjelp: string }[] = [
-  {
-    verdi: 'under',
-    navn: 'Under kartets streker — anbefalt',
-    hjelp:
-      'Stier, skrenter og steiner tegnes oppå ringen, slik kartnormen legger opp til. Ser likt ut på alle skrivere.',
-  },
-  {
-    verdi: 'blandet',
-    navn: 'Blandet med kartet',
-    hjelp:
-      'Alt under synes gjennom, men lilla skifter farge etter underlaget — over vann blir den blå.',
-  },
-  {
-    verdi: 'over',
-    navn: 'Over alt',
-    hjelp: 'Lilla dekker det som ligger under.',
-  },
-]
-
-const mm = (v: number) => Math.round(v)
-
-/**
- * Hvorfor løypa ikke får plass, og hva som hjelper. Løypa er postene,
- * knekkene og symbolene; layouten er lagt på arket og regnes for seg.
- */
-function plassmelding(oppsett: Utskriftsoppsett, målestokk: number, samle: boolean): string {
-  const ark = samle ? 'feltet' : 'arket'
-  if (!oppsett.løypaPasser && oppsett.rundt) {
-    return 'Løypa går utenfor sirkelen. Dra kartet til løypa er innenfor, gjør sirkelen større eller velg en mindre målestokk.'
-  }
-  if (!oppsett.løypaPasser && oppsett.løype) {
-    const { løype, plass } = oppsett
-    const kanFlyttes = løype.bredde <= plass.bredde && løype.høyde <= plass.høyde
-    if (kanFlyttes) {
-      return oppsett.ramme
-        ? 'Løypa går utenfor ramma på arket. Dra kartet til løypa er innenfor — ramma følger arket.'
-        : `Løypa går utenfor ${ark} der det står nå. Dra kartet til løypa er innenfor.`
-    }
-    return `Løypa er ${mm(løype.bredde)} × ${mm(løype.høyde)} mm i ${målestokkTekst(målestokk)}, og det er plass til ${mm(plass.bredde)} × ${mm(plass.høyde)} mm ${oppsett.ramme ? 'innenfor ramma' : `på ${ark}`}. Velg ${samle ? 'færre løyper per ark' : 'et større ark'} eller en mindre målestokk.`
-  }
-  if (samle) {
-    return 'Layouten er for stor for feltet. Bruk en arkmal for små ark (felt) i løypa, under Arkmal.'
-  }
-  return `Layouten går utenfor ${ark}. Den er lagt for et annet ark, eller arket er flyttet fra den. Legg arkmalen på igjen under Arkmal.`
-}
-
-/** Strekforstørrelsene som tilbys, i tillegg til den rene forstørrelsen. */
-// 1,1 og 1 gir et synlig valg også når forstørrelsen er liten, som fra
-// 1:10 000 til 1:7 500 (133 %), der 125 % bare er 6 % tynnere. Under 100 %
-// blir strekene tynnere enn kartet er tegnet, for kart med kraftige streker.
-const STREKFORSTØRRELSER = [1.75, 1.5, 1.25, 1.1, 1, 0.9, 0.8]
-
-/** Valgene for flere løyper per ark, i den rekkefølgen de står i lista. */
-const SAMLEVALG: Pick<Samlevalg, 'ark' | 'antall'>[] = [
-  { ark: 'a4', antall: 2 },
-  { ark: 'a4', antall: 4 },
-  { ark: 'a3', antall: 2 },
-  { ark: 'a3', antall: 4 },
-]
-
-const SAMLENØKKEL = 'loypelegging.samleark'
-
-/** Valget fra sist, så den som alltid skriver ut to per ark slipper å velge på nytt. */
-function lesSamlevalg(): Samlevalg | null {
-  const v = lesJson<Partial<Samlevalg>>(SAMLENØKKEL)
-  if (!v || !SAMLEVALG.some((s) => s.ark === v.ark && s.antall === v.antall)) return null
-  return {
-    ark: v.ark!,
-    antall: v.antall!,
-    felt: v.felt === 'liggende' ? 'liggende' : 'stående',
-    ...(typeof v.oppsett === 'string' ? { oppsett: v.oppsett } : {}),
-  }
-}
-
-function lagreSamlevalg(valg: Samlevalg | null): void {
-  skrivJson(SAMLENØKKEL, valg)
-}
-
-/** Hva som flyttes når kartet dras: bare kartet og løypa, eller alt på arket. */
-type Dramodus = 'kart' | 'alt'
-
-/**
- * Hva venstre rute i Utskrift viser på bred skjerm: layouten i kartet, eller
- * valgene som bare gjelder trykket, med god plass, mens forhåndsvisningen
- * står ved siden av.
- */
-export type Arbeidsvisning = 'layout' | 'trykk' | 'treningskart' | 'farger'
-const DRANØKKEL = 'loypelegging.utskrift.dra'
-
-function lesDramodus(): Dramodus {
-  return lesStreng(DRANØKKEL) === 'alt' ? 'alt' : 'kart'
-}
-
-function lagreDramodus(modus: Dramodus): void {
-  skrivStreng(DRANØKKEL, modus)
-}
-
-/** Lukker bildene i en forhåndsvisning, så GPU-minnet frigjøres. */
-function lukkBilder(v: Forhåndsvisning): void {
-  v.bilde.close?.()
-  v.lag?.kart.close?.()
-  v.lag?.layout.close?.()
-}
-
-/** Kartoppsettene med kartvinduer: ark med flere kart og felles layout. */
-function arkoppsettene(): Kartoppsett[] {
-  return [...standardoppsett(klubbprofil()), ...mineOppsett()].filter((o) => o.vinduer?.length)
-}
-
-/** Kartet rundt arket i forhåndsvisningen, som andel av arkets lengste side. */
-/** Bredden på et klipp i nordlinjene, i millimeter på arket. */
-const KLIPP_MM_PÅ_ARKET = 1.5
-
-const OMGIVELSER = 0.18
-
-/** Forhåndsvisningen tegnes på nytt så lenge etter siste endring, i ms. */
-const VENT_MS = 200
-
-/** «150 % — som i 1:10 000» når strekene da blir som i en vanlig målestokk. */
-function strekTekst(strek: number, kartmålestokk: number): string {
-  const prosent = `${Math.round(strek * 100)} %`
-  if (strek === 1) return `${prosent} — som tegnet i ${målestokkTekst(kartmålestokk)}`
-  if (strek < 1) return `${prosent} — tynnere enn tegnet`
-  const som = Math.round(kartmålestokk / strek)
-  return VANLIGE_MALESTOKKER.includes(som) ? `${prosent} — som i ${målestokkTekst(som)}` : prosent
-}
-
-/**
- * Nøkkelen valgene lagres under: `''` (alle poster), `id`, `id@var`, `id#del`,
- * `id@var#del`. En utgave av løypa har id-en sin bak (`utgavenøkkel`).
- */
-const nøkkel = (id: string | null, del?: number | null, variant?: string | null) => {
-  if (id === null) return ''
-  const medVar = variant ? `${id}@${variant}` : id
-  return del !== undefined && del !== null ? `${medVar}#${del}` : medVar
-}
-const parseNøkkel = (
-  nøkkel: string,
-): { løypeId: string | null; variant: string | null; del: number | null; utgave: string | null } => {
-  const { basis: n, utgave } = delNøkkel(nøkkel)
-  if (n === '') return { løypeId: null, variant: null, del: null, utgave }
-  const hash = n.indexOf('#')
-  const utenDel = hash < 0 ? n : n.slice(0, hash)
-  const delTall = hash < 0 ? NaN : Number(n.slice(hash + 1))
-  const del = Number.isInteger(delTall) && delTall >= 0 ? delTall : null
-  const at = utenDel.indexOf('@')
-  if (at < 0) return { løypeId: utenDel, variant: null, del, utgave }
-  return { løypeId: utenDel.slice(0, at), variant: utenDel.slice(at + 1) || null, del, utgave }
-}
+PAPIRNAVN,
+arkIKartet,
+arkMedVinduer,
+arkfordeling,
+arkmidt,
+feltplass,
+feltstørrelse,
+hvittBarePåArket,
+layoutFlyttFor,
+layoutForUtskrift,
+løypepunkter,
+medKartform,
+papirvalg,
+passendeMålestokk,
+pdfFilnavn,
+perArk,
+plassertUtskrift,
+samleark,
+samlenavn,
+samletFilnavn,
+sammeArk,
+skriverkant,
+standardvalg,
+utskriftsoppsett,
+type Boks,
+type Papirvalg,
+type Samlevalg,
+type Trykkvalg,
+type Utskriftsoppsett,
+type Utskriftsvalg,
+} from '../lib/trykk/utskriftsvalg'
+import type { Control,Punkt } from '../lib/types'
+import { BILDE_DPI,FORMATNAVN,huskFilformat,lesFilformat,tilProjeksjon,type Filformat } from '../lib/worldfil'
+import { Portal } from './Ark'
+import { Foldbolk } from './Foldbolk'
+import { IkonFlyttIRamma,IkonFlyttRamma } from './ikoner'
+import { Kartfarger } from './Kartfarger'
+import { KarthuskDialog } from './KarthuskDialog'
+import { Kartsymboler } from './Kartsymboler'
+import { Blindevalg,Golfvalg } from './Maskevalg'
+import './Utskriftsmodus.css'
+import { EgenMålestokk,KLIPP_MM_PÅ_ARKET,LILLA,OMGIVELSER,SAMLEVALG,STREKFORSTØRRELSER,VENT_MS,arkoppsettene,lagreDramodus,lagreSamlevalg,lesDramodus,lesSamlevalg,lukkBilder,mm,nøkkel,parseNøkkel,plassmelding,rect,strekTekst,type Arbeidsvisning,type Dramodus,type UtskriftsmodusProps } from './UtskriftsmodusHjelpere'
+export type { Arbeidsvisning,UtskriftsmodusProps } from './UtskriftsmodusHjelpere'
 
 /**
  * Utskriftsmodusen: kartet slik det skrives ut, og valgene for utskriften i
@@ -477,6 +167,10 @@ const parseNøkkel = (
  * Flere løyper kan krysses av og lages i én PDF, en side per løype, hver med
  * sin målestokk og sitt ark — eller flere på samme ark, hver i sitt felt.
  */
+/** Om to bokser er like store (de kan stå hvert sitt sted). */
+const likeStore = (a: Boks, b: Boks) =>
+  Math.abs(a.maxX - a.minX - (b.maxX - b.minX)) < 1e-6 && Math.abs(a.maxY - a.minY - (b.maxY - b.minY)) < 1e-6
+
 export function Utskriftsmodus({
   tittel,
   event,
@@ -865,13 +559,27 @@ export function Utskriftsmodus({
     }
     return ut
   }, [egne, utg.utgaver])
+  /** Løypa står på et ark for seg, når de andre deler ark. */
+  const egetArkFor = (n: string) => Boolean(fellesArk && alleEgne[n]?.egetArk)
+  /** Hvilke av løypene som skal med, som står på hvilket ark. Tom uten felles ark. */
+  const fordeling = useMemo(
+    () => (fellesArk ? arkfordeling(iRekkefølge.map((n) => Boolean(alleEgne[n]?.egetArk)), perArk(fellesArk)) : []),
+    [fellesArk, iRekkefølge, alleEgne],
+  )
+  /** Løypene som deler ark, i rekkefølgen de fyller feltene. */
+  const iFeltene = useMemo(
+    () => (fellesArk ? iRekkefølge.filter((n) => !alleEgne[n]?.egetArk) : []),
+    [fellesArk, iRekkefølge, alleEgne],
+  )
+  /** Arrangementet løypa skrives ut med: en løype med eget ark har sin egen layout, ikke kartvinduenes. */
+  const eventFor = (n: string) => (egetArkFor(n) ? event : utskriftEvent)
   const regnValg = (n: string, plass: number): Utskriftsvalg => {
     const egen = alleEgne[n]
     const { løypeId: id, variant: vr, del: d, utgave } = parseNøkkel(n)
     // Arket i løypefila er hovedutgavens; en utgave har alltid sitt eget.
     const gyldig =
       egen && papirvalg(event, id, d).includes(egen.papir) && !(utgave && egen.papir === 'fil') ? egen : undefined
-    const f = fellesArk ? feltstørrelse(fellesArk, Math.max(0, plass)) : null
+    const f = fellesArk && !egen?.egetArk ? feltstørrelse(fellesArk, Math.max(0, plass)) : null
     return {
       ...(gyldig ?? standardvalg(event, id, paatrykk, d)),
       ...(vr !== null ? { variant: vr } : {}),
@@ -881,12 +589,12 @@ export function Utskriftsmodus({
     }
   }
   const valgPerNøkkel = useMemo(() => {
-    const indeks = new Map(iRekkefølge.map((n, i) => [n, i]))
+    const indeks = new Map(iFeltene.map((n, i) => [n, i]))
     return new Map(nøkler.map((n) => [n, regnValg(n, indeks.get(n) ?? 0)]))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nøkler, alleEgne, utg, event, paatrykk, lilla, fellesArk, iRekkefølge])
+  }, [nøkler, alleEgne, utg, event, paatrykk, lilla, fellesArk, iFeltene])
   /** Valgene for en løype, variant eller del: det som er endret her, ellers det fila sier. */
-  const valgFor = (n: string): Utskriftsvalg => valgPerNøkkel.get(n) ?? regnValg(n, iRekkefølge.indexOf(n))
+  const valgFor = (n: string): Utskriftsvalg => valgPerNøkkel.get(n) ?? regnValg(n, iFeltene.indexOf(n))
   /** Påtrykket for løypa eller utgaven: en utgave som bruker lagrede innstillinger, tegnes med påtrykket derfra. */
   const paatrykkFor = (n: string): Paatrykk => paatrykkMed(paatrykk, innstillingFor(utg, n)?.paatrykk)
 
@@ -894,7 +602,7 @@ export function Utskriftsmodus({
     const ut = new Map<string, Utskriftsoppsett | null>()
     for (const [n, v] of valgPerNøkkel) {
       try {
-        ut.set(n, utskriftsoppsett(utskriftEvent, v, paatrykkFor(n)))
+        ut.set(n, utskriftsoppsett(eventFor(n), v, paatrykkFor(n)))
       } catch {
         ut.set(n, null)
       }
@@ -906,11 +614,36 @@ export function Utskriftsmodus({
   const oppsettFor = (n: string): Utskriftsoppsett | null => {
     if (oppsettPerNøkkel.has(n)) return oppsettPerNøkkel.get(n) ?? null
     try {
-      return utskriftsoppsett(utskriftEvent, valgFor(n), paatrykkFor(n))
+      return utskriftsoppsett(eventFor(n), valgFor(n), paatrykkFor(n))
     } catch {
       return null
     }
   }
+
+  /**
+   * Valgene med feltet løypa faktisk får nå: det i rekkefølgen når den deler
+   * ark, ellers ingen. Feltet regnes her og er ikke noe brukeren velger, men
+   * løypeleggeren tegner arket etter det som huskes — et felt fra før løypa
+   * fikk eget ark (eller arkene ble delt annerledes) ville gitt feil ark der.
+   * Gir det samme objektet tilbake når feltet stemmer.
+   */
+  const medRiktigFelt = (n: string, v: Utskriftsvalg): Utskriftsvalg => {
+    const i = fellesArk && !v.egetArk ? iFeltene.indexOf(n) : -1
+    const f = fellesArk && i >= 0 ? feltstørrelse(fellesArk, i) : undefined
+    if (f?.bredde === v.felt?.bredde && f?.høyde === v.felt?.høyde) return v
+    const { felt: _, ...uten } = v
+    return f ? { ...uten, felt: f } : uten
+  }
+  /** Rydder feltene i det som huskes, når arkene deles på en ny måte. */
+  const feltnøkkel = JSON.stringify([fellesArk, iFeltene])
+  useEffect(() => {
+    const alle: Record<string, Utskriftsvalg> = { ...egne }
+    for (const [basis, liste] of Object.entries(utgRef.current.utgaver)) {
+      for (const u of liste) alle[utgavenøkkel(basis, u.id)] = u.valg
+    }
+    if (Object.entries(alle).some(([n, v]) => medRiktigFelt(n, v) !== v)) endreEgne(alle)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [feltnøkkel])
 
   /**
    * Tar inn nye valg. Det som gjelder en utgave, lagres i utgaven; resten
@@ -919,7 +652,8 @@ export function Utskriftsmodus({
   const endreEgne = (neste: Record<string, Utskriftsvalg>) => {
     const vanlige: Record<string, Utskriftsvalg> = {}
     let u = utgRef.current
-    for (const [n, v] of Object.entries(neste)) {
+    for (const [n, rå] of Object.entries(neste)) {
+      const v = medRiktigFelt(n, rå)
       if (!delNøkkel(n).utgave) vanlige[n] = v
       else if (v !== utgaveFor(u, n)?.valg) u = medEndretUtgave(u, n, { valg: v })
     }
@@ -960,6 +694,8 @@ export function Utskriftsmodus({
   }
 
   const valg = valgFor(aktiv)
+  /** Løypa som er åpen, står i et felt på et felles ark (ikke på et ark for seg). */
+  const iFelt = Boolean(valg.felt)
   const aktivRef = parseNøkkel(aktiv)
   const oppsett = oppsettFor(aktiv)
   const forstørrelse = paatrykk.kartmålestokk / valg.målestokk
@@ -1230,7 +966,7 @@ export function Utskriftsmodus({
       // står der den er satt, i stedet for den i oppsettet) og hvite felt som
       // dekker terreng, med.
       event: layoutForUtskrift(
-        vindusoppsett ? { ...event, objekter: iKartvinduet(event.objekter, id, d) } : utskriftEvent,
+        vindusoppsett && !egetArkFor(n) ? { ...event, objekter: iKartvinduet(event.objekter, id, d) } : eventFor(n),
         v,
         o,
         paatrykk,
@@ -1239,6 +975,7 @@ export function Utskriftsmodus({
       løypeId: id,
       ...(vr !== null ? { variant: vr } : {}),
       ...(d !== null ? { del: d } : {}),
+      ...(egetArkFor(n) ? { egetArk: true } : {}),
       // Målestokken her gjelder for denne utskriften; resten av påtrykket er
       // som ellers i appen.
       paatrykk: { ...paatrykk, utskriftsmålestokk: v.målestokk },
@@ -1270,13 +1007,12 @@ export function Utskriftsmodus({
   }, [ark?.minX, ark?.minY, ark?.maxX, ark?.maxY])
 
   // --- Hele arket, når løypene deler ark ---------------------------------------
-  /** Hvor løypa som er åpen, står blant dem som fyller de felles arkene. */
-  const arkIndeks = fellesArk ? iRekkefølge.indexOf(aktiv) : -1
+  /** Arket der løypa som er åpen, står med andre (ikke et ark den har for seg). */
+  const arkNr = fordeling.findIndex((a) => !a.eget && a.sider.some((i) => iRekkefølge[i] === aktiv))
   /** Løypene på arket der den åpne står, i feltenes rekkefølge. */
-  const arkStart = fellesArk && arkIndeks >= 0 ? Math.floor(arkIndeks / perArk(fellesArk)) * perArk(fellesArk) : 0
-  const arkNøkler = fellesArk && arkIndeks >= 0 ? iRekkefølge.slice(arkStart, arkStart + perArk(fellesArk)) : []
+  const arkNøkler = arkNr >= 0 ? fordeling[arkNr]!.sider.map((i) => iRekkefølge[i]!) : []
   const arkOppsett = arkNøkler.map((n) => oppsettFor(n))
-  const antallArk = fellesArk ? Math.ceil(iRekkefølge.length / perArk(fellesArk)) : 0
+  const antallArk = fordeling.length
   /** Om hele arket vises: alle feltene på det har noe å skrive ut. */
   const kanViseArk =
     Boolean(fellesArk && motor?.forhåndsvisArk) && arkNøkler.length > 0 && arkOppsett.every((o) => o !== null)
@@ -1383,7 +1119,8 @@ export function Utskriftsmodus({
 
   /** Om dialogen for karthusk-arket er åpen, se `KarthuskDialog`. */
   const [visKarthusk, setVisKarthusk] = useState(false)
-  const [visning, setVisning] = useState<(Forhåndsvisning & { løype: string }) | null>(null)
+  /** Forhåndsvisningen som står, med løypa og arket (i kartet) den er tegnet for. */
+  const [visning, setVisning] = useState<(Forhåndsvisning & { løype: string; ark: Boks | null }) | null>(null)
   const [tegner, setTegner] = useState(false)
   const [visFeil, setVisFeil] = useState<string | null>(null)
   const forespørsel = useRef(0)
@@ -1405,11 +1142,13 @@ export function Utskriftsmodus({
     if (!område || !motor || sammen) return
     if (!arkSider && !aktivSide) return
     const nr = ++forespørsel.current
+    const tegnetFor = arkSider ? null : ark
     setTegner(true)
     const t = setTimeout(() => {
       const tegning =
         arkSider && fellesArk && motor.forhåndsvisArk
-          ? motor.forhåndsvisArk(arkSider, fellesArk, piksler)
+          ? // Kartet i et felt dras alltid under layouten.
+            motor.forhåndsvisArk(arkSider, fellesArk, piksler, true)
           : // Kartet rundt arket skal synes, dempet, selv om layouten dekker
             // alt utenfor ramma med hvitt.
             motor.forhåndsvis(
@@ -1427,7 +1166,7 @@ export function Utskriftsmodus({
           }
           setVisning((forrige) => {
             if (forrige && forrige.bilde !== v.bilde) lukkBilder(forrige)
-            return { ...v, løype: aktiv }
+            return { ...v, løype: aktiv, ark: tegnetFor }
           })
           setVisFeil(null)
           setTegner(false)
@@ -1458,7 +1197,8 @@ export function Utskriftsmodus({
   const lerret = useRef<HTMLCanvasElement>(null)
   const kartlerret = useRef<HTMLCanvasElement>(null)
   const layoutlerret = useRef<HTMLCanvasElement>(null)
-  useEffect(() => {
+  // Før skjermen tegnes, så bildet og plassen det står på, byttes samtidig.
+  useLayoutEffect(() => {
     const tegn = (c: HTMLCanvasElement | null, b: ImageBitmap | undefined) => {
       if (!c) return
       c.width = b?.width ?? 0
@@ -1476,6 +1216,7 @@ export function Utskriftsmodus({
   visningRef.current = visning
   useEffect(() => {
     return () => {
+      forespørsel.current++
       if (visningRef.current) lukkBilder(visningRef.current)
       for (const c of [lerret.current, kartlerret.current, layoutlerret.current]) {
         if (!c) continue
@@ -1497,6 +1238,24 @@ export function Utskriftsmodus({
    */
   const altKanFlyttes = Boolean(oppsett) && valg.papir !== 'utsnitt' && !valg.felt
   const flytter: Dramodus = altKanFlyttes ? dramodus : 'kart'
+  /**
+   * Arket er flyttet over kartet siden forhåndsvisningen ble tegnet, og den
+   * nye er ikke klar. Bildet som står, er plassert etter kartet, så layouten
+   * i det ville fulgt kartet; kartet og layouten vises da hver for seg, med
+   * layouten der arket står nå, som under draget.
+   */
+  const forskjøvet = Boolean(
+    flytter === 'kart' &&
+      !visArk &&
+      visning?.lag &&
+      visning.løype === aktiv &&
+      visning.ark &&
+      ark &&
+      likeStore(visning.ark, ark) &&
+      (Math.abs(visning.ark.minX - ark.minX) > 1e-6 || Math.abs(visning.ark.minY - ark.minY) > 1e-6),
+  )
+  const forskjøvetRef = useRef(forskjøvet)
+  forskjøvetRef.current = forskjøvet
 
   /** En flytting på arket, slik den er i kartet når kartet er dreid på arket. */
   const iDreidKart = (n: string, dx: number, dy: number) => {
@@ -1530,14 +1289,16 @@ export function Utskriftsmodus({
 
   // --- Dra kartet i et felt på hele arket ----------------------------------------
   // Arket står slik det skrives ut; bare kartet i feltet som dras, glir. Mens
-  // draget varer, vises en kopi av feltet forskjøvet, klippet til feltet.
+  // draget varer, vises en kopi av kartet forskjøvet, klippet til feltet, og
+  // layouten står over den i ro.
   const feltdragRef = useRef<{ n: string; x0: number; y0: number; dx: number; dy: number } | null>(null)
   const feltkopiRef = useRef<HTMLDivElement>(null)
   const begynnFeltdrag = (n: string, plass: { left: number; top: number; width: number; height: number }, x0: number, y0: number) => {
     feltdragRef.current = { n, x0, y0, dx: 0, dy: 0 }
     const boks = feltkopiRef.current
-    const kilde = lerret.current
+    const kilde = visning?.lag?.kart ?? lerret.current
     if (!boks || !kilde || !bildeplass) return
+    if (visning?.lag) vis(layoutlerret.current, true)
     let kopi = boks.firstElementChild as HTMLCanvasElement | null
     if (!kopi) {
       kopi = document.createElement('canvas')
@@ -1576,6 +1337,7 @@ export function Utskriftsmodus({
   const skjulFeltkopi = () => {
     const boks = feltkopiRef.current
     if (boks) boks.style.visibility = 'hidden'
+    if (visArk) vis(layoutlerret.current, false)
   }
   useEffect(skjulFeltkopi, [visning])
   const slippFelt = () => {
@@ -1604,6 +1366,16 @@ export function Utskriftsmodus({
     c.style.visibility = synlig ? '' : 'hidden'
     c.style.transform = flytt ?? ''
   }
+  /** Lagene slik de står når ingenting dras. */
+  const hvile = () => {
+    const f = forskjøvetRef.current
+    vis(lerret.current, !f)
+    vis(kartlerret.current, f)
+    vis(layoutlerret.current, f)
+  }
+  useLayoutEffect(() => {
+    if (!dragRef.current) hvile()
+  }, [forskjøvet, visning])
   const begynnDrag = (x0: number, y0: number) => {
     const lag = flytter === 'kart' && Boolean(visning?.lag) && visning?.løype === aktiv
     dragRef.current = { x0, y0, dx: 0, dy: 0, lag }
@@ -1623,9 +1395,7 @@ export function Utskriftsmodus({
   const avsluttDrag = () => {
     dragRef.current = null
     sceneRef.current?.classList.remove('drar')
-    vis(lerret.current, true)
-    vis(kartlerret.current, false)
-    vis(layoutlerret.current, false)
+    hvile()
   }
 
   const slipp = () => {
@@ -1880,7 +1650,9 @@ export function Utskriftsmodus({
   onLukkRef.current = onLukk
   useEffect(() => {
     const tast = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !jobber) onLukkRef.current()
+      if (e.defaultPrevented || e.key !== 'Escape' || jobber) return
+      if (document.querySelector('.overlegg')) return
+      onLukkRef.current()
     }
     if (innebygd) return
     window.addEventListener('keydown', tast)
@@ -2195,18 +1967,27 @@ export function Utskriftsmodus({
       : { left: 0, top: 0, width: 0, height: 0 }
   const bildeplass = visning ? px(visning.område) : null
   const arkplass = ark ? px(ark) : null
+  /** Layoutlaget står med arket: der arket står nå, ikke der det stod da bildet ble tegnet. */
+  const layoutplass =
+    bildeplass && forskjøvet && arkplass && visning?.ark
+      ? {
+          ...bildeplass,
+          left: bildeplass.left + arkplass.left - px(visning.ark).left,
+          top: bildeplass.top + arkplass.top - px(visning.ark).top,
+        }
+      : bildeplass
   const utsnittplass = oppsett ? px(oppsett.utsnitt) : null
   const kant = skriverkant(visArk ? 1 : forstørrelse) * skala
   /** Feltene på det felles arket som vises, i millimeter på arket. */
   const arkfelt =
     visArk && fellesArk
       ? arkNøkler.map((n, k) => {
-          const p = feltplass(fellesArk, arkStart + k)
-          const f = feltstørrelse(fellesArk, arkStart + k)
+          const p = feltplass(fellesArk, k)
+          const f = feltstørrelse(fellesArk, k)
           return { n, boks: { minX: p.x, minY: p.y, maxX: p.x + f.bredde, maxY: p.y + f.høyde } }
         })
       : []
-  const arktittel = antallArk > 1 ? `ark ${Math.floor(arkStart / perArk(fellesArk!)) + 1} av ${antallArk}` : 'hele arket'
+  const arktittel = antallArk > 1 ? `ark ${arkNr + 1} av ${antallArk}` : 'hele arket'
   const helarkplass = visArk && fellesArk ? px({ minX: 0, minY: 0, maxX: fellesArk.bredde, maxY: fellesArk.høyde }) : null
 
   const statusPerNøkkel = useMemo(() => {
@@ -2218,12 +1999,12 @@ export function Utskriftsmodus({
         continue
       }
       ut.set(n, {
-        tekst: `${målestokkTekst(v.målestokk)} · ${v.felt ? `felt ${mm(o.papir.bredde)}×${mm(o.papir.høyde)} mm` : v.papir === 'utsnitt' ? `${mm(o.papir.bredde)}×${mm(o.papir.høyde)} mm` : PAPIRNAVN[v.papir]}${v.midt ? ' · flyttet' : ''}`,
+        tekst: `${målestokkTekst(v.målestokk)} · ${v.felt ? `felt ${mm(o.papir.bredde)}×${mm(o.papir.høyde)} mm` : v.papir === 'utsnitt' ? `${mm(o.papir.bredde)}×${mm(o.papir.høyde)} mm` : PAPIRNAVN[v.papir]}${fellesArk && v.egetArk ? ' · eget ark' : ''}${v.midt ? ' · flyttet' : ''}`,
         passer: o.passer,
       })
     }
     return ut
-  }, [valgPerNøkkel, oppsettPerNøkkel])
+  }, [valgPerNøkkel, oppsettPerNøkkel, fellesArk])
   const status = (n: string) => {
     const s = statusPerNøkkel.get(n) ?? { tekst: 'Ingen poster', passer: false }
     // Et dreid, speilvendt eller rundt kart har løypa et annet sted på arket.
@@ -2431,6 +2212,10 @@ export function Utskriftsmodus({
             )}
           </svg>
           <div ref={feltkopiRef} className="utskrift-feltkopi" aria-hidden="true" />
+          {/* Layouten på arket står over kartet som dras i et felt. */}
+          {bildeplass && (
+            <canvas ref={layoutlerret} className="utskrift-bilde" style={{ ...bildeplass, visibility: 'hidden' }} />
+          )}
           {/* Et trykk på et felt åpner løypa som står der; med «Flytt kartet»
               dras kartet i feltet. */}
           {arkfelt.map(({ n, boks }) => (
@@ -2509,7 +2294,7 @@ export function Utskriftsmodus({
               <canvas ref={lerret} className="utskrift-bilde" style={bildeplass} />
               {/* Mens kartet dras under layouten: kartet flytter seg, layouten står. */}
               <canvas ref={kartlerret} className="utskrift-bilde" style={{ ...bildeplass, visibility: 'hidden' }} />
-              <canvas ref={layoutlerret} className="utskrift-bilde" style={{ ...bildeplass, visibility: 'hidden' }} />
+              <canvas ref={layoutlerret} className="utskrift-bilde" style={{ ...layoutplass, visibility: 'hidden' }} />
             </>
           )}
           <svg
@@ -2729,7 +2514,8 @@ export function Utskriftsmodus({
           nøkkel="utskrift.samle"
           tittel="Løyper per ark"
           sammendrag={
-            !samle ? 'Én løype' : samle.oppsett ? `${samle.oppsett}, ${samle.ark.toUpperCase()}` : samlenavn(samle)
+            (!samle ? 'Én løype' : samle.oppsett ? `${samle.oppsett}, ${samle.ark.toUpperCase()}` : samlenavn(samle)) +
+            (fordeling.some((a) => a.eget) ? `, ${fordeling.filter((a) => a.eget).length} på eget ark` : '')
           }
           overskrift=""
         >
@@ -2797,6 +2583,27 @@ export function Utskriftsmodus({
             Arkmalen «{samle.oppsett}» finnes ikke på denne enheten. Velg en annen.
           </p>
         )}
+        {fellesArk && iRekkefølge.length > 1 && (
+          <fieldset className="strekgrupper" disabled={jobber} data-omvisning="eget-ark">
+            <legend>Eget ark</legend>
+            <p className="hjelp">
+              Kryss av for løypene som skal ha et helt ark for seg, som en lang løype når de
+              korte deler ark. Den får arket du velger for den under «Ark og målestokk».
+            </p>
+            <div className="avkryssliste">
+              {iRekkefølge.map((n) => (
+                <label key={n} className="avkryss">
+                  <input
+                    type="checkbox"
+                    checked={egetArkFor(n)}
+                    onChange={(e) => endre(n, { egetArk: e.target.checked ? true : undefined })}
+                  />
+                  <span>{navnPå(n)}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
         {samle && !samle.oppsett && fellesArk && felt && (
           <>
             <div className="felt">
@@ -2812,7 +2619,7 @@ export function Utskriftsmodus({
               </select>
             </div>
             <p className="hjelp">
-              Hver avkryssede løype eller del får et felt på {mm(felt.bredde)} × {mm(felt.høyde)} mm
+              Hver avkryssede løype eller del uten eget ark får et felt på {mm(felt.bredde)} × {mm(felt.høyde)} mm
               på et ark på {mm(fellesArk.bredde)} × {mm(fellesArk.høyde)} mm, i rekkefølgen
               i lista. Delene ved et kartbytte havner dermed ved siden av hverandre.
               Forhåndsvisningen viser hele arket; trykk på et felt for å åpne løypa der.
@@ -2823,7 +2630,7 @@ export function Utskriftsmodus({
       </section>
 
       <section className="utskrift-bolk">
-        <h2>{samle ? 'Målestokk' : 'Ark og målestokk'} · {navnPå(aktiv)}</h2>
+        <h2>{iFelt ? 'Målestokk' : 'Ark og målestokk'} · {navnPå(aktiv)}</h2>
         {aktivUtgave &&
           (utgaveskjema?.slag === 'navn' ? (
             <form
@@ -2870,7 +2677,7 @@ export function Utskriftsmodus({
             </p>
           ))}
         <div className="felt-par">
-        {!samle && (
+        {!iFelt && (
           <div className="felt">
             <label htmlFor="utskrift-papir">Ark</label>
             <select
@@ -2920,12 +2727,12 @@ export function Utskriftsmodus({
 
         {oppsett ? (
           <p className={sjekket(aktiv, oppsett).passer ? 'hjelp' : 'advarsel'} role="status">
-            {samle ? 'Feltet' : 'Arket'} blir {mm(oppsett.papir.bredde)} × {mm(oppsett.papir.høyde)} mm.{' '}
+            {iFelt ? 'Feltet' : 'Arket'} blir {mm(oppsett.papir.bredde)} × {mm(oppsett.papir.høyde)} mm.{' '}
             {sjekket(aktiv, oppsett).passer
-              ? valg.papir === 'utsnitt' && !valg.midt && !samle
+              ? valg.papir === 'utsnitt' && !valg.midt && !iFelt
                 ? 'Det er laget akkurat stort nok til løypa.'
                 : 'Løypa får plass.'
-              : plassmelding(sjekket(aktiv, oppsett), valg.målestokk, samle !== null)}
+              : plassmelding(sjekket(aktiv, oppsett), valg.målestokk, iFelt)}
           </p>
         ) : (
           <p className="advarsel" role="status">
@@ -2937,7 +2744,7 @@ export function Utskriftsmodus({
             {forslag && (
               <button disabled={jobber} onClick={() => tilpassMålestokk([aktiv])}>
                 {forslag.målestokk === valg.målestokk
-                  ? `Midtstill løypa ${samle ? 'i feltet' : 'på arket'}`
+                  ? `Midtstill løypa ${iFelt ? 'i feltet' : 'på arket'}`
                   : `Bruk ${målestokkTekst(forslag.målestokk)} — den største som får plass`}
               </button>
             )}
@@ -3003,7 +2810,7 @@ export function Utskriftsmodus({
               ))}
             </div>
             <div className="knapperad">
-              {!samle && !aktivUtgave && plassering}
+              {!iFelt && !aktivUtgave && plassering}
               {valg.midt && (
                 <button disabled={jobber} onClick={() => endre(aktiv, { midt: undefined, lagtVed: undefined, layoutFlytt: undefined })}>
                   Tilbake til midten
@@ -3921,6 +3728,7 @@ export function Utskriftsmodus({
               justering={aktivtTrykk.symboler}
               onEndre={endreSymboler}
               disabled={jobber || Boolean(bundet)}
+              farger={kartfarger}
             />
           </Foldbolk>
         </section>
@@ -4102,10 +3910,11 @@ export function Utskriftsmodus({
         {fellesArk && skalMed.length > 0 && (
           <p className="hjelp" role="status">
             {skalMed.length} {harValgtDeler ? 'felt' : skalMed.length === 1 ? 'løype' : 'løyper'} på{' '}
-            {Math.ceil(skalMed.length / (fellesArk.kolonner * fellesArk.rader))} ark
-            {skalMed.length > fellesArk.kolonner * fellesArk.rader
-              ? ' — skriv ut tosidig for å få dem på hver sin side.'
-              : '.'}
+            {fordeling.length} ark
+            {fordeling.some((a) => a.eget)
+              ? ` (${fordeling.filter((a) => a.eget).length} for seg)`
+              : ''}
+            {fordeling.length > 1 ? ' — skriv ut tosidig for å få dem på hver sin side.' : '.'}
           </p>
         )}
         {filformat === 'pdf' && !fellesArk && skalMed.length > 1 && (
@@ -4447,62 +4256,4 @@ export function Utskriftsmodus({
       </div>
     </Portal>
   )
-}
-
-/** Grensene for en målestokk skrevet inn for hånd. */
-const MINSTE_NEVNER = 500
-const STØRSTE_NEVNER = 100000
-
-/**
- * Feltet for en målestokk som ikke står i lista, f.eks. 1:6 500 for å få
- * løypa akkurat inn på arket. Verdien tas i bruk så snart den er gyldig.
- */
-function EgenMålestokk({
-  verdi,
-  disabled,
-  onEndre,
-}: {
-  verdi: number
-  disabled: boolean
-  onEndre: (målestokk: number) => void
-}) {
-  const [tekst, setTekst] = useState(String(verdi))
-  // Følger med når målestokken settes et annet sted, som av forslaget under.
-  const [sist, setSist] = useState(verdi)
-  if (verdi !== sist) {
-    setSist(verdi)
-    setTekst(String(verdi))
-  }
-  const tall = Number(tekst.replace(/\s/g, ''))
-  const gyldig = Number.isInteger(tall) && tall >= MINSTE_NEVNER && tall <= STØRSTE_NEVNER
-  return (
-    <div className="felt">
-      <label htmlFor="utskrift-egen-målestokk">Egen målestokk, 1:</label>
-      <input
-        id="utskrift-egen-målestokk"
-        type="text"
-        inputMode="numeric"
-        value={tekst}
-        disabled={disabled}
-        aria-invalid={!gyldig}
-        onChange={(e) => {
-          setTekst(e.target.value)
-          const n = Number(e.target.value.replace(/\s/g, ''))
-          if (Number.isInteger(n) && n >= MINSTE_NEVNER && n <= STØRSTE_NEVNER && n !== verdi) {
-            setSist(n)
-            onEndre(n)
-          }
-        }}
-      />
-      {!gyldig && (
-        <p className="advarsel" role="status">
-          Skriv et helt tall mellom {MINSTE_NEVNER} og {STØRSTE_NEVNER}.
-        </p>
-      )}
-    </div>
-  )
-}
-
-function rect(p: { left: number; top: number; width: number; height: number }) {
-  return { x: p.left, y: p.top, width: p.width, height: p.height }
 }

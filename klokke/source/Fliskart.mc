@@ -26,7 +26,7 @@ using Toybox.WatchUi;
 
 // Flisene i minnet, og hentingen av dem. Én om gangen, som bildene rundt
 // postene: Bluetooth-røret er smalt.
-(:bitmapNy)
+(:fliser)
 class Kartfliser {
 
     // Så mange fliser holdes i minnet. En flis med 64 farger er 16 kB.
@@ -64,6 +64,11 @@ class Kartfliser {
 
     var henter as Lang.String or Null = null;
     var henterSiden as Lang.Number = 0;
+    // Hvilken av de to svarmetodene kallet som er ute, svarer til. Byttes når
+    // et kall gis opp, så et svar som kommer for sent, ikke tas for svaret på
+    // det neste: det ville tegnet radene til en annen flis inn i denne.
+    // Kartbilder har ikke det samme: klokkene med 128 kB har ikke plass til det.
+    var runde as Lang.Boolean = false;
     var spurtFra as Lang.Number = 0;
     var radPerDel as Lang.Number = RADER_PER_DEL;
     var ventende as Lang.Dictionary or Null = null;
@@ -109,6 +114,8 @@ class Kartfliser {
     }
 
     function avbryt() as Void {
+        // Er et kall ute, hører svaret til flisa som nå gis opp.
+        runde = !runde;
         henter = null;
         lerret = null;
         rader = null;
@@ -231,8 +238,26 @@ class Kartfliser {
                 :headers => { "Authorization" => "Bearer " + k },
                 :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
             },
-            method(:onSvar)
+            runde ? method(:onSvarB) : method(:onSvarA)
         );
+    }
+
+    function onSvarA(
+        svarkode as Lang.Number,
+        data as Lang.Dictionary or Lang.String or PersistedContent.Iterator or Null
+    ) as Void {
+        if (!runde) {
+            onSvar(svarkode, data);
+        }
+    }
+
+    function onSvarB(
+        svarkode as Lang.Number,
+        data as Lang.Dictionary or Lang.String or PersistedContent.Iterator or Null
+    ) as Void {
+        if (runde) {
+            onSvar(svarkode, data);
+        }
     }
 
     function onSvar(
@@ -398,7 +423,7 @@ class Kartfliser {
 
 // Flisene i minnet lever videre når kartet lukkes, så de ikke hentes på
 // nytt hver gang du blar tilbake til det.
-(:bitmapNy)
+(:fliser)
 module Fliskart {
     var fliser as Kartfliser or Null = null;
 
@@ -412,7 +437,7 @@ module Fliskart {
 
 // O-kartet rundt deg. `lop` er kartet i et klokkeløp, med løypa tegnet inn;
 // ellers postene i postutsettingen.
-(:bitmapNy)
+(:fliser)
 class FlisKartView extends WatchUi.View {
 
     // Så langt (i kartets piksler) du kan flytte deg før lerretet limes på
@@ -758,8 +783,8 @@ class FlisKartView extends WatchUi.View {
         var neste = Lop.start > 0 ? forste + Lop.neste : (sp != null ? 0 : -1);
         dc.setColor(LILLA, Graphics.COLOR_TRANSPARENT);
         dc.setPenWidth(3);
-        // Strekkene, kortet inn ved ringene.
-        for (var i = 1; i < punkter.size(); i++) {
+        // Strekkene, kortet inn ved ringene. I poengløype er rekkefølgen fri, så strekk tegnes ikke.
+        for (var i = 1; !Lop.erPoeng() && i < punkter.size(); i++) {
             var a = punkter[i - 1];
             var b = punkter[i];
             if (a == null || b == null) {
@@ -837,7 +862,7 @@ class FlisKartView extends WatchUi.View {
 
 // Kartet i postutsettingen, skjerm 2 (Sider.mc): START bytter mellom
 // kursen opp og kartets opp, OPP og NED blar som på de andre skjermene.
-(:bitmapNy)
+(:fliser)
 class FlisKartDelegate extends SideDelegate {
 
     var view as FlisKartView;
@@ -858,7 +883,7 @@ class FlisKartDelegate extends SideDelegate {
 }
 
 // Kartet i klokkeløpet, åpnet fra løpemenyen. BACK lukker.
-(:bitmapNy)
+(:fliser)
 class FlisLopDelegate extends WatchUi.BehaviorDelegate {
 
     var view as FlisKartView;
@@ -881,7 +906,7 @@ class FlisLopDelegate extends WatchUi.BehaviorDelegate {
 
 // Om o-kartet i fliser kan vises: klokka kan dreie et bilde, og serveren
 // har flisene — til løpet (`lop`) eller til arrangementet.
-(:bitmapNy)
+(:fliser)
 function harFlisKart(lop as Lang.Boolean) as Lang.Boolean {
     if (lop) {
         return Lop.kart != null;
@@ -890,13 +915,13 @@ function harFlisKart(lop as Lang.Boolean) as Lang.Boolean {
     return k != null && (k as Lang.Dictionary).hasKey("fv");
 }
 
-(:bitmapGammel)
+(:ikkeFliser)
 function harFlisKart(lop as Lang.Boolean) as Lang.Boolean {
     return false;
 }
 
 // Viser o-kartet: skjerm 2 i postutsettingen, eller over løpeskjermen.
-(:bitmapNy)
+(:fliser)
 function visFlisKart(lop as Lang.Boolean, overgang as WatchUi.SlideType) as Void {
     var kart = new FlisKartView(lop);
     if (lop) {
@@ -906,6 +931,6 @@ function visFlisKart(lop as Lang.Boolean, overgang as WatchUi.SlideType) as Void
     }
 }
 
-(:bitmapGammel)
+(:ikkeFliser)
 function visFlisKart(lop as Lang.Boolean, overgang as WatchUi.SlideType) as Void {
 }
