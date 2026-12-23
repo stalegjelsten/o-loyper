@@ -19,6 +19,9 @@ export default defineConfig({
   test: {
     // jsdom overalt: løypeparsingen bruker DOMParser, og komponentene DOM.
     environment: 'jsdom',
+    // Nyere Node har sin egen localStorage, som er tom uten en fil og skygger
+    // for den i jsdom. Uten den er testene like på alle Node-versjoner, også CI.
+    execArgv: ['--no-experimental-webstorage'],
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     // Serveren testes i samme kjøring. Den er ren Node og setter sitt eget

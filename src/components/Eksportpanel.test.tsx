@@ -66,6 +66,8 @@ function oppsett(over: Partial<EksportpanelProps> = {}) {
 const knapp = (navn: RegExp) => screen.getByRole('button', { name: navn })
 
 beforeEach(() => {
+  // Åpne bolker og valg huskes på enheten, og skal ikke følge med til neste test.
+  localStorage.clear()
   // jsdom har ingen nedlastingsmappe, og `click()` på en lenke med `download`
   // ville forsøkt å navigere. Det er selve blob-en og filnavnet som er verdt å
   // sjekke, og de går gjennom disse to.
