@@ -15,7 +15,7 @@ const post = (id: string, code?: string, kind: 'normal' | 'start' = 'normal') =>
 function arrangement(over: Partial<EventData> = {}): EventData {
   return {
     title: 'Sommercup',
-    mapFile: 'vestheiene.ocd',
+    mapFile: 'heimby.ocd',
     mapScale: 10000,
     controls: [post('c1', '31'), post('c2', '100'), post('c3', '32')],
     courses: [

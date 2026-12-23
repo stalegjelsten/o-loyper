@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { lagPng } from './lagPng.ts'
+import { lagJpeg } from '../../src/test/jpeg.ts'
 import type { Annotation } from '../../src/lib/annotations.ts'
 import type { Oppgave } from '../../src/lib/oppgaver.ts'
 import type { ControlStatus } from '../../src/lib/types.ts'
@@ -181,7 +182,7 @@ describe('konfig', () => {
     // den kjenner igjen som «ingen adresse oppgitt».
     expect(await be('GET', '/api/konfig')).toEqual({
       status: 200,
-      body: { serverUrl: null, arrangørsystem: true },
+      body: { serverUrl: null, arrangørsystem: true, eksternTjeneste: false },
     })
   })
 
@@ -192,7 +193,7 @@ describe('konfig', () => {
     )
     expect(svar).toEqual({
       status: 200,
-      body: { serverUrl: 'https://loyper.klubb.no', arrangørsystem: false },
+      body: { serverUrl: 'https://loyper.klubb.no', arrangørsystem: false, eksternTjeneste: false },
     })
   })
 
@@ -489,7 +490,7 @@ describe('revisjoner og filer', () => {
     eventId: EVENT_ID,
     kind: 'kart' as const,
     n: 1,
-    fileName: 'Vestheiene_2009.ocd',
+    fileName: 'Heimby_2009.ocd',
     at: '2026-07-01T10:00:00.000Z',
     byteLength: 4,
   }
@@ -1260,6 +1261,22 @@ describe('trinnoppsettet', () => {
     await be('POST', '/api/events', { id: 'ev-trinn', shareCode: KODE, title: 'Sommercup 4', eventDate: '2026-08-01' })
     expect((await be('PUT', `/api/events/${KODE}`, { trinnoppsett: { steg: ['tidtaking'] } })).status).toBe(400)
     expect((await be('PUT', `/api/events/${KODE}`, { trinnoppsett: 'alle' })).status).toBe(400)
+  })
+})
+
+describe('serien', () => {
+  it('tas vare på fra appen, vaskes, blir stående ved en vanlig synk, og null tar den bort', async () => {
+    await be('POST', '/api/events', { id: 'ev-serie', shareCode: KODE, title: 'Tirsdag 1', eventDate: '2026-08-04' })
+    expect((await be('GET', `/api/events/${KODE}`)).body.serie).toBeNull()
+
+    const satt = await be('PUT', `/api/events/${KODE}`, { serie: '  Tirsdagstreninger   høst ' })
+    expect(satt.status).toBe(200)
+    expect(satt.body.serie).toBe('Tirsdagstreninger høst')
+    expect((await be('PUT', `/api/events/${KODE}`, { title: 'Tirsdag 1' })).body.serie).toBe(
+      'Tirsdagstreninger høst',
+    )
+    expect((await be('PUT', `/api/events/${KODE}`, { serie: null })).body.serie).toBeNull()
+    expect((await be('PUT', `/api/events/${KODE}`, { serie: 3 })).status).toBe(400)
   })
 })
 
@@ -2267,14 +2284,42 @@ describe('vedlegg på kommentarer', () => {
 
 describe('klubbprofilen', () => {
   it('gir profilen fra mappa, eller null uten', async () => {
-    expect((await be('GET', '/api/klubbprofil')).body).toEqual({ profil: null })
+    expect((await be('GET', '/api/klubbprofil')).body).toEqual({ profil: null, kilde: null, harMappe: false, kanStyre: true })
     const profilmappe = join(mappe, 'klubbprofil')
     mkdirSync(profilmappe)
     writeFileSync(join(profilmappe, 'klubbprofil.json'), JSON.stringify({ kortnavn: 'HOK', farger: ['#c52845'] }))
     const svar = await medOppsett({ klubbprofil: profilmappe }, '/api/klubbprofil')
     expect(svar.body).toEqual({
-      profil: { kortnavn: 'HOK', navn: null, farger: ['#c52845'], merke: null, nordpil: null, logoer: [], utskrift: [] },
+      profil: { kortnavn: 'HOK', navn: null, farger: ['#c52845'], merke: null, nordpil: null, logoer: [], godkjenningsmerker: [], utskrift: [] },
+      kilde: 'mappe',
+      harMappe: true,
+      kanStyre: true,
     })
+
+    // En profil lagret i appen går foran mappa, til den tas bort.
+    const oppsett = { klubbprofil: profilmappe }
+    const ny = { kortnavn: 'NY', farger: [], logoer: [], utskrift: [{ navn: 'Trening', lilla: 'blandet', løypefarge: '0.5,1,0,0' }] }
+    const lagret = await medOppsett(oppsett, '/api/klubbprofil', { method: 'PUT', body: ny })
+    expect(lagret.body).toMatchObject({
+      profil: { kortnavn: 'NY', utskrift: [{ navn: 'Trening', lilla: 'blandet', løypefarge: '0.5,1,0,0' }] },
+      kilde: 'app',
+      harMappe: true,
+    })
+    expect((await medOppsett(oppsett, '/api/klubbprofil')).body.profil.kortnavn).toBe('NY')
+    const tatt = await medOppsett(oppsett, '/api/klubbprofil', { method: 'DELETE' })
+    expect(tatt.body).toMatchObject({ profil: { kortnavn: 'HOK' }, kilde: 'mappe' })
+  })
+
+  it('avviser en profil der noe ville falt bort', async () => {
+    for (const gal of [
+      {},
+      { kortnavn: 'A', farger: ['rød'] },
+      { kortnavn: 'A', utskrift: [{ navn: 'Lik' }, { navn: 'Lik' }] },
+      { kortnavn: 'A', merke: { navn: 'm', format: 'png', data: '<x>', forhold: 1 } },
+    ]) {
+      expect((await be('PUT', '/api/klubbprofil', gal)).status).toBe(400)
+    }
+    expect((await be('GET', '/api/klubbprofil')).body.profil).toBeNull()
   })
 })
 
@@ -3063,6 +3108,68 @@ describe('klokkeløp', () => {
       expect(eksport.kart).toEqual({ bredde: 3000, hoyde: 2000, hjorner: HJØRNER })
     })
 
+    /** Laster opp et løypebilde som appen gjør det: rått JPEG, merket og hjørnene i adressen. */
+    async function lastOppLøypebilde(
+      løype: string,
+      jpeg: Uint8Array,
+      felt: { fv?: string; hjorner?: unknown; type?: string } = {},
+    ): Promise<{ status: number; body: any }> {
+      const q = new URLSearchParams({ fv: felt.fv ?? 'l1', hjorner: JSON.stringify(felt.hjorner ?? HJØRNER) })
+      const svar = await fetch(`${base}/api/events/${KODE}/loypebilder/${encodeURIComponent(løype)}?${q}`, {
+        method: 'PUT',
+        headers: { cookie: GODKJENT, 'Content-Type': felt.type ?? 'image/jpeg' },
+        body: new Blob([jpeg as Uint8Array<ArrayBuffer>]),
+      })
+      const tekst = await svar.text()
+      return { status: svar.status, body: tekst ? JSON.parse(tekst) : null }
+    }
+
+    it('gir løypebildene i eksporten av løpet når appen har lastet dem opp', async () => {
+      const løp = await lagLøp()
+      const sti = `/api/klokkelop/${løp.kode}/eksport/loyper/A.jpg`
+      expect((await medNøkkel(sti)).status).toBe(404)
+      expect((await be('GET', `/api/events/${KODE}/loypebilder`)).body).toEqual({ loyper: {} })
+      let eksport = await (await medNøkkel(`/api/klokkelop/${løp.kode}/eksport`)).json()
+      expect(eksport.loyper[0]).not.toHaveProperty('bilde')
+
+      const bilde = lagJpeg(3000, 2000)
+      // Det som ikke kan være et løypebilde, avvises.
+      expect((await lastOppLøypebilde('A', bilde, { type: 'application/octet-stream' })).status).toBe(415)
+      expect((await lastOppLøypebilde('A', lagPng(1, 1, new Uint8Array(4)))).status).toBe(400)
+      expect((await lastOppLøypebilde('A', lagJpeg(8193, 10))).status).toBe(400)
+      expect((await lastOppLøypebilde('A', bilde, { fv: 'ikke gyldig' })).status).toBe(400)
+      expect((await lastOppLøypebilde('A', bilde, { hjorner: { ...HJØRNER, se: [10, 10] } })).status).toBe(400)
+      expect((await lastOppLøypebilde('A.b', bilde)).status).toBe(400)
+
+      expect(await lastOppLøypebilde('A', bilde)).toEqual({ status: 200, body: { fv: 'l1', bredde: 3000, hoyde: 2000 } })
+      expect((await be('GET', `/api/events/${KODE}/loypebilder`)).body).toEqual({ loyper: { A: 'l1' } })
+
+      const svar = await medNøkkel(sti)
+      expect(svar.status).toBe(200)
+      expect(svar.headers.get('content-type')).toBe('image/jpeg')
+      expect(new Uint8Array(await svar.arrayBuffer())).toEqual(bilde)
+      // Bare tjenesten, og bare løypene i løpet.
+      expect((await medNøkkel(sti, { cookie: GODKJENT })).status).toBe(403)
+      expect((await medNøkkel(`/api/klokkelop/${løp.kode}/eksport/loyper/B.jpg`)).status).toBe(404)
+      expect((await medNøkkel(`/api/klokkelop/${løp.kode}/eksport/loyper/A`)).status).toBe(404)
+
+      eksport = await (await medNøkkel(`/api/klokkelop/${løp.kode}/eksport`)).json()
+      expect(eksport.loyper[0].bilde).toEqual({ bredde: 3000, hoyde: 2000, hjorner: HJØRNER })
+      expect(eksport.loyper[1]).not.toHaveProperty('bilde')
+      // Feltet er valgfritt; versjonen står.
+      expect(eksport.versjon).toBe(1)
+
+      // Et nytt bilde av samme løype erstatter det gamle.
+      const nytt = lagJpeg(1500, 1000)
+      expect((await lastOppLøypebilde('A', nytt, { fv: 'l2' })).status).toBe(200)
+      expect(new Uint8Array(await (await medNøkkel(sti)).arrayBuffer())).toEqual(nytt)
+      expect((await be('GET', `/api/events/${KODE}/loypebilder`)).body).toEqual({ loyper: { A: 'l2' } })
+
+      // En løype som ikke finnes lenger, slettes.
+      expect((await be('DELETE', `/api/events/${KODE}/loypebilder/A`)).status).toBe(204)
+      expect((await medNøkkel(sti)).status).toBe(404)
+    })
+
     it('gir sporet til et resultat som GPX', async () => {
       const { kodKlokkebit } = await import('../../src/lib/lopsspor.ts')
       const løp = await lagLøp()
@@ -3163,6 +3270,17 @@ describe('klokkeløp', () => {
         const bilde = await medNøkkel(`/api/tjeneste/eventor/4711/arrangementer/${KODE}/arkivkart.jpg`)
         expect(bilde.status).toBe(200)
         expect(Buffer.from(await bilde.arrayBuffer())).toEqual(JPEG)
+
+        // Løypebildet, når appen har lastet det opp.
+        const løypebilde = `/api/tjeneste/eventor/4711/arrangementer/${KODE}/loyper/A.jpg`
+        expect((await medNøkkel(løypebilde)).status).toBe(404)
+        const jpeg = lagJpeg(1200, 800)
+        expect((await lastOppLøypebilde('A', jpeg)).status).toBe(200)
+        const [a] = await liste('4711')
+        expect(a.loyper[0].bilde).toEqual({ bredde: 1200, hoyde: 800, hjorner: HJØRNER })
+        const svar = await medNøkkel(løypebilde)
+        expect(svar.status).toBe(200)
+        expect(new Uint8Array(await svar.arrayBuffer())).toEqual(jpeg)
       })
 
       it('gir klokkeløpene der personen har et resultat, på Eventor-ID-en eller navnet', async () => {
@@ -3215,9 +3333,11 @@ describe('klokkeløp', () => {
         await be('PUT', `/api/events/${KODE}/arkivkart`, {
           fv: 'a1', bredde: 3000, hoyde: 1500, omrade: OMRÅDE, hjorner: HJØRNER, jpeg: JPEG.toString('base64'),
         })
+        expect((await lastOppLøypebilde('A', lagJpeg(10, 10))).status).toBe(200)
         for (const personId of ['4712', '4713', '99999', 'ikke-et-tall']) {
           expect(await liste(personId)).toEqual([])
           expect((await medNøkkel(`/api/tjeneste/eventor/${personId}/arrangementer/${KODE}/arkivkart.jpg`)).status).toBe(404)
+          expect((await medNøkkel(`/api/tjeneste/eventor/${personId}/arrangementer/${KODE}/loyper/A.jpg`)).status).toBe(404)
         }
         // Bare tjenesten.
         expect((await medNøkkel('/api/tjeneste/eventor/4711/arrangementer', { cookie: GODKJENT })).status).toBe(403)
@@ -3226,6 +3346,101 @@ describe('klokkeløp', () => {
         store.leggIPapirkurven(EVENT_ID, 'test')
         expect(await liste('4711')).toEqual([])
       })
+    })
+  })
+
+  describe('treningsbiblioteket', () => {
+    const HJØRNER = { nw: [59.91, 10.69], ne: [59.91, 10.71], se: [59.89, 10.71], sw: [59.89, 10.69] }
+
+    async function hent(sti: string, cookie: string | null = GODKJENT) {
+      return fetch(`${base}${sti}`, { headers: cookie ? { cookie } : {} })
+    }
+
+    it('legges ut fra løpet, blir privat, og gis til klubben med løypebildene', async () => {
+      const løp = await lagLøp({ offentlig: true })
+      expect((await be('GET', '/api/bibliotek')).body).toEqual({ treninger: [] })
+
+      // Ugyldig valg avvises.
+      expect((await be('PATCH', `/api/events/${KODE}/klokkelop/${løp.id}`, { bibliotek: 'ja' })).status).toBe(400)
+
+      const lagt = await be('PATCH', `/api/events/${KODE}/klokkelop/${løp.id}`, {
+        bibliotek: { beskrivelse: '  Start ved klubbhuset. ' },
+      })
+      expect(lagt.status).toBe(200)
+      expect(lagt.body.bibliotek.beskrivelse).toBe('Start ved klubbhuset.')
+      expect(lagt.body.offentlig).toBe(false)
+      const lagtUt = lagt.body.bibliotek.lagtUt
+      expect(typeof lagtUt).toBe('number')
+
+      // Bildet av løype A, som appen laster det opp.
+      const q = new URLSearchParams({ fv: 'l1', hjorner: JSON.stringify(HJØRNER) })
+      const opp = await fetch(`${base}/api/events/${KODE}/loypebilder/A?${q}`, {
+        method: 'PUT',
+        headers: { cookie: GODKJENT, 'Content-Type': 'image/jpeg' },
+        body: new Blob([lagJpeg(2480, 3508) as Uint8Array<ArrayBuffer>]),
+      })
+      expect(opp.status).toBe(200)
+
+      const liste = (await be('GET', '/api/bibliotek')).body.treninger
+      expect(liste).toHaveLength(1)
+      expect(liste[0]).toMatchObject({
+        kode: løp.kode,
+        tittel: 'Trening tirsdag',
+        beskrivelse: 'Start ved klubbhuset.',
+        lagtUt,
+        antall: 0,
+      })
+      expect(liste[0].løyper).toEqual([
+        { id: 'A', navn: 'A', lengde: 2300, poster: 3, ark: { bredde: 210, høyde: 297 } },
+        { id: 'B', navn: 'B', lengde: 2300, poster: 3 },
+      ])
+
+      const bilde = await hent(`/api/bibliotek/${løp.kode}/loyper/A.jpg`)
+      expect(bilde.status).toBe(200)
+      expect(bilde.headers.get('content-type')).toBe('image/jpeg')
+      expect((await hent(`/api/bibliotek/${løp.kode}/loyper/B.jpg`)).status).toBe(404)
+      expect((await hent(`/api/bibliotek/${løp.kode}/loyper/X.jpg`)).status).toBe(404)
+
+      const side = await hent(`/bibliotek/${løp.kode}/A`)
+      expect(side.status).toBe(200)
+      const html = await side.text()
+      expect(html).toContain('size: 210mm 297mm')
+      expect(html).toContain(`/api/bibliotek/${løp.kode}/loyper/A.jpg`)
+      expect(side.headers.get('content-security-policy')).toContain('nonce-')
+
+      // Bare for dem som er logget inn.
+      expect((await hent('/api/bibliotek', null)).status).toBe(401)
+      expect((await hent(`/api/bibliotek/${løp.kode}/loyper/A.jpg`, null)).status).toBe(401)
+      expect((await hent(`/bibliotek/${løp.kode}/A`, null)).status).toBe(401)
+
+      // En ny beskrivelse beholder tidspunktet det ble lagt ut.
+      const endret = await be('PATCH', `/api/events/${KODE}/klokkelop/${løp.id}`, { bibliotek: { beskrivelse: 'Ny' } })
+      expect(endret.body.bibliotek).toEqual({ beskrivelse: 'Ny', lagtUt, til: null })
+
+      // Med en sluttdato som er passert, er den borte.
+      const fram = Date.now() + 86_400_000
+      expect((await be('PATCH', `/api/events/${KODE}/klokkelop/${løp.id}`, { bibliotek: { beskrivelse: 'Ny', til: fram } })).body.bibliotek.til).toBe(fram)
+      expect((await be('GET', '/api/bibliotek')).body.treninger[0].til).toBe(fram)
+      expect((await be('PATCH', `/api/events/${KODE}/klokkelop/${løp.id}`, { bibliotek: { beskrivelse: 'Ny', til: 1000 } })).status).toBe(200)
+      expect((await be('GET', '/api/bibliotek')).body.treninger).toEqual([])
+      expect((await hent(`/bibliotek/${løp.kode}/A`)).status).toBe(404)
+      expect((await be('PATCH', `/api/events/${KODE}/klokkelop/${løp.id}`, { bibliotek: { beskrivelse: 'Ny', til: 'snart' } })).status).toBe(400)
+
+      // Tatt ut: borte fra lista, bildene og utskriften.
+      const ute = await be('PATCH', `/api/events/${KODE}/klokkelop/${løp.id}`, { bibliotek: null })
+      expect(ute.body.bibliotek).toBeNull()
+      expect(ute.body.offentlig).toBe(false)
+      expect((await be('GET', '/api/bibliotek')).body.treninger).toEqual([])
+      expect((await hent(`/api/bibliotek/${løp.kode}/loyper/A.jpg`)).status).toBe(404)
+      expect((await hent(`/bibliotek/${løp.kode}/A`)).status).toBe(404)
+    })
+
+    it('står ikke i biblioteket når arrangementet ligger i papirkurven', async () => {
+      const løp = await lagLøp()
+      await be('PATCH', `/api/events/${KODE}/klokkelop/${løp.id}`, { bibliotek: { beskrivelse: '' } })
+      expect((await be('GET', '/api/bibliotek')).body.treninger).toHaveLength(1)
+      store.leggIPapirkurven(EVENT_ID, 'test')
+      expect((await be('GET', '/api/bibliotek')).body.treninger).toEqual([])
     })
   })
 })

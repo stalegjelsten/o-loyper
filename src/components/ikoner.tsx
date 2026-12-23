@@ -51,6 +51,14 @@ export const IkonKnekk = createLucideIcon('ikon-knekk', [
   ['circle', { cx: '12', cy: '6', r: '2.5', fill: 'currentColor', key: 'punkt' }],
 ])
 
+/** Klype-O: strekket fra posten, og omveien om en ekstrapost. */
+export const IkonKlype = createLucideIcon('ikon-klype', [
+  ['path', { d: 'M3 20h18', key: 'strekk' }],
+  ['path', { d: 'M4.5 17 9.5 9.5', key: 'ut' }],
+  ['path', { d: 'm14.5 9.5 5 7.5', key: 'videre' }],
+  ['circle', { cx: '12', cy: '6', r: '3.5', key: 'post' }],
+])
+
 /** Merket løype: stiplet strek. */
 export const IkonMerketLøype = createLucideIcon('ikon-merket-loype', [
   ['path', { d: 'M3 12h3', key: 'a' }],
@@ -110,6 +118,14 @@ export const IkonForbudtRute = createLucideIcon('ikon-forbudt-rute', [
 ])
 
 /** Kryssingsseksjon (710.2): linje langs veg/gjerde med endemerker. */
+/** Tekst langs linje: en bue med bokstaver som følger den. */
+export const IkonLinjetekst = createLucideIcon('ikon-linjetekst', [
+  ['path', { d: 'M3 20c4-6 14-6 18 0', key: 'bue' }],
+  ['path', { d: 'M6 12.5 4.5 9M3.4 10.7l2.9-1.4', key: 'a' }],
+  ['path', { d: 'M10.5 9.5V5M9 5h3', key: 'b' }],
+  ['path', { d: 'M15 9.8 16 5.5M14.6 6l2.8.6', key: 'c' }],
+])
+
 /** Korridor: et belte med to kanter som svinger. */
 export const IkonKorridor = createLucideIcon('ikon-korridor', [
   ['path', { d: 'M3 15c4-9 8 4 12-5 2-4 4-4 6-3', key: 'øvre' }],

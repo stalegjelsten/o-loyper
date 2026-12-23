@@ -194,7 +194,7 @@ describe('mine oppsett', () => {
 
 describe('HOK-oppsettene', () => {
   it('finnes for A4 og A3, stående og liggende, med riktig ark', () => {
-    const hok = STANDARDOPPSETT.filter((o) => o.navn.startsWith('HOK') && o.ark)
+    const hok = STANDARDOPPSETT.filter((o) => o.navn.startsWith('HOK A') && o.ark)
     expect(hok.map((o) => `${o.navn}: ${arknavn(o.ark!)}`)).toEqual([
       'HOK A4 stående: A4 stående',
       'HOK A4 liggende: A4 liggende',
@@ -261,7 +261,7 @@ describe('HOK-oppsettene', () => {
   })
 
   it('gjentar ikke løypenavn og lengde, som står i postbeskrivelsen', () => {
-    for (const o of STANDARDOPPSETT.filter((o) => o.navn.startsWith('HOK') && o.ark)) {
+    for (const o of STANDARDOPPSETT.filter((o) => o.navn.startsWith('HOK A') && o.ark)) {
       const tekster = o.objekter.map((x) => x.tekst ?? '').join(' ')
       expect(tekster).not.toMatch(/\$\((CourseName|CourseLength|ClassList)\)/)
       expect(tekster).toContain('$(EventTitle)')
@@ -271,7 +271,7 @@ describe('HOK-oppsettene', () => {
   })
 
   it('har kartopplysningene og nordpila i tittelfeltet øverst, og ingenting nederst', () => {
-    for (const o of STANDARDOPPSETT.filter((o) => o.navn.startsWith('HOK') && o.ark)) {
+    for (const o of STANDARDOPPSETT.filter((o) => o.navn.startsWith('HOK A') && o.ark)) {
       const ramme: Arkramme = { ark: { minX: 0, minY: 0, maxX: o.ark!.bredde, maxY: o.ark!.høyde }, tilKartMm: 1 }
       const objekter = tilKartobjekter(o, ramme)
       // Kartmillimeter har y oppover: feltet er den hvite firkanten i øvre venstre hjørne.

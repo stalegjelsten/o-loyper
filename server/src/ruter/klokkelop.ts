@@ -12,6 +12,7 @@ import {
   stemplingsposter,
 } from '../../../src/lib/klokkelop.ts'
 import { stemple } from '../../../src/lib/stempling.ts'
+import { lesBibliotekvalg } from '../../../src/lib/bibliotek.ts'
 import { klokkestrekk } from '../../../src/lib/klokkestrekk.ts'
 import { lesKlokkebit, MAKS_KLOKKEBIT, iTidsrekkefølge } from '../../../src/lib/lopsspor.ts'
 import { lesSporbytes } from '../../../src/lib/sporfil.ts'
@@ -78,13 +79,20 @@ export function klokkelopruter(k: Rutekontekst) {
     send(res, 200, { ok: true })
   })
 
-  /** Flytter tidspunktet kartet og sporene kan ses fra: `{ visningFra }`, ms eller `null`. */
+  /**
+   * Endrer ett eller flere valg på løpet: `visningFra` (ms eller `null`),
+   * `opplasting`, `offentlig`, og `bibliotek` (`{ beskrivelse }` legger det i
+   * treningsbiblioteket, `null` tar det ut; se `src/lib/bibliotek.ts`).
+   */
   lukket('PATCH', '/api/events/:kode/klokkelop/:id', async ({ req, res, params }) => {
-    const kropp = await lesJson<{ visningFra?: unknown; opplasting?: unknown; offentlig?: unknown }>(req, 4 * 1024)
+    const kropp = await lesJson<{ visningFra?: unknown; opplasting?: unknown; offentlig?: unknown; bibliotek?: unknown }>(
+      req,
+      8 * 1024,
+    )
     const eventId = krevId(params.kode)
     if (!kropp || typeof kropp !== 'object') throw new HttpFeil(400, 'Ugyldig endring.')
     // Hvert felt for seg; et kall kan endre ett eller flere.
-    const nøkler = ['visningFra', 'opplasting', 'offentlig'].filter((k) => k in kropp)
+    const nøkler = ['visningFra', 'opplasting', 'offentlig', 'bibliotek'].filter((k) => k in kropp)
     if (nøkler.length === 0) throw new HttpFeil(400, 'Ugyldig endring.')
     // Valider alle feltene før noe skrives til basen.
     let opplasting: ReturnType<typeof lesOpplasting>
@@ -102,10 +110,17 @@ export function klokkelopruter(k: Rutekontekst) {
       visningFra = lesVisningFra(kropp.visningFra)
       if (visningFra === undefined) throw new HttpFeil(400, 'Ugyldig tidspunkt.')
     }
+    let bibliotek: ReturnType<typeof lesBibliotekvalg>
+    if ('bibliotek' in kropp) {
+      bibliotek = lesBibliotekvalg(kropp.bibliotek)
+      if (bibliotek === undefined) throw new HttpFeil(400, 'Ugyldig valg for biblioteket.')
+    }
     let løp: ReturnType<Klokkeløplager['settVisningFra']> = null
     if (opplasting) løp = klokkeløp.settOpplasting(eventId, params.id, opplasting)
     if (offentlig !== undefined) løp = klokkeløp.settOffentlig(eventId, params.id, offentlig)
     if ('visningFra' in kropp) løp = klokkeløp.settVisningFra(eventId, params.id, visningFra ?? null)
+    // Sist, siden et løp som legges i biblioteket, blir bare for innloggede.
+    if (bibliotek !== undefined) løp = klokkeløp.settBibliotek(eventId, params.id, bibliotek)
     if (!løp) throw new HttpFeil(404, 'Ukjent løp.')
     send(res, 200, løp)
   })

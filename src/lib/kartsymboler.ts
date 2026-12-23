@@ -329,11 +329,18 @@ const TOALETT: Punkt[][] = (() => {
  *
  * `skala` gjør normmillimeter om til kartfilas millimeter, se `kartMm` i
  * kartnorm.ts: symbolene skal være like store som påtrykket ellers.
+ *
+ * `nord` er hvor nord står på arket, i grader mot klokka fra kartets nord:
+ * når kartet dreies for misvisningen, står piktogrammene, kryssene og
+ * skraveringen rett mot de nye nordlinjene og ikke på skrå med kartet.
+ * Symboler som følger terrenget (kryssingspunktet, kartutdelingen), har sin
+ * egen vinkel og dreies med kartet.
  */
 export function symbolgeometri(
   symbol: Kartsymbol,
   skala: (normMm: number) => number,
   norm: Normmål = ISOM,
+  nord = 0,
 ): Symbolgeometri {
   const ut: Symbolgeometri = { linjer: [], flater: [] }
   const [p] = symbol.punkter
@@ -341,7 +348,8 @@ export function symbolgeometri(
   // Egne størrelser kan gjøre strekene tykkere eller tynnere enn normens.
   const f = norm.strek / STREK
 
-  const vinkel = ((symbol.vinkel ?? 0) * Math.PI) / 180
+  const følgerTerrenget = symbol.art === 'kryssingspunkt' || symbol.art === 'kartutdeling'
+  const vinkel = (((symbol.vinkel ?? 0) + (følgerTerrenget ? 0 : nord)) * Math.PI) / 180
   const cos = Math.cos(vinkel)
   const sin = Math.sin(vinkel)
   const plasser = (form: Punkt[]): Punkt[] =>
@@ -389,10 +397,10 @@ export function symbolgeometri(
       break
     case 'forbudt-rute':
       if (symbol.punkter.length === 1) {
-        ut.linjer.push(...kryss(p, skala(KRYSS), norm.strek))
+        ut.linjer.push(...kryss(p, skala(KRYSS), norm.strek, cos, sin))
       } else {
         for (const q of langsLinja(symbol.punkter, skala(KRYSS_AVSTAND))) {
-          ut.linjer.push(...kryss(q, skala(KRYSS), norm.strek))
+          ut.linjer.push(...kryss(q, skala(KRYSS), norm.strek, cos, sin))
         }
       }
       break
@@ -409,7 +417,7 @@ export function symbolgeometri(
       const ringer = [symbol.punkter, ...(symbol.hull ?? [])]
       const avstand = skala(STENGT_AVSTAND)
       for (const v of [45, -45]) {
-        for (const bit of skravur(ringer, v, avstand)) {
+        for (const bit of skravur(ringer, v + nord, avstand)) {
           ut.linjer.push({ punkter: bit, bredde: STENGT_SKRAVUR * f })
         }
       }
@@ -427,7 +435,7 @@ export function symbolgeometri(
       // Forbudt er krysskravert, farlig bare én vei — slik de skilles i påtrykket.
       const vinkler = symbol.art === 'farlig-område' ? [45] : [45, -45]
       for (const v of vinkler) {
-        for (const bit of skravur(ringer, v, avstand)) {
+        for (const bit of skravur(ringer, v + nord, avstand)) {
           ut.linjer.push({ punkter: bit, bredde: SKRAVUR * f })
         }
       }
@@ -437,10 +445,11 @@ export function symbolgeometri(
   return ut
 }
 
-function kryss(p: Punkt, r: number, bredde: number): { punkter: Punkt[]; bredde: number }[] {
+function kryss(p: Punkt, r: number, bredde: number, cos = 1, sin = 0): { punkter: Punkt[]; bredde: number }[] {
+  const q = (x: number, y: number): Punkt => ({ x: p.x + x * cos - y * sin, y: p.y + x * sin + y * cos })
   return [
-    { punkter: [{ x: p.x - r, y: p.y - r }, { x: p.x + r, y: p.y + r }], bredde },
-    { punkter: [{ x: p.x - r, y: p.y + r }, { x: p.x + r, y: p.y - r }], bredde },
+    { punkter: [q(-r, -r), q(r, r)], bredde },
+    { punkter: [q(-r, r), q(r, -r)], bredde },
   ]
 }
 

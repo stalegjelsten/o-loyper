@@ -17,6 +17,13 @@ import {
   visesFra,
 } from '../../src/lib/klokkelop.ts'
 import type { Klokkekart } from '../../src/lib/klokkekart.ts'
+import {
+  type Bibliotekinfo,
+  type Bibliotekvalg,
+  erÅpent,
+  iBiblioteket,
+  lesBibliotekinfo,
+} from '../../src/lib/bibliotek.ts'
 import type { Passeringer } from '../../src/lib/lopsspor.ts'
 import type { Stempling } from '../../src/lib/stempling.ts'
 
@@ -79,6 +86,7 @@ export class Klokkeløplager {
     | 'alle'
     | 'eventorId'
     | 'brikketider'
+    | 'bibliotek'
     | 'slettBrikke'
     | 'fraKlokka'
     | 'alleResultater'
@@ -112,6 +120,10 @@ export class Klokkeløplager {
     }
     if (!kolonner.some((k) => k.name === 'brikketider')) {
       db.exec('alter table klokkelop add column brikketider text')
+    }
+    // Treningsbiblioteket, se src/lib/bibliotek.ts: Bibliotekinfo som JSON.
+    if (!kolonner.some((k) => k.name === 'bibliotek')) {
+      db.exec('alter table klokkelop add column bibliotek text')
     }
     // Tidligere hadde klokkelop_resultat primærnøkkel bare på `id`, som fikk
     // brikketider fra Eventor (eventor-<personId>) til å kollidere på tvers av løp.
@@ -167,6 +179,10 @@ export class Klokkeløplager {
       offentlig: db.prepare('update klokkelop set offentlig = ? where id = ? and event_id = ?'),
       eventorId: db.prepare('update klokkelop set eventor_id = ? where id = ? and event_id = ?'),
       brikketider: db.prepare('update klokkelop set brikketider = ? where id = ?'),
+      // Et løp i biblioteket er bare for innloggede; tas det ut, står valget.
+      bibliotek: db.prepare(
+        'update klokkelop set bibliotek = ?, offentlig = case when ? is null then offentlig else 0 end where id = ? and event_id = ?',
+      ),
       slettBrikke: db.prepare(`delete from klokkelop_resultat where lop_id = ? and id like 'eventor-%'`),
       alle: db.prepare(
         `select k.*, (select count(*) from klokkelop_resultat r where r.lop_id = k.id) as antall
@@ -210,7 +226,7 @@ export class Klokkeløplager {
     const rad = this.#stmt.påKode.get(kode) as Record<string, unknown> | undefined
     if (!rad) return null
     const løp = tilLøp(rad)
-    return løp.utløper > this.#nå() ? løp : null
+    return erÅpent(løp, this.#nå()) ? løp : null
   }
 
   /** Løpet med koden, også når det er over: resultatene står. */
@@ -282,6 +298,37 @@ export class Klokkeløplager {
     if (this.#stmt.offentlig.run(offentlig ? 1 : 0, id, eventId).changes === 0) return null
     const { eventId: _e, ...løp } = this.finn(id) as LagretKlokkeløp
     return løp
+  }
+
+  /**
+   * Legger løpet i treningsbiblioteket, eller endrer beskrivelsen og
+   * sluttdatoen (`{ beskrivelse, til? }`; uten `til` står den som var), eller
+   * tar det ut (`null`). Tidspunktet det ble lagt ut, står når det endres.
+   */
+  settBibliotek(eventId: string, id: string, valg: Bibliotekvalg | null): Klokkeløp | null {
+    const før = this.finn(id)
+    if (!før || før.eventId !== eventId) return null
+    const til = valg?.til !== undefined ? valg.til : (før.bibliotek?.til ?? null)
+    const info: Bibliotekinfo | null = valg
+      ? { beskrivelse: valg.beskrivelse, lagtUt: før.bibliotek?.lagtUt ?? this.#nå(), til }
+      : null
+    const json = info ? JSON.stringify(info) : null
+    if (this.#stmt.bibliotek.run(json, json, id, eventId).changes === 0) return null
+    const { eventId: _e, ...løp } = this.finn(id) as LagretKlokkeløp
+    return løp
+  }
+
+  /**
+   * Løpene som står i treningsbiblioteket nå (sluttdatoen er ikke passert),
+   * med antall resultater, det nyeste først.
+   */
+  bibliotek(): (LagretKlokkeløp & { antall: number; bibliotek: Bibliotekinfo })[] {
+    const nå = this.#nå()
+    return this.alle()
+      .filter((l): l is LagretKlokkeløp & { antall: number; bibliotek: Bibliotekinfo } =>
+        iBiblioteket(l.bibliotek, nå),
+      )
+      .sort((a, b) => b.bibliotek.lagtUt - a.bibliotek.lagtUt)
   }
 
   /** Løpet i Eventor brikketidene hentes fra. `null`: det som er koblet i arrangørsystemet. */
@@ -513,6 +560,7 @@ function tilLøp(rad: Record<string, unknown>): LagretKlokkeløp {
     offentlig: rad.offentlig === null || rad.offentlig === undefined ? true : Number(rad.offentlig) !== 0,
     eventorId: typeof rad.eventor_id === 'string' && rad.eventor_id ? rad.eventor_id : null,
     brikketider: lesHenting(rad.brikketider),
+    bibliotek: lesBibliotekinfo(rad.bibliotek),
   }
 }
 

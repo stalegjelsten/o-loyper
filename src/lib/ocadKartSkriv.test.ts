@@ -264,9 +264,9 @@ describe.each([9, 10, 11])('skrivKartendringer i OCAD %i', (versjon) => {
 
 /** Ekte kart, når de ligger i prosjektrota. Se .gitignore. */
 const EKTE = [
-  ['OCAD 2018', 'Hæstad Åmland Eidjord 2025 v012.ocd'],
+  ['OCAD 2018', 'testfil kart OCAD 2018.ocd'],
   ['OCAD 9', 'Sandsmyra 2015.ocd'],
-  ['OCAD 10', '2014-11-01 Haestad 10000.ocd'],
+  ['OCAD 10', 'testfil kart OCAD 10.ocd'],
   ['OCAD 11', 'foreid_2011.ocd'],
 ] as const
 

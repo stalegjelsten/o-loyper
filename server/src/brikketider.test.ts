@@ -331,14 +331,14 @@ describe('kildene', () => {
       fetch: (async (url: URL) => {
         kall.push(String(url))
         return String(url).endsWith('/ev-1')
-          ? Response.json({ eventorId: '25192', url: 'https://eventor.orientering.no/Events/Show/25192', lop: 'Cola Cup 3', dato: '2026-12-10' })
+          ? Response.json({ eventorId: '25192', url: 'https://eventor.orientering.no/Events/Show/25192', lop: 'Heimby-cupen 3', dato: '2026-12-10' })
           : Response.json({ feil: 'Ikke koblet.' }, { status: 404 })
       }) as unknown as typeof fetch,
     })!
     expect(await slå('ev-1')).toEqual({
       eventorId: '25192',
       url: 'https://eventor.orientering.no/Events/Show/25192',
-      løp: 'Cola Cup 3',
+      løp: 'Heimby-cupen 3',
       dato: '2026-12-10',
     })
     expect(kall[0]).toBe('http://k/api/loypelegging/eventorlop/ev-1')

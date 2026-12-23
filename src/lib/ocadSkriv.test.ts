@@ -7,11 +7,11 @@ import { parseOcadCourses } from './ocadCourse'
 import { filId } from './postid'
 import type { Control, EventData, Postendring } from './types'
 
-const FIL = resolve(process.cwd(), 'Løypefil Sørlandsgaloppen mellomdistanse.ocd')
+const FIL = resolve(process.cwd(), 'testfil løypefil OCAD 2018.ocd')
 const harFil = existsSync(FIL)
 
 /** Kartfila i repoet: et vanlig kart, uten løyper. */
-const KART = resolve(process.cwd(), 'Vestheiene_2009.ocd')
+const KART = resolve(process.cwd(), 'testfil kart eldre OCAD.ocd')
 
 async function les(buffer: ArrayBuffer): Promise<EventData> {
   return parseOcadCourses(await lesOcad(buffer))

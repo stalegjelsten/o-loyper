@@ -19,6 +19,7 @@ import {
 } from '../lib/avspilling'
 import { mmToSynth } from '../lib/geo'
 import { sporVed, type Tidspunkt } from '../lib/lopsspor'
+import { synligeMinutter } from '../lib/engangsspor'
 import type { OcadMapResult } from '../lib/ocadMap'
 import { dekketAvAvspillingen } from './Avspilling'
 import { settKildedata } from './kartkilde'
@@ -79,22 +80,43 @@ export function useSporlag(
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
+    // Streken står på tvers av sporet: vinkelen er retningen sporet går
+    // (med klokka fra nord i MapLibres rom), og bildet er vannrett.
+    const tidsmerke = (m: Tidsmerke, farge: string): GeoJSON.Feature => {
+      const her = mmToSynth(m.x, m.y, mapData.crs)
+      let vinkel = 0
+      const lengde = Math.hypot(m.dx, m.dy)
+      if (lengde > 0) {
+        const a = MercatorCoordinate.fromLngLat(her)
+        const b = MercatorCoordinate.fromLngLat(
+          mmToSynth(m.x + m.dx / lengde, m.y + m.dy / lengde, mapData.crs),
+        )
+        vinkel = (Math.atan2(b.x - a.x, -(b.y - a.y)) * 180) / Math.PI
+      }
+      return {
+        type: 'Feature',
+        properties: { farge, merke: true, vinkel },
+        geometry: { type: 'Point', coordinates: her },
+      }
+    }
     const tegnet = (liste: readonly Kartspor[], hode: boolean): GeoJSON.FeatureCollection => {
       const features: GeoJSON.Feature[] = []
       for (const s of liste) {
         // Én LineString per segment framfor en MultiLineString: filteret på
         // geometritypen under skal ikke avhenge av hva MapLibre kaller den.
-        for (const seg of s.segmenter) {
-          if (seg.length < 2) continue
+        const linjer = s.biter ?? s.segmenter.map((punkter) => ({ farge: s.farge, punkter }))
+        for (const { farge, punkter } of linjer) {
+          if (punkter.length < 2) continue
           features.push({
             type: 'Feature',
-            properties: { farge: s.farge, hode },
+            properties: { farge, hode, fart: s.biter !== undefined },
             geometry: {
               type: 'LineString',
-              coordinates: seg.map((p) => mmToSynth(p.x, p.y, mapData.crs)),
+              coordinates: punkter.map((p) => mmToSynth(p.x, p.y, mapData.crs)),
             },
           })
         }
+        for (const m of s.minutter ?? []) features.push(tidsmerke(m, s.farge))
         // Der sporet slutter, står en prikk: det er der hen var sist. Under
         // avspillingen er det løperen, og prikken er større.
         const sisteSeg = s.segmenter.at(-1)
@@ -161,25 +183,6 @@ export function useSporlag(
       // Biten begynner der linjene som alt står i kartet, slutter, ikke der
       // de som er på vei slutter: da blir det aldri et hull ved løperen.
       const absolutt = (punkter: readonly Tidspunkt[], t: number) => (valg.felles ? punkter[0].t + t : t)
-      // Streken står på tvers av sporet: vinkelen er retningen sporet går
-      // (med klokka fra nord i MapLibres rom), og bildet er vannrett.
-      const tidsmerke = (m: Tidsmerke, farge: string): GeoJSON.Feature => {
-        const her = mmToSynth(m.x, m.y, mapData.crs)
-        let vinkel = 0
-        const lengde = Math.hypot(m.dx, m.dy)
-        if (lengde > 0) {
-          const a = MercatorCoordinate.fromLngLat(her)
-          const b = MercatorCoordinate.fromLngLat(
-            mmToSynth(m.x + m.dx / lengde, m.y + m.dy / lengde, mapData.crs),
-          )
-          vinkel = (Math.atan2(b.x - a.x, -(b.y - a.y)) * 180) / Math.PI
-        }
-        return {
-          type: 'Feature',
-          properties: { farge, merke: true, vinkel },
-          geometry: { type: 'Point', coordinates: her },
-        }
-      }
       let tegnetT: number | null = null
       const arvet = sporlagetRef.current
       const arvetT = arvet && arvet.spor === avspilling.spor && arvet.felles === valg.felles ? arvet.t : null
@@ -514,4 +517,96 @@ export function useSporlag(
       if (venter) map.off('load', vedLast)
     }
   }, [spor, avspilling, mapData])
+}
+
+/** Et stemplingsmerke i kartet, se lib/stemplingsmerker.ts: i kartets millimeter. */
+export interface Kartstempling {
+  x: number
+  y: number
+  navn: string
+  tid: string
+}
+
+/**
+ * Stemplingsmerkene i en engangsløype på eget kart: en prikk der løperen var
+ * ved stemplingen, med navnet og tiden ved siden av. Kartet har ingen
+ * skrifter, så merkene er elementer over det, som navnelappene i avspillingen.
+ * De slipper trykk og drag gjennom seg, så poster kan legges rett på dem.
+ */
+export function useStemplingsmerker(
+  mapRef: RefObject<MapLibreMap | null>,
+  merker: readonly Kartstempling[] | undefined,
+  mapData: OcadMapResult,
+): void {
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !merker || merker.length === 0) return
+    const lagt = merker.map((m) => {
+      const el = document.createElement('div')
+      el.className = 'stemplingsmerke'
+      const prikk = document.createElement('span')
+      prikk.className = 'stemplingsmerke-prikk'
+      const lapp = document.createElement('span')
+      lapp.className = 'stemplingsmerke-lapp'
+      lapp.textContent = `${m.navn} · ${m.tid}`
+      el.append(prikk, lapp)
+      return new Marker({ element: el, anchor: 'left', offset: [-5, 0], subpixelPositioning: true })
+        .setLngLat(mmToSynth(m.x, m.y, mapData.crs))
+        .addTo(map)
+    })
+    return () => {
+      for (const m of lagt) m.remove()
+    }
+  }, [mapRef, merker, mapData])
+}
+
+/**
+ * Tallet ved minuttmerkene på sporet (`Kartspor.minutter`), der det er plass:
+ * alle når kartet er zoomet inn, ellers hvert femte eller tiende. De slipper
+ * trykk gjennom seg, som stemplingsmerkene.
+ */
+export function useMinuttall(
+  mapRef: RefObject<MapLibreMap | null>,
+  spor: readonly Kartspor[] | undefined,
+  mapData: OcadMapResult,
+): void {
+  useEffect(() => {
+    const map = mapRef.current
+    const minutter = spor?.flatMap((s) => s.minutter ?? []) ?? []
+    if (!map || minutter.length === 0) return
+    const tall = minutter.map((m) => {
+      const el = document.createElement('div')
+      el.className = 'minuttall'
+      el.textContent = `${m.minutt}`
+      el.title = `${m.minutt} minutter`
+      return {
+        minutt: m.minutt,
+        lagt: false,
+        merke: new Marker({ element: el, anchor: 'left', offset: [7, 0], subpixelPositioning: true }).setLngLat(
+          mmToSynth(m.x, m.y, mapData.crs),
+        ),
+      }
+    })
+    const ordne = () => {
+      const synlige = synligeMinutter(
+        tall.map((m) => {
+          const p = map.project(m.merke.getLngLat())
+          return { x: p.x, y: p.y, minutt: m.minutt }
+        }),
+      )
+      for (const m of tall) {
+        const vis = synlige.has(m.minutt)
+        if (vis === m.lagt) continue
+        m.lagt = vis
+        if (vis) m.merke.addTo(map)
+        else m.merke.remove()
+      }
+    }
+    ordne()
+    map.on('moveend', ordne)
+    return () => {
+      map.off('moveend', ordne)
+      for (const m of tall) m.merke.remove()
+    }
+  }, [mapRef, spor, mapData])
 }

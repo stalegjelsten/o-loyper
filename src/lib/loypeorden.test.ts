@@ -11,7 +11,7 @@ const løype = (id: string, name: string): Course => ({
 
 const arrangement = (courses: Course[]): EventData => ({
   title: 'Sommercup',
-  mapFile: 'vestheiene.ocd',
+  mapFile: 'heimby.ocd',
   mapScale: 10000,
   controls: [],
   courses,

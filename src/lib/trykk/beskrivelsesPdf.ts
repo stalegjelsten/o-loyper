@@ -140,12 +140,13 @@ export function beregnBeskrivelsesSider(
       oppføring.kopier === 'fyll' ? perSide : Math.max(0, Math.floor(oppføring.kopier))
     if (kopier === 0) continue
 
-    const antallDeler = løype ? løypedeler(event, løype).length : 1
+    const deler = løype ? løypedeler(event, løype) : []
+    const antallDeler = deler.length || 1
     const baseNavn = løype && oppføring.variant ? `${løype.name} ${oppføring.variant}` : løype?.name
     const navn = !baseNavn
       ? 'Alle poster'
       : oppføring.del !== undefined && oppføring.del !== null && antallDeler > 1
-        ? delNavn(baseNavn, oppføring.del, antallDeler)
+        ? delNavn(baseNavn, oppføring.del, antallDeler, deler[0]?.drag)
         : baseNavn
 
     perLøype.push({

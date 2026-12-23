@@ -10,7 +10,7 @@ import type {
 /**
  * Koordinatsystemer i appen
  * -------------------------
- * Orienteringskart er sjelden georeferert — Vestheiene-kartet har for eksempel
+ * Orienteringskart er sjelden georeferert — et eldre kart kan for eksempel ha
  * bare et lokalt system. Vi holder derfor kartet i sitt eget rom og kobler det
  * til virkeligheten kun der det trengs (GPS-markør, navigasjon).
  *

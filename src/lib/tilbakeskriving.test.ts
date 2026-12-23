@@ -20,7 +20,7 @@ const FIL = `<?xml version="1.0" encoding="utf-8"?>
 <course-scribe-event>
   <event id="1">
     <title>Testløp</title>
-    <map kind="OCAD" scale="10000" absolute-path="C:\\kart\\Vestheiene.ocd">Vestheiene.ocd</map>
+    <map kind="OCAD" scale="10000" absolute-path="C:\\kart\\Heimby.ocd">Heimby.ocd</map>
     <print-area automatic="false" left="29.6" top="165.1" right="252.3" bottom="7.6" />
   </event>
   <control id="10" kind="start">
@@ -74,7 +74,7 @@ describe('skrivPpen', () => {
     expect(post(ev, '12')).toMatchObject({ x: 200, y: 300 })
     expect(ev.courses[0].controlIds).toEqual(['pp:10', 'pp:11', 'pp:12', 'pp:13'])
     expect(text).toContain('<gaps scale="7500">11000111111111111111111111100011</gaps>')
-    expect(text).toContain('absolute-path="C:\\kart\\Vestheiene.ocd"')
+    expect(text).toContain('absolute-path="C:\\kart\\Heimby.ocd"')
     expect(text).toContain('left="29.6"')
   })
 
@@ -293,7 +293,7 @@ describe('skrivTilbake', () => {
 
   const OCAD_FIL = resolve(
     process.cwd(),
-    'Løypefil Sørlandsgaloppen mellomdistanse.ocd',
+    'testfil løypefil OCAD 2018.ocd',
   )
 
   it.skipIf(!existsSync(OCAD_FIL))(

@@ -695,13 +695,31 @@ alle. Panelet for det valgte objektet har en hake for å bytte. Objektene flytte
 og endres med knottene, som postene. De vises bare i løypeleggeren — de hører til
 det trykte kartet, ikke til arbeidet i skogen.
 
-Fire grenser:
+Begrensninger:
 
 - **Bare Purple Pen-filer.** En OCAD-fil kan få postene sine rettet, men ikke nye
   poster og løyper bygd inn. Løypeleggeren sier det når den åpnes.
 - **Løyper med gafling** kan ikke få rekkefølgen endret med pilene: postene
   settes inn og tas ut i treet i postlista (`Strukturliste`), der plassen neste
   post får, er et ledd i grafen (`Innsettingspunkt` i `lib/gafling.ts`).
+- **Tsjekkisk stafett** (`lib/tsjekkisk.ts`) er vanlige løyper med flere
+  starter og mål etter hverandre. Hvordan de er laget av grunnløypa, står i
+  attributtet `layout-czech-relay` på `<course>` til grunnløypa
+  (`lib/tsjekkiskOppsett.ts`): `v` vekslingspunktene, `u` postene som ikke er
+  med i de korte løypene, `t` og `k` fram og tilbake og korte løyper (0/1),
+  `p` starten og målet ved hvert punkt (`post:start:mål`) og `l` løypene
+  (`slag:løype`). Det er ikke prøvd hvordan Purple Pen viser en løype med
+  flere starter.
+- **Dragene i en intervalløype** (`KartbyttePåPost.drag`) står i attributtet
+  `layout-interval` på `<course-control>` til start- og stopp-posten:
+  `exchange`, `text` eller `none`, etter hva postbeskrivelsen viser der.
+  Leddet har ikke `map-exchange`, så Purple Pen viser én hel løype, uten
+  trekanten i ringen. I en OCAD-løypefil finnes de ikke, så løypene gjøres om
+  til Purple Pen-format.
+- **Ekstrapostene i klype-O** (`lib/klypeo.ts`) har ikke noe
+  `<course-control>` og står i attributtet `layout-clothespins` på `<course>`:
+  Purple Pen viser posten, men ikke strekkene til den. I en OCAD-løypefil
+  finnes de ikke, så løypene gjøres om til Purple Pen-format.
 - **Merking og annet påtrykk i terrenget** — snitsling, forbudte områder,
   kryssingspunkter — vises, men tegnes fortsatt i Purple Pen.
 - **Doble linjer og avrundede hjørner** leses og skrives, men tegnes som enkle.
@@ -710,6 +728,32 @@ Fire grenser:
 
 Løypeleggeren viser hele kartet, ikke utsnittet hovedkartet er klippet til: en ny
 post skal kunne stå hvor som helst på det.
+
+### Fylte flater, Noto Sans og arkmalene med skråbånd
+
+**Fylte flater** (`Kartobjekt.art === 'flate'`) er mangekanter i én farge.
+Hver flate får sitt eget lag, over løypetrykket og under teksten i egne farger.
+Purple Pen har ingen fylte flater og avviser slag det ikke kjenner, så i .ppen
+står flaten som én bred linje fram og tilbake over den (`lib/fyltflate.ts`),
+med hjørnene i `layout-fill`, som er det appen leser.
+
+**Noto Sans** (smal, vanlig og fet) følger med som bokstavformer
+(`lib/trykk/skrifter/notoSans.ts`, laget av `scripts/skriftformer.swift`), og
+tegnes som flater både i PDF-en og i kartet. Den blir dermed lik overalt uten
+en fontfil i PDF-en eller på maskinen. Lisensen er SIL OFL
+(`lib/trykk/skrifter/OFL.txt`). `lib/tekstoppsett.ts` regner ut størrelsen,
+grunnlinja og hvor hver linje begynner, også for «Krymp til boksen»
+(`krymp`, `layout-shrink-to-fit`) og plassen i boksen (`juster`).
+
+**Arkmalene med skråbånd** (`lib/arkmalSkrabaand.ts`) bygges av
+klubbprofilen som de andre malene. Nordpila (`lib/nordpil.ts`) tegnes i de to
+klubbfargene. Bredden på feltet øverst til høyre endres i sidespalta
+(`lib/toppfelt.ts`): hvert objekt husker hvilke av punktene sine som følger
+kanten (`Kartobjekt.toppfelt`, `layout-heading-points` i .ppen).
+
+**Klubbfarger i PDF-en.** Layout i egne farger og SVG-bilder er valgt som
+RGB, og skrives som RGB (`Farge.skjermfarge`). Regnet rett fram til CMYK ble
+klubbgrønt til blågrønt. Kartet, løypetrykket og svart er CMYK som før.
 
 ## Kartet som PDF til trykk
 
@@ -1021,6 +1065,21 @@ alltid hva den utledet — målestokk, kartnord og avvik. Stemmer den utledede
 målestokken dårlig med den kartet oppgir, er det et punkt som er målt inn feil,
 og ikke noe appen kan rette opp.
 
+### Georeferering i kartarkivet
+
+Et kart i kartarkivet uten georeferering kan legges inn, men bare for
+administratorene: uten georeferering har det intet omriss i terrenget, og
+serveren gir det ikke til andre (`valgfrittOmriss` i `ruter/kartarkiv.ts`).
+For en OCAD-fil georefereres det i arkivet («Georeferer kartet …»,
+`lib/kartarkivGeoref.ts`): fila tegnes som ett bilde (`overlegg` i
+utskriftsmotoren), og punkter pekes ut i bildet og i et bakgrunnskart med
+`GeorefDialog`. Målestokken står i fila, så transformen er bare dreining og
+flytting (Helmert med fast skala). Origo, grivasjonen og UTM-sonen skrives
+inn i skalaparameteret (streng 1039) i en kopi av fila (`skrivGeoreferering`
+i `lib/ocadKoordinatsystem.ts`; strengen flyttes bakerst i fila om den ikke
+får plass), og kopien byttes inn som en ny fil. Resten av appen ser da et
+vanlig georeferert kart. En OpenOrienteering Mapper-fil georefereres i Mapper.
+
 ### Kalibrering fra flyfoto
 
 Kalibreringen over krever at man står ute i terrenget, på punktet. Den som legger
@@ -1082,6 +1141,51 @@ skal være et valg, ikke noe som skjer stille mens man drar.
 En håndkalibrering står i en annen stilling og måles ikke mot noe: der er
 dreining og målestokk brukerens egne målinger, og de har ingen fasit å bomme på.
 Regelen ligger i `justeringsavvik` i `lib/geo.ts`.
+
+### Misvisningen i utskriften
+
+Et o-kart er tegnet mot magnetisk nord slik den var da kartet ble laget, og
+magnetisk nord flytter seg — i Sør-Norge omtrent 0,15–0,2° østover i året.
+Et kart fra 2005 kan derfor ha nordlinjer som bommer med 2–3° mot et vanlig
+kompass i dag, også om det ble dreid for misvisningen den gangen.
+
+For et georeferert vektorkart regner utskriften ut begge retningene
+(`lib/misvisning.ts`): hvor kartets «opp» peker i terrenget, målt gjennom
+georefereringen der løypene ligger, og hvor magnetisk nord er på løpsdagen
+etter World Magnetic Model 2025. Koeffisientene står i fila, så det trengs
+ikke nett, og regnestykket er prøvd mot NOAAs egne testverdier. Er
+forskjellen minst to grader, sier utskriften fra ved «Lag PDF» til den er
+rettet, og den kan rettes i «Nordlinjer»: kartet og løypa
+dreies på arket med den samme dreiningen treningskartene bruker, kartets egne
+nordlinjer tegnes ikke, og nye tegnes mot magnetisk nord, slik at de står
+parallelt med kanten av arket. Kartfila endres aldri.
+
+De nye linjene står bare der kartet hadde egne. Karttegneren har kuttet
+linjene ved tittelen, tegnforklaringen og utenfor det kartlagte, og hvert
+stykke av de gamle linjene blir et rektangel så bredt som avstanden mellom
+dem. De nye linjene, som går på skrå over de gamle, klippes til rektanglene,
+og står 1 tomme på arket videre i endene, som i hvite felt. Tekst som står
+vannrett i kartet (tittelen, tegnforklaringen, de fleste navnene), dreies
+tilbake om sitt eget anker, så den står vannrett på arket; tekst på skrå,
+som et navn langs en bekk, følger kartet. Avkrysningen «Vannrett tekst i
+kartet står rett på arket» slår det av, og da dreies all tekst med kartet.
+
+Kartsymbolene følger samme regel: det som ikke har fått noen retning, står
+mot nord. Et punktsymbol eller et flatemønster som ikke kan dreies i OCAD
+eller Mapper (uten «Rotatable»), eller som kan, men står på 0°, dreies
+tilbake så det står mot magnetisk nord — en grop, en myrskravur. Et symbol
+karttegneren har gitt en vinkel, følger terrenget og dreies med kartet.
+
+Løypetrykket følger kartet der det hører til terrenget: strekkene,
+trekanten som peker mot første post, ringklippene og kryssingspunktene.
+Det som står mot nord, står mot magnetisk nord, altså rett på arket:
+postnumrene, starttrekanten i «Alle poster» og i poengløyper,
+piktogrammene for drikke, førstehjelp, parkering, informasjon og toalett,
+kryssene for forbudt rute og skraveringen i forbudte og farlige områder.
+
+Modellen er nøyaktig til omtrent en halv grad, og lokale avvik i berggrunnen
+er ikke med. Et kompass med sonebalansering for Nord-Europa endrer ikke
+regnestykket: balanseringen gjelder hvordan nåla heller, ikke retningen.
 
 ## Å finne fram til neste post
 
@@ -1145,8 +1249,8 @@ terreng. Sprintnormen oppgir **6,0 mm ved 1:4 000**, altså 24 meter.
 Skal kartet skrives ut i en større målestokk, forstørres symbolene med samme
 faktor som kartet — 7,5 mm på en 1:10 000-utskrift, 10 mm på 1:7 500. Ringen
 dekker de samme 75 metrene uansett. Det er dette OCAD og Purple Pen gjør når de
-er satt opp etter normen, og det kan etterprøves: løypefila til
-Sørlandsgaloppen har symbol 703 tegnet med diameter 7,50 mm på et
+er satt opp etter normen, og det kan etterprøves: en ekte løypefil
+har symbol 703 tegnet med diameter 7,50 mm på et
 1:10 000-kart. `paatrykk.test.ts` måler appens regnestykke mot nettopp den
 symboldefinisjonen.
 
@@ -1365,6 +1469,12 @@ til «Alle med tilgang til kartarkivet» først når en administrator har krysse
 av «Kartarkiv» på hen (`Bruker.kartarkiv`, `harKartarkiv` i `api.ts`).
 Administratorene ser alltid alt. Med det felles passordet finnes ingen brukere
 å gi det til, og alle ser kartene som er lagt ut.
+
+**Et kart til enkelte brukere.** Et kart kan gis til brukere hver for seg
+(`kartarkivdeling`, `Arkivkart.deltMed`, `PUT /api/kartarkiv/:id/mottakere` med
+`gi` og `ta`), uansett hvem det ellers er synlig for. De ser og bruker det uten
+kartarkivet (`kanSeKart`), men styrer det ikke (`kanStyreKart`). Uten
+kartarkivet er kartfila låst for dem, som under. Kartet må være georeferert.
 
 **Bare bruke kartene.** Tilgangen til kartarkivet kan gis uten kartfilene
 («Kartarkiv: bruke» i `BrukereDialog`, `brukere.kartfiler`,
@@ -1692,8 +1802,7 @@ Klokkeappen og `creator` i filene appen lager, heter fortsatt O-løyper.
 
 ### Koblingen til arrangørsystemet
 
-Modulen er laget mot API-et til KOK arrangør, et arrangørsystem for
-klubber; et annet system kan brukes når det svarer på de samme rutene
+Et arrangørsystem kan brukes når det svarer på rutene beskrevet her
 (`/api/loypelegging/…`) og signerer på samme måte.
 
 Det meste under er en egen modul som er **av som standard**, så O-løyper står
@@ -1863,17 +1972,67 @@ kode og posisjon. Hver melding blir en vanlig status og flettes som fra en
 telefon, så en kø klokka har samlet uten dekning kan sendes når som helst, og
 gjerne to ganger.
 
+### KI-assistenter (MCP)
+
+Med `MCP=på` kan en bruker koble en KI-assistent (Claude, eller en annen
+MCP-klient) til tjenesten, med adressen `<SERVER_URL>/mcp`. Alt står i
+`server/src/mcp/`, og ligger foran ruteren i `index.ts`: assistenten har
+ingen kapsel og spør fra en annen maskin.
+
+**Innloggingen** er OAuth 2.1 slik MCP-spesifikasjonen vil ha den:
+`/.well-known/oauth-protected-resource` og
+`/.well-known/oauth-authorization-server` sier hvor assistenten går,
+`POST /mcp/registrer` er dynamisk registrering (åpen, med tak på antallet
+klienter), `/mcp/autoriser` er godkjenningssida og `POST /mcp/token` gir
+nøklene. PKCE med S256 kreves, og bare offentlige klienter (uten hemmelighet).
+Godkjenningssida bruker kapselen fra appen: den som ikke er inne, sendes til
+innloggingen med `?til=/mcp/autoriser…` og tilbake. Det felles passordet kan
+ikke godta en assistent, siden det ikke er noen bruker å koble den til; derfor
+krever `MCP` en innloggingsmåte som gir brukere, og `SERVER_URL`. Sida viser
+navnet assistenten oppga og vertsnavnet svaret sendes til, og brukeren velger
+**bare lese** eller **lese og skrive** (kommentarer). Tilgangsnøkkelen gjelder
+en time, fornyingsnøkkelen 90 dager og byttes ved hver fornying.
+Koblingene står i `mcp_koblinger` (`mcp/lager.ts`), med nøklene bare som
+hasher. Brukeren ser og kobler dem fra under «Innlogging» i appen
+(`/api/mcp/koblinger`), og et nytt passord kobler fra alle.
+
+**Endepunktet** `POST /mcp` er Streamable HTTP uten strøm: hver forespørsel
+får ett JSON-svar, og serveren husker ingen økt. Det kan `initialize`, `ping`,
+`tools/list` og `tools/call`.
+
+**Tilgangen er brukerens egen.** Verktøyene (`mcp/verktoy.ts`) gjør ingenting
+selv: hvert er ett eller flere kall på de samme rutene appen bruker, laget
+inne i serveren (`mcp/intern.ts`) og merket som brukerens med
+`Adgang.somBruker`. De går derfor gjennom `lukket`, `KREVER`, nivåene,
+gjestereglene og papirkurven nøyaktig som et kall fra appen, og et avslag
+derfra blir feilmeldingen assistenten får. Merket er et `WeakMap` på selve
+forespørselen, så ingen forespørsel utenfra kan få det, og det gir aldri
+superadmin-modus, som hører til økta i en nettleser. En kobling som bare
+leser, får ikke se verktøyene som skriver, og avvises om den kaller dem.
+
+Verktøyene: `hvem_er_jeg`, `mine_arrangementer`, `les_arrangement` (løypene i
+versjonen i bruk), `poststatus`, `kommentarer` og `kartarkiv` leser;
+`skriv_kommentar` og `svar_pa_kommentar` skriver i brukerens navn og krever
+Felt. Med vilje er det ingen som fører status på postene: trinnene har regler
+appen holder (streng modus, «må gjøres av en annen»), og de hører til den som
+står ved posten. **Et nytt verktøy skal være kall på rutene, ikke på lagrene
+direkte**, så tilgangen ikke får to steder å gli fra hverandre.
+
 ### Et kartarkiv utenfor appen
 
 Et kartarkiv hos verten (et eget system) kan bruke arrangementene som
 bakgrunnskart, og hente én løpers gjennomføring av et klokkeløp: kartet,
-løypa, strekktidene og GPS-sporet. Kartarkivet tegner løypene og sporene
-selv; herfra kommer bare data og et georeferert kartbilde uten løypetrykk.
+løypa, strekktidene og GPS-sporet. Herfra kommer data, et georeferert
+kartbilde uten løypetrykk, og et bilde av hver løype slik utskriften tegner
+den (løypebildene, under). Sporene tegner kartarkivet selv, og løypene der
+det ikke har noe løypebilde.
 (Ikke det samme som kartarkivet i appen, `lib/kartarkiv.ts`.)
 
 **Arkivkartet tegnes av appen.** Serveren har verken georefereringen eller
 noe som tegner OCAD. Når noen som kan føre for laget (`kanFøreForLaget`), har
-et delt arrangement med kart og georeferering åpent, tegner appen ett JPEG
+et delt arrangement med kart og georeferering åpent, og verten har satt
+`TJENESTE_NOKKEL` (`eksternTjeneste` i `/api/konfig`; uten den kan ingen hente
+det, og det tegnes ikke), tegner appen ett JPEG
 av kartet (`useArkivkartSynk`, `src/lib/arkivkart.ts`): postene med 300 m
 rundt (`ARKIVKART_MARG_M`), rundet ut til et rutenett på 160 m
 (`arkivområde`), eller hele kartet når det ikke har poster. Oppløsningen er
@@ -1889,6 +2048,32 @@ se, sw }, jpeg }`, med området i kartmillimeter, hjørnene som `[lat, lon]`
 og bildet i base64, høyst 8 MB (`MAKS_ARKIVKART_BYTE`), og erstatter det som
 var (tabellen `arkivkartbilde`). Et bilde som ikke lot seg tegne, prøves ikke
 igjen før merket endres, og en feil merkes ikke av resten av appen.
+
+**Løypebildene tegnes også av appen** (`useLøypebildeSynk`,
+`src/lib/loypebilder.ts`), på samme vilkår (men også uten
+`TJENESTE_NOKKEL`, siden treningsbiblioteket bruker dem) og etter arkivkartet (én tegning
+om gangen, `lib/tegneko.ts`): hver løype i versjonen i bruk tegnet som
+hele arket den får i Utskrift (`løypebildeside` i
+`lib/trykk/engangsbilder.ts`, meldingen `løypebilde` i arbeideren med en
+side som har `papir`) — kartet, løypetrykket, ramma, tittelen,
+tegnforklaringen og postbeskrivelsen, slik løperne fikk det i hånda, i 300
+dpi på arket (`ARKBILDE_DPI`, `arkbildeskala`; et ark som ikke lar seg
+tegne, prøves med 18, 12 og 6,1 megapiksler, så et A4-ark aldri får under
+250 dpi). Hjørnene er arkets hjørner regnet om til kartet (`arketIKartet`)
+og gjennom georefereringen, så kartarkivet kan tegne sporet rett på
+bildet. Dreining, speiling, rundt kart og maskering er aldri med. Arket er
+det som er husket for løypa i utskriften på enheten, ellers arket i
+løypefila, ellers standardarket; uten et ark blir det kartfeltet, som
+engangsløypene. Hvert bilde har sitt merke, regnet av kartversjonen,
+georefereringen, arbeidsområdet og siden med bare den ene løypa
+(`planleggLøypebilder`), så en endring i én løype bare tegner den på nytt.
+Appen spør `GET /api/events/:kode/loypebilder` (`{ loyper: { <løype>: <fv> } }`),
+tegner og laster opp de som mangler eller har et annet merke med `PUT
+/api/events/:kode/loypebilder/:loype?fv=…&hjorner=…` (retten `felt`, rått
+JPEG med `Content-Type: image/jpeg`, hjørnene som JSON, høyst 16 MB,
+`MAKS_LØYPEBILDE_BYTE`, og høyst 100 løyper), og sletter bildene av løyper
+som ikke finnes lenger (`DELETE` samme sti). Bare løyper med en id som
+passer `^[A-Za-z0-9_-]{1,64}$`, får bilde. Tabellen er `loypebilde`.
 
 Med området og hjørnene regner serveren kartmillimeter om til WGS84 uten
 projeksjonskode (`mmTilWgs84`, bilineært mellom hjørnene): det er slik
@@ -1916,7 +2101,9 @@ av nivået i et arrangement i `lukket` ikke slår inn.
                            "se": [59.89, 10.71], "sw": [59.89, 10.69] } },
     "loyper": [{ "id": "A", "navn": "A", "lengde": 3200, "poengloep": false,
                  "poster": [["S1", 59.9, 10.7, "s"], ["31", 59.901, 10.7, "p"], ["F1", 59.9, 10.7, "m"]],
-                 "stemplingsposter": ["31", "F1"] }],
+                 "stemplingsposter": ["31", "F1"],
+                 "bilde": { "bredde": 2480, "hoyde": 3508,
+                            "hjorner": { "nw": [59.91, 10.69], "…": "…" } } }],
     "resultater": [{ "id": "…", "navn": "Kari Nordmann", "klubb": "Heimby OK", "loype": "A",
                      "start": 1762365600, "tider": [123, 456], "ferdig": true, "spor": true }]
   }
@@ -1928,9 +2115,14 @@ av nivået i et arrangement i `lukket` ikke slår inn.
   hver kode i `stemplingsposter`, `null` uten stempling; posisjonen står ved
   koden i `poster`. `klubb` er `null` når løperen ikke har oppgitt noen. Alle
   resultatene er med, også brikketidene fra Eventor og spor fra filer, hver
-  med sin egen `id`.
+  med sin egen `id`. `bilde` står bare på en løype som har et løypebilde, med
+  bildets egne hjørner (andre enn arkivkartets); det er valgfritt, så
+  `versjon` er den samme.
 - `GET /api/klokkelop/:lopskode/eksport/kart.jpg` gir arkivkartet (404 før det
   finnes).
+- `GET /api/klokkelop/:lopskode/eksport/loyper/:loype.jpg` gir løypebildet
+  til en løype i løpet (404 før det finnes). Bildet er av løypa i
+  arrangementet med samme id, slik den står i versjonen i bruk.
 - `GET /api/klokkelop/:lopskode/eksport/spor/:resultatId.gpx` gir sporet til
   et resultat som GPX (`.gpx` er valgfritt), 404 uten spor.
 - `GET /api/tjeneste/eventor/:personId/arrangementer` gir arrangementene
@@ -1951,8 +2143,11 @@ av nivået i et arrangement i `lukket` ikke slår inn.
   `kode` er delingsnøkkelen, `dato` `null` når arrangementet ikke har noen.
   Løypene er fra versjonen i bruk (den `iof.xml` gir), med postene i WGS84
   regnet med arkivkartet; uten arkivkart er `kart` `null` og `loyper` tom.
+  Hver løype kan ha `bilde`, som i eksporten av et klokkeløp.
 - `GET /api/tjeneste/eventor/:personId/arrangementer/:kode/arkivkart.jpg` gir
   arkivkartet, men bare når personen har tilgang til arrangementet; ellers 404.
+- `GET /api/tjeneste/eventor/:personId/arrangementer/:kode/loyper/:loype.jpg`
+  gir løypebildet, med det samme kravet.
 
 **Kartene i kartarkivet i appen** kan også brukes der, til engangsløyper
 (under). Serveren har ingen bilder av dem: et bilde av kartet tegner appen
@@ -1963,7 +2158,7 @@ ingen løype er lagt). Bakgrunnsbildene en administrator tegnet før
 Hvilke kart en Eventor-person får, avgjøres av tilgangen hen har i
 kartarkivet her (`kartarkivFor` i `api.ts`, med `serKart`): en administrator
 får alle kartene, et medlem med retten til kartarkivet de som er lagt ut til
-alle og er georeferert, og andre ingen. Personen må dessuten fortsatt være
+alle og er georeferert, og andre bare dem de har fått hver for seg. Personen må dessuten fortsatt være
 medlem i klubben: stå i medlemslista (`Medlemsliste`, fra Eventor), eller,
 uten medlemsliste eller når Eventor ikke svarer, ha logget inn med Eventor
 her. Den som aldri har vært innom, har ingen bruker og får ingen kart.
@@ -1991,18 +2186,23 @@ arrangement på serveren. Det settes i gang fra kartarkivet, aldri fra appen:
    `{ "kart": "<id>", "tittel": "Intervaller", "tilbake": "https://…" }`.
    Personen må være medlem og kartet med i lista over (ellers 404), `tittel`
    høyst 200 tegn (tom gir navnet på kartet) og `tilbake` en hel http(s)-adresse
-   på høyst 500 tegn (ellers 400). Svaret er `201 { "id": "<22 tegn>", "sti":
+   på høyst 500 tegn (ellers 400). `loypenavn` er valgfri, høyst 100 tegn:
+   navnet løypa appen lager, får (se under). Svaret er `201 { "id": "<22 tegn>", "sti":
    "/engangsloype/<id>" }`; id-en er 128 tilfeldige bit i base64url.
 2. Kartarkivet sender personen til `<SERVER_URL>/engangsloype/<id>`. Uten
    innlogging står innloggingssida på den adressen, og appen åpner seg der
    etterpå. Appen henter bestillingen (`GET /api/engangsloyper/:id`: `{ id,
-   kart, tittel, tilbake, sendt }`, bare for brukeren som har Eventor-id-en,
+   kart, tittel, tilbake, sendt }` og `loypenavn` når det er gitt, bare for brukeren som har Eventor-id-en,
    ellers 404) og kartfila (`GET /api/kartarkiv/:id/fil`, som brukeren får
    uten kartarkivet så lenge bestillingen står, men alltid låst: uten
    filnavn og med `no-store`). Den lager et arrangement på enheten
    (`lagEngangsarrangement`: dagens dato, tittelen, bare Løyper,
-   `StoredEvent.engangsløype`), med kartet låst uansett retten til
-   kartfilene (`MapRevision.låst`), og åpner det. Det deles aldri: «Del»,
+   `StoredEvent.engangsløype`, og én tom løype som heter det kartarkivet ga i
+   `loypenavn` — løypa eller klassen fra Eventor — ellers `ENGANGSLØYPE_NAVN`), med
+   kartet låst uansett retten til kartfilene (`MapRevision.låst`), og åpner
+   det. Løypeleggeren åpnes med løypa valgt og starten som verktøy, så den
+   som legger, setter ut starten og postene rett i løypa. En løype uten
+   poster sendes ikke (`byggLøpsløype` gir `null`). Det deles aldri: «Del»,
    «Del med klubben» og klokka står ikke, og `delDette` avviser.
 3. Linja over kartet har «Send til kartarkivet», «Beskjær kartet» og
    «Avbryt». «Beskjær kartet» åpner det vanlige verktøyet for
@@ -2021,7 +2221,10 @@ arrangement på serveren. Det settes i gang fra kartarkivet, aldri fra appen:
    standardarket), utvidet så alle postene står med 15 mm luft på arket.
    Er kartet beskåret, er arbeidsområdet hele bildet i stedet, for alle
    løypene og for kartet uten løyper (`engangsområde` i `lib/engangsloype.ts`):
-   det brukeren har valgt å ta med;
+   det brukeren har valgt å ta med. Trykket er som i Utskrift
+   (`trykketIBildet`): løypas eget, ellers det felles
+   (`Utskriftsutgaver.trykk`) — kartinnholdet (kurvekart og de andre
+   kartfiltrene), strekbreddene, nordlinjene og kartets farger. Men
    dreining, speiling, rundt kart og maskering er aldri med. Bildet tegnes med
    10 piksler per kartmillimeter (`ENGANGSBILDE_PX_PER_MM`, omtrent 254 dpi i
    kartets målestokk), tynnere når den lengste siden ellers går over 8192
@@ -2080,6 +2283,60 @@ eldre, slettes med bildene når noen spør, og av oppryddingen; appen sletter et
 arrangement for en bestilling som er gått ut, ved oppstart. Id-en står i
 stien, ikke i fragmentet som delingsnøkkelen: den gir ingenting uten
 innloggingen til personen den er bestilt for.
+
+**Engangsløype på eget kart.** Kartarkivet kan også bestille en engangsløype
+på et kart det har selv, for et gammelt løp der løypa ikke finnes noe sted:
+løperen har kartet uten løype og GPS-sporet, og legger løypa selv ut fra hvor
+hen løp. Bestillingen har da `egetKart` i stedet for `kart` (`EgetKart`,
+`lesEgetKart` i `lib/engangsloype.ts`):
+
+- `{ "format": "bilde", "hjorner": { nw, ne, se, sw }, "malestokk": 10000 }`:
+  et kartbilde (PNG eller JPEG), med hjørnene til bildets ytterkanter i
+  `[lat, lon]` og målestokken (1:500 til 1:200 000).
+- `{ "format": "ocad" }`: en OCAD-fil (binær eller XML), med georefereringen
+  og målestokken i fila.
+- `{ "format": "mapant", "malestokk": 10000 }`: ingen fil. Appen lager
+  bakgrunnen av MapAnt-flisene rundt sporet, med 300 m marg
+  (`mapantUtsnitt`, `MAPANT_MARG_M`), som «Bakgrunnskart» på startsida
+  (`lagBakgrunnsbilde`). Sporet må være med (ellers 400 `mangler-spor`).
+
+Med kartet kan `spor` (punktene `[lat, lon, ms]` i tidsrekkefølge, høyst
+200 000, `lesEngangsspor`) og `stemplinger` følge (`{ "poster": [{ "kode":
+"31", "art": "p", "t": <ms> }, …], "klokkeavvik": 27 }`, med start (`s`) og
+mål (`m`) når de er kjent; bare med sporet, `lesStemplinger`). Tidene er
+brikkesystemets, og `klokkeavvik` er sekundene kartarkivet foreslår lagt til
+dem før de settes på sporet (høyst seks timer hver vei). Kroppen kan være
+16 MB. Personen må være medlem og ha vært innom som bruker
+(`erBrukerIKlubben`, ellers 404 `ukjent-person`), men trenger ikke
+kartarkivet; uten tittel heter løypa «Engangsløype». Det som ikke kan leses,
+gir 400 (`ugyldig-kart`, `ugyldig-spor`, `ugyldige-stemplinger`).
+
+Fila lastes opp etterpå, rå i kroppen: `PUT
+/api/tjeneste/engangsloyper/:id/kart` (bare tjenestenøkkelen, høyst 60 MB,
+204). Serveren sjekker at den er det kartet sier (PNG eller JPEG for et
+bilde, OCAD eller XML ellers; ellers 415 `feil-kartfil`), og lagrer den i
+tabellen `engangskart`, som slettes med bestillingen. For MapAnt er det
+ingen fil (404).
+
+Appen får det samme i `GET /api/engangsloyper/:id` (`egetKart`, `harKart`,
+`spor`, `stemplinger`) og fila med `GET /api/engangsloyper/:id/kart`
+(`private, no-store`, bare for personen). `hentEgetKart` i
+`lib/engangsarrangement.ts` gjør et bilde til et bildekart med
+`plasserMedHjørner` i `lib/rasterkart.ts` (hjørnene regnes om til en
+world-fil i UTM-sona midt i kartet), og lager MapAnt-bakgrunnen.
+Arrangementet får sporet og stemplingene i `StoredEvent.engangsløype`. I
+Løyper står sporet alltid under løypa, farget etter farten og med et merke og
+et tall for hvert minutt fra starten (`sporMedTid` i `lib/engangsspor.ts`,
+`Kartspor.biter` og `minutter`, `useMinuttall`), og med stemplinger står et merke der
+løperen var ved hver stempling (`stemplingsmerker` i
+`lib/stemplingsmerker.ts`, `useStemplingsmerker` i
+`components/kartlagSpor.ts`): «S», «3 · 31» og «M» med tiden fra start.
+Merkene tar ikke imot trykk, og postene legger løypeleggeren selv. Nede til
+venstre i kartet flytter «Klokkeavvik» (`Klokkeavvikpanel`) alle merkene like
+mye; avviket lagres på arrangementet, og «Send til kartarkivet» sender det
+med løypene (`{ "loyper": [...], "klokkeavvik": -12 }`). Kartarkivet får det
+som `klokkeavvik` i `GET /api/tjeneste/engangsloyper/:id` (`null` når ingen
+er sendt; feltet står bare på eget kart).
 
 ### Delelenka
 

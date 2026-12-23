@@ -4,6 +4,8 @@ CircleDashed,
 Eraser,
 Fence,
 ImageIcon,
+Lasso,
+Layers,
 MousePointer2,
 Paintbrush,
 RectangleHorizontal,
@@ -35,6 +37,13 @@ naboer,
 nøkkelhull,
 settInnPunkt
 } from '../lib/layoutverktoy'
+import {
+kurveIKartet,
+medFlyttetPunkt,
+medHåndtak,
+medKurve,
+medNyttKurvepunkt
+} from '../lib/kurvemaske'
 import { projiser } from '../lib/legs'
 import {
 endreObjekt,
@@ -73,8 +82,10 @@ IkonSperring,
 IkonInformasjon,
 IkonKartbytte,
 IkonKartutdeling,
+IkonKlype,
 IkonKnekk,
 IkonKorridor,
+IkonLinjetekst,
 IkonKryssing,
 IkonKryssingsseksjon,
 IkonMerketLøype,
@@ -105,6 +116,7 @@ export type Layoutverktøy =
   | KartobjektArt
   | 'pensel'
   | 'kartform'
+  | 'maskering'
   | 'område'
   | 'stengt-område'
   | 'grense'
@@ -125,6 +137,7 @@ export type Verktøy =
   | 'bue'
   | 'merk'
   | 'klipp'
+  | 'klype'
   | 'linjal'
   | 'areal'
   | Layoutverktøy
@@ -171,6 +184,7 @@ export const VERKTØY: Verktøyinfo[] = [
   { id: 'bue', ikon: CircleDashed, navn: 'Bue rundt post', tast: 'A' },
   { id: 'merk', ikon: IkonMerketLøype, navn: 'Merket løype', tast: 'N' },
   { id: 'klipp', ikon: Scissors, navn: 'Klipp i ring eller strekk', tast: `${MOD}G` },
+  { id: 'klype', ikon: IkonKlype, navn: 'Klype-O: ekstrapost for den som tar en klype', tast: 'E' },
   { id: 'linjal', ikon: Ruler, navn: 'Mål avstand og retning', tast: 'D' },
   { id: 'areal', ikon: IkonMålAreal, navn: 'Mål overflate (areal)', tast: 'Q' },
 ]
@@ -178,6 +192,7 @@ export const VERKTØY: Verktøyinfo[] = [
 export const LAYOUT: (Verktøyinfo & { id: Layoutverktøy; hjelp: string })[] = [
   { id: 'whiteout', ikon: Eraser, navn: 'Hvitt felt', tast: 'W', hjelp: '' },
   { id: 'kartform', ikon: Shapes, navn: 'Kartform (kartet synes bare inni en form)', tast: 'F', hjelp: '' },
+  { id: 'maskering', ikon: Lasso, navn: 'Masker kartet (tegn rundt det som skal synes)', tast: 'M', hjelp: '' },
   { id: 'område', ikon: IkonForbudtOmråde, navn: 'Forbudt / farlig område', tast: 'F', hjelp: '' },
   { id: 'stengt-område', ikon: IkonStengtOmråde, navn: 'Midlertidig stengt område', tast: '', hjelp: 'Trykk rundt det stengte området (fortau, kafé, telt) — trykk på første punkt, dobbeltklikk eller Enter for å lukke' },
   { id: 'grense', ikon: Fence, navn: 'Grense som ikke skal krysses', tast: 'U', hjelp: 'Trykk punktene langs grensa — Enter eller dobbeltklikk når den er ferdig' },
@@ -193,15 +208,17 @@ export const LAYOUT: (Verktøyinfo & { id: Layoutverktøy; hjelp: string })[] = 
   { id: 'toalett', ikon: IkonToalett, navn: 'Toalett (WC)', tast: '', hjelp: 'Trykk der toalettsymbolet skal stå' },
   { id: 'korridor', ikon: IkonKorridor, navn: 'Korridor', tast: 'K', hjelp: 'Trykk punktene langs midten av korridoren — Enter eller dobbeltklikk når den er ferdig. Alt utenfor blir hvitt på arket' },
   { id: 'pensel', ikon: Paintbrush, navn: 'Skrapepensel (forenklingskart)', tast: 'S', hjelp: 'Dra over kartet der det skal synes — det hvite skrapes bort. Hold Alt (⌥), eller velg «Visk ut», for å legge det hvite tilbake' },
+  { id: 'filterområde', ikon: Layers, navn: 'Område med eget kartinnhold', tast: 'A', hjelp: 'Trykk rundt området — trykk på første punkt, dobbeltklikk eller Enter for å lukke. Inni tegnes kartet med kartinnholdet du har valgt' },
   { id: 'linje', ikon: Spline, navn: 'Linje', tast: 'L', hjelp: 'Trykk punktene i linja — Enter eller dobbeltklikk når den er ferdig' },
   { id: 'ramme', ikon: RectangleHorizontal, navn: 'Ramme', tast: 'R', hjelp: 'Trykk i to motstående hjørner' },
   { id: 'ellipse', ikon: Circle, navn: 'Ellipse', tast: 'E', hjelp: 'Trykk i to motstående hjørner' },
   { id: 'tekst', ikon: Type, navn: 'Tekst', tast: 'T', hjelp: 'Trykk der teksten skal stå' },
+  { id: 'linjetekst', ikon: IkonLinjetekst, navn: 'Tekst langs linje', tast: '⇧T', hjelp: 'Trykk punktene i linja teksten skal følge — Enter eller dobbeltklikk når den er ferdig. Skriv teksten i panelet' },
   { id: 'bilde', ikon: ImageIcon, navn: 'Bilde', tast: 'I', hjelp: 'Velg en logo fra logobanken eller last opp, og trykk der den skal stå. SVG blir skarp på trykk' },
   { id: 'beskrivelse', ikon: IkonPostbeskrivelse, navn: 'Postbeskrivelse', tast: 'B', hjelp: 'Trykk der øvre venstre hjørne skal stå' },
 ]
 /** Verktøyene som hører til treningskart, og bare står framme når de er slått på. */
-export const TRENINGSVERKTØY = new Set<Verktøy>(['korridor', 'pensel'])
+export const TRENINGSVERKTØY = new Set<Verktøy>(['korridor', 'pensel', 'filterområde'])
 export const erLayout = (v: Verktøy): v is Layoutverktøy => LAYOUT.some((l) => l.id === v)
 
 /**
@@ -235,9 +252,9 @@ export const LØYPE_VERKTØYLINJE_BRED: VerktøylinjePost[] = [
   {
     id: 'strekk',
     tittel: 'Strekk og klipp',
-    navn: 'Strekk: knekk, bue rundt post, merket løype, klipp og kutting',
+    navn: 'Strekk: knekk, bue rundt post, merket løype, klipp, kutting og klype-O',
     ikon: IkonKnekk,
-    verktøy: ['knekk', 'bue', 'merk', 'klipp', 'kutt'],
+    verktøy: ['knekk', 'bue', 'merk', 'klipp', 'kutt', 'klype'],
   },
   'skille',
   {
@@ -276,9 +293,9 @@ export const LØYPE_VERKTØYLINJE_SMAL: VerktøylinjePost[] = [
   {
     id: 'strekk',
     tittel: 'Strekk og klipp',
-    navn: 'Strekk: knekk, bue rundt post, merket løype, klipp og kutting',
+    navn: 'Strekk: knekk, bue rundt post, merket løype, klipp, kutting og klype-O',
     ikon: IkonKnekk,
-    verktøy: ['knekk', 'bue', 'merk', 'klipp', 'kutt'],
+    verktøy: ['knekk', 'bue', 'merk', 'klipp', 'kutt', 'klype'],
   },
   {
     id: 'forbudt',
@@ -306,13 +323,16 @@ export const LAYOUT_VERKTØYLINJE_BRED: VerktøylinjePost[] = [
   'velg',
   'klipp',
   'whiteout',
+  'maskering',
   'kartform',
   'korridor',
   'pensel',
+  'filterområde',
   'ramme',
   'linje',
   'ellipse',
   'tekst',
+  'linjetekst',
   'bilde',
   'beskrivelse',
 ]
@@ -320,9 +340,11 @@ export const LAYOUT_VERKTØYLINJE_SMAL: VerktøylinjePost[] = [
   'velg',
   'klipp',
   'whiteout',
+  'maskering',
   'kartform',
   'korridor',
   'pensel',
+  'filterområde',
   {
     id: 'figur',
     tittel: 'Figurer',
@@ -330,19 +352,25 @@ export const LAYOUT_VERKTØYLINJE_SMAL: VerktøylinjePost[] = [
     ikon: RectangleHorizontal,
     verktøy: ['ramme', 'linje', 'ellipse'],
   },
-  'tekst',
+  {
+    id: 'tekster',
+    tittel: 'Tekst',
+    navn: 'Tekst og tekst langs linje',
+    ikon: Type,
+    verktøy: ['tekst', 'linjetekst'],
+  },
   'bilde',
   'beskrivelse',
 ]
 export const LØYPE_VERKTØY_ID = new Set<Verktøy>([
   'velg', 'post', 'start', 'mål', 'kartutdeling', 'kartbytte', 'kryssing',
-  'knekk', 'bue', 'merk', 'klipp', 'kutt',
+  'knekk', 'bue', 'merk', 'klipp', 'kutt', 'klype',
   'område', 'stengt-område', 'grense', 'sperring', 'forbudt-rute', 'kryssingsseksjon',
   'frivillig-kryssing', 'drikke', 'førstehjelp', 'parkering', 'informasjon', 'toalett',
   'linjal', 'areal',
 ])
 export const LAYOUT_VERKTØY_ID = new Set<Verktøy>([
-  'velg', 'klipp', 'whiteout', 'kartform', 'korridor', 'pensel', 'ramme', 'linje', 'ellipse', 'tekst', 'bilde', 'beskrivelse',
+  'velg', 'klipp', 'whiteout', 'maskering', 'kartform', 'korridor', 'pensel', 'filterområde', 'ramme', 'linje', 'ellipse', 'tekst', 'linjetekst', 'bilde', 'beskrivelse',
 ])
 export const verktøyinfo = (id: Verktøy): Verktøyinfo => [...VERKTØY, ...LAYOUT].find((v) => v.id === id)!
 
@@ -453,6 +481,9 @@ const OBJEKTNAVN: Record<KartobjektArt, string> = {
   ellipse: 'Ellipse',
   beskrivelse: 'Postbeskrivelse',
   korridor: 'Korridor',
+  filterområde: 'Område med eget kartinnhold',
+  linjetekst: 'Tekst langs linje',
+  flate: 'Fylt flate',
 }
 /** Navnet på objektet i panelet og listene: et penselstrøk er en korridor, men heter ikke det. */
 export const objektnavn = (o: Kartobjekt) => (erPenselstrøk(o) ? 'Skrapt fram' : OBJEKTNAVN[o.art])
@@ -567,6 +598,21 @@ export function medDrag(
       }
       return flytt(q.x - m.x, q.y - m.y)
     }
+    if (a === 'k' || a === 'kn' || a === 'kh') {
+      // Kurven rundt en maske: et ankerpunkt, et nytt punkt på kurven, eller håndtaket i et punkt.
+      const kurve = kurveIKartet(o)
+      const i = Number(b)
+      if (!kurve?.[i]) return o
+      const naboer = [kurve[(i - 1 + kurve.length) % kurve.length]!, kurve[(i + 1) % kurve.length]!]
+      return medKurve(
+        o,
+        a === 'k'
+          ? medFlyttetPunkt(kurve, i, rett(naboer, kurve[i]))
+          : a === 'kn'
+            ? medNyttKurvepunkt(kurve, i, p)
+            : medHåndtak(kurve, i, c === 'inn' ? 'inn' : 'ut', rett([kurve[i]], kurve[i])),
+      )
+    }
     const form = punktform(o)
     if (a === 'ny') {
       const etter = Number(b)
@@ -644,10 +690,13 @@ export function medDrag(
  */
 export function punktform(o: Kartobjekt | Kartsymbol): { lukket: boolean } | null {
   if (isKartobjekt(o)) {
-    if (o.art === 'whiteout') return { lukket: true }
+    // En maske tegnet med kurver har ankerpunktene sine (`kurveIKartet`); de
+    // rette stykkene kurven er delt i, er ikke noe å dra i.
+    if (o.art === 'whiteout' && o.kurve) return null
+    if (o.art === 'whiteout' || o.art === 'filterområde' || o.art === 'flate') return { lukket: true }
     // Et penselstrøk har ingen punkter å dra i, dele eller fortsette fra.
     if (erPenselstrøk(o)) return null
-    if (o.art === 'linje' || o.art === 'korridor') return { lukket: false }
+    if (o.art === 'linje' || o.art === 'korridor' || o.art === 'linjetekst') return { lukket: false }
     return null
   }
   if (erOmråde(o)) return { lukket: true }
@@ -655,7 +704,7 @@ export function punktform(o: Kartobjekt | Kartsymbol): { lukket: boolean } | nul
 }
 
 const KARTOBJEKTARTER: readonly string[] = [
-  'whiteout', 'tekst', 'bilde', 'linje', 'ramme', 'ellipse', 'beskrivelse', 'korridor',
+  'whiteout', 'tekst', 'bilde', 'linje', 'ramme', 'ellipse', 'beskrivelse', 'korridor', 'filterområde', 'linjetekst',
 ] satisfies KartobjektArt[]
 export function isKartobjekt(o: Kartobjekt | Kartsymbol): o is Kartobjekt {
   return KARTOBJEKTARTER.includes(o.art)
@@ -663,6 +712,9 @@ export function isKartobjekt(o: Kartobjekt | Kartsymbol): o is Kartobjekt {
 
 export const PUNKTHJELP =
   'Dra i knottene for å flytte det eller punktene i det. Dra i + for et nytt punkt, og slipp et punkt på naboen for å ta det bort'
+
+export const KURVEHJELP =
+  'Dra i punktene for å forme masken, og i + for et nytt punkt. Trykk på et punkt for håndtakene, som bøyer kurven der. Slipp et punkt på naboen for å ta det bort'
 
 /** Knotter midt på kantene i en flate eller linje: dras de, blir det et nytt punkt. */
 export function mellomknotter(o: Kartobjekt | Kartsymbol): DragHandle[] {
@@ -726,6 +778,7 @@ export const LØYPE_HURTIGTASTER: Tastegruppe[] = [
       ['N', 'Merket løype på et strekk'],
       [`${MOD}G`, 'Klipp i ring eller strekk'],
       ['J', 'Kutting: blå linje som hopper over poster, for en kortere løype'],
+      ['E', 'Klype-O: ekstrapost for den som tar en klype på en post'],
     ],
   },
   {
@@ -770,7 +823,7 @@ export const LØYPE_HURTIGTASTER: Tastegruppe[] = [
       ['⌫  ·  Delete', 'Slett (en post i løypa tas bare ut av den)'],
       ['1  ·  2  ·  3', 'Bruk et forslag til postbeskrivelse'],
       ['⇧C … ⇧H', 'Velg symbol i kolonne C–H i postbeskrivelsen'],
-      ['Esc', 'Fjern valget'],
+      ['Esc', 'Avbryt draget, eller fjern valget'],
     ],
   },
   {
@@ -793,13 +846,16 @@ export const LAYOUT_HURTIGTASTER: Tastegruppe[] = [
       [`${MOD}G  ·  G`, 'Klipp i ring eller strekk'],
       ['W', 'Hvitt felt'],
       ['⇧W', 'Hvitt felt utenfor et område (nøkkelhull)'],
+      ['M', 'Masker kartet: tegn rundt det som skal synes, med myke kurver — alt utenfor blir hvitt'],
       ['F', 'Kartform: kartet synes bare inni et hjerte, juletre, en egen form …'],
       ['R', 'Ramme'],
       ['K', 'Korridor (alt utenfor blir hvitt)'],
       ['S', 'Skrapepensel: skrap fram kartet i det hvite (⌥ visker ut)'],
+      ['A', 'Område med eget kartinnhold (kurvekart, uten stier …)'],
       ['L', 'Linje'],
       ['E', 'Ellipse'],
       ['T', 'Tekst'],
+      ['⇧T', 'Tekst langs linje: teksten følger en linje du tegner'],
       ['I', 'Bilde / logo'],
       ['B', 'Postbeskrivelse på kartet'],
     ],
@@ -835,7 +891,7 @@ export const LAYOUT_HURTIGTASTER: Tastegruppe[] = [
       [MAC ? '⇧ / ⌘ + klikk' : '⇧ / Ctrl + klikk', 'Velg flere objekter og flytt dem sammen'],
       ['⇧ + dra', 'Strekk et bilde uten å beholde forholdet'],
       ['⌫  ·  Delete', 'Slett layoutobjekt'],
-      ['Esc', 'Fjern valget'],
+      ['Esc', 'Avbryt draget, eller fjern valget'],
     ],
   },
   {

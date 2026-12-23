@@ -1,3 +1,4 @@
+import { TESTMERKE } from '../../test/godkjenningsmerke'
 import { describe, expect, it } from 'vitest'
 import type { Paatrykk } from '../kartnorm'
 import type { Control, Course, EventData, Kartobjekt } from '../types'
@@ -59,6 +60,7 @@ function tegn(
     maske?: Løypevalg['maske']
     bilder?: Løypevalg['bilder']
     kartinfo?: Løypevalg['kartinfo']
+    nordvinkel?: number
   } = {},
 ) {
   const liste = valg.kart ?? new Tegneliste()
@@ -71,6 +73,7 @@ function tegn(
     bilder: valg.bilder,
     ...(valg.kartinfo ? { kartinfo: valg.kartinfo } : {}),
     ...(valg.maske ? { maske: valg.maske } : {}),
+    ...(valg.nordvinkel !== undefined ? { nordvinkel: valg.nordvinkel } : {}),
   })
   const lag = (nummer: number) => liste.lag.get(nummer) ?? []
   // Postnumrene står i øvre lilla, over kartets streker (704 i begge normene).
@@ -102,6 +105,24 @@ describe('tegnLøype: postene', () => {
     expect(trekant.bane[1]).toBeCloseTo(6 / Math.sqrt(3))
     expect(trekant.bane[2]).toBeCloseTo(0)
     expect(trekant.bredde).toBeCloseTo(0.35)
+  })
+
+  it('peker trekanten mot nord på arket uten løype, også når kartet er dreid for misvisningen', () => {
+    const spiss = (nordvinkel?: number) => {
+      const { lilla } = tegn(arrangement(), { løype: null, ...(nordvinkel !== undefined ? { nordvinkel } : {}) })
+      const t = streker(lilla).find((s) => s.bane.length === 10)!
+      return Math.atan2(t.bane[2]!, t.bane[1]!)
+    }
+    expect(spiss()).toBeCloseTo(Math.PI / 2)
+    // Kartet dreies 0,2 rad mot klokka: trekanten står 0,2 rad med klokka i
+    // kartet, så den peker rett opp på arket.
+    expect(spiss(-0.2)).toBeCloseTo(Math.PI / 2 - 0.2)
+  })
+
+  it('lar trekanten i en løype peke mot første post, uansett nord', () => {
+    const { lilla } = tegn(arrangement(), { nordvinkel: -0.2 })
+    const trekant = streker(lilla).find((s) => s.bane.length === 10)!
+    expect(trekant.bane[2]).toBeCloseTo(0)
   })
 
   it('sikter trekanten mot første knekk når strekket har en', () => {
@@ -994,4 +1015,36 @@ it('tegner ikke kuttingen når alle postene skrives ut', () => {
     { løype: null },
   )
   expect(farger.some((f) => f.navn.startsWith('Kutting'))).toBe(false)
+})
+
+describe('tegnLøype: godkjenningsmerket', () => {
+  const merke: Kartobjekt = {
+    id: 'g',
+    art: 'bilde',
+    punkter: [{ x: 0, y: 20 }, { x: 13.1, y: 4.2 }],
+    tekst: 'Godkjent av Heimby o-krets',
+    bilde: { format: 'svg', data: TESTMERKE },
+    godkjenningsmerke: 'Heimby o-krets',
+    farge: '1,0,0,0',
+  }
+  const tekster = (liste: Tegneliste) =>
+    [...liste.lag.values()].flat().filter((p): p is Tekst => p.t === 'tekst' && !/^\d+$/.test(p.linjer[0] ?? ''))
+
+  it('tegnes med året fra kartopplysningene når kartet er godkjent', () => {
+    const { liste, farger, advarsler } = tegn(arrangement({ objekter: [merke] }), {
+      kartinfo: { godkjent: true, godkjentÅr: '04/11' },
+    })
+    expect(tekster(liste).map((t) => t.linjer)).toEqual([['Godkjent'], ['Heimby'], ['o-krets 04/11']])
+    // Alt i trykkfargen til merket, ikke i RGB-fargen i SVG-en.
+    expect(farger.filter((f) => f.navn.startsWith('Layoutbilde')).map((f) => f.cmyk)).toEqual([[1, 0, 0, 0]])
+    expect(advarsler).toEqual([])
+  })
+
+  it('faller bort med en advarsel når kartet ikke er merket som godkjent', () => {
+    const { liste, advarsler } = tegn(arrangement({ objekter: [merke] }), {
+      kartinfo: { godkjentÅr: '2020' },
+    })
+    expect(tekster(liste)).toHaveLength(0)
+    expect(advarsler[0]).toMatch(/ikke merket som godkjent/)
+  })
 })

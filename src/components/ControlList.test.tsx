@@ -384,7 +384,7 @@ describe('rekkefølgen i lista', () => {
 
 describe('eksport', () => {
   it('tilbyr ingen nedlasting i lista', () => {
-    // Eksportene ligger samlet i eksportpanelet, se EksportDialog. En knapp
+    // Eksportene ligger samlet i eksportpanelet, se Eksportpanel. En knapp
     // her i tillegg ville gjort det uklart om de to gjorde det samme.
     oppsett()
     expect(screen.queryByRole('button', { name: /GPX/ })).toBeNull()

@@ -853,7 +853,8 @@ export function kvalitetskontroll(event: EventData, valg: Kvalitetsvalg = {}): K
         }
       }
     }
-    if (deler.length > 1) {
+    // En intervalløype skrives til vanlig ut samlet, på løypas eget ark.
+    if (deler.length > 1 && !deler[0]!.drag) {
       for (const d of deler) {
         const område =
           løype.delUtskrift?.[d.del]?.område ??
@@ -1109,7 +1110,8 @@ export function løypeoversikt(event: EventData): LøypeoversiktRapport {
         ? Math.round(variantLengder.reduce((s, n) => s + n, 0) / variantLengder.length)
         : løype.lengthM
 
-    const deler = løypedeler(event, løype).length
+    const alleDeler = løypedeler(event, løype)
+    const deler = alleDeler[0]?.drag ? 1 : alleDeler.length
 
     return {
       løypeId: løype.id,

@@ -1,5 +1,7 @@
 import { erEndret } from './loypelegging'
 import { filnorm, normForMålestokk } from './kartnorm'
+import { medNyeIder } from './klypeo'
+import { medAndreIder } from './tsjekkiskOppsett'
 import { hvorforIkkeOcad9 } from './ocadSkrivbar'
 import { skrivLøyperPpen } from './ppen'
 import { filId, postId } from './postid'
@@ -130,6 +132,8 @@ export function purplePenIder(event: EventData): { event: EventData; nyId: Map<s
       poeng: nøkler(c.poeng, p),
       tekstlinjer: c.tekstlinjer?.map((t) => (t.postId ? { ...t, postId: p(t.postId) } : t)),
       ledd: c.ledd?.map((d) => ({ ...d, postId: p(d.postId) })),
+      klyper: medNyeIder(c.klyper, p),
+      tsjekkisk: c.tsjekkisk && medAndreIder(c.tsjekkisk, p, l),
     }),
   )
 

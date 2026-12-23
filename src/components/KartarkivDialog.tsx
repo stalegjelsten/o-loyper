@@ -1,8 +1,9 @@
-import { type ReactNode, useEffect, useMemo, useState } from 'react'
-import { ChevronLeft, ChevronRight, Eye, Map as MapIcon, Plus } from 'lucide-react'
+import { type ReactNode, Suspense, useEffect, useMemo, useState } from 'react'
+import { ChevronLeft, ChevronRight, Crosshair, Eye, Map as MapIcon, Plus } from 'lucide-react'
 import {
   byttFilIKartarkiv,
   endreKartIArkiv,
+  endreKartmottakere,
   hentFraKartarkiv,
   hentKartarkiv,
   hentEiendommer,
@@ -23,9 +24,13 @@ import {
   type Kartarkivliste,
   type Kartsynlighet,
   type Arkivkart,
+  type Mottakertreff,
   type Omriss,
+  omrissMidt,
   søketekst,
+  egetKlubbnavn,
 } from '../lib/kartarkiv'
+import { useKlubbprofil } from '../lib/klubbprofil'
 import { finnOmriss, type Omrissvar } from '../lib/kartarkivOmriss'
 import { målestokkTekst } from '../lib/kartnorm'
 import { kartinfoLinje } from '../lib/kartinfo'
@@ -33,6 +38,14 @@ import { useFilslipp } from '../lib/filslipp'
 import { settKlubbensFarger } from '../lib/klubbensFarger'
 import { omapFormat } from '../lib/omapLes'
 import { KartfilBilde } from './KartfilBilde'
+import { lazyNamed } from './lazyNamed'
+import { Portal } from './Ark'
+import { bildeDpi, georefererKartfil, type Kartfilbilde } from '../lib/kartarkivGeoref'
+import { lesKoordinatsystem } from '../lib/ocadKoordinatsystem'
+import { OVERLEGG_MAKS_SIDE } from '../lib/overlegg'
+import type { Rasterpunkt } from '../lib/types'
+import { BareLes } from './BareLes'
+import { Kartmottakere, mottakernøkkel } from './Kartmottakere'
 import { KartarkivKart } from './KartarkivKart'
 import { Kartslagfilter } from './Kartslagfilter'
 import { AndreKlubberBryter, medAndreKlubber, useAndreKlubber } from './AndreKlubber'
@@ -55,6 +68,8 @@ import {
   type OffentligOmråde,
 } from '../lib/grunneiere'
 
+const GeorefDialog = lazyNamed(() => import('./GeorefDialog'), 'GeorefDialog')
+
 export interface KartarkivDialogProps {
   config: ServerConfig
   onClose: () => void
@@ -69,12 +84,16 @@ async function erKartfil(fil: File): Promise<boolean> {
   return erOcad || omapFormat(start) === 'xml'
 }
 
-/** Det kartfila gir: omrisset, målestokken og normen den trolig følger. */
-type Fralest = Extract<Omrissvar, { omriss: Omriss }>
+/**
+ * Det kartfila gir: omrisset, målestokken og normen den trolig følger. Et
+ * kart som ikke er georeferert, har ikke noe omriss (`null`).
+ */
+type Fralest = Omit<Extract<Omrissvar, { omriss: Omriss }>, 'omriss'> & { omriss: Omriss | null }
 
 /**
  * Leser kartfila og finner omrisset i terrenget, eller kaster med grunnen til
- * at kartet ikke kan tas inn: arkivet tar bare kart som er georeferert.
+ * at kartet ikke kan tas inn. Et kart uten georeferering tas inn uten omriss,
+ * og georefereres siden i kartarkivet (`georeferer`).
  */
 async function lesKartfil(fil: File): Promise<Fralest> {
   if (!(await erKartfil(fil))) {
@@ -83,15 +102,72 @@ async function lesKartfil(fil: File): Promise<Fralest> {
     )
   }
   const svar = await finnOmriss(await fil.arrayBuffer())
-  if ('feil' in svar) throw new Error(svar.feil)
+  if ('feil' in svar) {
+    if (svar.ugeoreferert) return { omriss: null, ...svar.ugeoreferert }
+    throw new Error(svar.feil)
+  }
   return svar
+}
+
+/**
+ * Om kartet i arkivet kan være en OCAD-fil, som appen kan skrive
+ * georefereringen inn i. Filnavnet i arkivet kan være skrevet om uten
+ * etternavn, så bare en Mapper-fil holdes utenfor her; `georeferer` ser på
+ * fila selv.
+ */
+function erOcadfil(k: Pick<Arkivkart, 'filnavn'>): boolean {
+  return !/\.(omap|xmap)$/i.test(k.filnavn)
+}
+
+/**
+ * Kartfila tegnet på hvitt papir som PNG, med utstrekningen i kartets
+ * millimeter, til å peke ut punkter i `GeorefDialog`.
+ */
+async function tegnKartfil(fil: ArrayBuffer): Promise<{ png: ArrayBuffer; bilde: Kartfilbilde }> {
+  const { workerMotor } = await import('../lib/trykk/utskriftMotor')
+  const motor = workerMotor(async () => fil.slice(0))
+  let tegnet: Awaited<ReturnType<typeof motor.overlegg>>
+  try {
+    tegnet = await motor.overlegg(OVERLEGG_MAKS_SIDE)
+  } finally {
+    motor.avslutt()
+  }
+  // Papiret er gjennomsiktig i overlegget; her skal kartet se ut som på papir.
+  const bitmap = await createImageBitmap(new Blob([tegnet.png as BlobPart], { type: 'image/png' }))
+  const lerret = document.createElement('canvas')
+  lerret.width = bitmap.width
+  lerret.height = bitmap.height
+  const ctx = lerret.getContext('2d')
+  if (!ctx) throw new Error('Nettleseren kan ikke tegne kartet.')
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, lerret.width, lerret.height)
+  ctx.drawImage(bitmap, 0, 0)
+  bitmap.close()
+  const blob = await new Promise<Blob | null>((ok) => lerret.toBlob(ok, 'image/png'))
+  if (!blob) throw new Error('Klarte ikke å tegne kartet.')
+  return {
+    png: await blob.arrayBuffer(),
+    bilde: { område: tegnet.område, bredde: lerret.width, høyde: lerret.height },
+  }
+}
+
+/** Et kart som georefereres for hånd: fila, bildet av den og målestokken. */
+interface Georefering {
+  kart: Arkivkart
+  fil: ArrayBuffer
+  png: ArrayBuffer
+  bilde: Kartfilbilde
+  målestokk: number
 }
 
 /** Et kart som er lest, men ikke lastet opp ennå. */
 interface NyttKartdata {
   fil: File
-  omriss: Omriss
+  /** `null` når kartet ikke er georeferert: det legges da inn bare for administratorene. */
+  omriss: Omriss | null
   synlig: Kartsynlighet
+  /** De som skal få kartet når det er lagt inn. */
+  mottakere: Mottakertreff[]
   målestokk: number | null
   /** Normen fila foreslo, til å vise at den er lest derfra. */
   normFraFil: Arkivnorm | null
@@ -114,9 +190,12 @@ type Venstre = 'oversikt' | 'kartet'
  * med, er fylt inn. En kartfil sluppet hvor som helst i dialogen blir et nytt
  * kart.
  *
- * Bare georefererte kart tas inn: omrisset regnes av georefereringen i fila
- * før opplastingen, og et kart uten et omriss som kan stemme, avvises med
- * grunnen. Et nytt kart er bare for administratorene til det settes til
+ * Omrisset regnes av georefereringen i fila før opplastingen, og et kart med
+ * et omriss som ikke kan stemme, avvises med grunnen. Et kart uten
+ * georeferering tas inn uten omriss, bare for administratorene, og
+ * georefereres i arkivet («Georeferer kartet …», `georeferer`): punkter pekt
+ * ut i kartfila og et bakgrunnskart skrives inn i en kopi av OCAD-fila, som
+ * byttes inn. Et nytt kart er bare for administratorene til det settes til
  * «Alle innloggede».
  */
 export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProps) {
@@ -125,6 +204,7 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
   /** Hva som pågår, til knappene og meldingen: «Leser kartet …», «Laster opp …». */
   const [jobb, setJobb] = useState<string | null>(null)
   const [ny, setNy] = useState<NyttKartdata | null>(null)
+  const profil = useKlubbprofil()
   /** Kartet som er valgt i lista eller i oversiktskartet. */
   const [valgt, setValgt] = useState<string | null>(null)
   /** Opplysningene om det valgte kartet, slik de står i skjemaet, til de lagres. */
@@ -153,6 +233,8 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
   /** Eiendommen som er trykket på i oversiktskartet eller står i fokus i lista. */
   const [uthevetEiendom, setUthevetEiendom] = useState<string | null>(null)
   const [småGrense, setSmåGrense] = useSmåGrense()
+  /** Kartet som georefereres for hånd, mens `GeorefDialog` er åpen. */
+  const [georefering, setGeorefering] = useState<Georefering | null>(null)
 
   useEffect(() => {
     let avbrutt = false
@@ -215,6 +297,7 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
         målestokk,
         normFraFil: norm,
         synlig: 'admin',
+        mottakere: [],
         opplysninger: {
           navn: fil.name.replace(/\.[^.]*$/, ''),
           filnavn: fil.name,
@@ -222,8 +305,10 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
           merknader: '',
           norm,
           normAnnet: '',
-          kartinfo: {},
+          // Det vanlige er at klubben selv eier kartet.
+          kartinfo: egetKlubbnavn(profil) ? { karteier: egetKlubbnavn(profil)! } : {},
           utsnittAv: null,
+          annenEier: false,
           bruksavtale: false,
           fargeoppsett: [],
           grunneiere: [],
@@ -252,6 +337,7 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
       })
       // Grunneierlista er for lang til adressen, og settes for seg.
       if (grunneiere.length > 0) await endreKartIArkiv(config, lagt.id, { grunneiere })
+      if (ny.mottakere.length > 0) await endreKartmottakere(config, lagt.id, { gi: ny.mottakere })
       if (eiendommer?.for === NY) setEiendommer({ ...eiendommer, for: lagt.id })
       // De anbefalte fargeoppsettene står på oppsettene, og settes for seg.
       if (fargeoppsett.length > 0) {
@@ -277,6 +363,10 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
   const endre = (k: Arkivkart, felt: Parameters<typeof endreKartIArkiv>[2]) =>
     gjør('Lagrer …', async () => setListe(await endreKartIArkiv(config, k.id, felt)))
 
+  /** Gir kartet til enkelte brukere, eller tar det fra dem. Lagres med en gang. */
+  const endreMottakere = (k: Arkivkart, endring: Parameters<typeof endreKartmottakere>[2]) =>
+    gjør('Lagrer …', async () => setListe(await endreKartmottakere(config, k.id, endring)))
+
   const lagreUtkast = (k: Arkivkart) =>
     gjør('Lagrer …', async () => {
       if (!utkast) return
@@ -300,11 +390,51 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
     if (valgtKart) byttFil(valgtKart, filer[0])
   })
 
+  /** Henter kartfila og tegner den, og åpner georefereringen. */
+  const georeferer = (k: Arkivkart) =>
+    gjør('Henter og tegner kartet …', async () => {
+      const fil = await hentFraKartarkiv(config, k.id)
+      const start = new Uint8Array(fil, 0, Math.min(2, fil.byteLength))
+      if (!(start[0] === 0xad && start[1] === 0x0c)) {
+        throw new Error(
+          'Kartet er ikke en OCAD-fil. Georeferer det i OpenOrienteering Mapper, og bytt fila.',
+        )
+      }
+      const målestokk = lesKoordinatsystem(fil)?.scale ?? k.målestokk
+      if (!målestokk) throw new Error('Fant ingen målestokk i kartfila.')
+      const { png, bilde } = await tegnKartfil(fil)
+      setGeorefering({ kart: k, fil, png, bilde, målestokk })
+    })
+
+  /** Punktene er pekt ut: georefereringen skrives inn i fila, som byttes inn. */
+  const georeferert = (g: Georefering, punkter: Rasterpunkt[]) => {
+    setGeorefering(null)
+    void gjør('Georefererer kartet …', async () => {
+      const ny = georefererKartfil(g.fil, g.bilde, punkter, g.målestokk)
+      const svar = await finnOmriss(ny)
+      if ('feil' in svar) throw new Error(svar.feil)
+      setJobb('Laster opp …')
+      setListe(
+        await byttFilIKartarkiv(config, g.kart.id, new File([ny], g.kart.filnavn), svar.omriss, {
+          målestokk: svar.målestokk,
+          norm: svar.norm,
+        }),
+      )
+      setVenstre('oversikt')
+    })
+  }
+
   /** For et kart lagt inn før omrisset fantes: hent fila og regn det ut. */
   const finnOmrissFor = (k: Arkivkart) =>
     gjør('Henter kartet og finner det i terrenget …', async () => {
       const svar = await finnOmriss(await hentFraKartarkiv(config, k.id))
-      if ('feil' in svar) throw new Error(`${svar.feil} Bytt så fila med den rettede.`)
+      if ('feil' in svar) {
+        throw new Error(
+          svar.ugeoreferert && erOcadfil(k)
+            ? `${svar.feil} Georeferer det med «Georeferer kartet …».`
+            : `${svar.feil} Bytt så fila med den rettede.`,
+        )
+      }
       setListe(
         await endreKartIArkiv(config, k.id, {
           omriss: svar.omriss,
@@ -321,8 +451,10 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
    */
   const lesNormFor = (k: Arkivkart) =>
     gjør('Henter kartet og leser normen …', async () => {
-      const svar = await finnOmriss(await hentFraKartarkiv(config, k.id))
-      if ('feil' in svar) throw new Error(svar.feil)
+      const lest = await finnOmriss(await hentFraKartarkiv(config, k.id))
+      // Målestokken og normen står i fila også når den ikke er georeferert.
+      const svar = 'feil' in lest ? lest.ugeoreferert : lest
+      if (!svar) throw new Error((lest as { feil: string }).feil)
       setListe(await endreKartIArkiv(config, k.id, { målestokk: svar.målestokk }))
       if (svar.norm) {
         setUtkast((u) => (u ? { ...u, norm: svar.norm } : u))
@@ -412,10 +544,12 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
       størrelse: ny.fil.size,
       synlig: ny.synlig,
       lagtTil: 0,
+      privatFor: null,
       lagtTilAv: null,
       kartinfo: null,
       omriss: ny.omriss,
       utsnittAv: null,
+      annenEier: false,
       bruksavtale: false,
       merknader: '',
       norm: o.norm,
@@ -430,7 +564,8 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
   // fra lista ut.
   useEffect(() => {
     const påTast = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || jobber) return
+      // Georefereringen ligger over, og tar Escape selv.
+      if (e.key !== 'Escape' || jobber || georefering) return
       e.stopImmediatePropagation()
       if (ny) avbrytNy()
       else if (valgt) velg(null)
@@ -584,9 +719,20 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
                   <h3>Nytt kart</h3>
                   <p className="hjelp">
                     {ny.fil.name} · {(ny.fil.size / 1e6).toFixed(1)} MB
-                    {ny.målestokk ? ` · ${målestokkTekst(ny.målestokk)}` : ''} · georeferert,
-                    omrisset står uthevet i oversiktskartet
+                    {ny.målestokk ? ` · ${målestokkTekst(ny.målestokk)}` : ''}
+                    {ny.omriss
+                      ? ' · georeferert, omrisset står uthevet i oversiktskartet'
+                      : ' · ikke georeferert'}
                   </p>
+                  {!ny.omriss && (
+                    <p className="varsel">
+                      Kartet er ikke georeferert. Det legges inn bare for administratorene, og
+                      kan ikke gis til andre før det er georeferert.{' '}
+                      {/\.ocd$/i.test(ny.fil.name)
+                        ? 'Når det er lagt inn, georefererer du det med «Georeferer kartet …» under «Fila».'
+                        : 'Georeferer det i OpenOrienteering Mapper, og bytt fila under «Fila» når det er lagt inn.'}
+                    </p>
+                  )}
                 </div>
                 <div className="kartarkiv-detalj-innhold">
                   <Opplysningsskjema
@@ -605,12 +751,14 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
                           setNy({ ...ny, opplysninger: { ...ny.opplysninger, grunneiere } })
                         }
                         disabled={jobber}
-                        kanHente
-                        onHent={() =>
-                          void hentGrunneiere(NY, ny.omriss, ny.opplysninger.grunneiere, (grunneiere) =>
-                            setNy((n) => (n ? { ...n, opplysninger: { ...n.opplysninger, grunneiere } } : n)),
-                          )
-                        }
+                        kanHente={!!ny.omriss}
+                        onHent={() => {
+                          if (ny.omriss) {
+                            void hentGrunneiere(NY, ny.omriss, ny.opplysninger.grunneiere, (grunneiere) =>
+                              setNy((n) => (n ? { ...n, opplysninger: { ...n.opplysninger, grunneiere } } : n)),
+                            )
+                          }
+                        }}
                         ikkeFunnet={
                           eiendommerFor(NY)
                             ? ikkeFunnet(ny.opplysninger.grunneiere, eiendommerFor(NY)!.liste)
@@ -631,9 +779,24 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
                     <h4>Hvem ser kartet</h4>
                     <Synlighet
                       verdi={ny.synlig}
-                      utenOmriss={false}
+                      utenOmriss={!ny.omriss}
                       disabled={jobber}
                       onEndre={(synlig) => setNy({ ...ny, synlig })}
+                    />
+                    <Kartmottakere
+                      config={config}
+                      mottakere={ny.mottakere}
+                      utenOmriss={!ny.omriss}
+                      disabled={jobber}
+                      onGi={(m) => setNy({ ...ny, mottakere: [...ny.mottakere, m] })}
+                      onTa={(m) =>
+                        setNy({
+                          ...ny,
+                          mottakere: ny.mottakere.filter(
+                            (x) => mottakernøkkel(x) !== mottakernøkkel(m),
+                          ),
+                        })
+                      }
                     />
                   </section>
                 </div>
@@ -700,22 +863,51 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
                 <div className="kartarkiv-detalj-innhold">
                   {!valgtKart.omriss && (
                     <p className="varsel">
-                      Kartet har ikke noe omriss i terrenget, og kan ikke gis til andre. Lagt
-                      inn før omrisset fantes? Prøv «Finn omrisset» under «Fila». Er det ikke
-                      georeferert, retter du det i OCAD og bytter fila.
+                      Kartet har ikke noe omriss i terrenget, og kan ikke gis til andre.{' '}
+                      {erOcadfil(valgtKart)
+                        ? 'Er det ikke georeferert, georeferer det med «Georeferer kartet …» under «Fila». Lagt inn før omrisset fantes? Prøv «Finn omrisset».'
+                        : 'Er det ikke georeferert, retter du det i OpenOrienteering Mapper og bytter fila. Lagt inn før omrisset fantes? Prøv «Finn omrisset» under «Fila».'}
                     </p>
                   )}
 
                   <section className="kartarkiv-bolk">
                     <h4>Hvem ser kartet</h4>
-                    <Synlighet
-                      verdi={valgtKart.synlig}
-                      utenOmriss={!valgtKart.omriss}
-                      disabled={jobber}
-                      onEndre={(synlig) => void endre(valgtKart, { synlig })}
-                    />
+                    {valgtKart.bareSe ? (
+                      <p className="svak">
+                        Kartet er privat for {valgtKart.privatForNavn}, som har gitt det til deg. Du
+                        kan bruke det, men ikke endre det.
+                      </p>
+                    ) : (
+                      <>
+                        {valgtKart.privatForNavn && (
+                          <p className="svak">
+                            Privat for {valgtKart.privatForNavn}. Du kan endre det fordi
+                            superadmin-modus er på.
+                          </p>
+                        )}
+                        <Synlighet
+                          verdi={valgtKart.synlig}
+                          utenOmriss={!valgtKart.omriss}
+                          disabled={jobber}
+                          onEndre={(synlig) => void endre(valgtKart, { synlig })}
+                        />
+                        <Kartmottakere
+                          key={valgtKart.id}
+                          config={config}
+                          mottakere={valgtKart.mottakere ?? []}
+                          utenOmriss={!valgtKart.omriss}
+                          disabled={jobber}
+                          onGi={(m) => void endreMottakere(valgtKart, { gi: [m] })}
+                          onTa={(m) =>
+                            m.brukerId !== undefined &&
+                            void endreMottakere(valgtKart, { ta: [m.brukerId] })
+                          }
+                        />
+                      </>
+                    )}
                   </section>
 
+                  <BareLes på={valgtKart.bareSe}>
                   <Opplysningsskjema
                     id="rediger"
                     verdier={utkast}
@@ -766,7 +958,9 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
                       </div>
                     }
                   />
+                  </BareLes>
 
+                  {!valgtKart.bareSe && (
                   <section className="kartarkiv-bolk">
                     <h4>Fila</h4>
                     <label
@@ -785,6 +979,25 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
                       Bytt fila: trykk eller slipp en ny utgave av kartet her
                     </label>
                     <div className="knapperad">
+                      {erOcadfil(valgtKart) && (
+                        <button
+                          className={valgtKart.omriss ? undefined : 'primar'}
+                          disabled={jobber}
+                          onClick={() => {
+                            if (
+                              !valgtKart.omriss ||
+                              confirm(
+                                'Kartet er alt georeferert. Georeferere det på nytt, med punkter du peker ut selv?',
+                              )
+                            ) {
+                              void georeferer(valgtKart)
+                            }
+                          }}
+                        >
+                          <Crosshair aria-hidden />{' '}
+                          {valgtKart.omriss ? 'Georeferer på nytt …' : 'Georeferer kartet …'}
+                        </button>
+                      )}
                       {/* Også for et kart med omriss: et som ble lagt inn før omrisset
                           fulgte høydekurvene, har bare rektangelet rundt fila. */}
                       <button disabled={jobber} onClick={() => void finnOmrissFor(valgtKart)}>
@@ -800,6 +1013,7 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
                       </button>
                     </div>
                   </section>
+                  )}
                 </div>
 
                 {endret && (
@@ -889,8 +1103,26 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
                                   {k.synlig === 'admin' && (
                                     <span className="kartarkiv-brikke">Bare admin</span>
                                   )}
-                                  {k.bruksavtale && (
-                                    <span className="kartarkiv-brikke avtale">Bruksavtale</span>
+                                  {k.synlig === 'privat' && (
+                                    <span className="kartarkiv-brikke">
+                                      {k.privatForNavn ? `Privat for ${k.privatForNavn}` : 'Privat'}
+                                    </span>
+                                  )}
+                                  {!!k.mottakere?.length && (
+                                    <span
+                                      className="kartarkiv-brikke"
+                                      title={`Gitt til ${k.mottakere.map((m) => m.navn).join(', ')}`}
+                                    >
+                                      Gitt til {k.mottakere.length}
+                                    </span>
+                                  )}
+                                  {k.deltMedMeg && (
+                                    <span className="kartarkiv-brikke">Gitt til deg</span>
+                                  )}
+                                  {k.annenEier && (
+                                    <span className="kartarkiv-brikke avtale">
+                                      {k.bruksavtale ? 'Bruksavtale' : 'Annen klubb, uten avtale'}
+                                    </span>
                                   )}
                                   {k.utsnittAv && (
                                     <span className="kartarkiv-brikke">Utsnitt</span>
@@ -914,8 +1146,43 @@ export function KartarkivDialog({ config, onClose, onBruk }: KartarkivDialogProp
           </div>
         </div>
       </div>
+      {georefering && (
+        <Portal>
+          <Suspense fallback={null}>
+            <GeorefDialog
+              navn={georefering.kart.navn}
+              buffer={georefering.png}
+              størrelse={{ bredde: georefering.bilde.bredde, høyde: georefering.bilde.høyde }}
+              målestokk={georefering.målestokk}
+              // Målestokken står i fila: punktene skal bare dreie og flytte kartet.
+              dpi={bildeDpi(georefering.bilde)}
+              dpiFra="kartfila"
+              omtrent={omtrentFor(georefering.kart, kart)}
+              sisteVisning={null}
+              egenPosisjon={null}
+              onFerdig={(plassering) => georeferert(georefering, plassering.punkter)}
+              onClose={() => setGeorefering(null)}
+            />
+          </Suspense>
+        </Portal>
+      )}
     </div>
   )
+}
+
+/**
+ * Der kartet omtrent ligger, til startutsnittet i bakgrunnskartet: kartet det
+ * er et utsnitt av, eller midten av de andre kartene i arkivet.
+ */
+function omtrentFor(k: Arkivkart, alle: Arkivkart[]): { lat: number; lon: number } | null {
+  const stort = k.utsnittAv ? alle.find((x) => x.id === k.utsnittAv)?.omriss : null
+  const omriss = stort ? [stort] : alle.flatMap((x) => (x.omriss ? [x.omriss] : []))
+  if (omriss.length === 0) return null
+  const midter = omriss.map(omrissMidt)
+  return {
+    lon: midter.reduce((sum, [lon]) => sum + lon, 0) / midter.length,
+    lat: midter.reduce((sum, [, lat]) => sum + lat, 0) / midter.length,
+  }
 }
 
 /** Id-en det nye kartet har i oversiktskartet før det er lastet opp. */
@@ -934,18 +1201,26 @@ function Synlighet({
   onEndre: (s: Kartsynlighet) => void
 }) {
   return (
-    <div className="veksler" role="group" aria-label="Hvem ser kartet">
-      {KARTSYNLIGHETER.map((s) => (
-        <button
-          key={s.verdi}
-          type="button"
-          aria-pressed={verdi === s.verdi}
-          disabled={disabled || (s.verdi === 'alle' && utenOmriss)}
-          onClick={() => verdi !== s.verdi && onEndre(s.verdi)}
-        >
-          {s.navn}
-        </button>
-      ))}
-    </div>
+    <>
+      <div className="veksler" role="group" aria-label="Hvem ser kartet">
+        {KARTSYNLIGHETER.map((s) => (
+          <button
+            key={s.verdi}
+            type="button"
+            aria-pressed={verdi === s.verdi}
+            disabled={disabled || (s.verdi === 'alle' && utenOmriss)}
+            onClick={() => verdi !== s.verdi && onEndre(s.verdi)}
+          >
+            {s.navn}
+          </button>
+        ))}
+      </div>
+      {verdi === 'privat' && (
+        <p className="svak">
+          Bare du ser kartet, og de du gir det til under. De andre administratorene ser det ikke,
+          og ingen andre kan endre det.
+        </p>
+      )}
+    </>
   )
 }

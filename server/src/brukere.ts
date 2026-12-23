@@ -18,6 +18,8 @@ import {
   type Tilgangsnivå,
   type Tilgangsrad,
 } from '../../src/lib/tilgang.ts'
+import { erTreningstrinn } from '../../src/lib/trinnoppsett.ts'
+import type { ControlState } from '../../src/lib/types.ts'
 
 /**
  * Brukere, økter og tilganger.
@@ -138,6 +140,20 @@ export interface LagretPassnøkkel {
   offentlig: Uint8Array
   teller: number
   transporter: string[]
+}
+
+/**
+ * `trening` på et arrangement i lista når trinnoppsettet laget deler, er en
+ * trenings (`erTreningstrinn`), så startsida kan sile treningene for seg.
+ */
+function treningsmerke(trinnoppsett: unknown): { trening?: true } {
+  if (typeof trinnoppsett !== 'string') return {}
+  try {
+    const steg = (JSON.parse(trinnoppsett) as { steg?: unknown }).steg
+    return Array.isArray(steg) && erTreningstrinn(steg as ControlState[]) ? { trening: true } : {}
+  } catch {
+    return {}
+  }
 }
 
 export class Brukerlager {
@@ -282,13 +298,15 @@ export class Brukerlager {
       nøkkelBrukt: db.prepare('update passnokler set teller = ?, sist_brukt = ? where id = ?'),
       slettNøkkel: db.prepare('delete from passnokler where id = ? and bruker_id = ?'),
       mine: db.prepare(
-        `select e.id, e.share_code, e.title, e.event_date, e.updated_at, t.niva, e.lenkeniva
+        `select e.id, e.share_code, e.title, e.event_date, e.updated_at, t.niva, e.lenkeniva,
+                e.trinnoppsett, e.serie
          from tilganger t join events e on e.id = t.event_id
          where t.bruker_id = ? and t.niva != 'ingen' and e.slettet is null
          order by e.event_date desc, e.title collate nocase`,
       ),
       alle: db.prepare(
-        `select e.id, e.share_code, e.title, e.event_date, e.updated_at, t.niva, e.lenkeniva
+        `select e.id, e.share_code, e.title, e.event_date, e.updated_at, t.niva, e.lenkeniva,
+                e.trinnoppsett, e.serie
          from events e left join tilganger t on t.event_id = e.id and t.bruker_id = ?
          where e.slettet is null
          order by e.event_date desc, e.title collate nocase`,
@@ -579,6 +597,8 @@ export class Brukerlager {
           updatedAt: rad.updated_at as string,
           nivå,
           delt: (lesLenkenivå(rad.lenkeniva) ?? STANDARD_LENKENIVÅ) !== INGEN,
+          ...treningsmerke(rad.trinnoppsett),
+          ...(typeof rad.serie === 'string' && rad.serie ? { serie: rad.serie } : {}),
         },
       ]
     })
@@ -604,6 +624,8 @@ export class Brukerlager {
           updatedAt: rad.updated_at as string,
           nivå: 'eier' as const,
           delt,
+          ...treningsmerke(rad.trinnoppsett),
+          ...(typeof rad.serie === 'string' && rad.serie ? { serie: rad.serie } : {}),
         },
       ]
     })

@@ -36,7 +36,7 @@ function ppenFil(ekstra = ''): EventData {
 <course-scribe-event id="1">
   <event id="2">
     <title>Sommercup</title>
-    <map kind="OCAD" scale="10000">vestheiene.ocd</map>
+    <map kind="OCAD" scale="10000">heimby.ocd</map>
   </event>
   <control id="10" kind="start"><location x="${STED.start.x}" y="${STED.start.y}"/><code>S1</code></control>
   <control id="11" kind="normal"><location x="${STED.p31.x}" y="${STED.p31.y}"/><code>31</code></control>
@@ -203,7 +203,7 @@ describe('post som får ny kode i OCAD', () => {
    */
   const gammel: EventData = {
     title: 'Sommercup',
-    mapFile: 'vestheiene.ocd',
+    mapFile: 'heimby.ocd',
     mapScale: 10000,
     controls: [
       {

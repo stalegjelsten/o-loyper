@@ -46,7 +46,7 @@ const kartrev = (): MapRevision => ({
   eventId: 'ev1',
   kind: 'kart',
   n: 1,
-  fileName: 'vestheiene.ocd',
+  fileName: 'heimby.ocd',
   at: '2026-07-01T10:00:00.000Z',
   byteLength: 4,
 })
@@ -199,7 +199,7 @@ describe('deling av kart og løyper', () => {
       event: tomtLøp(),
       courseFileName: 'sommercup.ppen',
       courseBuffer: new Uint8Array([1, 2, 3]).buffer,
-      mapFileName: 'vestheiene.ocd',
+      mapFileName: 'heimby.ocd',
       mapBuffer: new Uint8Array([4, 5, 6, 7]).buffer,
     })
     const revisjoner = await db.listRevisions(stored.id)
@@ -257,7 +257,7 @@ describe('deling av kart og løyper', () => {
       updatedAt: '2026-07-01T10:00:00.000Z',
     })
     await db.addMapRevision('ev-igjen', {
-      fileName: 'vestheiene.ocd',
+      fileName: 'heimby.ocd',
       buffer: new Uint8Array([4, 5, 6, 7]).buffer,
     })
     const kart = (await db.listRevisions('ev-igjen')).find(
@@ -509,7 +509,7 @@ describe('versjoner etter den første delingen', () => {
       event: tomtLøp(),
       courseFileName: 'sommercup.ppen',
       courseBuffer: new Uint8Array([1, 2, 3]).buffer,
-      mapFileName: 'vestheiene.ocd',
+      mapFileName: 'heimby.ocd',
       mapBuffer: new Uint8Array([4, 5, 6, 7]).buffer,
     })
     const revisjoner = await db.listRevisions(stored.id)
@@ -565,7 +565,7 @@ describe('versjoner etter den første delingen', () => {
       event: tomtLøp(),
       courseFileName: 'sommercup.ppen',
       courseBuffer: new Uint8Array([1, 2, 3]).buffer,
-      mapFileName: 'vestheiene.ocd',
+      mapFileName: 'heimby.ocd',
       mapBuffer: new Uint8Array([4, 5, 6, 7]).buffer,
     })
     const v1 = (await db.listRevisions(stored.id)).find(
@@ -1014,7 +1014,7 @@ describe('versjoner etter den første delingen', () => {
       eventId: 'ev-delt',
       kind: 'kart',
       n: 2,
-      fileName: 'vestheiene-rettet.ocd',
+      fileName: 'heimby-rettet.ocd',
       at: '2026-07-02T09:00:00.000Z',
       byteLength: 3,
     }
@@ -1025,7 +1025,7 @@ describe('versjoner etter den første delingen', () => {
 
     // Versjonen skal stå i lista, men et bakgrunnskart på åtte megabyte skal
     // ikke komme ned på en telefon i skogkanten før noen vil bruke det.
-    expect((await db.getRevision(kart2.id))?.fileName).toBe('vestheiene-rettet.ocd')
+    expect((await db.getRevision(kart2.id))?.fileName).toBe('heimby-rettet.ocd')
     expect(await db.getMap(kart2.id)).toBeUndefined()
     expect((await db.getEvent('ev-delt'))!.mapRevId).toBe(kartrev().id)
 
@@ -1123,7 +1123,7 @@ describe('originalfila som kom sent', () => {
         event: tomtLøp(),
         courseFileName: 'sommercup.ppen',
         courseBuffer: new Uint8Array([1, 2, 3]).buffer,
-        mapFileName: 'vestheiene.ocd',
+        mapFileName: 'heimby.ocd',
         mapBuffer: new Uint8Array([4, 5, 6, 7]).buffer,
       })
       const revisjoner = await db.listRevisions(stored.id)
@@ -1162,7 +1162,7 @@ describe('originalfila som kom sent', () => {
       event: tomtLøp(),
       courseFileName: 'sommercup.ppen',
       courseBuffer: new Uint8Array([1, 2, 3]).buffer,
-      mapFileName: 'vestheiene.ocd',
+      mapFileName: 'heimby.ocd',
       mapBuffer: new Uint8Array([4, 5, 6, 7]).buffer,
     })
     const revisjoner = await db.listRevisions(stored.id)

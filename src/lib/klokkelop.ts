@@ -16,6 +16,7 @@
  */
 import { kortKode, posisjon, spesialnumre } from './control.ts'
 import type { Control, ControlStatus, Course } from './types.ts'
+import type { Bibliotekinfo } from './bibliotek.ts'
 
 /** `s` start, `p` post, `m` mål. */
 export type Løpspostart = 's' | 'p' | 'm'
@@ -190,6 +191,11 @@ export interface Klokkeløp {
   eventorId?: string | null
   /** Sist brikketidene ble hentet, og hvordan det gikk. */
   brikketider?: Brikkehenting | null
+  /**
+   * Løpet ligger i treningsbiblioteket (`lib/bibliotek.ts`): koden utløper
+   * ikke, og klubben ser det på startsida. `null` eller borte: ikke der.
+   */
+  bibliotek?: Bibliotekinfo | null
 }
 
 /** Hvor brikketidene kom fra: Arrangørsystemet (som har koblingen til Eventor), eller Eventor direkte. */
@@ -288,8 +294,10 @@ export function erOffentlig(løp: Pick<Klokkeløp, 'offentlig'>): boolean {
 }
 
 /** Når kartet og sporene kan ses av alle med koden. */
-export function visesFra(løp: Pick<Klokkeløp, 'visningFra' | 'utløper'>): number {
-  return løp.visningFra ?? løp.utløper
+export function visesFra(løp: Pick<Klokkeløp, 'visningFra' | 'utløper' | 'bibliotek'>): number {
+  // I biblioteket utløper ikke koden; kartet er der å skrive ut, så sporene
+  // er det også, fra løpet ble lagt ut.
+  return løp.visningFra ?? (løp.bibliotek ? løp.bibliotek.lagtUt : løp.utløper)
 }
 
 /** Flere poster enn en løype har, og flere løyper enn et løp. Bare tak. */

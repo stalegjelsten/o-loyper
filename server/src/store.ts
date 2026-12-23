@@ -18,6 +18,7 @@ import type { Readable } from 'node:stream'
 import type { Annotation } from '../../src/lib/annotations.ts'
 import type { Klokkeoppsett } from '../../src/lib/klokke.ts'
 import type { Arkivkartinfo } from '../../src/lib/arkivkart.ts'
+import type { Løypebildeinfo } from '../../src/lib/loypebilder.ts'
 import type { Klokkekart } from '../../src/lib/klokkekart.ts'
 import type { Oppgave } from '../../src/lib/oppgaver.ts'
 import { erKlarForOpprydding, filerÅRydde } from '../../src/lib/opprydding.ts'
@@ -105,6 +106,11 @@ export interface DelingsArrangement {
    * sender, vinner. `null` er at ingen har sendt noe.
    */
   utskriftsutgaver: DelteUtgaver | null
+  /**
+   * Serien arrangementet hører til, se src/lib/serie.ts. Skrives fra appen
+   * som modulene, og den siste som sender, vinner. `null` er ingen serie.
+   */
+  serie: string | null
 }
 
 const SKJEMA = `
@@ -228,6 +234,21 @@ create table if not exists arkivkartbilde (
   hjorner    text not null,
   jpeg       blob not null,
   oppdatert  integer not null
+);
+
+-- Løypebildene: hver løype tegnet på kartet slik utskriften gjør det, ett
+-- JPEG per løype, med hjørnene i WGS84 (JSON, [lat, lon]). Tegnet av appen,
+-- og hentet av et kartarkiv med tjenestenøkkelen. Se src/lib/loypebilder.ts.
+create table if not exists loypebilde (
+  event_id   text not null references events (id) on delete cascade,
+  loype_id   text not null,
+  fv         text not null,
+  bredde     integer not null,
+  hoyde      integer not null,
+  hjorner    text not null,
+  jpeg       blob not null,
+  oppdatert  integer not null,
+  primary key (event_id, loype_id)
 );
 
 -- Den gjeldende georefereringen, delt mellom enhetene. payload er null når
@@ -503,6 +524,9 @@ export class Store implements Sporlagring {
     if (!kolonner.some((k) => k.name === 'trinnoppsett')) {
       this.#db.exec('alter table events add column trinnoppsett text')
     }
+    if (!kolonner.some((k) => k.name === 'serie')) {
+      this.#db.exec('alter table events add column serie text')
+    }
   }
 
   close() {
@@ -597,6 +621,7 @@ export class Store implements Sporlagring {
         | 'trinnoppsett'
         | 'kartkropp'
         | 'utskriftsutgaver'
+        | 'serie'
       >
     >,
   ): DelingsArrangement | null {
@@ -610,7 +635,7 @@ export class Store implements Sporlagring {
                            map_rev_id = ?, control_count = ?, updated_at = ?,
                            plan = ?, postregister = ?, kartinfo = ?,
                            kartfarger = ?, kartkropp = ?, utskriftsutgaver = ?,
-                           moduler = ?, trinnoppsett = ?
+                           moduler = ?, trinnoppsett = ?, serie = ?
          where share_code = ?`,
       )
       .run(
@@ -628,6 +653,7 @@ export class Store implements Sporlagring {
         neste.utskriftsutgaver ? JSON.stringify(neste.utskriftsutgaver) : null,
         neste.moduler ? JSON.stringify(neste.moduler) : null,
         neste.trinnoppsett ? JSON.stringify(neste.trinnoppsett) : null,
+        neste.serie ?? null,
         shareCode,
       )
     this.#bump(nåværende.id, 'event')
@@ -941,6 +967,58 @@ export class Store implements Sporlagring {
       | { jpeg: Uint8Array }
       | undefined
     return rad ? Buffer.from(rad.jpeg) : null
+  }
+
+  /** Løypebildene til arrangementet, uten bildene, etter løype. Se src/lib/loypebilder.ts. */
+  hentLøypebilder(eventId: string): Map<string, Løypebildeinfo> {
+    const rader = this.#db
+      .prepare('select loype_id, fv, bredde, hoyde, hjorner from loypebilde where event_id = ?')
+      .all(eventId) as { loype_id: string; fv: string; bredde: number; hoyde: number; hjorner: string }[]
+    return new Map(
+      rader.map((r) => [
+        r.loype_id,
+        {
+          fv: r.fv,
+          bredde: Number(r.bredde),
+          høyde: Number(r.hoyde),
+          hjørner: JSON.parse(r.hjorner) as Løypebildeinfo['hjørner'],
+        },
+      ]),
+    )
+  }
+
+  /** Bildet av én løype, som JPEG, eller `null`. */
+  hentLøypebilde(eventId: string, løypeId: string): Buffer | null {
+    const rad = this.#db
+      .prepare('select jpeg from loypebilde where event_id = ? and loype_id = ?')
+      .get(eventId, løypeId) as { jpeg: Uint8Array } | undefined
+    return rad ? Buffer.from(rad.jpeg) : null
+  }
+
+  /**
+   * Bytter ut bildet av en løype: det siste som ble tegnet, gjelder. Gir
+   * `false` uten å skrive når arrangementet alt har `maks` bilder av andre løyper.
+   */
+  skrivLøypebilde(eventId: string, løypeId: string, info: Løypebildeinfo, jpeg: Buffer, maks: number): boolean {
+    const andre = this.#db
+      .prepare('select count(*) as n from loypebilde where event_id = ? and loype_id <> ?')
+      .get(eventId, løypeId) as { n: number }
+    if (Number(andre.n) >= maks) return false
+    this.#db
+      .prepare(
+        `insert into loypebilde (event_id, loype_id, fv, bredde, hoyde, hjorner, jpeg, oppdatert)
+         values (?, ?, ?, ?, ?, ?, ?, ?)
+         on conflict (event_id, loype_id) do update set fv = excluded.fv, bredde = excluded.bredde,
+           hoyde = excluded.hoyde, hjorner = excluded.hjorner, jpeg = excluded.jpeg,
+           oppdatert = excluded.oppdatert`,
+      )
+      .run(eventId, løypeId, info.fv, info.bredde, info.høyde, JSON.stringify(info.hjørner), jpeg, Date.now())
+    return true
+  }
+
+  /** Sletter bildet av en løype som ikke finnes lenger. */
+  slettLøypebilde(eventId: string, løypeId: string) {
+    this.#db.prepare('delete from loypebilde where event_id = ? and loype_id = ?').run(eventId, løypeId)
   }
 
   /** Bytter ut arkivkartet: det siste som ble tegnet, gjelder. */
@@ -1696,5 +1774,6 @@ function tilArrangement(rad: Record<string, unknown>): DelingsArrangement {
     utskriftsutgaver: rad.utskriftsutgaver
       ? (JSON.parse(rad.utskriftsutgaver as string) as DelteUtgaver)
       : null,
+    serie: (rad.serie as string | null | undefined) ?? null,
   }
 }

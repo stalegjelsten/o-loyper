@@ -153,3 +153,30 @@ describe('tegningen', () => {
     expect(kant.punkter[0]).toEqual(kant.punkter[4])
   })
 })
+
+describe('symbolgeometri med nord på arket', () => {
+  const skala = (v: number) => v
+  const første = (g: ReturnType<typeof symbolgeometri>) => g.linjer[0]!.punkter
+
+  it('dreier piktogrammer og kryss etter nord, men ikke kryssingspunktet', () => {
+    for (const art of ['drikke', 'forbudt-rute'] as const) {
+      const rett = første(symbolgeometri({ id: 'x', art, punkter: [{ x: 0, y: 0 }] }, skala))
+      const dreid = første(symbolgeometri({ id: 'x', art, punkter: [{ x: 0, y: 0 }] }, skala, undefined, 90))
+      // 90° mot klokka: (x, y) blir (−y, x).
+      expect(dreid[0]!.x).toBeCloseTo(-rett[0]!.y)
+      expect(dreid[0]!.y).toBeCloseTo(rett[0]!.x)
+    }
+    const kryssing = { id: 'k', art: 'kryssingspunkt' as const, punkter: [{ x: 0, y: 0 }], vinkel: 30 }
+    expect(første(symbolgeometri(kryssing, skala, undefined, 15))).toEqual(første(symbolgeometri(kryssing, skala)))
+  })
+
+  it('dreier skraveringen i et forbudt område', () => {
+    const ring = [{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 40 }, { x: 0, y: 40 }]
+    const vinkel = (nord: number) => {
+      const [a, b] = første(symbolgeometri({ id: 'f', art: 'farlig-område', punkter: ring }, skala, undefined, nord))
+      return (Math.atan2(b!.y - a!.y, b!.x - a!.x) * 180) / Math.PI
+    }
+    const forskjell = (((vinkel(10) - vinkel(0)) % 180) + 180) % 180
+    expect(forskjell).toBeCloseTo(10)
+  })
+})

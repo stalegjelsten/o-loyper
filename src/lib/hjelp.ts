@@ -155,7 +155,7 @@ export const VEILEDNINGER: Veiledning[] = [
       {
         tittel: 'På alle enhetene dine',
         tekst:
-          'Er du logget inn med Eventor, spør appen om arrangementet skal lagres på serveren. Svarer du ja, ligger det under «På serveren» på startsida når du logger inn på en annen enhet. Det deles ikke med noen av det — bare du kommer inn, til du deler det eller gir noen i klubben tilgang.',
+          'Er du logget inn med Eventor, spør appen om arrangementet skal lagres på serveren. Svarer du ja, står det på startsida, merket «På serveren», når du logger inn på en annen enhet. Det deles ikke med noen av det — bare du kommer inn, til du deler det eller gir noen i klubben tilgang.',
       },
     ],
   },
@@ -368,7 +368,7 @@ export const VEILEDNINGER: Veiledning[] = [
       {
         tittel: 'Flytt og juster',
         tekst:
-          'En valgt post dras hvor som helst inne i ringen. Hold Shift for finjustering, og Esc avbryter. Postnummeret dras rett i kartet når posten er valgt: trykk på ringen først. Strekk kan få knekk og bue, og ringer og strekk kan klippes der de dekker viktige detaljer. Med saksa valgt finner «Foreslå klipp» det ringene og strekkene dekker i kartet, og viser forslagene som røde klammer, så du kan trykke på dem du vil ha med.',
+          'En valgt post dras hvor som helst inne i ringen. Hold Shift for finjustering, og Esc avbryter. Andre punkter du drar i med musa, som endene av en sperring eller et knekkpunkt, får det samme trådkorset, og Esc avbryter dem også. Postnummeret dras rett i kartet når posten er valgt: trykk på ringen først. Strekk kan få knekk og bue, og ringer og strekk kan klippes der de dekker viktige detaljer. Med saksa valgt finner «Foreslå klipp» det ringene og strekkene dekker i kartet, og viser forslagene som røde klammer, så du kan trykke på dem du vil ha med.',
       },
       {
         tittel: 'Løypeskjemaet',
@@ -395,6 +395,16 @@ export const VEILEDNINGER: Veiledning[] = [
         tittel: 'Kutting',
         tekst:
           'Skal en kortere klasse gå den samme løypa, men hoppe over noen poster, tegnes hoppet med «Kutting» (J) under «Strekk og klipp»: fra posten kuttingen begynner ved, til posten den slutter ved. Linja blir blå på kartet og på utskriften, trykt som løypetrykket (under kartets streker, eller blandet, slik lilla er valgt), og hører bare til løypa den er tegnet i — den vises ikke i «Alle poster». Kuttingene i samme farge er én kortere løype: tegn en blå, en grønn og en rød, så viser panelet lengden med hver farge og med kombinasjonene av dem (og «Overlapper» der to kutt går over samme del av løypa). Plassholderen bak hver rad — $(CutLength) for blå, $(CutLength:Grønn), $(CutLength:Blå+Rød) — skriver lengden på arket; trykk på den for å kopiere.',
+      },
+      {
+        tittel: 'Klype-O',
+        tekst:
+          'I klype-O henger det klesklyper på noen av postene. Er det en klype igjen når løperen kommer, tar hen den med seg og løper innom en ekstrapost før neste post; er det tomt, løper hen rett videre. Flest klyper i mål vinner, og ved likt antall den som kom først. Velg løypa og verktøyet «Klype-O» (E) under «Strekk og klipp»: trykk på posten klypene skal henge på, og så der ekstraposten skal stå — eller på en post som finnes utenfor løypa. Strekkene til og fra ekstraposten er stiplede på kartet og på arket, og ekstraposten har ikke nummer, så den ikke forveksles med postene alle skal ta. Den får sin egen rad med kode i postbeskrivelsen, rett under posten med klyper. Vanlig er korte strekk, en ekstrapost på hvert strekk som gir 20–50 sekunder omvei, felles start, og klyper til mellom en firedel og alle av løperne på hver post. Lengden og numrene i løypa er som uten klyper. I panelet for posten skriver du hvor mange klyper som skal henge der, ser hvor mye lenger ekstraposten gjør løypa, og kan bytte den eller ta den bort. Knekk og klipp virker på strekkene til ekstraposten som på andre strekk. I Poster settes ekstraposten ut som de andre, og panelet sier hvor mange klyper som skal henges ut. Purple Pen viser ekstraposten, men ikke strekkene til den, og appen teller ikke klypene i resultatene.',
+      },
+      {
+        tittel: 'Tsjekkisk stafett',
+        tekst:
+          'To løpere på hvert lag følger en sti med vekslingspunkter. Den ene løper en sløyfe i terrenget mens den andre jogger stien til neste vekslingspunkt, og der bytter de. Ved det siste snur de, og tilbake tar hver av dem sløyfene den andre hadde fram, så begge løper alt. Legg først én vanlig løype gjennom det hele, «grunnløypa»: start, postene i den første sløyfa, en post på stien der de skal veksle, postene i neste sløyfe, og så videre til målet. Trykk «Tsjekkisk stafett …» i panelet for løypa og kryss av postene som er vekslingspunkter (poster på en sti er foreslått, og «Merk hver 4. post» gjør det etter antallet). Appen lager Lang 1, Lang 2, Kort 1 og Kort 2 — de korte uten postene du tar ut under «Med i kort» — med transporten mellom sløyfene merket langs stien i kartet. Tabellen viser lengden for hver løper og hver sløyfe. Endrer du grunnløypa, sier panelet fra, og «Oppdater løypene» bygger de samme løypene på nytt; knekk du har lagt på transporten, står. Skriv ut løypene løperne skal ha, ikke grunnløypa. De kan ikke brukes i «Løp med klokka», som bare har én start og ett mål.',
       },
       {
         tittel: 'Angre',
@@ -488,7 +498,7 @@ export const VEILEDNINGER: Veiledning[] = [
       {
         tittel: 'Utskriftsvalgene',
         tekst:
-          'Sidespalta går fra det som bestemmer mest til det som bestemmer minst: løyper og utgavene av dem, løyper per ark, ark og målestokk, plassering, innholdet på arket, og hva trykket står på. «Løyper per ark» og «Plassering» er lagt sammen til du åpner dem med pila — det som er valgt, står i overskriften. «Lag PDF» står alltid nederst.',
+          'Sidespalta går fra det som bestemmer mest til det som bestemmer minst: løyper og utgavene av dem, løyper per ark, ark og målestokk, plassering, innholdet på arket, og hva trykket står på. «Plassering» er lagt sammen til du åpner den med pila. «Lag PDF» står alltid nederst.',
         mål: MÅL.sidespalte,
       },
       {
@@ -505,7 +515,7 @@ export const VEILEDNINGER: Veiledning[] = [
       {
         tittel: 'Layout',
         tekst:
-          'Verktøyene langs kanten lager hvite felt, rammer, linjer, tekst, logo og postbeskrivelse på arket. En logo i SVG blir skarp på trykk. En arkmal gir et ferdig oppsett med rammer, tekst og kartvinduer.',
+          'Verktøyene langs kanten lager hvite felt, rammer, linjer, tekst, logo og postbeskrivelse på arket. En logo i SVG blir skarp på trykk. En arkmal gir et ferdig oppsett med rammer, tekst og kartvinduer; malene med «skråbånd» har en topp i klubbens farger.',
         mål: MÅL.verktøy,
       },
       {
@@ -535,19 +545,25 @@ export const VEILEDNINGER: Veiledning[] = [
       {
         tittel: 'Nordlinjene i utskriften',
         tekst:
-          '«Nordlinjer» under «Trykk og symboler» i verktøyraden velger fargen på nordlinjene (som i kartet, svart eller blå) og hvor tett de står. Forstørres kartet, blir det langt mellom linjene på arket: «2× så tett» legger en linje midt mellom hvert par i kartet, «3×» og «4×» flere. Kartets egne linjer står som karttegneren tegnet dem; linjene som legges til, er hele. Panelet viser hvor langt det blir mellom linjene i terrenget og på arket, og sier fra når det avviker fra normen: ISOM 2017-2 vil ha 300 m (20 mm ved 1:15 000, 30 mm forstørret til 1:10 000), ISSprOM 2019-2 120 m. Tettere enn normen er greit på trening, men ikke i løp som skal følge den; har kartet for få linjer, sier panelet hvilken tetthet som treffer. Klipp dem der de går over tekst eller detaljer med saksa over forhåndsvisningen: dra over linja, eller trykk for et kort klipp. Alt og et trykk tar bort et klipp, og «Fjern alle klipp» i bolken tar bort alle. Saksa går ikke på et dreid eller speilvendt kart. Valgene er en del av trykket, så de lagres og deles med de lagrede innstillingene, og kartfila endres ikke.',
+          '«Nordlinjer» under «Trykk og symboler» i verktøyraden velger fargen på nordlinjene (som i kartet, svart eller blå) og hvor tett de står. Forstørres kartet, blir det langt mellom linjene på arket: «2× så tett» legger en linje midt mellom hvert par i kartet, «3×» og «4×» flere. Kartets egne linjer står som karttegneren tegnet dem; linjene som legges til, er hele. Panelet viser hvor langt det blir mellom linjene i terrenget og på arket, og sier fra når det avviker fra normen: ISOM 2017-2 vil ha 300 m (20 mm ved 1:15 000, 30 mm forstørret til 1:10 000), ISSprOM 2019-2 120 m. Tettere enn normen er greit på trening, men ikke i løp som skal følge den; har kartet for få linjer, sier panelet hvilken tetthet som treffer. Klipp dem der de går over tekst eller detaljer med saksa over forhåndsvisningen: dra over linja, eller trykk for et kort klipp. Alt og et trykk tar bort et klipp, og «Fjern alle klipp» i bolken tar bort alle. Saksa virker også på et dreid eller speilvendt kart, og klipper da de nye nordlinjene misvisningen gir. Øverst i bolken står misvisningen for et georeferert kart: retningen kartet står i (av georefereringen, så en dreining kartet har fått før, er med) og magnetisk nord på løpsdagen, regnet med World Magnetic Model. Er avviket minst 2°, står en advarsel om det ved «Lag PDF» og i bolken til du har tatt stilling, og du kan krysse av for «Rett opp misvisningen»: kartet og løypa dreies på arket, kartets egne nordlinjer tegnes ikke, og nye tegnes mot magnetisk nord, parallelt med kanten av arket, bare der kartet hadde egne (ikke over tittelen og tegnforklaringen). Postnumrene, symbolene for drikke og førstehjelp og skraveringen står rett, og starttrekanten i «Alle poster» peker mot magnetisk nord, og tekst som sto vannrett i kartet, dreies tilbake så den står vannrett på arket (avkrysningen «Vannrett tekst i kartet står rett på arket» under rettingen; tekst på skrå følger kartet). Kartsymboler uten egen retning, som groper og myrskravur, står også mot nord. Modellen er nøyaktig til omtrent en halv grad, og lokale avvik i berggrunnen er ikke med. Valgene er en del av trykket, så de lagres og deles med de lagrede innstillingene, og kartfila endres ikke.',
         mål: '[data-omvisning="nordlinjer"]',
       },
       {
         tittel: 'Kart til teknikktrening',
         tekst:
-          'Treningskart står ikke framme før du ber om dem: velg «Treningskart» i verktøyraden (på telefon: åpne bolken under «Trykk»; eller kryss av for treningskart i oppsettveiviseren, som da viser et eksempel på hvert slag og forklarer gangen), så kommer bolken «Treningskart» og verktøyene «Korridor» og «Skrapepensel». Der velger «Kartinnhold» hva av kartet som skrives ut: kurvekart, kurver med vann og myr, uten stier og veier, uten vegetasjon, uten nordlinjer eller gråtoner — eller ditt eget utvalg av symbolgrupper. Løypa står som før, og kartfila endres ikke. Lag en utgave av løypa og gi den «Sitt eget trykk», så har du både det vanlige kartet og treningskartet av samme løype.',
+          'Treningskart står ikke framme før du ber om dem: velg «Treningskart» i verktøyraden (på telefon: åpne bolken under «Trykk»; eller kryss av for treningskart i oppsettveiviseren, som da viser et eksempel på hvert slag og forklarer gangen), så kommer bolken «Treningskart» og verktøyene «Korridor», «Skrapepensel» og «Område med eget kartinnhold». Der velger «Kartinnhold» hva av kartet som skrives ut: kurvekart, kurver med vann og myr, uten stier og veier, uten vegetasjon, uten nordlinjer eller gråtoner — eller ditt eget utvalg av symbolgrupper. Løypa står som før, og kartfila endres ikke. Lag en utgave av løypa og gi den «Sitt eget trykk», så har du både det vanlige kartet og treningskartet av samme løype.',
         mål: '[data-omvisning="treningskart"]',
       },
       {
         tittel: 'Korridor',
         tekst:
           'Med «Korridor» (K), som står blant verktøyene når treningskart er slått på, synes kartet bare i et belte, og resten av arket er hvitt. Trykk punktene langs midten av beltet, eller «Langs løypa» for en korridor gjennom postene. Korridoren svinger mykt gjennom punktene, som en Bézier-kurve; «Myke svinger» i panelet kan slås av for rette stykker. Hvert punkt har sin egen bredde: dra i ↔ på kanten, så snevres korridoren inn eller åpnes der, og bredden glir jevnt til neste punkt. Flere korridorer i samme løype blir én åpning. Korridoren følger kartet, ikke arket, og er ikke med i arkmaler.',
+        mål: MÅL.verktøy,
+      },
+      {
+        tittel: 'Område med eget kartinnhold',
+        tekst:
+          'Ulike deler av kartet kan være ulike treningskart: med «Område med eget kartinnhold» (A), som står blant verktøyene når treningskart er slått på, trykker du rundt en del av kartet — trykk på første punkt, dobbeltklikk eller Enter for å lukke. Velg i linja over hva området skal være før du tegner (kurvekart er valgt), eller endre det i panelet etterpå: et ferdig kart, eller symbolgruppene ett og ett under «Med i området». Utenfor gjelder «Kartinnhold» for hele kartet, så et område med «Normalt kart» gir vanlig kart i én del av et kurvekart. Lag så mange områder du vil; der de overlapper, gjelder det som ligger øverst. I kartet står omrisset stiplet i blått, og forhåndsvisningen viser kartet slik det blir. Området følger kartet, ikke arket, og står i løypene du velger.',
         mål: MÅL.verktøy,
       },
       {
@@ -665,15 +681,15 @@ export const VEILEDNINGER: Veiledning[] = [
     ingress: 'Til tidtakingen, til Eventor, til klokka og til arkivet.',
     steg: [
       {
-        tittel: 'Last ned filer',
+        tittel: 'Eksportene i panelet',
         tekst:
-          'Postene som GPX (til GPS og kartprogrammer), IOF XML (til tidtakingen og Eventor), CSV og postoversikt som PDF. Her ligger også råfilene arrangementet bygger på: løypefila (.ppen eller .ocd) og kartfila (.ocd/.omap). Løypefila peker på kartet under navnet det lastes ned med, så Purple Pen og OCAD finner det i samme mappe.',
+          'Alt som kan tas ut av appen, står i panelet til høyre, med kartet framme: «Postene» (GPX til GPS og kartprogrammer, CSV og postoversikt som PDF), «Løypene» (IOF XML til tidtakingen og Eventor, bilder av løypene til kartarkivet og filene til Livelox), «Kartet» (georeferert bilde og Garmin-klokka) og «Filene» (løypefila og kartfila arrangementet bygger på). Trykk på en bolk for å åpne den; appen husker hvilke som står åpne. Løypefila peker på kartet under navnet det lastes ned med, så Purple Pen og OCAD finner det i samme mappe.',
         mål: MÅL.områdeliste,
       },
       {
-        tittel: 'Kartet som bilde',
+        tittel: 'Bilder til kartarkivet, med høyderelieff',
         tekst:
-          'Hele kartet uten løyper kan lastes ned som et georeferert bilde, til andre kartprogrammer.',
+          '«Løypene som bilder, til kartarkivet» under «Løypene» gir kartet med løypetrykket oppå, ett bilde per løype på arket den har i Utskrift eller i et eget utsnitt, med world-fil og .prj i en ZIP, så kartarkivet, QGIS og OCAD legger dem på plass. «Kartet som georeferert bilde» under «Kartet» gir hele kartet uten løyper. Er kartet georeferert i UTM, kan bildene få høyderelieff: velg «Høyderelieff, svakt», «middels» eller «sterkt» ved knappen, så henter nettleseren Kartverkets terrengmodell og legger terrenget skyggelagt i morgenlys (alpenglow) under kartet. Valget huskes for hver eksport for seg.',
       },
       {
         tittel: 'Garmin-klokke',
@@ -846,19 +862,29 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
           'Trykk «Nytt», velg bare «Kartendringer» (første gang står valget rett på startsida) og «Fortsett med kartet», velg kartfila og gi kartet et navn — ingen dato. Det åpnes rett i Kart, med bare Kart, Utskrift og Eksport, og står under «Kart uten løp» på startsida. I Utskrift skriver du ut kartet uten løyper: arket står midt på kartet og kan flyttes, og rammer, tekst og logo legges på som vanlig. Vil du legge løyper på det senere, gir du det en dato under «Navn, eller gjør om til løp» i menyen bak tittelen.',
       },
       {
+        hva: 'Slette et arrangement',
+        hvordan:
+          'Trykk søppelbøtta ved arrangementet. Til vanlig slettes det bare fra denne enheten; ligger det på serveren, står det der videre for laget. Er du eier av arrangementet på serveren, kan du krysse av «Slett også fra serveren, for alle»: da er det borte for alle som har tilgang. Et arrangement merket «På serveren» som du eier, har også en søppelbøtte, og slettes da fra serveren. Det legges i papirkurven, der en administrator kan hente det tilbake i 30 dager; etterpå slettes det for godt.',
+      },
+      {
         hva: 'Bruke et kart fra kartarkivet',
         hvordan:
-          'Kartarkivet er for dem en administrator har gitt tilgang til det (og for administratorene). Har du det, og det ligger kart i arkivet du kan se, står bolken «Kartarkivet» på startsida med de nyeste kartene, og knappen «Kartarkiv» øverst ved siden av «Nytt» og «Bli med». Trykk på et kart i bolken, så starter du et nytt løp med det: velg modulene, og kartet står valgt som bakgrunnskart i skjemaet. «Kartarkiv» øverst (eller «Alle … kart» i bolken) åpner hele arkivet. Det samme valget står bak «Nytt» som «Velg fra kartarkivet» under feltet for bakgrunnskartet. Øverst velger du «Tabell», med navn, karteier, år, ekvidistanse og fil for hvert kart, eller «Kart og tabell», der oversiktskartet med omrisset av kartene står ved siden av. Omrisset er oransje for skogkart, blått for sprintkart og lilla for andre kart, og «Norm» i tabellen sier hvilken kartnorm kartet følger. «Alle», «Skog», «Sprint» og «Annet» øverst i kartet viser bare de kartene. Trykk på et omriss, så merkes kartet i tabellen (ligger flere kart oppå hverandre, merkes det minste først, og et nytt trykk på samme sted merker kartet under); trykk på en rad, så merkes omrisset i kartet. «Søk» siler lista. Til vanlig står bare klubbens egne kart framme; kart som eies av en annen klubb og brukes etter bruksavtale, kommer fram når du trykker «Andre klubbers kart» øverst (knappen er fylt når de vises) (valget huskes på enheten, og gjelder også bolken på startsida). Trykk «Bruk …» (eller dobbeltklikk på raden): kartet hentes fra tjenesten og brukes som om du hadde valgt fila selv, og kartopplysningene følger med inn i løpet.',
+          'Kartarkivet er for dem en administrator har gitt tilgang til det (og for administratorene), og for dem som har fått enkelte kart derfra: de ser bare de kartene, og i arkivet står det «Gitt til deg» ved dem. Har du tilgang, og det ligger kart i arkivet du kan se, står bolken «Kartarkivet» på startsida med de nyeste kartene, og knappen «Kartarkiv» øverst ved siden av «Nytt» og «Bli med». Trykk på et kart i bolken, så starter du et nytt løp med det: velg modulene, og kartet står valgt som bakgrunnskart i skjemaet. «Kartarkiv» øverst (eller «Alle … kart» i bolken) åpner hele arkivet. Det samme valget står bak «Nytt» som «Velg fra kartarkivet» under feltet for bakgrunnskartet. Øverst velger du «Tabell», med navn, karteier, år, ekvidistanse og fil for hvert kart, eller «Kart og tabell», der oversiktskartet med omrisset av kartene står ved siden av. Omrisset er oransje for skogkart, blått for sprintkart og lilla for andre kart, og «Norm» i tabellen sier hvilken kartnorm kartet følger. «Alle», «Skog», «Sprint» og «Annet» øverst i kartet viser bare de kartene. Trykk på et omriss, så merkes kartet i tabellen (ligger flere kart oppå hverandre, merkes det minste først, og et nytt trykk på samme sted merker kartet under); trykk på en rad, så merkes omrisset i kartet. «Søk» siler lista. Til vanlig står bare klubbens egne kart framme; kart som eies av en annen klubb (med eller uten bruksavtale), kommer fram når du trykker «Andre klubbers kart» øverst (knappen er fylt når de vises) (valget huskes på enheten, og gjelder også bolken på startsida). Trykk «Bruk …» (eller dobbeltklikk på raden): kartet hentes fra tjenesten og brukes som om du hadde valgt fila selv, og kartopplysningene følger med inn i løpet.',
       },
       {
         hva: 'Legge kart i kartarkivet (bare for en administrator)',
         hvordan:
-          'Trykk «Kartarkiv» øverst på startsida eller «Legg til og endre …» i bolken «Kartarkivet» (også «Innlogging» nederst på sida, så «Kartarkivet …»). Kartarkivet fyller nesten hele skjermen: oversiktskartet til venstre, og lista over kartene til høyre (med «Søk» øverst). På telefon står de ikke ved siden av hverandre: «Liste» og «Kart» øverst bytter mellom dem, og et kart du trykker på i oversiktskartet, står med navnet under kartet — trykk der for opplysningene. Trykk «Legg til kart» øverst, eller slipp OCAD- eller OpenOrienteering Mapper-fila hvor som helst i kartarkivet. Ruta til høyre blir da skjemaet for det nye kartet, og til venstre står kartet selv tegnet, så du kan lese karteieren, årstallene og ekvidistansen av kolofonen: zoom med hjulet (eller to fingre) og dra. «Oversiktskart» over det viser omrisset i terrenget. Kartene brukes i mange løp, så skjemaet ber om alt på én gang. Øverst står hvor mye som er fylt inn, og hva som mangler. «Må med» (merket med *) er navn og filnavn i arkivet, kartnormen, karteieren, ekvidistansen og året kartet ble utgitt — kartet kan ikke legges inn uten dem. Normen leser appen av fila (av målestokken og symbolnumrene: 1:5 000 og større er sprint, 1:7 500–1:15 000 skog); stemmer den ikke, velger du en annen, og følger kartet ingen av dem, velger du «Annen norm, eller ingen» og skriver hvilken. «Bør med» er kartnavnet slik det står på kartet, når det sist ble revidert, og hvem som har laget det (én linje for konstruksjon, synfaring, rentegning og revisjon, med hvem og når). Under «Mer om kartet» står beskrivelsen og om kartet er godkjent av kretsen. Er kartet en del av et større kart i arkivet, velger du det under «Eierskap og merknader» → «Utsnitt av et større kart». Eies kartet av en annen klubb og brukes etter avtale, krysser du av «Eid av en annen klubb, brukes etter bruksavtale», og i merknadsfeltet rett under skriver du det andre bør vite: avtalen, kontaktperson, hva som er nytt. Et slikt kart står bare framme når «Andre klubbers kart» øverst er trykket inn. I oversiktskartet, i tabellen og på kortene på startsida står karteieren da under navnet. Trykk så «Legg i kartarkivet» nederst. Om hvem som har laget kartet skal trykkes på arket, velges i hvert løp, ikke i arkivet. Omrisset i oversiktskartet følger høydekurvene og resten av kartet rundt dem (også en by eller et jorde uten kurver i kanten), så rammer, tittel og tegnforklaring rundt kartet ikke kommer med; har kartet for få kurver til det, blir omrisset et rektangel rundt hele fila. Kartet må være georeferert: appen finner det i terrenget av georefereringen i fila, og sier fra om det ikke er georeferert eller havner urimelig stort — da retter du det i OCAD først. Et nytt kart er bare for administratorene; sett «Hvem ser kartet» til «Alle innloggede» når andre skal få bruke det. Under «Fargeoppsett til utskriften» krysser du av klubbens fargeoppsett som passer til kartet: de står først i «Kartets farger» i utskriften for løp laget av kartet.',
+          'Trykk «Kartarkiv» øverst på startsida eller «Legg til og endre …» i bolken «Kartarkivet» (også «Innlogging» nederst på sida, så «Kartarkivet …»). Kartarkivet fyller nesten hele skjermen: oversiktskartet til venstre, og lista over kartene til høyre (med «Søk» øverst). På telefon står de ikke ved siden av hverandre: «Liste» og «Kart» øverst bytter mellom dem, og et kart du trykker på i oversiktskartet, står med navnet under kartet — trykk der for opplysningene. Trykk «Legg til kart» øverst, eller slipp OCAD- eller OpenOrienteering Mapper-fila hvor som helst i kartarkivet. Ruta til høyre blir da skjemaet for det nye kartet, og til venstre står kartet selv tegnet, så du kan lese karteieren, årstallene og ekvidistansen av kolofonen: zoom med hjulet (eller to fingre) og dra. «Oversiktskart» over det viser omrisset i terrenget. Kartene brukes i mange løp, så skjemaet ber om alt på én gang. Øverst står hvor mye som er fylt inn, og hva som mangler. «Må med» (merket med *) er navn og filnavn i arkivet, kartnormen, karteieren, ekvidistansen og året kartet ble utgitt — kartet kan ikke legges inn uten dem. Normen leser appen av fila (av målestokken og symbolnumrene: 1:5 000 og større er sprint, 1:7 500–1:15 000 skog); stemmer den ikke, velger du en annen, og følger kartet ingen av dem, velger du «Annen norm, eller ingen» og skriver hvilken. «Bør med» er kartnavnet slik det står på kartet, når det sist ble revidert, og hvem som har laget det (én linje for konstruksjon, synfaring, rentegning og revisjon, med hvem og når). Under «Mer om kartet» står beskrivelsen og om kartet er godkjent av kretsen. Er kartet en del av et større kart i arkivet, velger du det under «Eierskap og merknader» → «Utsnitt av et større kart». Karteieren står fylt inn med klubbens eget navn. Eier en annen klubb kartet, skriver du den i stedet, og da krysses «En annen klubb eier kartet» av av seg selv (du kan også krysse den av og på selv). Har klubben en avtale med eieren om å bruke kartet, krysser du av «Vi har en bruksavtale for kartet» rett under, og skriver vilkårene i merknadene under «Eierskap og merknader», sammen med kontaktperson og hvor lenge avtalen gjelder. Et kart en annen klubb eier, står bare framme når «Andre klubbers kart» øverst er trykket inn, og lista merker det «Bruksavtale» eller «Annen klubb, uten avtale». I oversiktskartet, i tabellen og på kortene på startsida står karteieren da under navnet. Trykk så «Legg i kartarkivet» nederst. Om hvem som har laget kartet skal trykkes på arket, velges i hvert løp, ikke i arkivet. Omrisset i oversiktskartet følger høydekurvene og resten av kartet rundt dem (også en by eller et jorde uten kurver i kanten), så rammer, tittel og tegnforklaring rundt kartet ikke kommer med; har kartet for få kurver til det, blir omrisset et rektangel rundt hele fila. Appen finner kartet i terrenget av georefereringen i fila, og sier fra om det havner urimelig stort — da retter du det i OCAD først. Er kartet ikke georeferert, kan det legges inn likevel, men bare for administratorene, til du har georeferert det med «Georeferer kartet …» under «Fila». Et nytt kart er bare for administratorene; sett «Hvem ser kartet» til «Alle med tilgang til kartarkivet» når andre skal få bruke det, eller til «Bare meg» for et kart du vil ha for deg selv: da ser ingen andre det, heller ikke de andre administratorene. Skal bare noen få ha kartet, søker du dem opp under «Gi kartet til enkelte brukere» samme sted og trykker «Gi kartet». Under «Fargeoppsett til utskriften» krysser du av klubbens fargeoppsett som passer til kartet: de står først i «Kartets farger» i utskriften for løp laget av kartet.',
       },
       {
         hva: 'Endre et kart i kartarkivet (bare for en administrator)',
         hvordan:
-          'Trykk på kartet i lista til høyre, eller på omrisset eller navnet i oversiktskartet. Ligger flere kart oppå hverandre, velger det første trykket det minste, og hvert nye trykk på samme sted velger kartet under. Ruta til høyre viser da alt om kartet, og «Alle kartene» øverst (eller Escape) går tilbake til lista. «Forhåndsvis kartet» ved siden av «Bruk kartet» (eller «Kartet …» over oversiktskartet) tegner selve kartfila til venstre, så du ser kartet og kan lese av kolofonen; «Vis oversiktskartet» går tilbake. Står «Mangler» ved et kart i lista, mangler noe av det som må med; skjemaet sier hva øverst. «Bruk kartet» øverst starter noe nytt med kartet: velg modulene, et løp eller bare kartendringer. «Hvem ser kartet» bytter mellom «Bare administratorer» og «Alle med tilgang til kartarkivet», og lagres med en gang. Resten står i ett skjema, som når kartet ble lagt inn: «Må med», «Bør med», «Mer om kartet» og «Eierskap og merknader». «Les normen fra fila» leser normen av målestokken og symbolnumrene i fila. Normen avgjør fargen i oversiktskartet: oransje for skog, blå for sprint, lilla for annet, og «Alle», «Skog», «Sprint» og «Annet» øverst i oversiktskartet viser bare de kartene. Når noe er endret, står «Lagre endringene» og «Angre» nederst; går du fra kartet uten å lagre, spør appen først. Merknadene om avtalen og vilkårene kan skrives inn lenge etter at kartet ble lagt inn. Under «Fila» slipper du en ny utgave av fila for å bytte den, og «Finn omrisset på nytt» regner omrisset etter høydekurvene for et kart som ble lagt inn før det. Et kart uten omriss kan ikke gis til andre: prøv «Finn omrisset», ellers rett georefereringen i OCAD og bytt fila. «Fjern fra arkivet» tar det ut, men løp som alt bruker det, beholder kartet.',
+          'Trykk på kartet i lista til høyre, eller på omrisset eller navnet i oversiktskartet. Ligger flere kart oppå hverandre, velger det første trykket det minste, og hvert nye trykk på samme sted velger kartet under. Ruta til høyre viser da alt om kartet, og «Alle kartene» øverst (eller Escape) går tilbake til lista. «Forhåndsvis kartet» ved siden av «Bruk kartet» (eller «Kartet …» over oversiktskartet) tegner selve kartfila til venstre, så du ser kartet og kan lese av kolofonen; «Vis oversiktskartet» går tilbake. Står «Mangler» ved et kart i lista, mangler noe av det som må med; skjemaet sier hva øverst. «Bruk kartet» øverst starter noe nytt med kartet: velg modulene, et løp eller bare kartendringer. «Hvem ser kartet» bytter mellom «Bare meg» (et privat kart, som bare du ser og kan endre — står med «Privat» i lista), «Bare administratorer» og «Alle med tilgang til kartarkivet», og lagres med en gang. Gjør du et kart privat, blir det ditt, også om en annen la det inn. Under «Gi kartet til enkelte brukere» søker du opp dem som skal ha akkurat dette kartet, og trykker «Gi kartet» (også medlemmer som ikke har logget inn ennå): de ser det og kan lage løp med det, uansett hva som er valgt over og uten tilgang til resten av kartarkivet, men kan ikke endre det. OCAD-fila kan de bare laste ned når de har «Kartarkiv: laste ned» under «Brukere og tilganger …». «Ta bort» tar kartet fra dem igjen. Lista merker kartet med hvor mange det er gitt til. En superadministrator ser de private kartene til alle i superadmin-modus, merket «Privat for …», og kan fjerne dem som er blitt liggende. Resten står i ett skjema, som når kartet ble lagt inn: «Må med», «Bør med», «Mer om kartet» og «Eierskap og merknader». «Les normen fra fila» leser normen av målestokken og symbolnumrene i fila. Normen avgjør fargen i oversiktskartet: oransje for skog, blå for sprint, lilla for annet, og «Alle», «Skog», «Sprint» og «Annet» øverst i oversiktskartet viser bare de kartene. Når noe er endret, står «Lagre endringene» og «Angre» nederst; går du fra kartet uten å lagre, spør appen først. Merknadene om avtalen og vilkårene kan skrives inn lenge etter at kartet ble lagt inn. Under «Fila» slipper du en ny utgave av fila for å bytte den, og «Finn omrisset på nytt» regner omrisset etter høydekurvene for et kart som ble lagt inn før det. Et kart uten omriss kan ikke gis til andre: er det ikke georeferert, trykk «Georeferer kartet …»; lagt inn før omrisset fantes, prøv «Finn omrisset». «Fjern fra arkivet» tar det ut, men løp som alt bruker det, beholder kartet.',
+      },
+      {
+        hva: 'Georeferere et kart i kartarkivet (bare for en administrator)',
+        hvordan:
+          'Et kart uten georeferering er merket «Ikke georeferert» i lista. Velg det, og trykk «Georeferer kartet …» under «Fila» (for en OCAD-fil). Kartet åpnes ved siden av et bakgrunnskart (velg Kartverket eller flyfoto, og søk opp stedet). Flytt begge så siktekorsene står på det samme stedet — en stikryssing, et hushjørne eller en tydelig steinblokk — og trykk «Legg til punkt». Det trengs minst tre punkter, spredt over kartet; avviket for hvert punkt står under kartene, så du ser om ett av dem bommer. Målestokken står i fila, så punktene bare dreier og flytter kartet. Trykk «Bruk georefereringen»: georefereringen skrives inn i en kopi av fila, som byttes inn i arkivet, og omrisset kommer i oversiktskartet. Da kan kartet gis til andre under «Hvem ser kartet». Et kart som alt er georeferert, kan rettes med «Georeferer på nytt …». Er kartet fra OpenOrienteering Mapper, georefererer du det i Mapper og bytter fila.',
       },
       {
         hva: 'Skrive inn grunneierne på et kart (bare for en administrator)',
@@ -883,12 +909,27 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       {
         hva: 'Åpne et løp du har',
         hvordan:
-          'Arrangementene på denne enheten står øverst. Er du logget inn, står de du har tilgang til på serveren under «På serveren».',
+          'Alt står under «Dine arrangementer», delt i «Denne uka», «Kommende», «Tidligere» og «Kart uten løp». Er du logget inn, står også de du har tilgang til på serveren i lista, merket «På serveren»; trykk på kortet, så hentes kartet og løypene til enheten.',
+      },
+      {
+        hva: 'Finne fram blant mange løp og treninger',
+        hvordan:
+          'Har du mange arrangementer, står valget «Alle · Løp · Treninger · Kart» og et søkefelt over lista. En trening er et løp som bruker treningens trinn (bare «Satt ut» og «Hentet inn»), slik du velger i steget «Løpet» i oppsettveiviseren. Søket finner hvert ord i navnet, datoen eller serien, så «sprint 2025» finner sprinten fra 2025. Valget huskes på enheten. Mange tidligere løp deles per år, med det nyeste året åpent. Arrangementer i samme serie står som ett kort; trykk på det for å se dem.',
+      },
+      {
+        hva: 'Samle arrangementer som hører sammen i en serie',
+        hvordan:
+          'Trykk på tittelen øverst → «Navn og dato», og skriv navnet på serien under «Serie (valgfritt)», for eksempel «Tirsdagstreninger høst 2026» eller «KM-helga». Seriene som finnes, foreslås mens du skriver. På startsida står arrangementene i samme serie som ett kort med antallet og datoene; trykk på det for å se dem. Serien deles med laget, og tømmer du feltet, er arrangementet ikke i serien lenger.',
+      },
+      {
+        hva: 'Skrive ut og løpe en trening fra treningsbiblioteket',
+        hvordan:
+          '«Treningsbiblioteket» på startsida viser treningene klubben har lagt ut, uten fast dato, for alle som er logget inn. Trykk på en trening for beskrivelsen, koden på klokka og løypene. «Skriv ut» ved løypa åpner arket i riktig størrelse: velg «Faktisk størrelse» (100 %) i utskriften, så målestokken stemmer. Tast koden i klokkeappen O-løyper og løp når det passer; «Resultater og spor» viser hvordan det gikk for deg og de andre.',
       },
       {
         hva: 'Se hvor langt utsettingen er kommet, og om noe står igjen i skogen',
         hvordan:
-          'Kortet til hvert løp har en statuslinje, også under «På serveren». Før løpet står det hvor mange poster som er satt ut («18 av 32 satt ut»), med en linje som fylles; den blir gul når løpet er i dag eller i morgen og ikke alt er satt ut. Når innhentingen har begynt, og etter løpsdagen, står det hvor mange poster som står ute, i rødt til alt er hentet inn («Alt hentet inn»). Poster med problem står i et rødt merke ved siden av. Uten trinnet «Hentet inn» kan appen ikke vite hva som er hentet, og da står det ingenting om tidligere løp. Er løpet delt, hentes det laget har sendt, fra serveren hver gang startsida vises, så tallene er ferske uten at du åpner løpet; det du ikke har fått sendt selv, blir stående. Uten dekning står tallene fra sist enheten hadde kontakt.',
+          'Kortet til hvert løp har en statuslinje, også for løpene som bare ligger på serveren. Før løpet står det hvor mange poster som er satt ut («18 av 32 satt ut»), med en linje som fylles; den blir gul når løpet er i dag eller i morgen og ikke alt er satt ut. Når innhentingen har begynt, og etter løpsdagen, står det hvor mange poster som står ute, i rødt til alt er hentet inn («Alt hentet inn»). Poster med problem står i et rødt merke ved siden av. Uten trinnet «Hentet inn» kan appen ikke vite hva som er hentet, og da står det ingenting om tidligere løp. Er løpet delt, hentes det laget har sendt, fra serveren hver gang startsida vises, så tallene er ferske uten at du åpner løpet; det du ikke har fått sendt selv, blir stående. Uten dekning står tallene fra sist enheten hadde kontakt.',
       },
       {
         hva: 'Legge appen på telefonen',
@@ -901,14 +942,24 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
           'Trykk på navnet ditt øverst på sida. Navnet står på det du krysser av og skriver. Er du logget inn, kommer navnet fra innloggingen (Eventor eller brukeren din), og trykket åpner «Innlogging».',
       },
       {
+        hva: 'Bruke en KI-assistent (som Claude) med arrangementene dine',
+        hvordan:
+          '«Innlogging» nederst på sida (eller i menyen bak tittelen), så «Kopier adressen» under «KI-assistenter». Legg adressen til som en egen kobling (MCP, «custom connector») i assistenten. Den sender deg hit for å logge inn, og du velger om den bare skal lese, eller også skrive og svare på kommentarer i ditt navn. Assistenten ser bare arrangementene du er med i, og får aldri gjøre mer enn du får i hvert av dem: med Innsyn kan den lese, med Felt også kommentere. Den fører ikke status på postene. «Koble fra» ved assistenten i samme liste tar tilgangen bort med en gang. Raden står bare når tjenesten har slått det på.',
+      },
+      {
         hva: 'Gi noen tilgang til kartarkivet, eller gjøre noen til administrator (bare for en administrator)',
         hvordan:
           '«Innlogging» nederst på sida, så «Brukere og tilganger …» (med egne brukere på serveren: «Brukere og invitasjoner …»). Alle som har logget inn, står i lista. Velg i lista ved navnet hva hen skal kunne med kartarkivet: «Kartarkiv: bruke» gir kartene til å legge løyper på og skrive ut PDF-er, men ikke OCAD-fila — appen tilbyr den ikke, og lagrer den ikke på enheten, så kartet hentes fra tjenesten hver gang appen åpnes (og trenger nett da). «Kartarkiv: laste ned» gir også kartfila. «Uten kartarkiv» tar tilgangen bort. Velg «Administrator» i lista ved navnet for den som skal styre brukerne, kartarkivet og klubbens logoer og fargeoppsett. Med Eventor kan du søke opp et medlem som ikke har logget inn ennå, under «Legg til noen som ikke har logget inn ennå», og gi tilgangen på forhånd. En superadministrator og den som er administrator gjennom rollen i klubben i Eventor, kan ikke endres her.',
       },
       {
+        hva: 'Sette klubbprofilen og klubbens utskriftsinnstillinger',
+        hvordan:
+          'For administratorer: «Innlogging» nederst på sida, så «Klubbprofilen …». Med felles passord står «Klubbprofil» rett nederst på sida. Der setter du kortnavnet, fargene, klubbmerket og nordpila arkmalene får (malene med «skråbånd» tegner nordpila selv, i fargene), godkjenningsmerket til kretsen (en SVG med «{år}» i teksten der året skal stå), og utskriftsinnstillingene oppsettveiviseren tilbyr for en trening eller et nærløp: om løypetrykket blandes med kartet, fargen, størrelsen på ringer, streker og numre, og hvor tykke høydekurver, stup og andre streker blir. «Nye utskriftsinnstillinger» starter med et forslag: ringer forstørret fra 1:15 000, blandet løypetrykk og høydekurver på høyst 125 % av tykkelsen i kartfila. «Dette gjør innstillingene» viser hva valgene gir. Kryss av «Forhåndsvalgt for trening og nærløp» på dem som skal gjelde når ingen velger noe annet, og trykk «Lagre for klubben». Arrangementer som finnes fra før, endres ikke.',
+      },
+      {
         hva: 'Se hvilke arrangementer som ligger på serveren, be om tilgang eller slette (bare for en administrator)',
         hvordan:
-          '«Innlogging» nederst på sida, så «Arrangementer på serveren …». Du ser navnet, datoen og hvem som har tilgang til hvert arrangement, men ikke løypene og postene. «Be om tilgang» sender en forespørsel til eierne, med en melding om du vil; de får spørsmålet neste gang de åpner appen, og arrangementet står under «På serveren» på startsida når de har sagt ja. «Slett» tar arrangementet bort for alle og legger det i papirkurven nederst i samme dialog. Derfra kan du eller en annen administrator trykke «Gjenopprett» i 30 dager, og løpet kommer tilbake slik det var; etterpå slettes det for godt. Er tjenesten koblet til arrangørsystemet, får det beskjed når løpet slettes, og koblingen der fjernes — etter en gjenoppretting kobles løpet på nytt der.',
+          '«Innlogging» nederst på sida, så «Arrangementer på serveren …». Du ser navnet, datoen og hvem som har tilgang til hvert arrangement, men ikke løypene og postene. «Be om tilgang» sender en forespørsel til eierne, med en melding om du vil; de får spørsmålet neste gang de åpner appen, og arrangementet står på startsida, merket «På serveren», når de har sagt ja. «Slett» tar arrangementet bort for alle og legger det i papirkurven nederst i samme dialog. Eieren kan også slette det selv fra startsida, og da havner det i den samme papirkurven. Derfra kan du eller en annen administrator trykke «Gjenopprett» i 30 dager, og løpet kommer tilbake slik det var; etterpå slettes det for godt. Er tjenesten koblet til arrangørsystemet, får det beskjed når løpet slettes, og koblingen der fjernes — etter en gjenoppretting kobles løpet på nytt der.',
       },
       {
         hva: 'Svare en administrator som ber om tilgang til løpet ditt',
@@ -918,7 +969,7 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       {
         hva: 'Åpne alle arrangementene på serveren (bare for en superadministrator)',
         hvordan:
-          '«Innlogging» nederst på sida, så «Slå på superadmin-modus». Da er du eier i alle arrangementene, også dem du ikke er med i, og de står under «På serveren». En rød ramme rundt skjermen viser at modusen er på; «Avslutt» øverst i ramma slår den av, og den slår seg av selv etter åtte timer.',
+          '«Innlogging» nederst på sida, så «Slå på superadmin-modus». Da er du eier i alle arrangementene, også dem du ikke er med i, og de står på startsida, merket «På serveren». En rød ramme rundt skjermen viser at modusen er på; «Avslutt» øverst i ramma slår den av, og den slår seg av selv etter åtte timer.',
       },
       {
         hva: 'Vise eller slette det som er lagret om en løper (bare for en administrator)',
@@ -1103,6 +1154,21 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
           '«Kutting» (J) under «Strekk og klipp»: trykk i posten kuttingen går fra, eventuelle knekk, og posten den går til, og Enter. Linja blir blå og stopper ved ringene. Panelet viser postene kuttingen hopper over, og der kan fargen byttes. Kuttingene i samme farge er én kortere løype: tabellen viser lengden med hver farge og med kombinasjonene, og plassholderen bak raden ($(CutLength), $(CutLength:Grønn), $(CutLength:Blå+Rød)) skriver lengden på arket.',
       },
       {
+        hva: 'Lage en klype-O: ekstrapost for den som tar en klype',
+        hvordan:
+          'Velg løypa og «Klype-O» (E) under «Strekk og klipp». Trykk på posten klypene skal henge på, og så der ekstraposten skal stå. Strekkene til den blir stiplede, og den får ikke nummer. «+ Ekstrapost for klyper …» i panelet for posten gjør det samme, og der skriver du antall klyper.',
+      },
+      {
+        hva: 'Lage en intervalløype med flere drag på samme kart',
+        hvordan:
+          'Legg én sammenhengende løype, og trykk «Intervaller …» i panelet for den. Kryss av postene der et drag slutter og det neste begynner, eller bruk «Merk hver … post». De får både postring og starttrekant, tabellen viser lengden på hvert drag, og du velger om postbeskrivelsen skal vise det som et kartbytte, som «Drag 2 · 1,2 km» eller ikke i det hele tatt. For én post velger du «Nytt drag» i panelet for posten.',
+      },
+      {
+        hva: 'Lage en tsjekkisk stafett',
+        hvordan:
+          'Legg én løype gjennom alle sløyfene, med en post på stien ved hvert vekslingspunkt. Velg løypa, trykk «Tsjekkisk stafett …» i panelet, kryss av vekslingspunktene, og «Lag fire løyper». Etter endringer i grunnløypa åpner du den igjen og trykker «Oppdater løypene».',
+      },
+      {
         hva: 'Få helt rette linjer og strekk',
         hvordan:
           'Hold Shift mens du tegner, eller drar i et punkt i påtrykket eller en knekk i et strekk: stykket blir vannrett, loddrett eller 45°. Det som flyttes med «flytt», går da bare i 45°-steg.',
@@ -1116,6 +1182,16 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
         hva: 'Se hva som er endret mellom to løypeversjoner',
         hvordan:
           '«Versjoner» i verktøyraden → «Sammenlign løypeversjoner». Velg «Fra» og «Til» (også utkastet som ikke er lagret) og eventuelt én løype. Kartet viser den gamle versjonen grå og stiplet og den nye lilla, med piler for flyttede poster, grønt for nytt og rødt for det som er borte. Trykk på en endring i lista for å zoome dit.',
+      },
+      {
+        hva: 'Se hvor løperne eller postutsetterne faktisk gikk',
+        hvordan:
+          '«Spor» i verktøyraden (på smalere skjerm bak «⋯») velger sporene som vises under løypa: loggsporene fra utsettingen og kontrollen, og sporene fra løpet (klokkeløp, GPX og FIT). Tallet på knappen er hvor mange som vises. Sporene vises bare i Løyper, ikke i Utskrift, og kartet må være georeferert.',
+      },
+      {
+        hva: 'Legge løypa til et gammelt løp ut fra sporet ditt',
+        hvordan:
+          'Fra kartarkivet utenfor appen kan du åpne en løype på ditt eget kart (et kartbilde, en OCAD-fil eller MapAnt) med GPS-sporet ditt under. Sporet er farget etter farten, fra rødt der du gikk sakte eller sto, til grønt der det gikk raskest, så det ofte er rødt ved postene. En strek på tvers viser hvert minutt, med tallet når det er plass (zoom inn for å se alle); minuttene telles fra starten når den er kjent, ellers fra der sporet begynner. Har kartarkivet strekktidene dine (fra Eventor, en annen resultatliste eller skrevet inn for hånd), står et blått merke der du var da du stemplet: «S», «3 · 31» (post 3, kode 31) og «M», med tiden fra start. Stoppet du klokka på målstreken, står «M» på slutten av sporet. Går klokka i brikkesystemet og i GPS-en ulikt, flytter du alle merkene med «Klokkeavvik» nede til venstre (−10, −1, +1, +10 eller sekundene rett inn), til de står der du vet postene var. «Legg postene på merkene» i det samme kortet setter postene for deg: vanlige poster der du var roligst på sporet like rundt stemplingstiden (løpere bremser ved posten), start og mål på merket, og en post du var innom flere ganger, midt mellom besøkene. Har ingen løype poster ennå, kommer de i en ny løype i stemplingsrekkefølgen. Trykker du igjen etter å ha rettet klokkeavviket, flyttes postene i stedet for at det kommer nye. Postene får postbeskrivelsen fra løpet når kartarkivet har den (for eksempel lest fra et bilde av beskrivelsesarket); ellers, på et OCAD- eller OMAP-kart, det kartet foreslår der posten havner, som når du setter en post selv. En beskrivelse du har rettet, står ved neste trykk. Med beskrivelsen fra løpet og et OCAD- eller OMAP-kart flyttes posten også til detaljen beskrivelsen sier (stein, høydepunkt, stup …) når kartet har én slik innen 35 meter fra merket eller forslaget, og merket går foran. Posten settes midt på detaljen, og «søndre del» flytter den litt sørover; «vestre» (kolonne C) og «nordøstre fot» (kolonne G) hjelper til å velge mellom like detaljer. Står to like detaljer fortsatt omtrent like nær, blir posten der sporet sa. Kvitteringen sier hvor mange som ble flyttet, og verktøyet står på «Velg og flytt», så du kan flytte dem som bommer med en gang. Du kan også legge postene selv. «Send til kartarkivet» sender løypa og klokkeavviket tilbake. Har kartarkivet bedt om at løypa legges av seg selv (for eksempel fra en assistent), skjer begge deler uten at du trykker: postene legges på merkene, løypa sendes, og du er tilbake i kartarkivet etter noen sekunder. Bommer en post, legger du løypa på nytt fra kartarkivet og flytter den.',
       },
       {
         hva: 'Kontrollere løypene og lagre en versjon',
@@ -1140,7 +1216,12 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       {
         hva: 'Bruke klubbens utskriftsinnstillinger i stedet for normen',
         hvordan:
-          'Har klubben lagt utskriftsinnstillinger i klubbprofilen, tilbyr oppsettveiviseren dem i steget «Løpet» når du svarer «Trening eller nærløp»: «Som normen» forstørrer alt like mye fra kartets målestokk, mens klubbens kan holde ringene i 1:15 000-millimeter, forstørre høydekurver og stup mindre, og gi stup og skrenter tagger og strek etter Norges forslag til ISOM 2030. Valget gjelder alle løypene og står etterpå under «Lagrede innstillinger» i «Trykk», der det kan endres eller byttes. Steget kan åpnes igjen fra oppsettveiviseren i Kart-menyen.',
+          'Har klubben utskriftsinnstillinger i klubbprofilen (en administrator setter dem under «Innlogging» → «Klubbprofilen …»), tilbyr oppsettveiviseren dem i steget «Løpet» når du svarer «Trening eller nærløp»: «Som normen» forstørrer alt like mye fra kartets målestokk, mens klubbens kan blande løypetrykket med kartet, gi det en egen farge, sette størrelsen på ringene, forstørre høydekurver og stup mindre, og gi stup og skrenter tagger og strek etter Norges forslag til ISOM 2030. Valget gjelder alle løypene og står etterpå under «Lagrede innstillinger» i «Trykk», der det kan endres eller byttes. Steget kan åpnes igjen fra oppsettveiviseren i Kart-menyen.',
+      },
+      {
+        hva: 'Velge farge på løypetrykket',
+        hvordan:
+          '«Farge på løypetrykket» under «Trykk» («Trykk og symboler» i verktøyraden, på telefon i panelet) bytter fargen på ringene, strekene og numrene: «Kartets lilla» er standard, og ellers velger du en ferdig farge (normens lilla, kraftig lilla, blålilla, magenta eller rød) eller «Egen farge (CMYK)». Fargen følger «Gjelder», så én løype kan ha sin egen, og den lagres med «Lagre som nye …». Den gjelder forhåndsvisningen og utskriften, ikke kartet ved siden av. Størrelsen på ringene settes i «Kartpåtrykk»: ta bort «Normens størrelser (IOF)», og skriv målene.',
       },
       {
         hva: 'Klippe strekk og ringer i en gaflet løype',
@@ -1156,6 +1237,11 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
         hva: 'Vise gaflingsvarianten på kartet',
         hvordan:
           'Postbeskrivelsen viser ikke variantkoden. «Variantkode på arket …» under «Innhold på arket» (når løypa er gaflet) setter ut en tekst med koden der du trykker i kartet; den flyttes og får skrift som annen tekst. $(Variation) i en tekst du skriver selv, gjør det samme.',
+      },
+      {
+        hva: 'Skrive tekst langs en linje',
+        hvordan:
+          '«Tekst langs linje» (⇧T, ved «Tekst» i verktøyraden): trykk punktene i linja teksten skal følge — langs en bekk, en vei eller i en bue — og dobbeltklikk eller trykk Enter. Skriv teksten i panelet, og velg skrifthøyde, fet, om den står ved starten, midt på eller ved slutten av linja, og om linja går som en myk kurve eller med rette stykker. Dra i knottene for å forme linja. Teksten leses alltid fra venstre, så den står aldri på hodet. Purple Pen viser den rett, i boksen rundt.',
       },
       {
         hva: 'Plassere arket',
@@ -1182,7 +1268,12 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       {
         hva: 'Skrive ut flere løyper på samme ark (og noen på et eget ark)',
         hvordan:
-          'Åpne «Løyper per ark» i sidespalta og velg for eksempel «2 per A4 (A5-felt)»: de avkryssede løypene fyller feltene i rekkefølgen i lista, og du klipper arket etterpå. Skal en lang løype ha et helt ark for seg mens de korte deler, krysser du den av under «Eget ark» samme sted. Den får arket du velger for den under «Ark og målestokk», og alt havner i samme PDF.',
+          'Velg «Flere, i ruter» under «Løyper per ark» i sidespalta, og så 2, 3, 4, 6 eller 8 ruter på A4 eller A3. De avkryssede løypene fyller rutene i rekkefølgen i lista, og appen velger retningen på rutene som gir plass til flest. Skal en lang løype ha et helt ark for seg mens de korte deler, krysser du den av under «Gi noen av løypene et eget ark». Den får arket du velger for den under «Ark og målestokk», og alt havner i samme PDF.',
+      },
+      {
+        hva: 'Skrive ut en intervalløype: alle dragene på ett kart, eller hvert drag for seg',
+        hvordan:
+          'Til vanlig står hele løypa på ett kart. Velg «Hvert drag for seg» under løypelista for å få ett kart per drag — sammen med «Flere, i ruter» står dragene i hver sin rute på arket.',
       },
       {
         hva: 'Jobbe med trykket, treningskart eller fargene med god plass',
@@ -1225,6 +1316,16 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
           'Med verktøyene langs kanten, eller et ferdig oppsett under «Arkmal». Hold Shift for 1:1 eller 45°/90°, og bruk Ctrl/Cmd+D eller Ctrl/Cmd+C/V for å duplisere og kopiere mellom løyper.',
       },
       {
+        hva: 'Gi arket klubbens farger og merke',
+        hvordan:
+          '«Arkmal» → en av malene med «skråbånd», for A4 og A3, stående og liggende, for felt når flere løyper deler ark, og for kartbytte. En smal stripe i klubbfargen langs hele overkanten viser hva som er opp på kartet. Under den står klubbmerket, arrangementet og nordpila, og i feltet til høyre kartnavnet, utgitt år, målestokk og ekvidistanse, som hentes fra «Kartopplysninger». Rundt kartet går ei ramme i de to klubbfargene, og utgiveren står nederst. «Bredde på feltet øverst til høyre» under «Innhold på arket» gjør feltet smalere eller bredere, og skråbåndene, nordpila og teksten følger med. Fargene, merket og kortnavnet kommer fra klubbprofilen, og nordpila tegnes i fargene. Lange navn blir mindre, så de får plass.',
+      },
+      {
+        hva: 'Velge skrift og plassering for en tekst',
+        hvordan:
+          'Velg teksten: «Noto Sans SemiCondensed» følger med appen og blir lik i kartet og på arket, uten at noe må installeres. «Krymp til boksen» gjør en lang tekst mindre til den får plass, og «I boksen» setter den til venstre, på midten eller til høyre.',
+      },
+      {
         hva: 'Få helt rette linjer',
         hvordan:
           'Hold Shift mens du tegner en linje eller et hvitt felt, eller drar i et punkt i det: stykket blir vannrett, loddrett eller 45°. Det som flyttes med «flytt», går da bare i 45°-steg.',
@@ -1243,6 +1344,11 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
         hva: 'Gjøre nordlinjene svarte eller blå, eller tettere',
         hvordan:
           'Under «Nordlinjer» i «Trykk og symboler» i verktøyraden: velg «Svart» eller «Blå», og «2× så tett» (eller 3×, 4×) for linjer mellom kartets egne. Avstanden i meter står på knappene, og panelet sier fra når den avviker fra normen. De nye linjene klippes med saksa over forhåndsvisningen: dra over linja der den går over tekst eller detaljer; Alt og et trykk tar bort et klipp.',
+      },
+      {
+        hva: 'Rette opp misvisningen på et gammelt kart',
+        hvordan:
+          'Under «Nordlinjer» i «Trykk og symboler» i verktøyraden står hvor kartet står og hvor magnetisk nord er på løpsdagen (World Magnetic Model), for et georeferert kart. Peker et vanlig kompass minst 2° bort fra nordlinjene, står «Rett opp misvisningen»: kryss av, så dreies kartet og løypa på arket, og nordlinjene tegnes på nytt mot magnetisk nord, parallelt med kanten av arket. Linjene er hele: klipp dem der de går over tekst eller detaljer med saksa over forhåndsvisningen. Det gjelder bare utskriften; kartfila endres ikke.',
       },
       {
         hva: 'La nordlinjene gå gjennom et hvitt felt',
@@ -1277,7 +1383,7 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       {
         hva: 'Sette kretsens godkjenningsmerke på kartet',
         hvordan:
-          'Merk kartet som godkjent under Kart → «Kartopplysninger» → «Godkjenning», med året. Så bildeverktøyet (I) → «Godkjenningsmerke», og trykk der merket skal stå. Året på merket følger kartopplysningene, og merket faller bort fra arket om avkrysningen tas av.',
+          'Merk kartet som godkjent under Kart → «Kartopplysninger» → «Godkjenning», med året. Så bildeverktøyet (I) → «Godkjenningsmerke», og trykk der merket skal stå. Året på merket følger kartopplysningene, og merket faller bort fra arket om avkrysningen tas av. Merkene kommer fra klubbprofilen: en administrator legger inn stempelet til kretsen der.',
       },
       {
         hva: 'Få en skarp logo på trykk',
@@ -1290,6 +1396,11 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
           'Velg «Treningskart» i verktøyraden. «Kartinnhold» der: kurvekart, kurver med vann og myr, uten stier og veier, uten vegetasjon, uten nordlinjer eller gråtoner. «Eget utvalg …» lar deg krysse av symbolgruppene selv. Med «Gjelder» under «Trykk» får én løype sitt eget kart. Kartfila endres ikke.',
       },
       {
+        hva: 'Ha ulike treningskart i ulike deler av kartet',
+        hvordan:
+          'Velg «Treningskart» i verktøyraden, og så «Område med eget kartinnhold» (A) blant verktøyene. Velg hva området skal være i linja over kartet — kurvekart, kurver med vann og myr, uten stier og veier, uten vegetasjon, uten nordlinjer eller normalt kart — og trykk rundt delen av kartet; trykk på første punkt eller Enter for å lukke. Panelet for området lar deg bytte innhold eller krysse av symbolgruppene selv. Utenfor områdene gjelder «Kartinnhold» for hele kartet, og der områder overlapper, gjelder det øverste. Bare for OCAD- og OMAP-kart.',
+      },
+      {
         hva: 'Lage et kart uten nord (rundt og rotert)',
         hvordan:
           'Under «Nord og retning» i «Treningskart» i verktøyraden: «Uten nord» gjør kartet rundt, dreier det tilfeldig og tar bort nordlinjene, så verken papirkanten eller tallene viser nord. «Dreining» og «Rundt kart» kan også settes hver for seg, og «Tilfeldig» trekker en ny vinkel. Hvert postnummer står i sin egen tilfeldige retning, og tall som kan forveksles opp ned, får strek under. Tittel, rammer og postbeskrivelse står rett på arket, mens hvite felt du har tegnet over terrenget, dreies med kartet.',
@@ -1298,6 +1409,11 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
         hva: 'Lage golfkart, smultringkart eller blinde strekk',
         hvordan:
           'Legg en vanlig løype, og velg «Maskering» under «Treningskart» i verktøyraden: «Golf» viser kartet bare i en sirkel rundt hver post, med strekene mellom postene over det hvite; «Smultring» dekker kartet i en ring rundt hver post, mens det som er inne i postringen, synes — glideren under bestemmer hvor langt det hvite går inn i ringen — og «Egen størrelse for enkelte poster» gir hver smultring sin radius; «Blinde strekk» dekker midten av strekkene. Gliderne setter radius og bredde i meter i terrenget, og forhåndsvisningen viser resultatet. «Ingen» tar masken bort, og «Tilbake til vanlig kart» nederst i bolken tar bort alt på en gang: maskering, kartinnhold og dreining. Med «Gjelder» under «Trykk» kan masken stå på bare én løype.',
+      },
+      {
+        hva: 'Maskere kartet med myke kurver, så alt utenfor blir hvitt',
+        hvordan:
+          'Velg «Masker kartet» (M) blant verktøyene i Utskrift, og trykk rundt det som skal synes. Kurven går mykt gjennom punktene; hold og dra i stedet for å trykke når du vil bøye den selv, og velg «Hjørne» i linja nede i kartet for skarpe hjørner. Et trykk på første punkt, dobbeltklikk eller Enter lukker, og alt utenfor blir hvitt på arket. Etterpå drar du i punktene for å forme masken og i + for et nytt punkt. Et trykk på et punkt viser håndtakene («bøy») der, og i panelet gjør du punktet mykt, til et hjørne, eller tar det bort. «Dra i: Størrelsen» gir en boks å skalere hele masken i. I kartet er det hvite litt gjennomsiktig, så du ser hva som er skjult; forhåndsvisningen viser arket slik det blir. Purple Pen viser masken som et hvitt felt.',
       },
       {
         hva: 'La kartet synes bare inne i en form (hjerte, juletre, stjerne, oval eller din egen)',
@@ -1406,6 +1522,11 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
           '«Mer om posten» i postpanelet, «+ Sjekkpunkt for denne posten». Velg trinnet det hører til; det står så i sjekklista på den posten.',
       },
       {
+        hva: 'Se hvor mange klyper som skal henges på posten (klype-O)',
+        hvordan:
+          'Trykk på posten: under beskrivelsen står «Heng ut 6 klyper» med løypa og ekstraposten. Antallet skrives i panelet for posten i Løyper. Ekstrapostene settes ut og krysses av som andre poster.',
+      },
+      {
         hva: 'Melde et problem',
         hvordan:
           '«Problem» i postpanelet, og skriv hva som er galt. «Fjern problem» setter posten tilbake der den sto.',
@@ -1465,7 +1586,21 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
     kan: [
       {
         hva: 'Laste ned postene',
-        hvordan: 'GPX, IOF XML, CSV eller postoversikt som PDF. Velg løype øverst for bare én.',
+        hvordan: 'GPX, CSV eller postoversikt som PDF under «Postene», og IOF XML under «Løypene». Velg løype øverst for bare én i GPX-fila.',
+      },
+      {
+        hva: 'Finne en eksport',
+        hvordan: 'Eksportene står i panelet til høyre, i bolkene «Postene», «Løypene», «Kartet» og «Filene». Trykk på en bolk for å åpne den.',
+      },
+      {
+        hva: 'Legge løypene i kartarkivet, som bilder med kartet under',
+        hvordan:
+          '«Last ned bildene» under «Løypene som bilder, til kartarkivet» i «Løypene»: ett bilde per løype (og per variant i en gaflet løype), med kartet og løypetrykket slik løypa står på arket i Utskrift, i PNG eller JPEG og 150 eller 300 dpi. Med kartet georeferert i UTM har hvert bilde world-fil og .prj. Velg «Høyderelieff, svakt», «middels» eller «sterkt» for å få terrenget skyggelagt under kartet.',
+      },
+      {
+        hva: 'Hele kartet som georeferert bilde, med eller uten høyderelieff',
+        hvordan:
+          '«Last ned bilde» under «Kartet som georeferert bilde» i «Kartet»: hele kartet uten løyper, med world-fil og .prj. Velg format, oppløsning, om filene skal i en ZIP, og høyderelieff.',
       },
       {
         hva: 'Laste ned råfilene',
@@ -1473,7 +1608,7 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       },
       {
         hva: 'Laste løypene opp i Livelox',
-        hvordan: '«Last ned til Livelox» under «Til Livelox»: en ZIP med kartet uten løyper (PNG i 300 dpi med world-fil og .prj, med ramma og layouten arket «Alle poster» har i Utskrift), løypetrykket uten kart (én PDF per løype, på arket den har i Utskrift) og løypene som IOF XML. Last opp alle filene i Livelox. Med kartet georeferert legger kartet og postene seg på plass, og kuttede ringer, forbudte områder og flyttede postnumre blir med. Last ikke opp løypefila (.ppen): den har ingen georeferering.',
+        hvordan: '«Last ned til Livelox» under «Til Livelox»: en ZIP med kartet uten løyper (PNG i 300 dpi med world-fil og .prj), løypetrykket uten kart (én PDF per løype, på arket den har i Utskrift) og løypene som IOF XML, under «Løypene». Last opp alle filene i Livelox. Med kartet georeferert legger kartet og postene seg på plass, og kuttede ringer, forbudte områder og flyttede postnumre blir med. Last ikke opp løypefila (.ppen): den har ingen georeferering. Velg hvilket ark fra Utskrift kartet skal følge («Alle poster», en løype eller en utgave), eller «Eget utsnitt», som du drar ut i kartet med håndtakene. Kartet er uten nordlinjer, som ofte er finest på skjerm; kryss av «Nordlinjer» for å få dem med. Er kartet georeferert i UTM, kan kartet få høyderelieff under seg: velg «Høyderelieff, svakt», «middels» eller «sterkt» ved knappen. Nettleseren henter da Kartverkets terrengmodell og legger terrenget skyggelagt i morgenlys (alpenglow) under kartet; valget huskes på enheten.',
       },
       {
         hva: 'Bruke arrangementet i et kartarkiv hos klubben',
@@ -1482,7 +1617,7 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       },
       {
         hva: 'Koble Garmin-klokka',
-        hvordan: '«Garmin-klokke», med klokkeappen O-løyper. Arrangementet må være delt og kartet kalibrert først.',
+        hvordan: '«Garmin-klokke» under «Kartet», med klokkeappen O-løyper. Arrangementet må være delt og kartet kalibrert først.',
       },
       {
         hva: 'O-kartet der du er, på klokka',
@@ -1498,6 +1633,11 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
         hva: 'Løpe en løype med klokka, som stempler postene selv',
         hvordan:
           '«Løp med klokka» i menyen bak tittelen: kryss av løypene og trykk «Lag løpet», og gi løperne koden. De taster den i klokkeappen O-løyper (eller skriver den under «Løpskode» i innstillingene til appen i Connect IQ på telefonen), velger løype og løper — uten innlogging. Tida går fra starttrekanten til mål, og LAP og så START stempler for hånd når GPS-en ikke vil. Resultatene og strekktidene ser du i den samme dialogen, og løperne på /lop/<koden>. Alle løpene i klubben står i løpsarkivet på /lop. Under løpet i dialogen velger du om resultatene og sporene er offentlige, og hvem som kan laste opp spor: innloggede i klubben, alle med Eventor-bruker eller alle med koden. Sporet klokka tar opp, kommer under «Spor fra løpet» i «Loggspor», klart til å spilles av. Tidspunktet under «Kartet og sporene kan ses fra» åpner «Se sporene» på resultatsida for alle med koden, og «Åpne nå» gjør det med en gang. «Hent brikketider» tar inn strekktidene fra brikka i Eventor, fra lenka du limer inn, så de som stemplet med brikke, kommer i resultatlista, og sporene spilles av med brikketidene.',
+      },
+      {
+        hva: 'Legge en trening i treningsbiblioteket, så klubben kan løpe den når det passer',
+        hvordan:
+          'Lag løpet i «Løp med klokka», trykk «Vis resultatene» under det, skriv en beskrivelse under «Treningsbiblioteket» (hvor starten er, hva treningen øver på) og trykk «Legg i treningsbiblioteket». Alle som er logget inn, ser den da på startsida, med koden og løypene å skrive ut. Koden går ikke ut så lenge treningen ligger der. Med en «Sluttdato» forsvinner den fra biblioteket og koden stenger etter den dagen; uten står den til du tar den ut. Sluttdatoen kan endres eller fjernes og lagres igjen, og resultatene og sporene er bare for innloggede. Løypene skrives ut fra bildet appen tegner av hver løype når arrangementet er delt og kartet kalibrert. «Ta ut av biblioteket» fjerner den; da gjelder datoen koden skulle gå ut, igjen.',
       },
       {
         hva: 'Brikketider fra løpet i arrangørsystemet',

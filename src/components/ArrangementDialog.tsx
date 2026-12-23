@@ -1,18 +1,22 @@
 import { useState } from 'react'
 import { ArkHank } from './Ark'
 import { Dialog } from './Dialog'
+import { MAKS_SERIENAVN, vaskSerie } from '../lib/serie'
 
 /**
  * Navn og dato på løpet.
  *
  * Lå før gjemt øverst i versjonsdialogen, bak en linje som så ut som ren tekst.
  * Det er arrangementet man endrer, ikke en versjon av noe, og derfor står det i
- * menyen bak tittelen. Filnavnene ved nedlasting bygges av disse to.
+ * menyen bak tittelen. Filnavnene ved nedlasting bygges av disse to. Serien
+ * (lib/serie.ts) samler arrangementer som hører sammen, på startsida.
  */
 export function ArrangementDialog({
   title: gammelTittel,
   eventDate: gammelDato,
   kartprosjekt = false,
+  serie: gammelSerie = '',
+  serier = [],
   onSave,
   onClose,
 }: {
@@ -23,20 +27,28 @@ export function ArrangementDialog({
    * med en dato blir det et løp.
    */
   kartprosjekt?: boolean
-  onSave: (title: string, eventDate: string) => Promise<void>
+  /** Serien arrangementet hører til, se lib/serie.ts. */
+  serie?: string
+  /** Seriene som finnes på enheten, til forslag. */
+  serier?: readonly string[]
+  onSave: (title: string, eventDate: string, serie: string | null) => Promise<void>
   onClose: () => void
 }) {
   const [title, setTitle] = useState(gammelTittel)
   const [eventDate, setEventDate] = useState(gammelDato)
+  const [serie, setSerie] = useState(gammelSerie)
   const [lagrer, setLagrer] = useState(false)
   const [feil, setFeil] = useState<string | null>(null)
-  const uendret = title.trim() === gammelTittel && eventDate === gammelDato
+  const uendret =
+    title.trim() === gammelTittel &&
+    eventDate === gammelDato &&
+    vaskSerie(serie) === vaskSerie(gammelSerie)
 
   const lagre = async () => {
     setLagrer(true)
     setFeil(null)
     try {
-      await onSave(title.trim(), eventDate)
+      await onSave(title.trim(), eventDate, vaskSerie(serie))
       onClose()
     } catch (e) {
       setFeil(e instanceof Error ? e.message : 'Kunne ikke lagre.')
@@ -80,6 +92,28 @@ export function ArrangementDialog({
           />
         </div>
         <p className="hjelp">Filnavnene ved nedlasting bygges av navnet og datoen.</p>
+        <div className="felt">
+          <label htmlFor="arr-serie">Serie (valgfritt)</label>
+          <input
+            id="arr-serie"
+            type="text"
+            autoComplete="off"
+            list="arr-serier"
+            maxLength={MAKS_SERIENAVN}
+            placeholder="For eksempel «Tirsdagstreninger høst 2026»"
+            value={serie}
+            onChange={(e) => setSerie(e.target.value)}
+          />
+          <datalist id="arr-serier">
+            {serier.map((s) => (
+              <option key={s} value={s} />
+            ))}
+          </datalist>
+          <p className="hjelp">
+            Arrangementer i samme serie står samlet på startsida. Serien deles
+            med laget.
+          </p>
+        </div>
         {feil && <p className="feil">{feil}</p>}
         <div className="knapperad fyll">
           <button onClick={onClose} disabled={lagrer}>

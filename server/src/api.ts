@@ -22,6 +22,7 @@ import { Kartrapportlager } from './kartrapporter.ts'
 import { Lokalfeil, type Lokalbrukere } from './lokale.ts'
 import type { Medlemsliste } from './medlemmer.ts'
 import type { Passnøkler } from './passkey.ts'
+import type { Mcplager } from './mcp/lager.ts'
 import {
   lesPng,
   MAKS_RADER_PER_DEL,
@@ -37,6 +38,7 @@ import { Kartarkivdata } from './kartarkiv.ts'
 import { Engangsløypelager } from './engangsloyper.ts'
 import { Klubbfargedata } from './klubbfarger.ts'
 import { Klubblogodata } from './klubblogoer.ts'
+import { Klubbprofildata } from './klubbprofil.ts'
 import type { lagSponsorhenter } from './sponsorer.ts'
 import { Klokkekoder } from './klokke.ts'
 import { Klokkeløplager } from './klokkelop.ts'
@@ -49,7 +51,7 @@ import { personvernruter } from './ruter/personvern.ts'
 import { brukerruter } from './ruter/brukere.ts'
 import { klubbruter } from './ruter/klubb.ts'
 import { kartarkivruter, serKart } from './ruter/kartarkiv.ts'
-import type { Arkivkart } from '../../src/lib/kartarkiv.ts'
+import type { Arkivkart, Kartseer } from '../../src/lib/kartarkiv.ts'
 import { Eiendomshenter } from './eiendommer.ts'
 import { arrangementsruter } from './ruter/arrangement.ts'
 import { tilgangsruter } from './ruter/tilgang.ts'
@@ -58,6 +60,7 @@ import { feltruter } from './ruter/felt.ts'
 import { lopssporruter } from './ruter/lopsspor.ts'
 import { klokkeruter } from './ruter/klokke.ts'
 import { klokkelopruter } from './ruter/klokkelop.ts'
+import { bibliotekruter } from './ruter/bibliotek.ts'
 import { sideruter } from './ruter/sider.ts'
 import { versjonsruter } from './ruter/versjoner.ts'
 import { eksportruter } from './ruter/eksport.ts'
@@ -121,6 +124,11 @@ export interface Oppsett {
    * innloggingsmåtene. Da er alle som er inne, eiere i alle arrangementene.
    */
   adgang?: Adgang
+  /**
+   * Koblingene til KI-assistenter, når verten har slått på MCP (`MCP=på`).
+   * Uten: rutene for koblingene svarer 404. Se `mcp/server.ts`.
+   */
+  mcp?: Mcplager
   /** Passnøklene, når verten har slått dem på. Uten: rutene svarer 404. */
   passkey?: Passnøkler
   /** Gjestelenkene. Uten: et eget lager i samme base, se `gjester.ts`. */
@@ -233,11 +241,16 @@ export const KREVER: Record<string, Rett> = {
   'PUT /api/events/:kode/klokke/kart/stor': 'felt',
   'PUT /api/events/:kode/klokke/kart/fliser': 'felt',
   'PUT /api/events/:kode/arkivkart': 'felt',
+  // Løypebildene, se src/lib/loypebilder.ts: tegnet som arkivkartet.
+  'PUT /api/events/:kode/loypebilder/:loype': 'felt',
+  'DELETE /api/events/:kode/loypebilder/:loype': 'felt',
   'POST /api/events/:kode/oppgaver': 'felt',
   'PUT /api/events/:kode/georef': 'kart',
   'POST /api/events/:kode/revisions': 'se',
   'PUT /api/events/:kode/revisions/:id/file': 'se',
   'PUT /api/events/:kode/revisions/:id/arkivkart': 'se',
+  // Eieren legger arrangementet i papirkurven, se ruter/tilgang.ts.
+  'DELETE /api/events/:kode': 'styre',
   'GET /api/events/:kode/tilganger': 'styre',
   'PUT /api/events/:kode/tilganger': 'styre',
   'PUT /api/events/:kode/tilganger/tjeneste': 'styre',
@@ -363,6 +376,7 @@ function byggKontekst(
   const kartrapporter = new Kartrapportlager(store.db)
   const klubbfarger = new Klubbfargedata(store.db)
   const klubblogoer = new Klubblogodata(store.db)
+  const klubbprofiler = new Klubbprofildata(store.db)
 
   /** Hvem hver forespørsel kom fra, og nivået i arrangementet den gjelder. */
   /** Navnet klokka viser når den spør om sporet skal være offentlig. */
@@ -651,6 +665,17 @@ function byggKontekst(
     return hvem.slag === 'felles' || hvem.slag === 'tjeneste'
   }
 
+  /** Den som spør, slik kartarkivet ser hen (`kanSeKart`, `serKart`). */
+  const kartseer = (req: import('node:http').IncomingMessage): Kartseer => {
+    const { hvem } = spørrer(req)
+    return {
+      administrator: erAdministrator(req),
+      tilgang: harKartarkiv(req),
+      brukerId: hvem.slag === 'bruker' ? hvem.bruker.id : null,
+      superadmin: hvem.slag === 'bruker' && hvem.superadmin,
+    }
+  }
+
   /**
    * Om den som spør, kan laste ned kartfilene til kart fra kartarkivet, se
    * `Bruker.kartfiler`. Fila må likevel sendes til appen, som trenger den for
@@ -689,7 +714,7 @@ function byggKontekst(
    * Eventor-person: de samme som personen ser i kartarkivet her (`serKart`),
    * ut fra rollen og retten til kartarkivet brukeren har. En administrator
    * får alle; et medlem med kartarkivet de som er lagt ut til alle; andre
-   * ingen. Den som ikke (lenger) er medlem i klubben, eller aldri har vært
+   * bare dem de har fått hver for seg (`Arkivkart.deltMed`). Den som ikke (lenger) er medlem i klubben, eller aldri har vært
    * innom som bruker, får heller ingen.
    */
   const kartarkivFor = async (personId: string | undefined): Promise<(kart: Arkivkart) => boolean> => {
@@ -697,9 +722,16 @@ function byggKontekst(
     const id = adgang.brukere.brukerIdFor('eventor', personId)
     const bruker = id ? adgang.brukere.finnBruker(id) : null
     if (!bruker) return () => false
-    const admin = erAdmin(bruker)
-    return (kart) => serKart(kart, admin, bruker.kartarkiv)
+    const seer = { administrator: erAdmin(bruker), tilgang: bruker.kartarkiv, brukerId: bruker.id }
+    return (kart) => serKart(kart, seer)
   }
+
+  /**
+   * Om Eventor-personen er medlem i klubben og har vært innom som bruker.
+   * Den som skal legge en engangsløype på eget kart, må kunne logge inn her.
+   */
+  const erBrukerIKlubben = async (personId: string | undefined): Promise<boolean> =>
+    Boolean(personId && (await erKlubbmedlem(personId)) && adgang.brukere.brukerIdFor('eventor', personId))
 
   /** Eventor-personen bak den som spør, eller `null`. */
   const eventorpersonen = (req: import('node:http').IncomingMessage): string | null => {
@@ -837,6 +869,7 @@ function byggKontekst(
     medLokale,
     erAdministrator,
     harKartarkiv,
+    kartseer,
     harKartfiler,
     klubbfarger,
     kartarkiv,
@@ -844,9 +877,11 @@ function byggKontekst(
     krevTjenesten,
     erKlubbmedlem,
     kartarkivFor,
+    erBrukerIKlubben,
     eventorpersonen,
     eiendommer: oppsett.eiendommer ?? new Eiendomshenter(),
     klubblogoer,
+    klubbprofiler,
     krevId,
     medArrangør,
     gjestI,
@@ -893,6 +928,7 @@ export function byggRuter(
   lopssporruter(k)
   klokkeruter(k)
   klokkelopruter(k)
+  bibliotekruter(k)
   sideruter(k)
   versjonsruter(k)
   eksportruter(k)

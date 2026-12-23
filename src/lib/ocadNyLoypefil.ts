@@ -77,6 +77,7 @@ export async function lagOcadLøypefil(
   const courses: Course[] = []
   let utenKlasser = false
   let utenLøypeklipp = false
+  let utenKlyper = false
   for (const l of event.courses) {
     const controlIds = l.controlIds.filter((c) => !borte.has(c)).map(id)
     if (controlIds.length === 0) {
@@ -84,10 +85,11 @@ export async function lagOcadLøypefil(
       continue
     }
     if (l.klasser?.length) utenKlasser = true
+    if (l.klyper?.length) utenKlyper = true
     if (l.ringklipp && Object.keys(l.ringklipp).length) utenLøypeklipp = true
     const nummerplass = Object.fromEntries(
       Object.entries(l.nummerplass ?? {})
-        .filter(([c]) => !borte.has(c))
+        .filter(([c]) => !borte.has(c) && l.controlIds.includes(c))
         .map(([c, p]) => [id(c), p]),
     )
     courses.push({
@@ -100,6 +102,9 @@ export async function lagOcadLøypefil(
     })
   }
   if (utenKlasser) merknader.push('Klassene er ikke med i OCAD-fila.')
+  if (utenKlyper) {
+    merknader.push('Klype-O: ekstrapostene er med som poster i OCAD-fila, men ikke strekkene til dem.')
+  }
   if (utenLøypeklipp) merknader.push('Klipp i ringen for én løype er ikke med; klipp for alle løyper er det.')
 
   const legs: Leg[] = []

@@ -41,6 +41,12 @@ export interface Farge {
    * kartets farger gjelder kopien som originalen.
    */
   kilde?: number
+  /**
+   * Fargen er valgt som en skjermfarge (klubbfargene, en logo, layout i egen
+   * farge), og `cmyk` er bare regnet rett fram av den. PDF-en skriver den som
+   * RGB: skrevet som CMYK ville klubbgrønt blitt blågrønt på arket.
+   */
+  skjermfarge?: boolean
 }
 
 /** Hvordan en strek avsluttes. Verdiene er PDF-ens egne. */

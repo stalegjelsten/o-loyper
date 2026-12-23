@@ -879,6 +879,16 @@ export default memo(function Kartredigerer({
     return p ? medFlyttetPunkt(valgtObjekt, drag.punkt, p.x + drag.dx, p.y + drag.dy) : valgtObjekt
   }, [valgtObjekt, drag, dreiing])
 
+  /**
+   * Ankerpunktet som dras, i kartets millimeter: MapView skjuler pekeren og
+   * setter et trådkors der (`sikte`), så man ser hvor punktet havner.
+   */
+  const sikte = useMemo(() => {
+    if (!drag || drag.punkt === null || !valgtObjekt || valgteObjekter.length > 1) return null
+    const p = valgtObjekt.punkter[drag.punkt]
+    return p ? { x: (p.x + drag.dx) / 100, y: (p.y + drag.dy) / 100 } : null
+  }, [drag, valgtObjekt, valgteObjekter.length])
+
   // Flere valgte, slik de ser ut mens de dras.
   const visteFlere = useMemo(() => {
     if (valgteObjekter.length < 2) return []
@@ -2156,6 +2166,15 @@ export default memo(function Kartredigerer({
       return
     }
     if (ev.altKey) return
+    if (ev.key === 'Escape' && (drag || dreiing)) {
+      // Et drag som pågår, avbrytes: punktet eller objektet står der det stod,
+      // og resten av draget (til musa slippes) gjør ingenting.
+      ev.preventDefault()
+      setDrag(null)
+      setDragSnapp(null)
+      setDreiing(null)
+      return
+    }
     if (ev.key === 'Escape') {
       ev.preventDefault()
       setVarsel(null)
@@ -3148,6 +3167,7 @@ export default memo(function Kartredigerer({
                 onPeker={flyttPeker}
                 panorerMedMellomrom={!opptatt}
                 onHøyreklikk={høyreklikk}
+                sikte={sikte}
                 onStrøk={
                   verktøy === 'velg' ||
                   verktøy === 'flytt' ||

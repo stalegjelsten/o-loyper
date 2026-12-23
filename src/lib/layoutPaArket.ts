@@ -81,7 +81,13 @@ interface Arkboks {
 /** Om objektet flyttes helt, og ikke punkt for punkt. */
 function flyttesHelt(o: Kartobjekt): boolean {
   if (o.art === 'whiteout') return !nøkkelhull(o.punkter)
-  return o.art === 'tekst' || o.art === 'bilde' || o.art === 'beskrivelse' || o.art === 'ellipse'
+  return (
+    o.art === 'tekst' ||
+    o.art === 'linjetekst' ||
+    o.art === 'bilde' ||
+    o.art === 'beskrivelse' ||
+    o.art === 'ellipse'
+  )
 }
 
 /** Hvor langt et punkt på aksen flyttes når arket går fra `fra` til `til` mm. */

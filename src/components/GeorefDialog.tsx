@@ -59,6 +59,12 @@ export interface GeorefDialogProps {
    */
   dpi?: number
   /**
+   * Hvor `dpi` kommer fra, til varselet når punktene spriker: løypefila
+   * (standard), eller målestokken i kartfila når et OCAD-kart georefereres i
+   * kartarkivet.
+   */
+  dpiFra?: 'løypefila' | 'kartfila'
+  /**
    * Kartramma bildet skal legges inn i, når arrangementet alt har et kart og
    * postene skal bli stående. Uten den får bildet sin egen ramme. Se
    * `plasserIRamme` i lib/rasterkart.ts.
@@ -102,6 +108,7 @@ export function GeorefDialog({
   størrelse,
   målestokk,
   dpi,
+  dpiFra = 'løypefila',
   iRamme,
   omtrent = null,
   sisteVisning,
@@ -373,7 +380,7 @@ export function GeorefDialog({
             <input
               type="search"
               aria-label="Finn sted i bakgrunnskartet"
-              placeholder="Finn sted, f.eks. Jegersberg"
+              placeholder="Finn sted, f.eks. Galdhøpiggen"
               value={søk}
               onChange={(e) => setSøk(e.target.value)}
             />
@@ -466,6 +473,10 @@ export function GeorefDialog({
             er ett av dem pekt ut på feil sted — se på avviket per punkt, fjern
             det verste og legg det inn på nytt.
             {dpi !== undefined &&
+              dpiFra === 'kartfila' &&
+              ` Spriker alle like mye, stemmer kanskje ikke målestokken i kartfila (${målestokkTekst(målestokk)}).`}
+            {dpi !== undefined &&
+              dpiFra === 'løypefila' &&
               ' Spriker alle like mye, er bildet kanskje ikke det løypefila ' +
                 `ble laget med: den venter ${Math.round(dpi)} dpi i ` +
                 `${målestokkTekst(målestokk)}.`}

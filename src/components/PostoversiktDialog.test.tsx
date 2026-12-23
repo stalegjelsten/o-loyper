@@ -21,7 +21,7 @@ const post = (id: string, code: string) => ({
 
 const EVENT: EventData = {
   title: 'Sommercup',
-  mapFile: 'vestheiene.ocd',
+  mapFile: 'heimby.ocd',
   mapScale: 10000,
   controls: [
     post('c1', '31'),

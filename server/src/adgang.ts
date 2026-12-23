@@ -64,6 +64,11 @@ export class Adgang {
   #brukere: Brukerlager
   #tjenestenøkkel: string | undefined
   #medPassord: boolean
+  /**
+   * Forespørsler serveren lager selv for en bruker, se `somBruker`. Nøkkelen
+   * er selve objektet, så ingen forespørsel utenfra kan havne her.
+   */
+  #interne = new WeakMap<IncomingMessage, Bruker>()
 
   constructor(portvakt: Portvakt, brukere: Brukerlager, oppsett: AdgangOppsett = {}) {
     this.#portvakt = portvakt
@@ -73,12 +78,21 @@ export class Adgang {
     this.#medPassord = this.måter.some((måte) => måte.id === 'passord')
   }
 
+  /** Om verten har gitt en annen tjeneste en nøkkel (`TJENESTE_NOKKEL`). */
+  get harTjeneste(): boolean {
+    return this.#tjenestenøkkel !== undefined
+  }
+
   get brukere(): Brukerlager {
     return this.#brukere
   }
 
   /** Hvem forespørselen kommer fra, eller `null` når den ikke er godkjent. */
   hvem(req: IncomingMessage): Hvem | null {
+    const intern = this.#interne.get(req)
+    // Aldri superadmin-modus: den hører til økta i en nettleser.
+    if (intern) return { slag: 'bruker', bruker: intern, superadmin: false }
+
     const bærer = /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '')?.[1]
     if (bærer && this.#tjenestenøkkel && likeHemmeligheter(bærer, this.#tjenestenøkkel)) {
       return { slag: 'tjeneste' }
@@ -103,6 +117,15 @@ export class Adgang {
     return this.#medPassord && this.#portvakt.erGyldigØktkode(kode)
       ? { slag: 'felles' }
       : null
+  }
+
+  /**
+   * Merker en forespørsel serveren har laget selv (MCP, se `mcp/intern.ts`)
+   * som brukerens. Den går så gjennom de samme rutene og den samme
+   * tilgangssjekken som om brukeren selv hadde spurt fra appen.
+   */
+  somBruker(req: IncomingMessage, bruker: Bruker): void {
+    this.#interne.set(req, bruker)
   }
 
   erGodkjent(req: IncomingMessage): boolean {

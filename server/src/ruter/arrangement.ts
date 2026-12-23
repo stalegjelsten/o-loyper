@@ -2,6 +2,7 @@ import { erGyldigNøkkel } from '../../../src/lib/deling.ts'
 import { lesKartinfo, type Kartinfo } from '../../../src/lib/kartinfo.ts'
 import { lesFargejustering, type Fargejustering } from '../../../src/lib/fargejustering.ts'
 import { lesModuler, type Modul } from '../../../src/lib/moduler.ts'
+import { lesSerie } from '../../../src/lib/serie.ts'
 import { lesTrinnoppsett, type Trinnoppsett } from '../../../src/lib/trinnoppsett.ts'
 import { lesDelteUtgaver, type DelteUtgaver } from '../../../src/lib/trykk/delteUtgaver.ts'
 import { lesKartkropp, type Kartkropp } from '../../../src/lib/kartkropp.ts'
@@ -32,10 +33,20 @@ const FELTRETT = {
   moduler: 'løyper',
   trinnoppsett: 'løyper',
   utskriftsutgaver: 'løyper',
+  serie: 'løyper',
   mapRevId: 'kart',
   kartinfo: 'kart',
   kartkropp: 'kart',
 } as const satisfies Record<string, Rett>
+
+/** Serien fra kroppen, eller 400 med en tekst som sier hva som var galt. */
+function serieFra(verdi: unknown): string | null {
+  try {
+    return lesSerie(verdi)
+  } catch (err) {
+    throw new HttpFeil(400, err instanceof Error ? err.message : 'Ugyldig serie.')
+  }
+}
 
 /** Planen fra kroppen, eller 400 med en tekst som sier hva som var galt. */
 function planFra(verdi: unknown): Klasseplan {
@@ -137,12 +148,15 @@ export function arrangementsruter(k: Rutekontekst) {
    * sted mottakeren ikke kommer til. `SERVER_URL` er svaret på «hvor bor dette
    * utenfra», og den settes i `.env` (`SERVER_URL`, eller `DOMENE` med Caddy).
    *
+   * `eksternTjeneste` sier om en annen tjeneste har nøkkel hit; bare da tegner
+   * appen arkivkartet (src/lib/arkivkart.ts).
+   *
    * Kjøretid, ikke byggetid: adressen kunne vært bakt inn i appen under
    * `vite build`, men da måtte bildet bygges på nytt for å flytte tjenesten —
    * og en Raspberry Pi bruker lang tid på det.
    */
   lukket('GET', '/api/konfig', ({ res }) => {
-    send(res, 200, { serverUrl: oppsett.serverUrl || null, arrangørsystem: medArrangør })
+    send(res, 200, { serverUrl: oppsett.serverUrl || null, arrangørsystem: medArrangør, eksternTjeneste: adgang.harTjeneste })
   })
 
   lukket('POST', '/api/events', async ({ req, res }) => {
@@ -331,6 +345,8 @@ export function arrangementsruter(k: Rutekontekst) {
         : {}),
       // Arbeidsområdet følger samme regel: `null` er hele kartet, utelatt rører ingenting.
       ...(kropp.kartkropp !== undefined ? { kartkropp: kartkroppFra(kropp.kartkropp) } : {}),
+      // Serien også: `null` er ingen serie, se src/lib/serie.ts.
+      ...(kropp.serie !== undefined ? { serie: serieFra(kropp.serie) } : {}),
     }
     const etter =
       Object.keys(oppdatering).length > 0

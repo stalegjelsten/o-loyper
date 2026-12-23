@@ -1,7 +1,7 @@
 import type { OcadFileLike, ParameterString } from '../lib/ocadCourse'
 
 /**
- * Løypefila til Sørlandsgaloppen 2025, dag 2 (mellomdistanse), slik
+ * Løypefila til en mellomdistanse i 2025, slik
  * ocad2geojson leser den fra OCAD 2018.
  *
  * Strengene er avskrift av den ekte fila, ikke laget for testene: løypene med
@@ -192,7 +192,7 @@ export function dag2Ocad(): OcadFileLike {
     parameterStrings: {
       '2': LØYPER,
       '3': KLASSER,
-      '8': [ps('Hæstad Åmland Eidjord 2025 v012.ocd', [['s', '1'], ['r', '1']])],
+      '8': [ps('Heimby 2025 v012.ocd', [['s', '1'], ['r', '1']])],
       '1026': [
         ps('', [['a', '6000.00'], ['l', '1'], ['r', '2'], ['L', '108.390039'], ['B', '29.066172'], ['R', '286.590039'], ['T', '155.066172'], ['i', '100'], ['w', '100'], ['g', '0'], ['d', '54']]),
       ],

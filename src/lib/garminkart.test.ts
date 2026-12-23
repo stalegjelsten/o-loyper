@@ -73,10 +73,10 @@ describe('planleggGarminkart', () => {
 
 describe('lagKml', () => {
   it('har en GroundOverlay per flis og vasker navnet', () => {
-    const kml = lagKml('Hæstad <2025>', [
+    const kml = lagKml('Nordås <2025>', [
       { navn: 'f_0_0', nord: 59.1, sør: 59.0, øst: 10.1, vest: 10.0 },
     ])
-    expect(kml).toContain('<name>Hæstad 2025</name>')
+    expect(kml).toContain('<name>Nordås 2025</name>')
     expect(kml).toContain('<href>files/f_0_0.jpg</href>')
     expect(kml).toContain('<north>59.1000000</north>')
     // Over vektorkartene, som ligger på 50.
@@ -87,7 +87,7 @@ describe('lagKml', () => {
 
 describe('kmzFilnavn', () => {
   it('fjerner tegn filsystemer ikke liker', () => {
-    expect(kmzFilnavn('HOK: Hæstad/Åmland')).toBe('HOK HæstadÅmland.kmz')
+    expect(kmzFilnavn('HOK: Nordås/Åsen')).toBe('HOK NordåsÅsen.kmz')
     expect(kmzFilnavn('  ')).toBe('o-kart.kmz')
   })
 })

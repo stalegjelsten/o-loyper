@@ -1,9 +1,16 @@
-import { type Klubbprofil, lesKlubbprofil } from './klubbprofil'
+import { type Klubbprofil, type Klubbprofilsvar, lesKlubbprofil } from './klubbprofil'
 import type { DeltTilstede, Tilstedemelding } from './tilstede'
 import type { Kartrapport } from './kartrapport'
 import type { Personverntreff, Personvernutvalg } from './personvern'
 import type { DelteUtgaver } from './trykk/delteUtgaver'
-import type { Arkivnorm, Kartarkivliste, Kartsynlighet, Arkivkart, Omriss } from './kartarkiv'
+import type {
+  Arkivnorm,
+  Kartarkivliste,
+  Kartsynlighet,
+  Arkivkart,
+  Mottakertreff,
+  Omriss,
+} from './kartarkiv'
 import type { Eiendom, Grunneier, OffentligOmråde } from './grunneiere'
 import { fraBase64, lesLøpssporinfo, type Løpssporinfo, pakkUt } from './lopsspor'
 import type { Sporpunkt } from './sporfil'
@@ -19,14 +26,16 @@ import type { Klasseplan } from './utkast'
 import type { Annotation } from './annotations'
 import type { Klokkeoppsett } from './klokke'
 import type { Arkivkartinfo } from './arkivkart'
-import type { Engangsløype } from './engangsloype'
+import type { EgetKart, Engangsløype, Engangssporpunkt, Stemplinger } from './engangsloype'
 import type { Klokkekart } from './klokkekart'
 import type { Oppgave } from './oppgaver'
 import type { DeltGeoref } from './georefsynk'
 import type { Gjestelenke } from './gjestelenke'
 import type { Klokkeløp, Løpsresultat, Nyttløp, Opplasting } from './klokkelop'
+import type { Bibliotektrening, Bibliotekvalg } from './bibliotek'
 import type { CourseRevision, MapRevision, Revision } from './revisions'
 import type { ControlStatus } from './types'
+import type { McpKobling } from './mcp'
 import type { DeltPosisjon, Loggspor, Posisjonsmelding } from './posisjon'
 import type {
   Arrangementsrad,
@@ -109,6 +118,11 @@ export interface DeltArrangement {
    * `null` er at ingen har sendt noe.
    */
   utskriftsutgaver?: DelteUtgaver | null
+  /**
+   * Serien arrangementet hører til, se lib/serie.ts. Mangler hos en server fra
+   * før feltet fantes; `null` er ingen serie.
+   */
+  serie?: string | null
 }
 
 /** En revisjon slik serveren rapporterer den, med om det finnes en fil. */
@@ -347,34 +361,58 @@ export async function hentStandardServer(): Promise<ServerConfig | null> {
 
 /**
  * Det serveren sier om seg selv utover adressen: om koblingen til
- * arrangørsystemet er på (se `lib/arrangorsystem.ts`). `null` uten svar, så det appen
- * husket sist, gjelder.
+ * arrangørsystemet er på (se `lib/arrangorsystem.ts`), og om en annen tjeneste
+ * hos verten har nøkkel hit og kan hente arkivkartet (`lib/arkivkart.ts`).
+ * `null` uten svar, så det appen husket sist, gjelder.
  */
 export async function hentTjenesteoppsett(
   config: ServerConfig,
-): Promise<{ arrangørsystem: boolean } | null> {
+): Promise<{ arrangørsystem: boolean; eksternTjeneste: boolean } | null> {
   try {
     // Uten å be om passordet: dette er et oppslag i bakgrunnen, ikke noe
     // brukeren har bedt om.
-    const svar = await kall<{ arrangørsystem?: boolean }>(config, '/api/konfig', undefined, false)
-    return svar && typeof svar === 'object' ? { arrangørsystem: svar.arrangørsystem === true } : null
+    const svar = await kall<{ arrangørsystem?: boolean; eksternTjeneste?: boolean }>(
+      config,
+      '/api/konfig',
+      undefined,
+      false,
+    )
+    return svar && typeof svar === 'object'
+      ? { arrangørsystem: svar.arrangørsystem === true, eksternTjeneste: svar.eksternTjeneste === true }
+      : null
   } catch {
     return null
   }
 }
 
+const lesProfilsvar = (svar: Partial<Klubbprofilsvar> | null | undefined): Klubbprofilsvar => ({
+  profil: lesKlubbprofil(svar?.profil),
+  kilde: svar?.kilde === 'app' || svar?.kilde === 'mappe' ? svar.kilde : null,
+  harMappe: svar?.harMappe === true,
+  kanStyre: svar?.kanStyre === true,
+})
+
 /**
- * Klubbprofilen på serveren (`lib/klubbprofil.ts`): `{ profil }`, der
- * profilen er `null` når verten ikke har lagt inn noen. `undefined` når
- * serveren ikke svarer, så det appen husker, gjelder videre.
+ * Klubbprofilen på serveren (`lib/klubbprofil.ts`), der `profil` er `null`
+ * når klubben ikke har noen. `undefined` når serveren ikke svarer, så det
+ * appen husker, gjelder videre.
  */
-export async function hentKlubbprofil(config: ServerConfig): Promise<{ profil: Klubbprofil | null } | undefined> {
+export async function hentKlubbprofil(config: ServerConfig): Promise<Klubbprofilsvar | undefined> {
   try {
-    const svar = await kall<{ profil?: unknown }>(config, '/api/klubbprofil', undefined, false)
-    return { profil: lesKlubbprofil(svar?.profil) }
+    return lesProfilsvar(await kall<Partial<Klubbprofilsvar>>(config, '/api/klubbprofil', undefined, false))
   } catch {
     return undefined
   }
+}
+
+/** Lagrer klubbprofilen for alle på tjenesten. Bare for den som kan styre den. */
+export async function lagreKlubbprofil(config: ServerConfig, profil: Klubbprofil): Promise<Klubbprofilsvar> {
+  return lesProfilsvar(await kall(config, '/api/klubbprofil', { method: 'PUT', body: JSON.stringify(profil) }))
+}
+
+/** Tar bort profilen lagret i appen, så den i mappa på serveren gjelder igjen. */
+export async function slettKlubbprofil(config: ServerConfig): Promise<Klubbprofilsvar> {
+  return lesProfilsvar(await kall(config, '/api/klubbprofil', { method: 'DELETE' }))
 }
 
 /**
@@ -551,6 +589,11 @@ export interface Økt {
    * enheten, se `Bruker.kartfiler` og `lib/kartfilrett.ts`.
    */
   kartfiler: boolean
+  /**
+   * Adressen KI-assistenter kobles til (MCP), når verten har slått det på.
+   * `null` ellers. Se `server/src/mcp/server.ts`.
+   */
+  mcp: { adresse: string } | null
 }
 
 /** Økta slik serveren ser den, eller `null` når serveren ikke svarer. */
@@ -569,6 +612,7 @@ export async function hentØkt(config: ServerConfig): Promise<Økt | null> {
         til: typeof svar?.superadmin?.til === 'number' ? svar.superadmin.til : null,
       },
       kartfiler: svar?.kartfiler === true,
+      mcp: typeof svar?.mcp?.adresse === 'string' ? { adresse: svar.mcp.adresse } : null,
     }
   } catch {
     return null
@@ -774,9 +818,11 @@ export async function leggIKartarkiv(
     filnavn?: string
     beskrivelse?: string
     synlig?: Kartsynlighet
-    omriss: Omriss
+    /** `null` for et kart som ikke er georeferert: det er da bare for administratorene. */
+    omriss: Omriss | null
     kartinfo?: Kartinfo | null
     utsnittAv?: string | null
+    annenEier?: boolean
     bruksavtale?: boolean
     merknader?: string
     norm?: Arkivnorm | null
@@ -789,10 +835,11 @@ export async function leggIKartarkiv(
     filnavn: felt.filnavn || fil.name,
     beskrivelse: felt.beskrivelse ?? '',
     synlig: felt.synlig ?? 'admin',
-    omriss: JSON.stringify(felt.omriss),
   })
+  if (felt.omriss) q.set('omriss', JSON.stringify(felt.omriss))
   if (felt.kartinfo) q.set('kartinfo', JSON.stringify(felt.kartinfo))
   if (felt.utsnittAv) q.set('utsnittAv', felt.utsnittAv)
+  if (felt.annenEier) q.set('annenEier', '1')
   if (felt.bruksavtale) q.set('bruksavtale', '1')
   if (felt.norm) q.set('norm', felt.norm)
   if (felt.normAnnet?.trim()) q.set('normAnnet', felt.normAnnet.trim())
@@ -820,6 +867,7 @@ export function endreKartIArkiv(
     kartinfo?: Kartinfo | null
     omriss?: Omriss
     utsnittAv?: string | null
+    annenEier?: boolean
     bruksavtale?: boolean
     merknader?: string
     norm?: Arkivnorm | null
@@ -865,10 +913,11 @@ export function byttFilIKartarkiv(
   config: ServerConfig,
   id: string,
   fil: File,
-  omriss: Omriss,
+  omriss: Omriss | null,
   fraFila: { målestokk: number | null; norm: Arkivnorm | null } = { målestokk: null, norm: null },
 ): Promise<Kartarkivliste> {
-  const q = new URLSearchParams({ filnavn: fil.name, omriss: JSON.stringify(omriss) })
+  const q = new URLSearchParams({ filnavn: fil.name })
+  if (omriss) q.set('omriss', JSON.stringify(omriss))
   if (fraFila.målestokk) q.set('malestokk', String(fraFila.målestokk))
   if (fraFila.norm) q.set('norm', fraFila.norm)
   return kall<Kartarkivliste>(config, `/api/kartarkiv/${encodeURIComponent(id)}/fil?${q}`, {
@@ -881,6 +930,30 @@ export function byttFilIKartarkiv(
 export function slettFraKartarkiv(config: ServerConfig, id: string): Promise<Kartarkivliste> {
   return kall<Kartarkivliste>(config, `/api/kartarkiv/${encodeURIComponent(id)}`, {
     method: 'DELETE',
+  })
+}
+
+/** Søker etter noen å gi et kart i arkivet. */
+export async function søkKartmottakere(
+  config: ServerConfig,
+  tekst: string,
+): Promise<Mottakertreff[]> {
+  const svar = await kall<{ treff: Mottakertreff[] }>(
+    config,
+    `/api/kartarkiv/mottakere?q=${encodeURIComponent(tekst)}`,
+  )
+  return svar.treff
+}
+
+/** Gir kartet til enkelte brukere (`gi`), eller tar det fra dem (`ta`, bruker-id-er). */
+export function endreKartmottakere(
+  config: ServerConfig,
+  id: string,
+  endring: { gi?: ({ brukerId: string } | { eksternId: string })[]; ta?: string[] },
+): Promise<Kartarkivliste> {
+  return kall<Kartarkivliste>(config, `/api/kartarkiv/${encodeURIComponent(id)}/mottakere`, {
+    method: 'PUT',
+    body: JSON.stringify(endring),
   })
 }
 
@@ -956,6 +1029,19 @@ export async function fjernPassnøkkel(config: ServerConfig, id: string): Promis
   })
 }
 
+/** Assistentene brukeren har koblet til gjennom MCP, se `lib/mcp.ts`. */
+export async function hentMcpKoblinger(config: ServerConfig): Promise<McpKobling[]> {
+  const svar = await kall<{ koblinger: McpKobling[] }>(config, '/api/mcp/koblinger')
+  return svar.koblinger
+}
+
+/** Kobler fra en assistent: nøklene den har, slutter å gjelde med en gang. */
+export async function koblFraMcp(config: ServerConfig, id: string): Promise<void> {
+  await kall<{ ok: boolean }>(config, `/api/mcp/koblinger/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+}
+
 /** Nivået denne brukeren har i arrangementet, se `src/lib/tilgang.ts`. */
 export function hentMinTilgang(config: ServerConfig, kode: string): Promise<MinTilgang> {
   return kall<MinTilgang>(config, `/api/events/${encodeURIComponent(kode)}/tilgang`)
@@ -1014,12 +1100,16 @@ export function settVisningFra(
   )
 }
 
-/** Endrer hvem som kan laste opp spor (`Opplasting`) eller om løpet er offentlig. */
+/**
+ * Endrer hvem som kan laste opp spor (`Opplasting`), om løpet er offentlig,
+ * eller om det ligger i treningsbiblioteket (`{ beskrivelse }`, `null` tar
+ * det ut; se lib/bibliotek.ts).
+ */
 export function endreKlokkeløp(
   config: ServerConfig,
   kode: string,
   id: string,
-  endring: { opplasting?: Opplasting; offentlig?: boolean },
+  endring: { opplasting?: Opplasting; offentlig?: boolean; bibliotek?: Bibliotekvalg | null },
 ): Promise<Klokkeløp> {
   return kall<Klokkeløp>(
     config,
@@ -1063,6 +1153,13 @@ export async function slettKlokkeløp(config: ServerConfig, kode: string, id: st
     `/api/events/${encodeURIComponent(kode)}/klokkelop/${encodeURIComponent(id)}`,
     { method: 'DELETE' },
   )
+}
+
+/** Treningene i treningsbiblioteket, for den som er logget inn. Se lib/bibliotek.ts. */
+export async function hentBibliotek(config: ServerConfig): Promise<Bibliotektrening[]> {
+  // Uten å be om passordet: en gjest eller en eldre server har ikke biblioteket.
+  const svar = await kall<{ treninger?: Bibliotektrening[] }>(config, '/api/bibliotek', undefined, false)
+  return Array.isArray(svar?.treninger) ? svar.treninger : []
 }
 
 // --- Rapporter til karttegneren, se lib/kartrapport.ts ---------------------
@@ -1143,6 +1240,14 @@ export async function slettGjestelenke(config: ServerConfig, kode: string, id: s
 }
 
 /**
+ * Sletter arrangementet fra serveren (for eieren, med brukere): det legges i
+ * papirkurven, der en administrator kan gjenopprette det i 30 dager.
+ */
+export function slettFraServeren(config: ServerConfig, kode: string): Promise<{ slettet: boolean }> {
+  return kall(config, `/api/events/${encodeURIComponent(kode)}`, { method: 'DELETE' })
+}
+
+/**
  * Arrangementene den innloggede brukeren har tilgang til på serveren. `styrt`
  * er usann med det felles passordet: da følger arrangementene bare nøkkelen.
  */
@@ -1216,6 +1321,7 @@ export async function oppdaterArrangement(
       | 'trinnoppsett'
       | 'kartkropp'
       | 'utskriftsutgaver'
+      | 'serie'
     >
   >,
 ): Promise<DeltArrangement> {
@@ -1360,6 +1466,47 @@ export async function hentArkivkartmerke(config: ServerConfig, kode: string): Pr
   }
 }
 
+/**
+ * Merkene til løypebildene serveren har, etter løype (lib/loypebilder.ts).
+ */
+export async function hentLøypebildemerker(config: ServerConfig, kode: string): Promise<Map<string, string>> {
+  const svar = await kall<{ loyper?: unknown }>(config, `/api/events/${encodeURIComponent(kode)}/loypebilder`)
+  const ut = new Map<string, string>()
+  if (svar?.loyper && typeof svar.loyper === 'object') {
+    for (const [id, fv] of Object.entries(svar.loyper)) if (typeof fv === 'string') ut.set(id, fv)
+  }
+  return ut
+}
+
+/** Laster opp bildet av én løype som rått JPEG, med merket og hjørnene i adressen. */
+export async function sendLøypebilde(
+  config: ServerConfig,
+  kode: string,
+  løype: string,
+  bilde: { fv: string; hjørner: Arkivkartinfo['hjørner'] },
+  jpeg: Uint8Array,
+): Promise<void> {
+  const q = new URLSearchParams({ fv: bilde.fv, hjorner: JSON.stringify(bilde.hjørner) })
+  await kall(
+    config,
+    `/api/events/${encodeURIComponent(kode)}/loypebilder/${encodeURIComponent(løype)}?${q}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'image/jpeg' },
+      body: new Blob([jpeg as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' }),
+    },
+    true,
+    FIL_TIMEOUT_MS,
+  )
+}
+
+/** Sletter bildet av en løype som ikke finnes lenger. */
+export async function slettLøypebilde(config: ServerConfig, kode: string, løype: string): Promise<void> {
+  await kall(config, `/api/events/${encodeURIComponent(kode)}/loypebilder/${encodeURIComponent(løype)}`, {
+    method: 'DELETE',
+  })
+}
+
 /** Laster opp arkivkartet, se lib/arkivkart.ts. */
 export async function sendArkivkart(
   config: ServerConfig,
@@ -1394,12 +1541,45 @@ export async function sendArkivkart(
 /** En engangsløype slik personen den er bestilt for, ser den. Se lib/engangsloype.ts. */
 export interface Engangsbestilling {
   id: string
-  /** Kartet i kartarkivet. */
+  /** Kartet i kartarkivet. Tom på eget kart. */
   kart: string
   tittel: string
   /** Adressen kartarkivet vil ha personen tilbake til. */
   tilbake: string
+  /** Navnet på løypa arrangementet lages med (løypa eller klassen fra Eventor). */
+  loypenavn?: string
   sendt: boolean
+  /** Eget kart fra kartarkivet utenfor, se lib/engangsloype.ts. */
+  egetKart?: EgetKart
+  /** Om kartfila er lastet opp (alltid for MapAnt, som ikke har noen). */
+  harKart?: boolean
+  spor?: Engangssporpunkt[] | null
+  stemplinger?: Stemplinger | null
+  /**
+   * Kartarkivet ba om at løypa legges og sendes av seg selv: appen legger
+   * postene på merkene og sender løypa uten at personen trykker noe.
+   */
+  auto?: boolean
+}
+
+/** Kartfila til en engangsløype på eget kart. */
+export async function hentEngangskart(config: ServerConfig, id: string): Promise<ArrayBuffer> {
+  const adresse = `${config.url.replace(/\/$/, '')}/api/engangsloyper/${encodeURIComponent(id)}/kart`
+  const frist = medTimeout(undefined, FIL_TIMEOUT_MS)
+  try {
+    const svar = await fetch(adresse, { credentials: 'same-origin', signal: frist.signal }).catch(() => {
+      throw new Error('Fikk ikke kontakt med serveren.')
+    })
+    if (!svar.ok) {
+      meldAvvisning(svar.status, config)
+      throw await feil(svar)
+    }
+    return await svar.arrayBuffer().catch(() => {
+      throw new Error('Fikk ikke kontakt med serveren.')
+    })
+  } finally {
+    frist.rydd()
+  }
 }
 
 export function hentEngangsbestilling(config: ServerConfig, id: string): Promise<Engangsbestilling> {
@@ -1433,10 +1613,16 @@ export async function sendEngangsbilde(
  * Sender løypene til kartarkivet, med bildene lastet opp først
  * (`sendEngangsbilde`). Et nytt sending erstatter det forrige.
  */
-export async function sendEngangsløyper(config: ServerConfig, id: string, løyper: Engangsløype[]): Promise<void> {
+export async function sendEngangsløyper(
+  config: ServerConfig,
+  id: string,
+  løyper: Engangsløype[],
+  /** Klokkeavviket løperen endte på, på eget kart med stemplinger. */
+  klokkeavvik?: number,
+): Promise<void> {
   await kall(config, `/api/engangsloyper/${encodeURIComponent(id)}/loyper`, {
     method: 'PUT',
-    body: JSON.stringify({ loyper: løyper }),
+    body: JSON.stringify({ loyper: løyper, ...(klokkeavvik !== undefined ? { klokkeavvik } : {}) }),
   })
 }
 

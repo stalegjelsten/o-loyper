@@ -156,7 +156,7 @@ describe('ppenFilnavn', () => {
 })
 
 /** Den ekte løypefila, utelatt fra git — se ocadSkriv.test.ts. */
-const FIL = resolve(process.cwd(), 'Løypefil Sørlandsgaloppen mellomdistanse.ocd')
+const FIL = resolve(process.cwd(), 'testfil løypefil OCAD 2018.ocd')
 
 describe.skipIf(!existsSync(FIL))('tilPurplePen med en ekte OCAD-løypefil', () => {
   it('får med alle postene og løypene, med samme koder og rekkefølge', async () => {

@@ -1,4 +1,5 @@
 import { påLøypeorden } from './loypeorden'
+import { lesToppfelt } from './toppfelt'
 import type {
   Beskrivelsesmodus,
   Control,
@@ -7,11 +8,13 @@ import type {
   DescriptionBox,
   DescriptionEntry,
   EventData,
+  Dragrad,
   KartbyttePåPost,
   Kartobjekt,
   KartobjektArt,
   Kartsymbol,
   KartsymbolArt,
+  Klypepost,
   Leg,
   Løypeledd,
   Merking,
@@ -26,9 +29,16 @@ import type {
   Tekstlinje,
 } from './types'
 import { KOLONNE_NAVN, fra2004, til2004 } from './iof'
+import { allePostIderILøype } from './gafling'
+import { klyperFraAttributt, klyperTilAttributt } from './klypeo'
+import { medAndreIder, oppsettFraAttributt, oppsettTilAttributt } from './tsjekkiskOppsett'
 import { legNøkkel, strekklengdeMm } from './legs'
 import { filId, medPostId } from './postid'
 import { KUTTFARGE, PPEN_SYMBOL } from './kartsymboler'
+import { rensSkjul } from './filteromrade'
+import { kurveFraAttributt, kurveTilAttributt } from './kurvemaske'
+import { glyferLangsLinje, linjeFraAttributt, linjeTilAttributt, linjetekstboks, linjetekststørrelse } from './linjetekst'
+import { FYLLSTREK_MM, fyllinje } from './fyltflate'
 
 /**
  * Leser en Purple Pen-løypefil (.ppen). Formatet er flat XML der poster og
@@ -66,6 +76,7 @@ function parsePpenDoc(doc: Document): EventData {
     nummer?: Punkt
     kartbytte?: boolean
     vending?: boolean
+    drag?: Dragrad
     poeng?: number
     gafling?: Løypeledd['gafling']
   }
@@ -74,8 +85,11 @@ function parsePpenDoc(doc: Document): EventData {
     const id = cc.getAttribute('id')
     const controlId = cc.getAttribute('control')
     if (!id || !controlId) continue
-    const kartbytte = cc.getAttribute('map-exchange') === 'true'
-    const vending = kartbytte && cc.getAttribute('map-flip') === 'true'
+    const byttekart = cc.getAttribute('map-exchange') === 'true'
+    const vending = byttekart && cc.getAttribute('map-flip') === 'true'
+    // Et kartbytte lagt inn i Purple Pen på en start- og stopp-post går foran.
+    const drag = byttekart ? undefined : DRAGRAD[cc.getAttribute('layout-interval') ?? '']
+    const kartbytte = byttekart || Boolean(drag)
     const poengRå = Number(cc.getAttribute('points'))
     const poeng = Number.isFinite(poengRå) && poengRå > 0 ? poengRå : undefined
     const varAttr = cc.getAttribute('variation')
@@ -96,6 +110,7 @@ function parsePpenDoc(doc: Document): EventData {
       ...løypeklippFelt(cc),
       ...(kartbytte ? { kartbytte: true } : {}),
       ...(vending ? { vending: true } : {}),
+      ...(drag ? { drag } : {}),
       ...(poeng ? { poeng } : {}),
       ...(gafling ? { gafling } : {}),
     })
@@ -419,6 +434,14 @@ const OBJEKTSLAG = Object.fromEntries(
 // Purple Pen kjenner ikke korridorer, og avviser et slag det ikke kjenner.
 // Korridoren står derfor som en linje langs midten, med breddene ved siden av.
 OBJEKTSLAG.korridor = 'line'
+// Et område med eget kartinnhold står som en lukket, hvit hårstrek, så
+// Purple Pen ikke tegner noe som synes.
+OBJEKTSLAG.filterområde = 'line'
+// Tekst langs linje står som en vanlig tekst i boksen rundt bokstavene, så
+// Purple Pen viser den (rett); linja står i `layout-text-path`.
+OBJEKTSLAG.linjetekst = 'text'
+// En fylt flate står som en linje som skraverer den, se `lib/fyltflate.ts`.
+OBJEKTSLAG.flate = 'line'
 
 /** Layoutobjektene: whiteout, tekst, bilder, linjer, rammer og postbeskrivelser. */
 function parseObjekter(doc: Document): Kartobjekt[] {
@@ -429,15 +452,37 @@ function parseObjekter(doc: Document): Kartobjekt[] {
     // Et kutt står som en linje, men er påtrykk i løypa, se parseSymboler.
     if (el.getAttribute('layout-cut') === 'true') continue
     const korridorbredder = slag === 'linje' ? el.getAttribute('layout-corridor-widths') : null
-    const art: KartobjektArt = korridorbredder !== null ? 'korridor' : slag
+    const kartinnhold = slag === 'linje' ? el.getAttribute('layout-map-filter') : null
+    const flate = slag === 'linje' ? el.getAttribute('layout-fill') : null
+    const tekstlinje = slag === 'tekst' ? el.getAttribute('layout-text-path') : null
+    const art: KartobjektArt =
+      korridorbredder !== null
+        ? 'korridor'
+        : kartinnhold !== null
+          ? 'filterområde'
+          : flate !== null
+            ? 'flate'
+            : tekstlinje !== null
+              ? 'linjetekst'
+              : slag
     const barn = (navn: string) =>
       [...el.children].find((c) => c.tagName === navn)
-    const punkter = [...el.children]
-      .filter((c) => c.tagName === 'location')
-      .map(punkt)
+    // Tekst langs linje står i boksen rundt bokstavene for Purple Pen; linja
+    // er i attributtet.
+    const punkter =
+      tekstlinje !== null || flate !== null
+        ? linjeFraAttributt(tekstlinje ?? flate!)
+        : [...el.children].filter((c) => c.tagName === 'location').map(punkt)
+    if (art === 'linjetekst' && punkter.length < 2) continue
+    // Omrisset er lukket i fila, for Purple Pen; i appen gjentas ikke punktet.
+    if (art === 'filterområde' && punkter.length > 3) {
+      const [f, s] = [punkter[0]!, punkter[punkter.length - 1]!]
+      if (f.x === s.x && f.y === s.y) punkter.pop()
+    }
     if (punkter.length === 0) continue
 
     const objekt: Kartobjekt = { id: el.getAttribute('id') ?? '', art, punkter }
+    if (kartinnhold !== null) objekt.filter = { skjul: rensSkjul(kartinnhold.split(',')) }
     const { løyper, deler } = parseLøypeRef(el, false)
     if (løyper.length > 0) objekt.løyper = løyper
     if (deler) objekt.deler = deler
@@ -447,14 +492,30 @@ function parseObjekter(doc: Document): Kartobjekt[] {
       objekt.nordlinjer = true
     }
     if (art === 'whiteout' && el.getAttribute('layout-map-shape') === 'true') objekt.kartform = true
+    const kurve = art === 'whiteout' ? kurveFraAttributt(el.getAttribute('layout-map-curve')) : undefined
+    if (kurve) objekt.kurve = kurve
     const merke = el.getAttribute('layout-approval-stamp')
-    if (art === 'bilde' && merke) objekt.godkjenningsmerke = merke
+    if (art === 'bilde' && merke) {
+      objekt.godkjenningsmerke = merke
+      const farge = el.getAttribute('layout-approval-color')
+      if (farge) objekt.farge = farge
+    }
     if (korridorbredder !== null) {
       const bredder = korridorbredder.split(';').map(Number)
       if (bredder.length === punkter.length && bredder.every((b) => b > 0)) objekt.bredder = bredder
       if (el.getAttribute('layout-corridor-straight') === 'true') objekt.kantet = true
       if (el.getAttribute('layout-corridor-no-legs') === 'true') objekt.utenStrekk = true
       if (el.getAttribute('layout-corridor-brush') === 'true') objekt.pensel = true
+    }
+    if (art === 'tekst' || art === 'linjetekst') {
+      const juster = el.getAttribute('layout-text-align')
+      if (juster === 'midt' || juster === 'slutt') objekt.juster = juster
+    }
+    if (art === 'tekst' && el.getAttribute('layout-shrink-to-fit') === 'true') objekt.krymp = true
+    const toppfelt = lesToppfelt(el.getAttribute('layout-heading-points')?.split(';').map(Number), punkter.length)
+    if (toppfelt) objekt.toppfelt = toppfelt
+    if (art === 'linjetekst') {
+      if (el.getAttribute('layout-text-path-straight') === 'true') objekt.kantet = true
     }
     const arkB = Number(el.getAttribute('layout-sheet-width'))
     const arkH = Number(el.getAttribute('layout-sheet-height'))
@@ -487,8 +548,9 @@ function parseObjekter(doc: Document): Kartobjekt[] {
       const slag = utseende.getAttribute('line-kind')
       // Linja en korridor står som i fila, er bare til for Purple Pen. Den
       // er kantlinja først når korridoren er merket med det.
-      const utenKant = art === 'korridor' && el.getAttribute('layout-corridor-edge') !== 'true'
-      if (utenKant) delete objekt.farge
+      const utenKant =
+        art === 'filterområde' || art === 'flate' || (art === 'korridor' && el.getAttribute('layout-corridor-edge') !== 'true')
+      if (utenKant && art !== 'flate') delete objekt.farge
       if (!utenKant && (slag === 'single' || slag === 'double' || slag === 'dashed')) {
         objekt.linje = { slag, bredde: tall(utseende, 'line-width') }
         if (utseende.hasAttribute('gap-size')) objekt.linje.mellomrom = tall(utseende, 'gap-size')
@@ -520,6 +582,7 @@ function parseCourse(
       ringklipp?: Ringklipp[]
       kartbytte?: boolean
       vending?: boolean
+      drag?: Dragrad
       poeng?: number
       gafling?: Løypeledd['gafling']
     }
@@ -547,7 +610,11 @@ function parseCourse(
     if (link.nummer) nummerplass[link.controlId] = link.nummer
     if (link.ringklipp) ringklipp[link.controlId] = link.ringklipp
     if (link.kartbytte) {
-      kartbytter.push({ plass, ...(link.vending ? { vending: true } : {}) })
+      kartbytter.push({
+        plass,
+        ...(link.vending ? { vending: true } : {}),
+        ...(link.drag ? { drag: link.drag } : {}),
+      })
     }
     if (link.poeng) poeng[link.controlId] = link.poeng
     cursor = link.next
@@ -574,6 +641,7 @@ function parseCourse(
         ...(link.gafling ? { gafling: link.gafling } : {}),
         ...(link.kartbytte ? { kartbytte: true } : {}),
         ...(link.vending ? { vending: true } : {}),
+        ...(link.drag ? { drag: link.drag } : {}),
         ...(link.poeng ? { poeng: link.poeng } : {}),
       })
       if (link.next) kø.push(link.next)
@@ -595,6 +663,19 @@ function parseCourse(
   const kolRå = optionsEl?.getAttribute('score-column')
   const poengkolonne: Poengkolonne | undefined =
     kolRå === 'A' || kolRå === 'B' || kolRå === 'H' ? kolRå : undefined
+
+  // Ekstrapostene i klype-O har ikke noe ledd, så nummeret og klippene deres
+  // står sammen med dem (lib/klypeo.ts).
+  const klyper: Klypepost[] = []
+  const iLøypa = new Set([...controlIds, ...[...nådde.values()].map((l) => l.postId)])
+  for (const k of klyperFraAttributt(el.getAttribute('layout-clothespins'))) {
+    if (!byId.has(k.ekstra) || iLøypa.has(k.ekstra) || !iLøypa.has(k.post)) continue
+    klyper.push({ post: k.post, ekstra: k.ekstra, ...(k.antall ? { antall: k.antall } : {}) })
+    if (k.nummer) nummerplass[k.ekstra] = k.nummer
+    if (k.ringklipp) ringklipp[k.ekstra] = k.ringklipp
+  }
+
+  const tsjekkisk = oppsettFraAttributt(el.getAttribute('layout-czech-relay'))
 
   const skjulVarianterPåKart = nameEl?.getAttribute('hide-variations-on-map') === 'true'
   const maksRå = Number(nameEl?.getAttribute('layout-max-variations'))
@@ -636,7 +717,27 @@ function parseCourse(
     ...(poengkolonne ? { poengkolonne } : {}),
     ...(Object.keys(nummerplass).length > 0 ? { nummerplass } : {}),
     ...(Object.keys(ringklipp).length > 0 ? { ringklipp } : {}),
+    ...(klyper.length > 0 ? { klyper } : {}),
+    ...(tsjekkisk ? { tsjekkisk } : {}),
   }
+}
+
+/** Oppsettet av en tsjekkisk stafett slik det står i `layout-czech-relay`, eller tom tekst. */
+function tsjekkisktekst(løype: Course): string {
+  return løype.tsjekkisk ? oppsettTilAttributt(medAndreIder(løype.tsjekkisk, filId)) : ''
+}
+
+/** Klypene i løypa slik de står i `layout-clothespins`, eller tom tekst. */
+function klypelinjer(løype: Course): string {
+  return klyperTilAttributt(
+    (løype.klyper ?? []).map((k) => ({
+      post: filId(k.post),
+      ekstra: filId(k.ekstra),
+      antall: k.antall,
+      nummer: løype.nummerplass?.[k.ekstra],
+      ringklipp: løype.ringklipp?.[k.ekstra],
+    })),
+  )
 }
 
 function parseStafett(courseEl: Element): StafettOppsett | undefined {
@@ -661,6 +762,22 @@ function parseStafett(courseEl: Element): StafettOppsett | undefined {
     etapper,
     ...(Object.keys(etappeGreiner).length > 0 ? { etappeGreiner } : {}),
   }
+}
+
+/** Start- og stopp-poster i en intervalløype (`layout-interval`), og hva postbeskrivelsen viser der. */
+const DRAGRAD: Record<string, Dragrad> = { exchange: 'kartbytte', text: 'tekst', none: 'ingen' }
+const DRAGRAD_PPEN: Record<Dragrad, string> = { kartbytte: 'exchange', tekst: 'text', ingen: 'none' }
+
+/**
+ * Kartbyttet på et ledd: `map-exchange` og `map-flip`, eller `layout-interval`
+ * når det er et nytt drag på samme kart — Purple Pen ville delt løypa der.
+ */
+function skrivBytte(l: Element, bytte: Pick<KartbyttePåPost, 'vending' | 'drag'> | undefined): void {
+  const sett = (navn: string, verdi: string | undefined) =>
+    verdi ? l.setAttribute(navn, verdi) : l.removeAttribute(navn)
+  sett('map-exchange', bytte && !bytte.drag ? 'true' : undefined)
+  sett('map-flip', bytte && !bytte.drag && bytte.vending ? 'true' : undefined)
+  sett('layout-interval', bytte?.drag ? DRAGRAD_PPEN[bytte.drag] : undefined)
 }
 
 const NUMMERERINGSSTIL: Record<string, Nummereringsstil> = {
@@ -1611,6 +1728,16 @@ export function skrivLøyperPpen(xmlText: string, ønsket: EventData): SkrevetL�
         else navn.removeAttribute('layout-max-variations')
       }
     }
+    const klyper = klypelinjer(løype)
+    if ((gammel ? klypelinjer(gammel) : '') !== klyper) {
+      if (klyper) el.setAttribute('layout-clothespins', klyper)
+      else el.removeAttribute('layout-clothespins')
+    }
+    const tsjekkisk = tsjekkisktekst(løype)
+    if ((gammel ? tsjekkisktekst(gammel) : '') !== tsjekkisk) {
+      if (tsjekkisk) el.setAttribute('layout-czech-relay', tsjekkisk)
+      else el.removeAttribute('layout-czech-relay')
+    }
     if (gammel && løype.orden && gammel.orden !== løype.orden) {
       el.setAttribute('order', String(løype.orden))
     }
@@ -1717,8 +1844,7 @@ export function skrivLøyperPpen(xmlText: string, ønsket: EventData): SkrevetL�
           l.setAttribute('variation', node.gafling.type === 'sløyfe' ? 'loop' : 'fork')
           l.setAttribute('variation-end', idKart.get(node.gafling.sluttLedd) ?? node.gafling.sluttLedd)
         }
-        if (node.kartbytte) l.setAttribute('map-exchange', 'true')
-        if (node.kartbytte && node.vending) l.setAttribute('map-flip', 'true')
+        skrivBytte(l, node.kartbytte ? node : undefined)
         const nodePoeng = node.poeng ?? løype.poeng?.[node.postId]
         if (nodePoeng && nodePoeng > 0) l.setAttribute('points', String(nodePoeng))
         if (node.neste) {
@@ -1910,15 +2036,7 @@ export function skrivLøyperPpen(xmlText: string, ønsket: EventData): SkrevetL�
     if (!el) continue
     const perPlass = new Map((løype.kartbytter ?? []).map((k) => [k.plass, k]))
     kjede(el).forEach((l, i) => {
-      const bytte = perPlass.get(i)
-      if (!bytte) {
-        l.removeAttribute('map-exchange')
-        l.removeAttribute('map-flip')
-      } else {
-        l.setAttribute('map-exchange', 'true')
-        if (bytte.vending) l.setAttribute('map-flip', 'true')
-        else l.removeAttribute('map-flip')
-      }
+      skrivBytte(l, perPlass.get(i))
     })
   }
 
@@ -2405,6 +2523,24 @@ function enLinjePerTekst(event: EventData, iFila: Element[]): EventData {
  * Et objekt som er endret, skrives om i sin helhet — det er få felter, og
  * rekkefølgen på dem er den Purple Pen selv skriver. Et som ikke er rørt, står.
  */
+/**
+ * Hjørnene en tekst langs linje står med i .ppen: boksen rundt bokstavene,
+ * øverst til venstre og nederst til høyre, så Purple Pen viser teksten rett
+ * omtrent der den står.
+ */
+function linjetekstIPpen(o: Kartobjekt, event: EventData): Punkt[] {
+  const tilKartMm = (o.målestokk ?? event.printScale ?? event.mapScale) / event.mapScale
+  const størrelse = linjetekststørrelse(o, tilKartMm)
+  const fet = Boolean(o.skrift?.fet)
+  const glyfer = glyferLangsLinje(o.punkter, (o.tekst ?? '').replace(/\s*\r?\n\s*/g, ' '), størrelse, {
+    fet,
+    navn: o.skrift?.navn,
+    ...(o.juster ? { juster: o.juster } : {}),
+    ...(o.kantet ? { kantet: true } : {}),
+  })
+  return linjetekstboks(glyfer, størrelse, fet, o.skrift?.navn) ?? o.punkter.slice(0, 2)
+}
+
 function skrivObjekter(rot: Element, før: EventData, mål: EventData): void {
   const iFila = new Map(
     barnAv(rot, 'special-object').map(
@@ -2443,8 +2579,12 @@ function skrivObjekter(rot: Element, før: EventData, mål: EventData): void {
     else el.removeAttribute('layout-north-lines')
     if (o.art === 'whiteout' && o.kartform) el.setAttribute('layout-map-shape', 'true')
     else el.removeAttribute('layout-map-shape')
+    if (o.art === 'whiteout' && o.kurve) el.setAttribute('layout-map-curve', kurveTilAttributt(o.kurve))
+    else el.removeAttribute('layout-map-curve')
     if (o.art === 'bilde' && o.godkjenningsmerke) el.setAttribute('layout-approval-stamp', o.godkjenningsmerke)
     else el.removeAttribute('layout-approval-stamp')
+    if (o.art === 'bilde' && o.godkjenningsmerke && o.farge) el.setAttribute('layout-approval-color', o.farge)
+    else el.removeAttribute('layout-approval-color')
     if (o.art === 'korridor') {
       el.setAttribute('layout-corridor-widths', (o.bredder ?? []).map(tallTekst).join(';'))
       if (o.linje) el.setAttribute('layout-corridor-edge', 'true')
@@ -2462,6 +2602,25 @@ function skrivObjekter(rot: Element, før: EventData, mål: EventData): void {
       el.removeAttribute('layout-corridor-widths')
       el.removeAttribute('layout-corridor-edge')
     }
+    if (o.art === 'filterområde') el.setAttribute('layout-map-filter', rensSkjul(o.filter?.skjul).join(','))
+    else el.removeAttribute('layout-map-filter')
+    if (o.art === 'flate') el.setAttribute('layout-fill', linjeTilAttributt(o.punkter))
+    else el.removeAttribute('layout-fill')
+    if ((o.art === 'tekst' || o.art === 'linjetekst') && o.juster && o.juster !== 'start') {
+      el.setAttribute('layout-text-align', o.juster)
+    } else el.removeAttribute('layout-text-align')
+    if (o.art === 'tekst' && o.krymp) el.setAttribute('layout-shrink-to-fit', 'true')
+    else el.removeAttribute('layout-shrink-to-fit')
+    if (o.toppfelt?.length) el.setAttribute('layout-heading-points', o.toppfelt.join(';'))
+    else el.removeAttribute('layout-heading-points')
+    if (o.art === 'linjetekst') {
+      el.setAttribute('layout-text-path', linjeTilAttributt(o.punkter))
+      if (o.kantet) el.setAttribute('layout-text-path-straight', 'true')
+      else el.removeAttribute('layout-text-path-straight')
+    } else {
+      el.removeAttribute('layout-text-path')
+      el.removeAttribute('layout-text-path-straight')
+    }
     if (o.ark) {
       el.setAttribute('layout-sheet-width', tallTekst(o.ark.bredde))
       el.setAttribute('layout-sheet-height', tallTekst(o.ark.høyde))
@@ -2478,7 +2637,7 @@ function skrivObjekter(rot: Element, før: EventData, mål: EventData): void {
     }
     const ny = (navn: string) => settInn(el!, lagElement(el!, navn), null)
 
-    if (o.tekst !== undefined && (o.art === 'tekst' || o.art === 'bilde')) {
+    if (o.tekst !== undefined && (o.art === 'tekst' || o.art === 'bilde' || o.art === 'linjetekst')) {
       ny('text').textContent = o.tekst
     }
     if (o.art === 'bilde' && o.bilde) {
@@ -2489,7 +2648,7 @@ function skrivObjekter(rot: Element, før: EventData, mål: EventData): void {
     if (o.art === 'beskrivelse' && (o.kolonner ?? 1) > 1) {
       ny('appearance').setAttribute('columns', String(o.kolonner))
     }
-    if (o.art === 'tekst') {
+    if (o.art === 'tekst' || o.art === 'linjetekst') {
       const skrift = ny('font')
       skrift.setAttribute('name', o.skrift?.navn ?? 'Arial')
       skrift.setAttribute('bold', String(o.skrift?.fet ?? false))
@@ -2515,7 +2674,27 @@ function skrivObjekter(rot: Element, før: EventData, mål: EventData): void {
         utseende.setAttribute('corner-radius', tallTekst(linje.hjørne ?? 0))
       }
     }
-    for (const p of o.punkter) settPosisjon2(ny('location'), p)
+    if (o.art === 'filterområde') {
+      const utseende = ny('appearance')
+      utseende.setAttribute('line-kind', 'single')
+      utseende.setAttribute('color', '0,0,0,0')
+      utseende.setAttribute('line-width', '0.01')
+    }
+    if (o.art === 'flate') {
+      const utseende = ny('appearance')
+      utseende.setAttribute('line-kind', 'single')
+      utseende.setAttribute('color', o.farge ?? 'purple')
+      utseende.setAttribute('line-width', tallTekst(FYLLSTREK_MM))
+    }
+    const lukket =
+      o.art === 'linjetekst'
+        ? linjetekstIPpen(o, mål)
+        : o.art === 'flate'
+        ? fyllinje(o.punkter, (FYLLSTREK_MM * (o.målestokk ?? mål.printScale ?? mål.mapScale)) / mål.mapScale)
+        : o.art === 'filterområde' && o.punkter.length > 0
+          ? [...o.punkter, o.punkter[0]!]
+          : o.punkter
+    for (const p of lukket) settPosisjon2(ny('location'), p)
 
     skrivLøypeRef(ny('courses'), o.løyper, o.deler)
   }
@@ -2727,6 +2906,12 @@ function kontrollerLøyper(
     if (!likt(fikk.poeng ?? {}, ønsket.poeng ?? {})) {
       avvik.push(`løypa ${ønsket.name} fikk andre poengverdier`)
     }
+    if (klypelinjer(fikk) !== klypelinjer(ønsket)) {
+      avvik.push(`løypa ${ønsket.name} fikk andre klypeposter`)
+    }
+    if (tsjekkisktekst(fikk) !== tsjekkisktekst(ønsket)) {
+      avvik.push(`løypa ${ønsket.name} fikk et annet oppsett av den tsjekkiske stafetten`)
+    }
   }
 
   const strekk = (e: EventData) =>
@@ -2932,10 +3117,7 @@ function nyttBarn(forelder: Element, navn: string, etter: string[]): Element {
  */
 export function usedControls(event: EventData): Control[] {
   const used = new Set(
-    event.courses.flatMap((c) => [
-      ...c.controlIds,
-      ...(c.ledd ?? []).map((l) => l.postId),
-    ]),
+    event.courses.flatMap(allePostIderILøype),
   )
   return event.controls.filter((c) => used.has(c.id))
 }

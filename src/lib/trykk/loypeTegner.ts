@@ -12,6 +12,7 @@
  * at en postring dekker like mye terreng uansett utskriftsmålestokk. Layout er
  * annerledes: Purple Pen måler skrift og streker der i millimeter på arket.
  */
+import { løypecmyk } from '../loypefarge'
 import { jpegMål } from './rasterTegner'
 import { ringklippSomTegnes } from '../ringklipp'
 import { beskrivelsesark } from '../beskrivelsesark'
@@ -35,6 +36,8 @@ import {
   parallellLinje,
 } from '../layoutverktoy'
 import { symbolgeometri } from '../kartsymboler'
+import { tekstoppsett } from '../tekstoppsett'
+import { erInnebygd, skriftbane } from './skrifter'
 import { erPoengløype, postEtikettPåKart } from '../etikett'
 import { alleVarianterVisning, GREINFARGER, greinfarger, harGafling, variantLøype } from '../gafling'
 import { oversiktsstrekk, PILARM_ANDEL, strekkpil } from '../gaflingsoversikt'
@@ -45,12 +48,15 @@ import {
   kartutdelingerPåStrekk,
   løypeStrekkGeometri,
   retningUtFraPost,
+  starttrekanter,
+  trekantretninger,
 } from '../loypedeler'
 import { KODEANDEL, SIFFERHØYDE, nummerLuft, nummerSkrift, plasserNumre } from '../postnummer'
 import { bakgrunnFra, type Mørkekart } from '../kartmorke'
 import { målringklipp, SAMLET_GRENSE_MM, startVedMål } from '../startmaal'
 import { kryssluftKartMm, radiusKartMm, ringbuer, strekkuttKartMm } from '../postsymbol'
 import { kuttfarge, kuttlinje, visesUtenLøype } from '../kutting'
+import { KLYPEMELLOMROM_MM, KLYPESTREK_MM, klypevisning, parIRekken } from '../klypeo'
 import type {
   Control,
   Course,
@@ -67,10 +73,11 @@ import { strekmønster } from './strekmonster'
 import type { Kartinfo } from '../kartinfo'
 import type { PngPiksler } from './png'
 import { tegnSvg } from './svgTegner'
-import { finnMerke, merketekster, type Godkjenningsmerke } from '../godkjenningsmerke'
+import { merkeMedÅr } from '../godkjenningsmerke'
 import { vektorbilde, type Vektorbilde } from '../svgVektor'
-import { hexTilFarge, tekstIBoksen } from '../layoutverktoy'
+import { hexTilFarge, lesCmyk } from '../layoutverktoy'
 import type { Farge, Fyll, Strek, Tegneliste, Tekst } from './tegneliste'
+import { glyferLangsLinje, linjetekststørrelse } from '../linjetekst'
 import { hvittRundtKorridorer, meterTilKartMm, STANDARD_KORRIDORBREDDE_M } from '../korridor'
 import { kanForveksles, tilfeldigAv } from './dreining'
 import {
@@ -100,6 +107,8 @@ export interface Løypevalg {
   posisjon?: (post: Control) => Punkt
   /** Hvordan lilla legges på kartet, se `Lilla`. Uten valg følges løypefila. */
   lilla?: Lilla
+  /** Fargen på løypetrykket (CMYK), i stedet for kartets eller normens lilla, se lib/loypefarge.ts. */
+  løypefarge?: string
   /**
    * Bildene i layouten som ikke er JPEG, lest på forhånd per objekt-id, se
    * `lesBilder` i `loypePdf.ts`. Lesingen er asynkron; tegningen er det ikke.
@@ -138,6 +147,18 @@ export interface Løypevalg {
    * papirretningen. Tall som kan forveksles opp ned, får strek under.
    */
   nummerfrø?: string
+  /**
+   * Postnumrene dreies så mye (radianer mot klokka) når det ikke er noe frø:
+   * motsatt av dreiningen kartet får for misvisningen, så de står rett på arket.
+   */
+  nummervinkel?: number
+  /**
+   * Hvor nord står på arket, i radianer mot klokka fra kartets nord: når
+   * kartet dreies for misvisningen, er det magnetisk nord. Starttrekanten som
+   * peker nord («Alle poster», poengløyper), piktogrammene, kryssene og
+   * skraveringen i påtrykket rettes etter den, så de står rett på arket.
+   */
+  nordvinkel?: number
 }
 
 /**
@@ -197,6 +218,8 @@ const ØVRE_LILLA: ReadonlySet<KartsymbolArt> = new Set<KartsymbolArt>([
 ])
 /** Layout i en egen CMYK-farge får nummer herfra og nedover. */
 const FARGE_EGEN = -200
+/** Fylte flater i layouten får nummer herfra og nedover, ett per flate. */
+const FARGE_FLATE = -90000
 /** Flatene og strekene i SVG-bilder får nummer herfra og nedover, ett per lag. */
 const FARGE_VEKTOR = -100000
 
@@ -222,10 +245,17 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
   // karttegneren har valgt den for trykkeriet kartet er laget for.
   const kartlilla = farger.find((f) => /lilla|purple|violet/i.test(f.navn) && f.cmyk[1] > 0.5)
   const øverst = Math.min(0, ...farger.map((f) => f.orden))
-  const ny = (nummer: number, navn: string, cmyk: Farge['cmyk'], trinn: number, blandes = false) =>
-    farger.push({ nummer, navn, cmyk, orden: øverst - trinn, ...(blandes ? { blandes } : {}) })
+  const ny = (nummer: number, navn: string, cmyk: Farge['cmyk'], trinn: number, blandes = false, skjermfarge = false) =>
+    farger.push({
+      nummer,
+      navn,
+      cmyk,
+      orden: øverst - trinn,
+      ...(blandes ? { blandes } : {}),
+      ...(skjermfarge ? { skjermfarge } : {}),
+    })
   const lilla: Lilla = valg.lilla ?? (event.blandLilla === false ? 'over' : 'under')
-  const lillaCmyk = kartlilla?.cmyk ?? LILLA_CMYK
+  const lillaCmyk = løypecmyk(valg.løypefarge) ?? kartlilla?.cmyk ?? LILLA_CMYK
   ny(FARGE_DEKKHVIT, 'Hvit som dekker kartet', [0, 0, 0, 0], 1)
   if (lilla === 'under') {
     farger.push({
@@ -265,7 +295,24 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
     if (cmyk.length !== 4 || cmyk.some((v) => !Number.isFinite(v))) return FARGE_LILLA
     const nummer = FARGE_EGEN - egne.size
     egne.set(farge, nummer)
-    ny(nummer, `Layout ${farge}`, cmyk.map((v) => Math.min(1, Math.max(0, v))) as Farge['cmyk'], 3)
+    ny(nummer, `Layout ${farge}`, cmyk.map((v) => Math.min(1, Math.max(0, v))) as Farge['cmyk'], 3, false, true)
+    return nummer
+  }
+
+  // De fylte flatene ligger over løypetrykket og under teksten i egne farger,
+  // hver i sitt lag, så rekkefølgen er den de står i.
+  let flater = 0
+  const flatefarge = (farge?: string): number => {
+    const tall = farge?.split(',').map(Number) ?? []
+    const cmyk: Farge['cmyk'] =
+      farge === 'black'
+        ? [0, 0, 0, 1]
+        : tall.length === 4 && tall.every(Number.isFinite)
+          ? (tall.map((v) => Math.min(1, Math.max(0, v))) as Farge['cmyk'])
+          : lillaCmyk
+    const nummer = FARGE_FLATE - flater
+    ny(nummer, `Flate ${farge ?? 'purple'}`, cmyk, 2.5 + flater * 1e-6, false, farge !== 'purple')
+    flater++
     return nummer
   }
 
@@ -310,49 +357,24 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
   // i samme farge, deler lag.
   let vektorlag = 0
   let forrigeVektor: { hex: string; nummer: number } | null = null
+  /** `hex` er fargen i SVG-en; et godkjenningsmerke kan i stedet ha CMYK («c,m,y,k»). */
   const vektorfarge = (hex: string): number => {
     if (forrigeVektor?.hex === hex) return forrigeVektor.nummer
-    const f = hexTilFarge(hex)
+    const f = hex.startsWith('#') ? hexTilFarge(hex) : hex
     const cmyk = (f === 'black' ? [0, 0, 0, 1] : f.split(',').map(Number)) as Farge['cmyk']
     const nummer = FARGE_VEKTOR - vektorlag
-    farger.push({ nummer, navn: `Layoutbilde ${hex}`, cmyk, orden: øverst - 3.001 - vektorlag * 1e-6 })
+    farger.push({ nummer, navn: `Layoutbilde ${hex}`, cmyk, orden: øverst - 3.001 - vektorlag * 1e-6, ...(hex.startsWith('#') ? { skjermfarge: true } : {}) })
     vektorlag++
     forrigeVektor = { hex, nummer }
     return nummer
   }
-  /** Godkjenningsmerket midt i rammen, uten å strekkes, som et SVG-bilde. */
-  const tegnMerke = (
-    merke: Godkjenningsmerke,
-    år: string,
+  /** `merke` er et godkjenningsmerke: teksten tegnes med, og alt i `farge` når den er gitt. */
+  const tegnVektor = (
+    v: Vektorbilde,
     plass: { x: number; y: number; bredde: number; høyde: number },
+    merke?: { farge?: string },
   ) => {
-    const { minX, minY, maxX, maxY } = merke.boks
-    const bw = maxX - minX
-    const bh = maxY - minY
-    if (!(bw > 0 && bh > 0 && plass.bredde > 0 && plass.høyde > 0)) return
-    const skala = Math.min(plass.bredde / bw, plass.høyde / bh)
-    const x0 = plass.x + (plass.bredde - (maxX - minX) * skala) / 2
-    const y0 = plass.y + (plass.høyde - (maxY - minY) * skala) / 2
-    const fx = (x: number) => x0 + (x - minX) * skala
-    const fy = (y: number) => y0 + (y - minY) * skala
-    const farge = objektfarge(merke.farge)
-    for (const flate of merke.flater) liste.fyll(farge, tilKart(flate, fx, fy), true)
-    for (const t of merketekster(merke, år)) {
-      liste.tekst(farge, {
-        x: fx(t.x),
-        y: fy(t.y),
-        vinkel: t.vinkel,
-        størrelse: merke.størrelse * skala,
-        linjeavstand: merke.linjeavstand * skala,
-        linjer: t.linjer,
-        fet: false,
-        kursiv: false,
-        juster: 'venstre',
-      })
-    }
-  }
-
-  const tegnVektor = (v: Vektorbilde, plass: { x: number; y: number; bredde: number; høyde: number }) => {
+    const fargen = (hex: string) => vektorfarge(merke?.farge ?? hex)
     // Som i SVG: hele tegningen innenfor rammen, midt i den, uten å strekkes.
     if (!(v.bredde > 0 && v.høyde > 0 && plass.bredde > 0 && plass.høyde > 0)) return
     const skala = Math.min(plass.bredde / v.bredde, plass.høyde / v.høyde)
@@ -360,17 +382,30 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
     const topp = plass.y + plass.høyde - (plass.høyde - v.høyde * skala) / 2
     for (const form of v.former) {
       const bane = tilKart(form.bane, (x) => x0 + (x - v.x) * skala, (y) => topp - (y - v.y) * skala)
-      if (form.fyll) liste.fyll(vektorfarge(form.fyll), bane, form.jevnOdde)
+      if (form.fyll) liste.fyll(fargen(form.fyll), bane, form.jevnOdde)
       if (form.strek) {
         const { farge, bredde, ende, hjørne } = form.strek
         liste.strek(
-          vektorfarge(farge),
+          fargen(farge),
           bane,
           bredde * skala,
           ende === 'rund' ? ENDE_RUND : ENDE_BUTT,
           hjørne === 'rundt' ? HJØRNE_RUNDT : hjørne === 'skåret' ? HJØRNE_SKÅRET : HJØRNE_GJÆRET,
         )
       }
+    }
+    for (const t of merke ? v.tekster : []) {
+      liste.tekst(fargen(t.farge), {
+        x: x0 + (t.x - v.x) * skala,
+        y: topp - (t.y - v.y) * skala,
+        vinkel: -t.vinkel,
+        størrelse: t.størrelse * skala,
+        linjeavstand: t.størrelse * skala * 1.2,
+        linjer: [t.tekst],
+        fet: t.fet,
+        kursiv: t.kursiv,
+        juster: t.juster,
+      })
     }
     forrigeVektor = null
   }
@@ -393,6 +428,18 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
   const poster = valg.strekk ? postene.slice(valg.strekk.fra, valg.strekk.til + 1) : postene
   const ekstraMål = valg.strekk ? undefined : visning?.ekstraMål
   const kartbytteStartId = visning?.kartbytteStartId ?? null
+  /**
+   * Start- og stopp-postene i en intervalløype: retningen trekanten i ringen
+   * har, én for hvert drag som begynner der. På et karthusk-ark er det bare
+   * strekket som begynner på posten, som gir en.
+   */
+  const dragretninger = (postId: string): number[] => {
+    const fra = valg.strekk?.fra ?? 0
+    const plasser = (visning?.dragstarter.get(postId) ?? [])
+      .map((i) => i - fra)
+      .filter((i) => i >= 0 && i < poster.length - 1)
+    return trekantretninger(poster, plasser, legs, posisjon)
+  }
   const lagredeStrekk = legOppslag(event.legs ?? [], løype?.id)
   // Oversikten over alle gaflingene: strekk som går gjennom andre poster
   // eller oppå hverandre, bues, se gaflingsoversikt.ts.
@@ -407,6 +454,15 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
   const greiner = alleVar && løype ? greinfarger(løype) : null
   const greinnummer = (plass: number | undefined, ellers: number, øverstLag = false) =>
     plass === undefined ? ellers : kuttnummer(GREINFARGER[plass]!.cmyk, øverstLag)
+  // Klype-O: ekstrapostene og de stiplede strekkene til dem. På et
+  // karthusk-ark står bare strekket det gjelder.
+  const klyper = valg.strekk
+    ? null
+    : klypevisning(
+        løype,
+        event.controls,
+        alleVar?.strekkPar ?? parIRekken(poster.map((c) => c.id)),
+      )
   const postfarge = (id: string, ellers = FARGE_LILLA, øverstLag = false) =>
     greinnummer(greiner?.poster.get(id), ellers, øverstLag)
 
@@ -434,13 +490,20 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
       innPerPost.set(til.id, knekk[knekk.length - 1] ?? posisjon(fra))
     })
   }
+  for (const ekstra of klyper?.poster ?? []) {
+    const fraId = klyper!.par.find((s) => s.toId === ekstra.id)?.fromId
+    const fra = event.controls.find((c) => c.id === fraId)
+    if (!fra) continue
+    const knekk = legs.get(legNøkkel(fra.id, ekstra.id))?.bends ?? []
+    innPerPost.set(ekstra.id, knekk[knekk.length - 1] ?? posisjon(fra))
+  }
   const innkommende = (id: string) => innPerPost.get(id)
   // Linje-O: postringene og numrene trykkes ikke, og strekene går gjennom
   // postene. Start, mål og det andre påtrykket står som ellers.
   const linjeO = !valg.bareLayout && valg.maske?.slag === 'linje' && Boolean(løype) && !erPoeng
   const strekkutt = (kind: Control['kind']) => (linjeO && kind === 'normal' ? 0 : strekkuttKartMm(kind, paatrykk))
   // Klipp for alle løyper, for denne løypa og der ringene går inn i hverandre.
-  const ringklipp = ringklippSomTegnes(poster, løype, mm(norm.postring) / 2, posisjon)
+  const ringklipp = ringklippSomTegnes(klyper ? [...poster, ...klyper.poster] : poster, løype, mm(norm.postring) / 2, posisjon)
   // Start og mål som går inn i hverandre: ett symbol når de står nesten på
   // samme sted, ellers klippes målringene rundt trekanten (startmaal.ts).
   const startTrekantR = mm(norm.start) / Math.sqrt(3)
@@ -454,10 +517,14 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
   )
   const samletStart = new Set(vedMål.filter((v) => v.samlet).map((v) => v.startId))
   const startVed = new Map(vedMål.map((v) => [v.målId, v]))
+  // Nord på arket: rett opp, eller magnetisk nord når kartet er dreid for
+  // misvisningen.
+  const nord = valg.nordvinkel ?? 0
+  const nordGrader = (nord * 180) / Math.PI
   const startretning = (post: Control): number => {
     const i = poster.indexOf(post)
     const v = løype && !erPoeng && i >= 0 ? retningUtFraPost(poster, i, legs, posisjon) : null
-    return v !== null ? (v * Math.PI) / 180 : Math.PI / 2
+    return v !== null ? (v * Math.PI) / 180 : Math.PI / 2 + nord
   }
   // En post løypa passerer to ganger, skal ha én ring.
   const tegnet = new Set<string>()
@@ -469,9 +536,9 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
     if (samletStart.has(post.id)) return
     if (post.kind === 'start' || post.kind === 'map-exchange') {
       // Trekanten peker mot neste post — eller rett nord i poengløype / Alle poster.
-      const v = løype && !erPoeng ? retningUtFraPost(poster, i, legs, posisjon) : null
-      const retning = v !== null ? (v * Math.PI) / 180 : Math.PI / 2
-      tegnTrekant(p, mm(norm.start) / Math.sqrt(3), retning)
+      const ut = løype && !erPoeng ? starttrekanter(poster, post.id, legs, posisjon) : []
+      const retninger = ut.length > 0 ? ut.map((v) => (v * Math.PI) / 180) : [Math.PI / 2 + nord]
+      for (const retning of retninger) tegnTrekant(p, mm(norm.start) / Math.sqrt(3), retning)
     } else if (post.kind === 'finish') {
       const ved = startVed.get(post.id)
       const start = ved && poster.find((c) => c.id === ved.startId)
@@ -522,7 +589,7 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
           ? post.orientation
           : ut !== null
             ? (ut + 90) % 360
-            : 0
+            : nordGrader
       tegnSymbol(
         liste,
         mm,
@@ -540,13 +607,18 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
       liste.strek(postfarge(post.id), bane, strek, ENDE_BUTT, HJØRNE_RUNDT)
       if (post.id === kartbytteStartId) {
         const v = løype ? retningUtFraPost(poster, i, legs, posisjon) : null
-        const retning = v !== null ? (v * Math.PI) / 180 : Math.PI / 2
+        const retning = v !== null ? (v * Math.PI) / 180 : Math.PI / 2 + nord
         tegnTrekant(p, Math.max(strek, r - strek * 0.6), retning)
+      } else {
+        for (const v of dragretninger(post.id)) {
+          tegnTrekant(p, Math.max(strek, r - strek * 0.6), (v * Math.PI) / 180)
+        }
       }
     }
   }
   if (!valg.bareLayout) poster.forEach(tegnPost)
   if (!valg.bareLayout && ekstraMål) tegnPost(ekstraMål, -1)
+  if (!valg.bareLayout) klyper?.poster.forEach((c) => tegnPost(c, -1))
 
   // --- Strekkene -----------------------------------------------------------
 
@@ -560,12 +632,22 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
     // Strekkene i en grein, i greinas farge.
     const iFarge = new Map<number, Bane>()
     const merkede: Bane = []
-    const perPostId = new Map(poster.map((c) => [c.id, c]))
-    const strekkPar = alleVar
+    const perPostId = new Map([...poster, ...(klyper?.poster ?? [])].map((c) => [c.id, c]))
+    const hovedpar = alleVar
       ? alleVar.strekkPar
           .map(({ fromId, toId }) => [perPostId.get(fromId), perPostId.get(toId)] as const)
           .filter((p): p is readonly [Control, Control] => Boolean(p[0] && p[1]))
       : poster.slice(1).map((til, i) => [poster[i]!, til] as const)
+    // Strekkene til ekstrapostene kommer sist, så det er de som kuttes der de
+    // krysser løypa.
+    const strekkPar = [
+      ...hovedpar,
+      ...(klyper?.par ?? []).flatMap(({ fromId, toId }) => {
+        const fra = perPostId.get(fromId)
+        const til = perPostId.get(toId)
+        return fra && til ? [[fra, til] as const] : []
+      }),
+    ]
     // Golf kan ha bare en kort strek ut av hvert vindu, eller ingen streker.
     const golfstreker = valg.maske?.slag === 'golf' ? valg.maske.streker : undefined
     if (valg.maske && golfstreker === 'utgang') {
@@ -599,6 +681,7 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
       const par = strekkPar[nr]
       const grein = par && greiner?.strekk.get(legNøkkel(par[0].id, par[1].id))
       let hele = heleLilla
+      const klype = nr >= hovedpar.length
       if (grein !== undefined) {
         const farge = greinnummer(grein, FARGE_LILLA)
         hele = iFarge.get(farge) ?? []
@@ -606,7 +689,7 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
       }
       for (const bit of biter) {
         if (bit.punkter.length < 2) continue
-        if (!bit.merket) {
+        if (!bit.merket && !klype) {
           // Et strekk som begynner der det forrige sluttet (linje-O), er
           // samme strek videre, så hjørnet blir helt.
           const n = hele.length
@@ -619,22 +702,26 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
           })
           continue
         }
-        // Merket strekk er stiplet, med hele streker i begge ender.
+        // Merket strekk er stiplet, med hele streker i begge ender. Det er også
+        // strekket til en ekstrapost i klype-O, med kortere streker.
+        const strekMm = bit.merket ? MERKET_STREK_MM : KLYPESTREK_MM
+        const mellomromMm = bit.merket ? MERKET_MELLOMROM_MM : KLYPEMELLOMROM_MM
+        const mål = bit.merket ? merkede : hele
         const p = polylinje(
           bit.punkter.map((q) => q.x),
           bit.punkter.map((q) => q.y),
         )
         const lengde = p.s[p.s.length - 1]!
         const m = strekmønster(lengde, {
-          hoved: mm(MERKET_STREK_MM),
-          ende: mm(MERKET_STREK_MM),
-          mellomrom: mm(MERKET_MELLOMROM_MM),
+          hoved: mm(strekMm),
+          ende: mm(strekMm),
+          mellomrom: mm(mellomromMm),
           sekundært: 0,
           endemellomrom: 0,
           minst: 0,
         })
-        if (m.hel) utdrag(p, 0, lengde, merkede)
-        else for (const [a, b] of m.streker) utdrag(p, a, b, merkede)
+        if (m.hel) utdrag(p, 0, lengde, mål)
+        else for (const [a, b] of m.streker) utdrag(p, a, b, mål)
       }
       // I oversikten over alle gaflingene viser en pil hvilken vei strekket
       // løpes, i samme farge som strekket.
@@ -664,7 +751,7 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
 
   const sett = new Set<string>()
   const unike: Control[] = []
-  for (const c of poster) {
+  for (const c of klyper ? [...poster, ...klyper.poster] : poster) {
     if (!sett.has(c.id)) {
       sett.add(c.id)
       unike.push(c)
@@ -680,7 +767,9 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
   // I oversikten over alle gaflingene står ingen nummer på postene i en
   // grein: de har ulike nummer i variantene, og fargen sier hvor de hører til.
   const tekstFor = (post: Control) =>
-    greiner?.poster.has(post.id)
+    klyper?.etiketter.has(post.id)
+      ? klyper.etiketter.get(post.id)!
+      : greiner?.poster.has(post.id)
       ? ''
       : postEtikettPåKart(post, løype, løype ? (rekkefølge.get(post.id) ?? []) : undefined)
   // Alle numrene plasseres samlet, så de holder seg unna hverandre, andre
@@ -688,17 +777,20 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
   const løypeGeo =
     løype && !erPoeng
       ? løypeStrekkGeometri(
-          poster,
+          klyper ? [...poster, ...klyper.poster] : poster,
           legs,
           (kind) => strekkuttKartMm(kind, paatrykk),
           posisjon,
-          alleVar?.strekkPar,
+          klyper
+            ? [...(alleVar?.strekkPar ?? parIRekken(poster.map((c) => c.id))), ...klyper.par]
+            : alleVar?.strekkPar,
         )
       : null
-  const allePoster =
-    ekstraMål && !poster.some((c) => c.id === ekstraMål.id)
-      ? [...poster, ekstraMål]
-      : poster
+  const allePoster = [
+    ...poster,
+    ...(ekstraMål && !poster.some((c) => c.id === ekstraMål.id) ? [ekstraMål] : []),
+    ...(klyper?.poster ?? []),
+  ]
   // Trykkes alle postene, står kodene mindre enn løypenumrene (se KODEANDEL).
   const kodeskala = løype ? 1 : KODEANDEL
   const plasser = plasserNumre(
@@ -724,7 +816,8 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
     // Begge normene legger nummeret (704) i øvre lilla, over kartets streker.
     // Purple Pen bruker nedre lilla for ISOM, men normteksten sier øvre.
     // Nummeret dreies om sitt eget midtpunkt, så plassen ved ringen står.
-    const dreid = valg.nummerfrø !== undefined ? tilfeldigAv(`${valg.nummerfrø}|${post.id}`) * 2 * Math.PI : 0
+    const dreid =
+      valg.nummerfrø !== undefined ? tilfeldigAv(`${valg.nummerfrø}|${post.id}`) * 2 * Math.PI : (valg.nummervinkel ?? 0)
     const halv = (skrift * kodeskala * SIFFERHØYDE) / 2
     const mx = eier.x + plass.midt.x
     const my = eier.y + plass.midt.y
@@ -782,7 +875,7 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
       tegnSymbol(liste, mm, norm, kuttnummer(kuttfarge(symbol)), { ...symbol, punkter })
       continue
     }
-    tegnSymbol(liste, mm, norm, symbolfarge(symbol.art), symbol)
+    tegnSymbol(liste, mm, norm, symbolfarge(symbol.art), symbol, 1, nordGrader)
   }
 
   // --- Layout --------------------------------------------------------------
@@ -802,7 +895,7 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
   // Vinduene i et golfkart er åpninger på samme måte, så et golfkart med en
   // korridor i får begge deler som én åpning.
   const maske = valg.bareLayout ? undefined : valg.maske
-  const medMål = ekstraMål ? [...poster, ekstraMål] : poster
+  const medMål = [...poster, ...(ekstraMål ? [ekstraMål] : []), ...(klyper?.poster ?? [])]
   const vinduer =
     maske?.slag === 'golf'
       ? golfvinduer(
@@ -1022,8 +1115,19 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
         else feltUtenNordlinjer.push(o.punkter)
         return
       }
+      case 'flate': {
+        if (o.punkter.length < 3) return
+        const bane: Bane = []
+        o.punkter.forEach((q, i) => bane.push(i === 0 ? FLYTT : LINJE, q.x, q.y))
+        bane.push(LUKK)
+        liste.fyll(flatefarge(o.farge), bane)
+        return
+      }
       // Korridorene tegnes samlet, over.
       case 'korridor':
+        return
+      // Et filterområde er tegnet i kartet alt, se lib/filteromrade.ts.
+      case 'filterområde':
         return
       case 'linje':
       case 'ramme':
@@ -1129,48 +1233,86 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
       case 'tekst': {
         if (!a || !b || !o.tekst) return
         const linjer = makroer(o.tekst).split(/\r?\n/)
-        const bredde = Math.abs(b.x - a.x)
         const høyde = Math.abs(b.y - a.y)
-        const lengst = Math.max(1, ...linjer.map((l) => l.length))
-        // Samme regel som på skjermen: oppgitt høyde er sifferhøyden på arket;
-        // uten den fyller teksten boksen.
-        const størrelse = o.skrift?.høyde
-          ? tekstIBoksen((o.skrift.høyde * arkMm) / 0.72, høyde, linjer.length, o.tekst)
-          : Math.min(høyde / linjer.length / 1.2, bredde / (lengst * 0.58))
+        const oppsett = tekstoppsett(o, { bredde: Math.abs(b.x - a.x), høyde }, arkMm, linjer)
+        const { størrelse } = oppsett
         const x0 = Math.min(a.x, b.x)
-        const y0 = Math.max(a.y, b.y) - størrelse * 0.85
+        const y0 = Math.max(a.y, b.y) - oppsett.grunnlinje
+        const farge = objektfarge(o.farge)
         if (o.hvitBunn) {
           // Så stort som teksten faktisk blir, med litt luft rundt. Står det
           // ingenting når plassholderne er fylt inn, blir det ikke noe felt.
-          const vidde = Math.max(0, ...linjer.map((l) => tekstbredde(l, Boolean(o.skrift?.fet)))) * størrelse
-          if (vidde > 0) {
+          const synlige = oppsett.linjer.filter((l) => l.bredde > 0)
+          if (synlige.length > 0) {
             const luft = 0.8 * arkMm
+            const venstre = x0 + Math.min(...synlige.map((l) => l.x)) - luft
+            const høyre = x0 + Math.max(...synlige.map((l) => l.x + l.bredde)) + luft
             const topp = y0 + størrelse * 0.8 + luft
-            const bunn = y0 - (linjer.length - 1) * størrelse * 1.2 - størrelse * 0.25 - luft
+            const bunn = y0 - (linjer.length - 1) * oppsett.linjeavstand - størrelse * 0.25 - luft
             const felt: Bane = [
-              FLYTT, x0 - luft, topp,
-              LINJE, x0 + vidde + luft, topp,
-              LINJE, x0 + vidde + luft, bunn,
-              LINJE, x0 - luft, bunn,
+              FLYTT, venstre, topp,
+              LINJE, høyre, topp,
+              LINJE, høyre, bunn,
+              LINJE, venstre, bunn,
               LUKK,
             ]
             liste.fyll(FARGE_DEKKHVIT, felt)
             hviteFelt.push(felt)
           }
         }
-        liste.tekst(objektfarge(o.farge), {
-          x: x0,
-          y: y0,
+        if (erInnebygd(o.skrift?.navn)) {
+          oppsett.linjer.forEach((l, i) => {
+            liste.fyll(farge, skriftbane(l.tekst, o.skrift, { x: x0 + l.x, y: y0 - i * oppsett.linjeavstand, størrelse })!)
+          })
+          return
+        }
+        const stil = {
           vinkel: 0,
           størrelse,
-          linjeavstand: størrelse * 1.2,
-          linjer,
+          linjeavstand: oppsett.linjeavstand,
           fet: Boolean(o.skrift?.fet),
           kursiv: Boolean(o.skrift?.kursiv),
-          juster: 'venstre',
-        })
+          juster: 'venstre' as const,
+        }
+        if (!o.juster || o.juster === 'start') liste.tekst(farge, { x: x0, y: y0, linjer, ...stil })
+        else {
+          oppsett.linjer.forEach((l, i) => {
+            if (l.tekst) liste.tekst(farge, { x: x0 + l.x, y: y0 - i * oppsett.linjeavstand, linjer: [l.tekst], ...stil })
+          })
+        }
         if (o.skrift?.navn && !/^(arial|helvetica)/i.test(o.skrift.navn)) {
           advarsler.add(`Tekst i skrifta ${o.skrift.navn} er satt i Helvetica`)
+        }
+        return
+      }
+      case 'linjetekst': {
+        if (!o.tekst || o.punkter.length < 2) return
+        const tekst = makroer(o.tekst).replace(/\s*\r?\n\s*/g, ' ')
+        const størrelse = linjetekststørrelse(o, arkMm)
+        const fet = Boolean(o.skrift?.fet)
+        const farge = objektfarge(o.farge)
+        for (const g of glyferLangsLinje(o.punkter, tekst, størrelse, {
+          fet,
+          navn: o.skrift?.navn,
+          ...(o.juster ? { juster: o.juster } : {}),
+          ...(o.kantet ? { kantet: true } : {}),
+        })) {
+          const bane = skriftbane(g.tegn, o.skrift, { x: g.x, y: g.y, størrelse, vinkel: g.vinkel })
+          if (bane) {
+            liste.fyll(farge, bane)
+            continue
+          }
+          liste.tekst(farge, {
+            x: g.x,
+            y: g.y,
+            vinkel: g.vinkel,
+            størrelse,
+            linjeavstand: størrelse * 1.2,
+            linjer: [g.tegn],
+            fet,
+            kursiv: Boolean(o.skrift?.kursiv),
+            juster: 'venstre',
+          })
         }
         return
       }
@@ -1183,18 +1325,18 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
           høyde: Math.abs(b.y - a.y),
         }
         if (o.godkjenningsmerke) {
-          const merke = finnMerke(o.godkjenningsmerke)
-          if (!merke) {
-            advarsler.add(`Godkjenningsmerket «${o.godkjenningsmerke}» er ukjent, og er ikke med`)
-            return
-          }
           if (!makroer('$(MapApproved)')) {
             advarsler.add(
               'Godkjenningsmerket er ikke med: kartet er ikke merket som godkjent i Kartopplysninger',
             )
             return
           }
-          tegnMerke(merke, makroer('$(MapApprovedYear)'), plass)
+          const v = vektorbilde(merkeMedÅr(o.bilde.data, makroer('$(MapApprovedYear)')))
+          if (!v) {
+            advarsler.add(`Godkjenningsmerket «${o.godkjenningsmerke}» kunne ikke leses, og er ikke med`)
+            return
+          }
+          tegnVektor(v, plass, o.farge && lesCmyk(o.farge) ? { farge: o.farge } : {})
           return
         }
         if (o.bilde.format === 'svg') {
@@ -1422,8 +1564,10 @@ function tegnSymbol(
   symbol: Kartsymbol,
   /** Postsymbolene følger egne størrelser; strekbreddene gjør det alt. */
   skala = 1,
+  /** Nord på arket, i grader, se `symbolgeometri`. */
+  nord = 0,
 ): void {
-  const geo = symbolgeometri(symbol, (v) => mm(v * skala), norm)
+  const geo = symbolgeometri(symbol, (v) => mm(v * skala), norm, nord)
   // Streker i samme bredde samles, så et skravert område blir én primitiv.
   const perBredde = new Map<number, Bane>()
   for (const l of geo.linjer) {

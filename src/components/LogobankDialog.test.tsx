@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { LogobankDialog } from './LogobankDialog'
+import type { Kartinfo } from '../lib/kartinfo'
+import { settKlubbprofil } from '../lib/klubbprofil'
+import { TESTMERKE } from '../test/godkjenningsmerke'
+import { TESTPROFIL } from '../test/klubbprofil'
 import { settKlubbensLogoer } from '../lib/klubbensLogoer'
 import { settArrangørsystem } from '../lib/arrangorsystem'
 
@@ -57,6 +61,33 @@ describe('logobanken', () => {
     fireEvent.click(screen.getByText('Endre …'))
     expect(screen.getByDisplayValue('Banken')).toBeTruthy()
     expect(screen.getByText('Ta bort')).toBeTruthy()
+  })
+
+  it('viser godkjenningsmerket fra klubbprofilen for et godkjent kart, og legger det ut med {år}', async () => {
+    const vis = async (kartinfo: Kartinfo, onVelg = vi.fn()) => {
+      cleanup()
+      await act(async () => {
+        render(<LogobankDialog objekter={[]} kartinfo={kartinfo} onVelg={onVelg} onLukk={() => undefined} />)
+      })
+      return onVelg
+    }
+    settKlubbprofil(null)
+    await vis({ godkjent: true })
+    expect(screen.getByText(/ingen godkjenningsmerker/)).toBeTruthy()
+    settKlubbprofil({
+      ...TESTPROFIL,
+      godkjenningsmerker: [{ navn: 'Heimby o-krets', format: 'svg', data: TESTMERKE, forhold: 4 / 3, farge: '1,0,0,0' }],
+    })
+    await vis({})
+    expect(screen.queryByTitle('Legg ut Godkjent av Heimby o-krets')).toBeNull()
+    const onVelg = await vis({ godkjent: true, godkjentÅr: '2024' })
+    const knapp = screen.getByTitle('Legg ut Godkjent av Heimby o-krets')
+    expect(atob(knapp.querySelector('img')!.src.split(',')[1]!)).toContain('o-krets 2024')
+    fireEvent.click(knapp)
+    expect(onVelg).toHaveBeenCalledWith(
+      expect.objectContaining({ data: TESTMERKE, godkjenningsmerke: 'Heimby o-krets', farge: '1,0,0,0' }),
+    )
+    settKlubbprofil(null)
   })
 
   it('viser alle klubbenes sponsorer når løpet ikke er koblet i arrangørsystemet', async () => {

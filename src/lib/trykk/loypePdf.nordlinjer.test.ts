@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Paatrykk } from '../kartnorm'
 import type { EventData } from '../types'
+import { LINJE } from './bane'
 import { løypetegning, type Sidevalg } from './loypePdf'
 import type { Karttegning, OcadKart } from './ocadTegner'
 
@@ -71,5 +72,48 @@ describe('nordlinjene i utskriften', () => {
     // Uten valget, fra det samme bufferet: blå igjen.
     const igjen = await løypetegning(kilde, side(), new Map(), buffer)
     expect(streker(igjen.liste, 1)).toEqual([])
+  })
+
+  describe('rettet for misvisningen', () => {
+    /** Hvor skjeve strekene i fargen står mot loddrett, i grader: den største. */
+    function skjevest(t: Karttegning['liste'], farge: number): number {
+      let mest = 0
+      for (const p of t.lag.get(farge) ?? []) {
+        if (p.t !== 'strek') continue
+        for (let i = 0; i + 5 < p.bane.length; i += 3) {
+          if (p.bane[i + 3] !== LINJE) continue
+          const dx = p.bane[i + 4]! - p.bane[i + 1]!
+          const dy = p.bane[i + 5]! - p.bane[i + 2]!
+          if (Math.hypot(dx, dy) < 1) continue
+          mest = Math.max(mest, Math.abs((Math.atan2(dx, dy) * 180) / Math.PI) % 180)
+        }
+      }
+      return Math.min(mest, 180 - mest)
+    }
+    const midt = { x: 60, y: 50 }
+
+    it('dreier kartet, men tegner nordlinjene rett på arket', async () => {
+      const t = await løypetegning(
+        kilde,
+        side({ rotasjon: { grader: 3, midt }, misvisning: 3 }),
+        new Map(),
+      )
+      expect(streker(t.liste, BLÅ).length).toBeGreaterThan(0)
+      expect(skjevest(t.liste, BLÅ)).toBeLessThan(1e-6)
+    })
+
+    it('lar kartets egne linjer dreies med kartet uten rettingen', async () => {
+      const t = await løypetegning(kilde, side({ rotasjon: { grader: 3, midt } }), new Map())
+      expect(skjevest(t.liste, BLÅ)).toBeCloseTo(3, 5)
+    })
+
+    it('tegner ingen nordlinjer når filteret tar dem bort', async () => {
+      const t = await løypetegning(
+        kilde,
+        side({ rotasjon: { grader: 3, midt }, misvisning: 3, filter: { skjul: ['nordlinjer'] } }),
+        new Map(),
+      )
+      expect(streker(t.liste, BLÅ)).toEqual([])
+    })
   })
 })

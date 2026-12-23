@@ -17,7 +17,7 @@ import {
 import type { ProjectedGeoref, Rasterpunkt } from './types'
 
 /**
- * Et tenkt kart over Jegersberg: 1:10 000, skannet i 300 dpi, tegnet mot
+ * Et tenkt kart: 1:10 000, skannet i 300 dpi, tegnet mot
  * magnetisk nord fire grader øst for rutenettet. Fasiten er en vanlig
  * projisert georeferering, og bildet er papiret piksel for piksel.
  */

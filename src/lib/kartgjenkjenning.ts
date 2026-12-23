@@ -2327,3 +2327,58 @@ function finnFlateHjørne(
   // inni flata står bak spissen (12.5).
   return { kode: inne ? '12.5' : '12.4', retning }
 }
+
+/**
+ * Midten av kartobjektet for detaljen `iof` (kolonne D) ved `p` (kartmillimeter):
+ * punktsymbolet selv, midtpunktet langs en linje (stup, skrent …), eller midten av
+ * den innerste lukkede kurven rundt `p` for en kolle eller et høydepunkt. `null` når
+ * detaljen ikke er ett objekt i kartet (søkk, nese …) eller ikke finnes like ved.
+ */
+export function detaljensMidt(indeks: Kartindeks, iof: string, p: Punkt): Punkt | null {
+  let best: { p: Punkt; d: number } | null = null
+  const ta = (q: Punkt, d: number) => {
+    if (!best || d < best.d) best = { p: q, d }
+  }
+  let ring: { cx: number; cy: number; maks: number } | null = null
+  for (const idx of hentNære(indeks, p.x, p.y, 1.6)) {
+    const info = indeks.symboler[indeks.symIdx[idx]!]!
+    const s = indeks.start[idx]!
+    const n = indeks.antall[idx]!
+    const k = indeks.koord
+    if (info.iof === iof && info.rolle === 'punkt') {
+      ta({ x: k[s]!, y: k[s + 1]! }, Math.hypot(k[s]! - p.x, k[s + 1]! - p.y))
+    } else if (info.iof === iof && info.rolle === 'linje') {
+      const t = nærmestePåLinje(indeks, idx, p.x, p.y, false)
+      if (!t || t.avstand > 1.6 || n < 2) continue
+      // Halvveis langs linja.
+      let igjen = t.totalLengde / 2
+      let m: Punkt = { x: k[s]!, y: k[s + 1]! }
+      for (let i = 0; i < n - 1; i++) {
+        const ax = k[s + i * 2]!, ay = k[s + i * 2 + 1]!
+        const bx = k[s + i * 2 + 2]!, by = k[s + i * 2 + 3]!
+        const l = Math.hypot(bx - ax, by - ay)
+        if (l >= igjen) {
+          m = { x: ax + ((bx - ax) * igjen) / (l || 1), y: ay + ((by - ay) * igjen) / (l || 1) }
+          break
+        }
+        igjen -= l
+        m = { x: bx, y: by }
+      }
+      ta(m, t.avstand)
+    } else if ((iof === '1.9' || iof === '1.10') && info.rolle === 'kurve') {
+      const t = nærmestePåLinje(indeks, idx, p.x, p.y, false)
+      if (!t || !t.lukket) continue
+      const off = idx * 4
+      const maks = Math.max(indeks.bbox[off + 2]! - indeks.bbox[off]!, indeks.bbox[off + 3]! - indeks.bbox[off + 1]!)
+      if (maks < 0.35 || maks > 11 || !iRing(indeks, idx, p.x, p.y)) continue
+      if (!ring || maks < ring.maks) {
+        const e = ringEgenskaper(indeks, idx)
+        ring = { cx: e.cx, cy: e.cy, maks }
+      }
+    }
+  }
+  const b = best as { p: Punkt; d: number } | null
+  if (b) return b.p
+  const r = ring as { cx: number; cy: number; maks: number } | null
+  return r ? { x: r.cx, y: r.cy } : null
+}

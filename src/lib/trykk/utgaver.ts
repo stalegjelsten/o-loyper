@@ -23,6 +23,7 @@
  * (`delteUtgaver`, `medDelte`, delteUtgaver.ts); `trykk` og `aktiv` er
  * arbeidet på enheten, og blir der.
  */
+import { rensLøypefarge } from '../loypefarge'
 import type { Paatrykk } from '../kartnorm'
 import type { EventData } from '../types'
 import { rensKartform } from './dreining'
@@ -177,8 +178,10 @@ export function trykkFra(i: Trykkvalg): Trykkvalg {
   const form = rensKartform(i.form)
   const symboler = rensSymboljustering(i.symboler)
   const nordlinjer = rensNordlinjevalg(i.nordlinjer)
+  const løypefarge = rensLøypefarge(i.løypefarge)
   return {
     lilla: i.lilla,
+    ...(løypefarge ? { løypefarge } : {}),
     strek: i.strek,
     grupper: [...i.grupper],
     ...(i.perGruppe && Object.keys(i.perGruppe).length > 0 ? { perGruppe: { ...i.perGruppe } } : {}),

@@ -11,6 +11,8 @@ import {
 import { legNøkkel, legOppslag, projiser, punktLangs } from './legs'
 export { punktLangs }
 import { KIND_LABEL } from './control'
+import { klypestrekk, klyperI, MAKS_KLYPER, medNyeIder, parIRekken, ryddKlyper } from './klypeo'
+import { medAndreIder } from './tsjekkiskOppsett'
 import { midtlinje } from './korridor'
 import { ALLE_POSTER, flyttHvittFelt, flyttILaget, kartfaste, objekterIVisningen } from './layoutverktoy'
 import {
@@ -39,6 +41,7 @@ import type {
   Course,
   DescriptionEntry,
   EventData,
+  Dragrad,
   KartbyttePåPost,
   Kartobjekt,
   Kartsymbol,
@@ -118,8 +121,9 @@ function høyesteObjekt(event: EventData): number {
 }
 
 /** Utkastet med nytt innhold, og løypelengdene regnet om når poster, løyper eller strekk endres. */
-function med(utkast: Løypeutkast, event: EventData): Løypeutkast {
+function med(utkast: Løypeutkast, nytt: EventData): Løypeutkast {
   const før = utkast.event
+  const event = utenLøseKlyper(før, nytt)
   const påvirkerLengde =
     event.controls !== før.controls ||
     event.courses !== før.courses ||
@@ -132,6 +136,20 @@ function med(utkast: Løypeutkast, event: EventData): Løypeutkast {
   const symboler = medSperringer(event.symboler, () => String(++nr))
   if (!symboler) return ny
   return { ...ny, event: { ...ny.event, symboler }, sisteObjekt: nr }
+}
+
+/** Løypene uten klyper på poster som er tatt ut eller slettet, se `ryddKlyper`. */
+function utenLøseKlyper(før: EventData, event: EventData): EventData {
+  if (event.courses === før.courses && event.controls === før.controls) return event
+  if (!event.courses.some((l) => l.klyper)) return event
+  const finnes = new Set(event.controls.map((c) => c.id))
+  let endret = false
+  const courses = event.courses.map((l) => {
+    const ny = ryddKlyper(l, new Set([...l.controlIds, ...(l.ledd ?? []).map((n) => n.postId)]), finnes)
+    if (ny !== l) endret = true
+    return ny
+  })
+  return endret ? { ...event, courses } : event
 }
 
 /** Løypene med lengden målt på nytt langs strekkene. */
@@ -442,8 +460,16 @@ export function byttUtPost(
   }
   const courses = event.courses.map((l) => {
     const harILedd = l.ledd?.some((n) => n.postId === fraId)
-    if (!l.controlIds.includes(fraId) && !harILedd) return l
-    const medGraf = harILedd ? byttUtPostIGraf(l, fraId, tilId) : l
+    const harKlype = l.klyper?.some((k) => k.post === fraId || k.ekstra === fraId)
+    if (!l.controlIds.includes(fraId) && !harILedd && !harKlype) return l
+    const grunn = harILedd ? byttUtPostIGraf(l, fraId, tilId) : l
+    const bytt = (id: string) => (id === fraId ? tilId : id)
+    const medGraf: Course = {
+      ...grunn,
+      ...(harKlype ? { klyper: medNyeIder(grunn.klyper, bytt) } : {}),
+      // Et vekslingspunkt i en tsjekkisk stafett er det også etter byttet.
+      ...(grunn.tsjekkisk ? { tsjekkisk: medAndreIder(grunn.tsjekkisk, bytt) } : {}),
+    }
     const controlIds = utenNaboDuplikater(medGraf.controlIds.map((id) => (id === fraId ? tilId : id)))
     const nummerplass = medGraf.nummerplass ? { ...medGraf.nummerplass } : undefined
     if (nummerplass && fraId in nummerplass) {
@@ -623,7 +649,7 @@ export function settKartbyttePåPost(
   utkast: Løypeutkast,
   løypeId: string,
   plass: number,
-  valg: { aktiv: boolean; vending?: boolean },
+  valg: { aktiv: boolean; vending?: boolean; drag?: Dragrad },
 ): Løypeutkast {
   const perId = new Map(utkast.event.controls.map((c) => [c.id, c]))
   return endreLøypa(utkast, løypeId, (l) => {
@@ -632,10 +658,58 @@ export function settKartbyttePåPost(
     if (!post || post.kind !== 'normal') return l
     const uten = (l.kartbytter ?? []).filter((k) => k.plass !== plass)
     const neste = valg.aktiv
-      ? [...uten, { plass, ...(valg.vending ? { vending: true } : {}) }].sort(
-          (a, b) => a.plass - b.plass,
-        )
+      ? [
+          ...uten,
+          { plass, ...(valg.drag ? { drag: valg.drag } : valg.vending ? { vending: true } : {}) },
+        ].sort((a, b) => a.plass - b.plass)
       : uten
+    const { kartbytter: _g, ...resten } = l
+    return neste.length > 0 ? { ...resten, kartbytter: neste } : resten
+  })
+}
+
+/**
+ * Plassene i løypa som kan være start- og stopp-post i en intervalløype: de
+ * vanlige postene mellom den første og den siste i løypa, uten dem som alt
+ * har et kartbytte.
+ */
+export function muligeDragplasser(event: EventData, løype: Course): number[] {
+  const vanlige = new Set(event.controls.filter((c) => c.kind === 'normal').map((c) => c.id))
+  const bytter = new Set((løype.kartbytter ?? []).filter((k) => !k.drag).map((k) => k.plass))
+  return løype.controlIds.flatMap((id, i) =>
+    i > 0 && i < løype.controlIds.length - 1 && vanlige.has(id) && !bytter.has(i) ? [i] : [],
+  )
+}
+
+/** Plassene som gir et nytt drag etter hver `antall`. post, uten et siste drag som bare er veien til mål. */
+export function dragHver(event: EventData, løype: Course, antall: number): number[] {
+  const vanlige = new Set(event.controls.filter((c) => c.kind === 'normal').map((c) => c.id))
+  const mulige = new Set(muligeDragplasser(event, løype))
+  const plasser = løype.controlIds.flatMap((id, i) => (vanlige.has(id) ? [i] : []))
+  const steg = Math.max(1, Math.floor(antall))
+  return plasser.filter((p, i) => (i + 1) % steg === 0 && i < plasser.length - 1 && mulige.has(p))
+}
+
+/**
+ * Gjør løypa til en intervalløype med start- og stopp-post på plassene
+ * `plasser`, i stedet for dem den hadde. Uten plasser er den en vanlig løype
+ * igjen. Kartbytter røres ikke.
+ */
+export function settDrag(
+  utkast: Løypeutkast,
+  løypeId: string,
+  plasser: readonly number[],
+  rad: Dragrad,
+): Løypeutkast {
+  return endreLøypa(utkast, løypeId, (l) => {
+    // Kartbyttene i en gaflet løype står på leddene i grafen.
+    if (l.ledd?.length) return l
+    const mulige = new Set(muligeDragplasser(utkast.event, l))
+    const neste: KartbyttePåPost[] = [
+      ...(l.kartbytter ?? []).filter((k) => !k.drag),
+      ...[...new Set(plasser)].filter((p) => mulige.has(p)).map((plass) => ({ plass, drag: rad })),
+    ].sort((a, b) => a.plass - b.plass)
+    if (JSON.stringify(neste) === JSON.stringify(l.kartbytter ?? [])) return l
     const { kartbytter: _g, ...resten } = l
     return neste.length > 0 ? { ...resten, kartbytter: neste } : resten
   })
@@ -968,7 +1042,7 @@ export function velgLøype(
  * Løypene med `orden` satt etter plassen de står på, 1 og oppover. Løyper som
  * alt har riktig tall, er de samme objektene som før.
  */
-function nummerert(courses: Course[]): Course[] {
+export function nummerert(courses: Course[]): Course[] {
   return courses.map((l, i) => (l.orden === i + 1 ? l : { ...l, orden: i + 1 }))
 }
 
@@ -1023,7 +1097,8 @@ export function dupliserLøype(
   if (!original) return null
   const nr = utkast.sisteLøype + 1
   const nyId = String(nr)
-  const { klasser: _klasser, undertittel: _undertittel, ...felles } = original
+  // Oppsettet av en tsjekkisk stafett hører til grunnløypa, ikke til en kopi.
+  const { klasser: _klasser, undertittel: _undertittel, tsjekkisk: _tsjekkisk, ...felles } = original
   const kopi: Course = {
     ...felles,
     id: nyId,
@@ -1212,6 +1287,7 @@ function strekkILøype(event: EventData, l: Course): Set<string> {
   for (const ider of rekker) {
     for (let i = 1; i < ider.length; i++) ut.add(legNøkkel(ider[i - 1]!, ider[i]!))
   }
+  for (const s of klypestrekk(klyperI(l), rekker.flatMap(parIRekken))) ut.add(legNøkkel(s.fromId, s.toId))
   return ut
 }
 
@@ -1401,6 +1477,66 @@ export function postVed(
     }
   }
   return best
+}
+
+// --- Klype-O ----------------------------------------------------------------
+
+/** Om posten kan ha klyper: en vanlig post løypa går videre fra. */
+export function kanHaKlyper(event: EventData, løype: Course | null, postId: string): boolean {
+  if (!løype || løype.art === 'poeng') return false
+  if (event.controls.find((c) => c.id === postId)?.kind !== 'normal') return false
+  const plass = løype.controlIds.indexOf(postId)
+  if (plass >= 0 && plass < løype.controlIds.length - 1) return true
+  return Boolean(løype.ledd?.some((l) => l.postId === postId && l.neste))
+}
+
+/**
+ * Setter ekstraposten den som tar en klype på posten, må innom, eller tar den
+ * bort med `null`. Ekstraposten må være en vanlig post som ikke står i løypa.
+ * Når den tas bort, ryddes strekkene løypa hadde til den, og posten blir
+ * stående i kartet.
+ */
+export function settKlypepost(
+  utkast: Løypeutkast,
+  løypeId: string,
+  postId: string,
+  ekstraId: string | null,
+): Løypeutkast {
+  const løype = utkast.event.courses.find((l) => l.id === løypeId)
+  if (!løype) return utkast
+  const gammel = løype.klyper?.find((k) => k.post === postId)
+  if ((gammel?.ekstra ?? null) === ekstraId) return utkast
+  if (ekstraId) {
+    if (!kanHaKlyper(utkast.event, løype, postId)) return utkast
+    if (utkast.event.controls.find((c) => c.id === ekstraId)?.kind !== 'normal') return utkast
+    if (løype.controlIds.includes(ekstraId) || løype.ledd?.some((l) => l.postId === ekstraId)) return utkast
+  }
+  const etter = endreLøypa(utkast, løypeId, (l) => {
+    const { klyper: _g, ...resten } = l
+    const andre = (l.klyper ?? []).filter((k) => k.post !== postId)
+    const klyper = ekstraId ? [...andre, { ...gammel, post: postId, ekstra: ekstraId }] : andre
+    return klyper.length > 0 ? { ...resten, klyper } : resten
+  })
+  return gammel ? ryddEtterUttak(utkast, etter, løypeId, gammel.ekstra) : etter
+}
+
+/** Hvor mange klyper som skal henges på posten. */
+export function settAntallKlyper(
+  utkast: Løypeutkast,
+  løypeId: string,
+  postId: string,
+  antall: number | undefined,
+): Løypeutkast {
+  const n = antall && antall >= 1 ? Math.min(MAKS_KLYPER, Math.floor(antall)) : undefined
+  return endreLøypa(utkast, løypeId, (l) => {
+    if (!l.klyper?.some((k) => k.post === postId && k.antall !== n)) return l
+    return {
+      ...l,
+      klyper: l.klyper.map((k) =>
+        k.post === postId ? { post: k.post, ekstra: k.ekstra, ...(n ? { antall: n } : {}) } : k,
+      ),
+    }
+  })
 }
 
 /** Hvor mange løyper hver post står i (inkludert gaflingsgreiner). */
@@ -1722,6 +1858,7 @@ export function oppsummer(før: EventData, etter: EventData): string {
         JSON.stringify(g.kartbytter ?? []) !== JSON.stringify(l.kartbytter ?? []) ||
         JSON.stringify(g.delValg ?? {}) !== JSON.stringify(l.delValg ?? {}) ||
         JSON.stringify(g.ledd ?? []) !== JSON.stringify(l.ledd ?? []) ||
+        JSON.stringify(g.klyper ?? []) !== JSON.stringify(l.klyper ?? []) ||
         JSON.stringify(g.stafett ?? null) !== JSON.stringify(l.stafett ?? null))
     )
   }).length
@@ -1840,6 +1977,8 @@ export function erEndret(før: EventData, etter: EventData): boolean {
           l.førstePostnummer ?? 1,
           l.poengkolonne ?? '',
           l.poeng ?? {},
+          l.klyper ?? [],
+          l.tsjekkisk ?? null,
           nummerplasser(l),
           løypeklipp(l),
         ]),
@@ -2550,6 +2689,15 @@ export function endreObjekt(
   })
 }
 
+/** Bytter ut objektene med samme id som i `nye`, i ett grep. */
+export function byttObjekter(utkast: Løypeutkast, nye: readonly Kartobjekt[]): Løypeutkast {
+  const perId = new Map(nye.map((o) => [o.id, o]))
+  return med(utkast, {
+    ...utkast.event,
+    objekter: (utkast.event.objekter ?? []).map((o) => perId.get(o.id) ?? o),
+  })
+}
+
 export function slettObjekt(utkast: Løypeutkast, id: string): Løypeutkast {
   return med(utkast, {
     ...utkast.event,
@@ -2802,7 +2950,7 @@ export function brukOppsett(
         ? o.løyper?.length === 1 && o.løyper[0] === løypeId
         : !o.løyper || o.løyper.length === 0 || (o.løyper.length === 1 && o.løyper[0] === ALLE_POSTER)
     // En korridor følger terrenget, ikke arket, og hører ikke til arkmalen.
-    beholdt = beholdt.filter((o) => o.art === 'korridor' || !borte(o))
+    beholdt = beholdt.filter((o) => o.art === 'korridor' || o.art === 'filterområde' || !borte(o))
   }
   let nr = utkast.sisteObjekt ?? høyesteObjekt(utkast.event)
   const nye: Kartobjekt[] = objekter.map((o) => ({
@@ -2835,8 +2983,10 @@ export function objektVed(
   toleranse: number,
 ): Kartobjekt | undefined {
   for (const o of [...objekter].reverse()) {
-    if (o.art === 'whiteout' && iFlate(o.punkter, p)) return o
-    if (o.art === 'linje' && projiser(o.punkter, p).avstand <= toleranse) return o
+    if ((o.art === 'whiteout' || o.art === 'flate') && iFlate(o.punkter, p)) return o
+    // Et område med eget kartinnhold gripes i kanten, så kartet inni fortsatt kan brukes.
+    if (o.art === 'filterområde' && o.punkter.length >= 3 && projiser([...o.punkter, o.punkter[0]!], p).avstand <= toleranse) return o
+    if ((o.art === 'linje' || o.art === 'linjetekst') && projiser(o.punkter, p).avstand <= toleranse) return o
     // Korridoren gripes i midtlinja, så det som ligger i den, fortsatt kan velges.
     if (o.art === 'korridor' && o.punkter.length >= 2 && projiser(midtlinje(o), p).avstand <= toleranse) return o
     if (o.art === 'ramme' || o.art === 'ellipse') {

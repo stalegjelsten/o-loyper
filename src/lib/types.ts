@@ -83,6 +83,23 @@ export type KartobjektArt =
   | 'ellipse'
   | 'beskrivelse'
   | 'korridor'
+  /**
+   * Et område av kartet med sitt eget kartinnhold (`filter`): kurvekart i én
+   * del, uten stier i en annen, og vanlig kart ellers, se
+   * `lib/filteromrade.ts`.
+   */
+  | 'filterområde'
+  /**
+   * Tekst langs en linje man tegner selv (`punkter`), se
+   * `lib/linjetekst.ts`. I .ppen en tekst med `layout-text-path`.
+   */
+  | 'linjetekst'
+  /**
+   * En fylt flate i `farge`, som de skrå båndene i toppen av en arkmal. Purple
+   * Pen har ingenting slikt: i .ppen står den som en linje som skraverer
+   * flaten tett, med hjørnene i `layout-fill`, se `lib/fyltflate.ts`.
+   */
+  | 'flate'
 
 export interface Kartobjekt {
   /** Objektets id i fila. */
@@ -106,10 +123,18 @@ export interface Kartobjekt {
    */
   bredder?: number[]
   /**
-   * Korridor: rette stykker mellom punktene. Uten det går midtlinja som en
-   * myk kurve gjennom dem. I .ppen `layout-corridor-straight="true"`.
+   * Korridor og tekst langs linje: rette stykker mellom punktene. Uten det
+   * går linja som en myk kurve gjennom dem. I .ppen
+   * `layout-corridor-straight="true"` og `layout-text-path-straight="true"`.
    */
   kantet?: boolean
+  /**
+   * Tekst langs linje: om teksten begynner ved starten av linja, står midt
+   * på den eller slutter ved enden. Mangler den, er det starten. For vanlig
+   * tekst er det plassen i boksen: til venstre, midt i eller til høyre. I .ppen
+   * `layout-text-align`.
+   */
+  juster?: import('./linjetekst').Linjejuster
   /**
    * Korridor: strekene mellom postene tegnes ikke i løypene korridoren står
    * i — korridoren viser veien, og går gjerne en annen vei enn rett mellom
@@ -134,6 +159,19 @@ export interface Kartobjekt {
   /** Teksten — eller bildets filnavn. */
   tekst?: string
   skrift?: { navn: string; fet: boolean; kursiv: boolean; høyde?: number }
+  /**
+   * Tekst: skriften krymper når teksten ellers ville gått ut av boksen, og
+   * teksten står midt i den i høyden (`lib/tekstoppsett.ts`). Et langt
+   * arrangementsnavn holder seg da i tittelfeltet. I .ppen
+   * `layout-shrink-to-fit="true"`.
+   */
+  krymp?: boolean
+  /**
+   * Punktene (nummeret i `punkter`) som følger den venstre kanten av feltet
+   * øverst til høyre i arkmalene med skråbånd, når bredden på det endres
+   * (`lib/toppfelt.ts`). I .ppen `layout-heading-points="0;3"`.
+   */
+  toppfelt?: number[]
   /** «black», «purple», «lower-purple» eller CMYK som «c,m,y,k». */
   farge?: string
   linje?: {
@@ -196,12 +234,27 @@ export interface Kartobjekt {
    */
   kartform?: boolean
   /**
-   * Bilde: kretsens godkjenningsmerke (`lib/godkjenningsmerke.ts`, id-en til
-   * merket). Tegnes fra merket med året i Kartopplysninger, ikke fra
-   * `bilde`, og bare når kartet er merket som godkjent. `bilde` er merket
-   * som SVG, for Purple Pen. I .ppen `layout-approval-stamp`.
+   * Hvitt felt tegnet med kurver («Masker kartet», `lib/kurvemaske.ts`):
+   * ankerpunktene kurven formes i, i enhetsruta til området (0–1 i boksen
+   * rundt det), så de følger med når feltet flyttes eller skaleres. `punkter`
+   * er kurven delt i rette stykker. I .ppen står den som `layout-map-curve`.
+   */
+  kurve?: Kurvepunkt[]
+  /**
+   * Bilde: kretsens godkjenningsmerke (`lib/godkjenningsmerke.ts`, navnet på
+   * kretsen). `bilde` er merket som SVG med «{år}», som byttes med året i
+   * Kartopplysninger når det tegnes, og det tegnes bare når kartet er merket
+   * som godkjent. `farge` er trykkfargen (CMYK), ellers gjelder SVG-ens. I
+   * .ppen `layout-approval-stamp` og `layout-approval-color`.
    */
   godkjenningsmerke?: string
+  /**
+   * Filterområde: symbolgruppene som ikke tegnes inne i området
+   * (`punkter` er omrisset, i kartets millimeter). Utenfor gjelder
+   * kartinnholdet for hele kartet. I .ppen står det som en linje med
+   * `layout-map-filter`, som Purple Pen lar ligge.
+   */
+  filter?: { skjul: import('./trykk/kartfilter').Filtergruppe[] }
 }
 
 /**
@@ -278,6 +331,17 @@ export interface Punkt {
   y: number
 }
 
+/**
+ * Et ankerpunkt i en bézierkurve. `hx` og `hy` er håndtaket ut av punktet; det
+ * inn til punktet er det samme speilvendt. Et `myk`t punkt finner håndtaket
+ * selv av naboene. Uten noen av delene er punktet et hjørne.
+ */
+export interface Kurvepunkt extends Punkt {
+  myk?: boolean
+  hx?: number
+  hy?: number
+}
+
 /** En akseparallell ramme i kartkoordinater. */
 export interface Boks {
   minX: number
@@ -335,12 +399,26 @@ export interface Tekstlinje {
   tekst: string
 }
 
+/**
+ * Hva postbeskrivelsen viser under en post der et nytt drag begynner:
+ * raden for kartbytte (som IOF har den), «Drag 2 · 1,2 km», eller ingenting.
+ */
+export type Dragrad = 'kartbytte' | 'tekst' | 'ingen'
+
 /** Kartbytte lagt på en vanlig post i løypa (`<course-control map-exchange="true">`). */
 export interface KartbyttePåPost {
   /** Indeks i `course.controlIds` der kartbyttet skjer. */
   plass: number
   /** Kartvending (`map-flip="true"`): løperen snur kartet til baksiden (tosidig ark). */
   vending?: boolean
+  /**
+   * Ikke et kartbytte, men en start- og stopp-post i en intervalløype: draget
+   * inn slutter her, og det neste begynner, på det samme kartet. Posten får
+   * trekant i ringen, og løypa deles bare når dragene skrives ut hver for
+   * seg, se `løypedeler`. I .ppen `layout-interval` på `<course-control>`,
+   * uten `map-exchange`, så Purple Pen har én hel løype.
+   */
+  drag?: Dragrad
 }
 
 /**
@@ -366,6 +444,8 @@ export interface Løypeledd {
   kartbytte?: boolean
   /** Kartvending på dette leddet (`map-flip="true"`). */
   vending?: boolean
+  /** Byttet er et nytt drag på samme kart, se `KartbyttePåPost.drag`. */
+  drag?: Dragrad
   /** Poengverdi på dette leddet i en poengløype (`points="..."`). */
   poeng?: number
 }
@@ -481,6 +561,46 @@ export interface Course {
    * `<circle-gaps>` i leddet (`<course-control>`), som Purple Pen lar være.
    */
   ringklipp?: Record<string, Ringklipp[]>
+  /**
+   * Klype-O (lib/klypeo.ts): poster med klesklyper, og ekstraposten den som
+   * tar en klype, løper innom før neste post. Ekstrapostene står ikke i
+   * `controlIds`. I .ppen `layout-clothespins` på `<course>`.
+   */
+  klyper?: Klypepost[]
+  /**
+   * Løypa er grunnløypa i en tsjekkisk stafett (lib/tsjekkisk.ts). I .ppen
+   * `layout-czech-relay` på `<course>`.
+   */
+  tsjekkisk?: TsjekkiskOppsett
+}
+
+/** Løypene en tsjekkisk stafett består av: løper 1 og 2, lang og kort. */
+export type TsjekkiskSlag = 'lang1' | 'lang2' | 'kort1' | 'kort2'
+
+/** Hvordan løypene i en tsjekkisk stafett er laget av grunnløypa. */
+export interface TsjekkiskOppsett {
+  /** Postene i grunnløypa som er vekslingspunkter. Starten og målet er det alltid. */
+  veksling: string[]
+  /** Postene som ikke er med i de korte løypene. */
+  utenKort: string[]
+  /** Fram og tilbake, så begge løper alle sløyfene. */
+  tilbake: boolean
+  /** Om det er laget korte løyper. */
+  kort: boolean
+  /** Starten og målet ved hvert vekslingspunkt, i rekkefølge. */
+  punkter: { post: string; start: string; mål: string }[]
+  /** Løypene som er laget. */
+  løyper: Partial<Record<TsjekkiskSlag, string>>
+}
+
+/** En post i en klype-O-løype der det henger klesklyper. */
+export interface Klypepost {
+  /** Posten i løypa klypene henger på. */
+  post: string
+  /** Ekstraposten den som tar en klype, må innom. */
+  ekstra: string
+  /** Hvor mange klyper som skal henges ut, når det er bestemt. */
+  antall?: number
 }
 
 /**

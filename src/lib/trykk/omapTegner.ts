@@ -9,6 +9,7 @@
  * flatemønstre per symbol, uavhengige venstre/høyre linjekanter, spotfarge-
  * overtrykk) tegnes uten tap.
  */
+import { tekstvinkel } from './dreining'
 import type { Fargejustering, Kartfarge } from '../fargejustering'
 import {
   OMAP_DASH,
@@ -76,6 +77,10 @@ interface Kontekst {
   punktSamler: Samler
   farger: Set<number>
   advarsler: Set<string>
+  /** Se `tekstdreining` i valgene. */
+  tekstdreining: number
+  /** Se `symboldreining` i valgene. */
+  symboldreining: number
   strekandel: (s: OmapLinjeSymbol) => number
 }
 
@@ -401,6 +406,21 @@ export function tegnOmap(
      * tegnes da ikke; utskriften tegner nye i den fargen.
      */
     nordlinjefarge?: Nordlinjefarge
+    /** Kartets egne nordlinjer tegnes ikke, men rutenettet leses (som i ocadTegner.ts). */
+    utenEgneNordlinjer?: boolean
+    /**
+     * Tekst som står vannrett i kartet, dreies så mye (radianer mot klokka),
+     * så den står vannrett på et ark der kartet er dreid for misvisningen,
+     * se `tekstvinkel` i dreining.ts.
+     */
+    tekstdreining?: number
+    /**
+     * Symboler som står mot nord — punktsymboler og flatemønstre som ikke
+     * kan dreies («Rotatable» av), eller som kan, men ikke har fått noen
+     * vinkel — dreies så mye (radianer mot klokka), så
+     * de står mot nord på et ark der kartet er dreid for misvisningen.
+     */
+    symboldreining?: number
   } = {},
 ): Karttegning {
   const farger: Farge[] = kart.farger.map((f) => ({
@@ -434,6 +454,8 @@ export function tegnOmap(
     strekandel: råStrekandel
       ? (s) => (s.id >= 0 ? strekandelPerSym.get(s.id) ?? råStrekandel(s) : råStrekandel(s))
       : () => 1,
+    tekstdreining: valg.tekstdreining ?? 0,
+    symboldreining: valg.symboldreining ?? 0,
   }
 
   const skjulte = new Set<number>()
@@ -444,7 +466,12 @@ export function tegnOmap(
   }
   if (valg.nordlinjefarge && nordlinjegitter) {
     for (const s of kart.symboler.values()) if (erNordlinje(s.kode, s.navn)) skjulte.add(s.id)
+  }  // Kartets egne nordlinjer teller med i hvor kartet er, men tegnes ikke.
+  const egneNordlinjer = new Set<number>()
+  if (valg.utenEgneNordlinjer && !(valg.nordlinjefarge && nordlinjegitter)) {
+    for (const s of kart.symboler.values()) if (erNordlinje(s.kode, s.navn)) egneNordlinjer.add(s.id)
   }
+
 
   const kropp = valg.kropp ?? undefined
   const bokser = boksCache(kart)
@@ -467,6 +494,7 @@ export function tegnOmap(
     if (minY < u.minY) u.minY = minY
     if (maxX > u.maxX) u.maxX = maxX
     if (maxY > u.maxY) u.maxY = maxY
+    if (egneNordlinjer.has(s.id)) continue
     tegnMedSymbol(k, s, o, 0)
   }
 
@@ -503,7 +531,7 @@ function tegnMedSymbol(k: Kontekst, s: OmapSymbol, o: OmapObjekt, dybde: number)
     case 1: {
       const p = o.punkter[0]
       if (!p) return
-      tegnPunktSymbol(k, k.punktSamler, s, p.x, p.y, s.roterbar ? o.rotasjon : 0)
+      tegnPunktSymbol(k, k.punktSamler, s, p.x, p.y, s.roterbar && o.rotasjon ? o.rotasjon : k.symboldreining)
       return
     }
     case 2:
@@ -904,7 +932,7 @@ function tegnFlate(k: Kontekst, s: OmapFlateSymbol, o: OmapObjekt): void {
 
   for (const m of s.mønstre) {
     if (m.linjeAvstand <= 0) continue
-    const vinkel = m.vinkel + (m.roterbar ? o.rotasjon : 0)
+    const vinkel = m.vinkel + (m.roterbar && o.rotasjon ? o.rotasjon : k.symboldreining)
     const opprinnelse = m.roterbar && o.mønsterOpprinnelse ? o.mønsterOpprinnelse : { x: 0, y: 0 }
 
     if (m.type === 1) {
@@ -1031,7 +1059,7 @@ function tegnPunktMønster(
           y <= boks.maxY + marg
         if (!nær) continue
       }
-      tegnPunktSymbol(k, samler, punktSym, x, y, m.roterbar ? vinkel : 0)
+      tegnPunktSymbol(k, samler, punktSym, x, y, m.roterbar ? vinkel : k.symboldreining)
     }
   }
 
@@ -1054,7 +1082,7 @@ function tegnTekst(k: Kontekst, s: OmapTekstSymbol, o: OmapObjekt): void {
   const linjeavstand = størrelse * Math.max(0.8, s.linjeAvstand || 1)
   const juster: 'venstre' | 'midt' | 'høyre' =
     o.hJuster === 1 ? 'midt' : o.hJuster === 2 ? 'høyre' : 'venstre'
-  const vinkel = s.roterbar ? o.rotasjon : 0
+  const vinkel = tekstvinkel(s.roterbar ? o.rotasjon : 0, k.tekstdreining)
 
   // Vertikal justering relativt til ankerpunktet (0 grunnlinje, 1 topp, 2 midt, 3 bunn).
   const høyde = (linjer.length - 1) * linjeavstand + størrelse * 0.72

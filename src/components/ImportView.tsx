@@ -1,5 +1,6 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Dialog } from './Dialog'
+import { SlettArrangementDialog } from './SlettArrangementDialog'
 import { useArrangørsystem } from '../lib/arrangorsystem'
 import {
   BookOpen,
@@ -9,12 +10,14 @@ import {
   Cloud,
   CloudDownload,
   Download,
+  Folder,
   Library,
   Map as MapIcon,
   MapPinned,
   Plus,
   Printer,
   Route,
+  Search,
   Share2,
   Smartphone,
   Trash2,
@@ -28,6 +31,20 @@ import { seEtterOppdatering } from './UpdatePrompt'
 import { ArkHank, Portal } from './Ark'
 import type { StoredEvent } from '../lib/db'
 import { NIVÅNAVN, type MittArrangement } from '../lib/tilgang'
+import {
+  erSeriekort,
+  grupperStartliste,
+  samleSerier,
+  type Seriekort,
+  silStartliste,
+  slagFor,
+  STARTFILTER,
+  type Startfilter,
+  type Startoppføring,
+  tellSlag,
+  VERKTØY_FRA,
+  ÅR_FRA,
+} from '../lib/startliste'
 import { nøkkelFraInnliming } from '../lib/deling'
 import type {
   DelingsFramdrift,
@@ -84,6 +101,8 @@ import { annenKlubb, type Arkivkart, kartslag, normnavn, slagfarge } from '../li
 import { medAndreKlubber, useAndreKlubber } from './AndreKlubber'
 import { ekvidistanseTekst, type Kartinfo } from '../lib/kartinfo'
 import { lazyNamed } from './lazyNamed'
+import { Treningsbibliotek } from './Treningsbibliotek'
+import type { Bibliotektrening } from '../lib/bibliotek'
 const GeorefDialog = lazyNamed(() => import('./GeorefDialog'), 'GeorefDialog')
 const KartarkivVelger = lazyNamed(() => import('./KartarkivVelger'), 'KartarkivVelger')
 const BakgrunnsutsnittDialog = lazyNamed(
@@ -113,7 +132,17 @@ export interface ImportViewProps {
   person: Person | null
   onEditName: () => void
   onOpen: (id: string) => void
-  onDelete: (id: string) => void
+  /**
+   * Sletter arrangementet: fra enheten, og med `fraServeren` også fra
+   * serveren (i papirkurven), for eieren. Et kort som bare ligger på
+   * serveren, slettes bare der.
+   */
+  onDelete: (id: string, fraServeren: boolean) => Promise<void>
+  /**
+   * Id-ene til arrangementene brukeren eier på serveren, og derfor kan slette
+   * der (`SlettArrangementDialog`). Tom med det felles passordet.
+   */
+  eierPåServeren?: ReadonlySet<string>
   onImport: (fields: {
     title: string
     eventDate: string
@@ -155,6 +184,8 @@ export interface ImportViewProps {
    * kjenner brukeren; med det felles passordet er det ingenting å åpne.
    */
   onInnlogging?: () => void
+  /** Åpner klubbprofilen. Bare med det felles passordet; ellers står den under «Innlogging». */
+  onKlubbprofil?: () => void
   /** Personvernerklæringen på serveren, når serveren svarer. */
   personvernUrl?: string
   /** Sida med lisensen (AGPL) og kildekoden, `/kildekode` på serveren. */
@@ -182,6 +213,10 @@ export interface ImportViewProps {
    * det. `n` skiller to valg av samme kart, som `Slipp.id`.
    */
   brukArkivkart?: { id: string; n: number } | null
+  /** Treningsbiblioteket for klubben (lib/bibliotek.ts). Tomt: ingen bolk. */
+  bibliotek?: Bibliotektrening[]
+  /** Serveren, til lenkene i biblioteket. */
+  serverUrl?: string
 }
 
 const MÅNEDER = [
@@ -200,6 +235,24 @@ const MÅNEDER = [
 ]
 
 /** Dagens dato som `ÅÅÅÅ-MM-DD` i lokal tid, til skille mellom kommende og tidligere løp. */
+/** Et kort i lista på startsida: et arrangement på enheten eller på serveren. */
+type Startkort = Startoppføring & { id: string } & (
+    | { kilde: 'enhet'; e: StoredEvent }
+    | { kilde: 'server'; fjernt: MittArrangement }
+  )
+
+/** Valget over lista huskes på enheten. */
+const STARTFILTER_NØKKEL = 'startside.filter'
+
+function lesStartfilter(): Startfilter {
+  try {
+    const v = localStorage.getItem(STARTFILTER_NØKKEL)
+    return STARTFILTER.some((f) => f.id === v) ? (v as Startfilter) : 'alle'
+  } catch {
+    return 'alle'
+  }
+}
+
 function dagensIso(): string {
   const d = new Date()
   const år = d.getFullYear()
@@ -483,6 +536,8 @@ interface ValgtLøypefil {
   buffer: ArrayBuffer
 }
 
+const INGEN_EIDE: ReadonlySet<string> = new Set()
+
 type ÅpenDialog = 'moduler' | 'nytt' | 'blimed' | null
 
 export function ImportView({
@@ -497,8 +552,10 @@ export function ImportView({
   onImport,
   onBliMed,
   påServeren = [],
+  eierPåServeren = INGEN_EIDE,
   innlogget = false,
   onInnlogging,
+  onKlubbprofil,
   personvernUrl,
   kildekodeUrl,
   sisteVisning = null,
@@ -511,6 +568,8 @@ export function ImportView({
   onHentFraKartarkiv,
   onKartarkiv,
   brukArkivkart = null,
+  bibliotek = [],
+  serverUrl,
 }: ImportViewProps) {
   /**
    * Hvor et arrangement som venter på kart, er opprettet: i arrangørsystemet når
@@ -519,6 +578,10 @@ export function ImportView({
   const opprettetI = useArrangørsystem() ? 'i arrangørsystemet' : 'på serveren'
   const [åpenDialog, setÅpenDialog] = useState<ÅpenDialog>(() =>
     venter ? 'nytt' : null,
+  )
+  /** Arrangementet `SlettArrangementDialog` spør om. */
+  const [slettes, setSlettes] = useState<{ id: string; tittel: string; påEnheten: boolean } | null>(
+    null,
   )
   const [course, setCourse] = useState<ValgtLøypefil | null>(null)
   const [map, setMap] = useState<{
@@ -1048,23 +1111,77 @@ export function ImportView({
       ? `Løypefila viser til ${listeOpp(kartfiler)}. Sjekk at du valgte riktig kart.`
       : null
 
-  // Del opp lagrede løp i kommende (nærmeste først) og tidligere (nyeste først).
-  const { kommende, tidligere, kart } = useMemo(() => {
-    const iDag = dagensIso()
-    const kom: StoredEvent[] = []
-    const tidl: StoredEvent[] = []
-    // Kart uten løp har ingen dato, og står for seg, sist endret først.
-    const kart: StoredEvent[] = []
-    for (const e of existing) {
-      if (e.kartprosjekt) kart.push(e)
-      else if (!e.eventDate || e.eventDate >= iDag) kom.push(e)
-      else tidl.push(e)
+  /**
+   * Arrangementene på enheten og dem på serveren i én liste, delt etter slag
+   * og tid (lib/startliste.ts), ikke etter hvor de ligger.
+   */
+  const startliste = useMemo<Startkort[]>(
+    () => [
+      ...existing.map(
+        (e): Startkort => ({
+          kilde: 'enhet',
+          id: e.id,
+          title: e.title,
+          eventDate: e.eventDate,
+          updatedAt: e.updatedAt,
+          slag: slagFor(e),
+          ...(e.serie ? { serie: e.serie } : {}),
+          e,
+        }),
+      ),
+      ...påServeren.map(
+        (fjernt): Startkort => ({
+          kilde: 'server',
+          id: `server:${fjernt.id}`,
+          title: fjernt.title,
+          eventDate: fjernt.eventDate,
+          updatedAt: fjernt.updatedAt,
+          slag: fjernt.trening ? 'trening' : 'løp',
+          ...(fjernt.serie ? { serie: fjernt.serie } : {}),
+          fjernt,
+        }),
+      ),
+    ],
+    [existing, påServeren],
+  )
+  const [startfilter, setStartfilter] = useState<Startfilter>(lesStartfilter)
+  const [startsøk, setStartsøk] = useState('')
+  const antallSlag = useMemo(() => tellSlag(startliste), [startliste])
+  /** Slagene det finnes noe av; valget står bare når det er mer enn ett. */
+  const slagIBruk = STARTFILTER.filter((f) => f.id !== 'alle' && antallSlag[f.id] > 0)
+  // Et valg uten noe i (alt av slaget er slettet) gir hele lista igjen.
+  const filter: Startfilter =
+    startfilter !== 'alle' && antallSlag[startfilter] === 0 ? 'alle' : startfilter
+  const velgStartfilter = (f: Startfilter) => {
+    setStartfilter(f)
+    try {
+      localStorage.setItem(STARTFILTER_NØKKEL, f)
+    } catch {
+      // Privat modus: valget gjelder bare til sida lastes på nytt.
     }
-    kom.sort((a, b) => a.eventDate.localeCompare(b.eventDate))
-    tidl.sort((a, b) => b.eventDate.localeCompare(a.eventDate))
-    kart.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
-    return { kommende: kom, tidligere: tidl, kart }
-  }, [existing])
+  }
+  const visStartverktøy = startliste.length >= VERKTØY_FRA
+  const søker = visStartverktøy && startsøk.trim() !== ''
+  const grupper = useMemo(() => {
+    const iDag = dagensIso()
+    return grupperStartliste(
+      samleSerier(silStartliste(startliste, filter, visStartverktøy ? startsøk : ''), iDag),
+      iDag,
+    )
+  }, [startliste, filter, startsøk, visStartverktøy])
+  /** Seriene som er åpnet på startsida, på navnet med små bokstaver. */
+  const [åpneSerier, setÅpneSerier] = useState<ReadonlySet<string>>(() => new Set())
+  const vekslSerie = (navn: string) =>
+    setÅpneSerier((før) => {
+      const neste = new Set(før)
+      const n = navn.toLocaleLowerCase('nb')
+      if (neste.has(n)) neste.delete(n)
+      else neste.add(n)
+      return neste
+    })
+  const antallTidligere = grupper.tidligere.reduce((n, å) => n + å.liste.length, 0)
+  const antallVist =
+    grupper.uka.length + grupper.kommende.length + antallTidligere + grupper.kart.length
 
   /** Statuslinja per løp på enheten, lest av statusene der. Se lib/lopsstatus.ts. */
   const [statusPerLøp, setStatusPerLøp] = useState<ReadonlyMap<string, Løpsstatus>>(
@@ -1120,6 +1237,148 @@ export function ImportView({
     setÅpenDialog(null)
   }
 
+  const rendrKort = (k: Startkort | Seriekort<Startkort>, erTidligere: boolean) =>
+    erSeriekort(k)
+      ? rendrSeriekort(k, erTidligere)
+      : k.kilde === 'enhet'
+        ? rendrLøpskort(k.e, erTidligere)
+        : rendrServerkort(k.fjernt, erTidligere)
+
+  /**
+   * Flere arrangementer i samme serie (lib/serie.ts) som ett kort. Et trykk
+   * legger arrangementene ut under det, over hele bredden.
+   */
+  const rendrSeriekort = (s: Seriekort<Startkort>, erTidligere: boolean) => {
+    const iDag = dagensIso()
+    const åpen = søker || åpneSerier.has(s.title.toLocaleLowerCase('nb'))
+    const kommer = s.medlemmer.filter((m) => m.eventDate && m.eventDate >= iDag).length
+    return (
+      <Fragment key={`serie:${s.title}`}>
+        <div className={`lopskort seriekort ${erTidligere ? 'tidligere' : ''} ${åpen ? 'apen' : ''}`}>
+          <button
+            type="button"
+            className="lopskort-apne"
+            aria-expanded={åpen}
+            onClick={() => vekslSerie(s.title)}
+          >
+            <span className="lopskort-dato" aria-hidden="true">
+              <Folder />
+            </span>
+            <span className="lopskort-info">
+              <strong className="lopskort-tittel">{s.title}</strong>
+              <span className="lopskort-meta">
+                <span>{s.medlemmer.length} arrangementer</span>
+                {s.fra && (
+                  <>
+                    <span>·</span>
+                    <span>{s.fra === s.til ? s.fra : `${s.fra} – ${s.til}`}</span>
+                  </>
+                )}
+                {kommer > 0 && kommer < s.medlemmer.length && (
+                  <>
+                    <span>·</span>
+                    <span>{kommer} igjen</span>
+                  </>
+                )}
+              </span>
+            </span>
+            <ChevronRight className="lopskort-pil seriepil" aria-hidden="true" />
+          </button>
+        </div>
+        {åpen && (
+          <div className="seriemedlemmer" role="group" aria-label={s.title}>
+            <div className="lopsgrid">
+              {s.medlemmer.map((m) =>
+                rendrKort(m, erTidligere || (m.eventDate !== '' && m.eventDate < iDag)),
+              )}
+            </div>
+          </div>
+        )}
+      </Fragment>
+    )
+  }
+
+  /** Et arrangement brukeren har tilgang til på serveren, som ikke ligger på enheten. */
+  const rendrServerkort = (fjernt: MittArrangement, erTidligere: boolean) => {
+    const brikke = datoBrikke(fjernt.eventDate)
+    const linje = fjernt.status ? statuslinje(fjernt.status, fjernt.eventDate, dagensIso()) : null
+    const henterDette = hentesFra?.id === fjernt.id
+    const andel = henterDette ? hentesFra.framdrift.andel : null
+    return (
+      <div
+        key={`server:${fjernt.id}`}
+        className={`lopskort serverkort ${erTidligere ? 'tidligere' : ''}`}
+      >
+        <button
+          type="button"
+          className="lopskort-apne"
+          disabled={hentesFra !== null}
+          title="Hentes fra serveren når du åpner det"
+          onClick={() => void hentFraServeren(fjernt)}
+        >
+          <span className="lopskort-dato" aria-hidden="true">
+            {brikke ? (
+              <>
+                <strong>{brikke.dag}</strong>
+                <span>{brikke.mnd}</span>
+                {brikke.år && <small>{brikke.år}</small>}
+              </>
+            ) : (
+              <span>—</span>
+            )}
+          </span>
+          <span className="lopskort-info">
+            <strong className="lopskort-tittel">{fjernt.title}</strong>
+            <span className="lopskort-meta">
+              {henterDette ? (
+                <span>
+                  {hentesFra.framdrift.steg}
+                  {andel !== null ? ` ${Math.round(andel * 100)} %` : ''}
+                </span>
+              ) : (
+                <>
+                  <span>{fjernt.eventDate}</span>
+                  {fjernt.trening && (
+                    <>
+                      <span>·</span>
+                      <span>trening</span>
+                    </>
+                  )}
+                  <span>·</span>
+                  <span>{NIVÅNAVN[fjernt.nivå].toLowerCase()}</span>
+                  {!fjernt.delt && (
+                    <>
+                      <span>·</span>
+                      <span>ikke delt</span>
+                    </>
+                  )}
+                  <span className="lopskort-merke fjernt" title="Ikke hentet til denne enheten">
+                    <CloudDownload aria-hidden="true" />
+                    <span>På serveren</span>
+                  </span>
+                </>
+              )}
+            </span>
+            {linje && !henterDette && <Statuslinja linje={linje} />}
+          </span>
+          <CloudDownload className="lopskort-pil" aria-hidden="true" />
+        </button>
+        {eierPåServeren.has(fjernt.id) && (
+          <button
+            type="button"
+            className="lopskort-slett"
+            aria-label={`Slett ${fjernt.title}`}
+            title={`Slett ${fjernt.title} fra serveren`}
+            disabled={hentesFra !== null}
+            onClick={() => setSlettes({ id: fjernt.id, tittel: fjernt.title, påEnheten: false })}
+          >
+            <Trash2 aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    )
+  }
+
   const rendrLøpskort = (e: StoredEvent, erTidligere: boolean) => {
     const brikke = datoBrikke(e.eventDate)
     const status = statusPerLøp.get(e.id)
@@ -1154,6 +1413,12 @@ export function ImportView({
                   <span>{e.eventDate}</span>
                   <span>·</span>
                   <span>{e.controlCount} poster</span>
+                  {slagFor(e) === 'trening' && (
+                    <>
+                      <span>·</span>
+                      <span>trening</span>
+                    </>
+                  )}
                 </>
               )}
               {e.shareCode ? (
@@ -1177,9 +1442,7 @@ export function ImportView({
           className="lopskort-slett"
           aria-label={`Slett ${e.title}`}
           title={`Slett ${e.title}`}
-          onClick={() => {
-            if (confirm(`Slette «${e.title}» med all status?`)) onDelete(e.id)
-          }}
+          onClick={() => setSlettes({ id: e.id, tittel: e.title, påEnheten: true })}
         >
           <Trash2 aria-hidden="true" />
         </button>
@@ -1224,6 +1487,18 @@ export function ImportView({
 
   return (
     <div className="startside">
+      {slettes && (
+        <SlettArrangementDialog
+          tittel={slettes.tittel}
+          påEnheten={slettes.påEnheten}
+          kanSletteFraServeren={eierPåServeren.has(slettes.id)}
+          onAvbryt={() => setSlettes(null)}
+          onSlett={async (fraServeren) => {
+            await onDelete(slettes.id, fraServeren)
+            setSlettes(null)
+          }}
+        />
+      )}
       <div className="startside-innhold">
         <Installforslag />
 
@@ -1392,47 +1667,105 @@ export function ImportView({
           </>
         )}
 
-        {/* Lagrede løp på enheten */}
-        {kommende.length + tidligere.length > 0 && (
-          <section className="start-seksjon" aria-labelledby="lagrede-tittel">
-            {kommende.length > 0 && tidligere.length > 0 ? (
-              <>
-                <h2 id="lagrede-tittel" className="start-seksjon-tittel">
-                  Kommende løp
-                </h2>
-                <div className="lopsgrid">
-                  {kommende.map((e) => rendrLøpskort(e, false))}
-                </div>
+        {/* Arrangementene: på enheten og på serveren, delt etter slag og tid. */}
+        {startliste.length > 0 && (
+          <section className="start-seksjon start-arrangementer" aria-labelledby="lagrede-tittel">
+            <div className="start-seksjon-hode">
+              <h2 id="lagrede-tittel" className="start-seksjon-tittel">
+                Dine arrangementer
+              </h2>
+            </div>
+            {visStartverktøy && (
+              <div className="start-verktoy" data-omvisning="startfilter">
+                {slagIBruk.length > 1 && (
+                  <div className="start-filter" role="group" aria-label="Vis">
+                    {STARTFILTER.filter((f) => f.id === 'alle' || antallSlag[f.id] > 0).map(
+                      (f) => (
+                        <button
+                          key={f.id}
+                          type="button"
+                          aria-pressed={filter === f.id}
+                          className={filter === f.id ? 'valgt' : undefined}
+                          onClick={() => velgStartfilter(f.id)}
+                        >
+                          {f.navn}
+                          <small>{f.id === 'alle' ? startliste.length : antallSlag[f.id]}</small>
+                        </button>
+                      ),
+                    )}
+                  </div>
+                )}
+                <label className="start-sok">
+                  <Search aria-hidden="true" />
+                  <input
+                    type="search"
+                    value={startsøk}
+                    placeholder="Søk på navn eller år"
+                    aria-label="Søk i arrangementene"
+                    onChange={(ev) => setStartsøk(ev.target.value)}
+                  />
+                </label>
+              </div>
+            )}
 
-                <h2 className="start-seksjon-tittel start-seksjon-undertittel">
-                  Tidligere løp
-                </h2>
-                <div className="lopsgrid">
-                  {tidligere.map((e) => rendrLøpskort(e, true))}
-                </div>
-              </>
-            ) : (
+            {antallVist === 0 && (
+              <p className="start-seksjon-hjelp">
+                {søker ? `Ingen arrangementer passer «${startsøk.trim()}».` : 'Ingen å vise.'}
+              </p>
+            )}
+
+            {grupper.uka.length > 0 && (
               <>
-                <h2 id="lagrede-tittel" className="start-seksjon-tittel">
-                  Dine løp
-                </h2>
-                <div className="lopsgrid">
-                  {kommende.map((e) => rendrLøpskort(e, false))}
-                  {tidligere.map((e) => rendrLøpskort(e, true))}
-                </div>
+                <h3 className="start-gruppe-tittel">Denne uka</h3>
+                <div className="lopsgrid">{grupper.uka.map((k) => rendrKort(k, false))}</div>
               </>
             )}
+            {grupper.kommende.length > 0 && (
+              <>
+                <h3 className="start-gruppe-tittel">Kommende</h3>
+                <div className="lopsgrid">{grupper.kommende.map((k) => rendrKort(k, false))}</div>
+              </>
+            )}
+            {antallTidligere > 0 &&
+              (antallTidligere >= ÅR_FRA && grupper.tidligere.length > 1 ? (
+                <>
+                  <h3 className="start-gruppe-tittel">Tidligere</h3>
+                  {grupper.tidligere.map((å, i) => (
+                    <details
+                      key={`${å.år}:${søker}`}
+                      className="start-ar"
+                      open={søker || i === 0}
+                    >
+                      <summary>
+                        {å.år}
+                        <small>{å.liste.length}</small>
+                      </summary>
+                      <div className="lopsgrid">{å.liste.map((k) => rendrKort(k, true))}</div>
+                    </details>
+                  ))}
+                </>
+              ) : (
+                <>
+                  <h3 className="start-gruppe-tittel">Tidligere</h3>
+                  <div className="lopsgrid">
+                    {grupper.tidligere.flatMap((å) => å.liste).map((k) => rendrKort(k, true))}
+                  </div>
+                </>
+              ))}
+            {/* Kart uten løp: rettes, georefereres og sammenlignes i Kart. */}
+            {grupper.kart.length > 0 && (
+              <>
+                <h3 className="start-gruppe-tittel">Kart uten løp</h3>
+                <div className="lopsgrid">{grupper.kart.map((k) => rendrKort(k, false))}</div>
+              </>
+            )}
+            {fjernfeil && <p className="feil">{fjernfeil}</p>}
           </section>
         )}
 
-        {/* Kart uten løp: rettes, georefereres og sammenlignes i Kart. */}
-        {kart.length > 0 && (
-          <section className="start-seksjon" aria-labelledby="kart-tittel">
-            <h2 id="kart-tittel" className="start-seksjon-tittel">
-              Kart uten løp
-            </h2>
-            <div className="lopsgrid">{kart.map((e) => rendrLøpskort(e, false))}</div>
-          </section>
+        {/* Treningene klubben har lagt ut, til å skrive ut og løpe med klokka. */}
+        {serverUrl && bibliotek.length > 0 && (
+          <Treningsbibliotek treninger={bibliotek} serverUrl={serverUrl} />
         )}
 
         {/* Kartarkivet på tjenesten: de nyeste kartene, klare til et nytt løp. */}
@@ -1511,80 +1844,6 @@ export function ImportView({
           </section>
         )}
 
-        {/* Løp på serveren som brukeren har tilgang til, men ikke har hentet ennå */}
-        {påServeren.length > 0 && (
-          <section className="start-seksjon" aria-labelledby="server-tittel">
-            <h2 id="server-tittel" className="start-seksjon-tittel">
-              På serveren
-            </h2>
-            <p className="start-seksjon-hjelp">
-              Arrangementer du har tilgang til, som ikke ligger på denne
-              enheten. Kartet og løypene hentes når du åpner dem.
-            </p>
-            <div className="lopsgrid">
-              {påServeren.map((fjernt) => {
-                const brikke = datoBrikke(fjernt.eventDate)
-                const linje = fjernt.status
-                  ? statuslinje(fjernt.status, fjernt.eventDate, dagensIso())
-                  : null
-                const henterDette = hentesFra?.id === fjernt.id
-                const andel = henterDette ? hentesFra.framdrift.andel : null
-                return (
-                  <div key={fjernt.id} className="lopskort serverkort">
-                    <button
-                      type="button"
-                      className="lopskort-apne"
-                      disabled={hentesFra !== null}
-                      onClick={() => void hentFraServeren(fjernt)}
-                    >
-                      <span className="lopskort-dato" aria-hidden="true">
-                        {brikke ? (
-                          <>
-                            <strong>{brikke.dag}</strong>
-                            <span>{brikke.mnd}</span>
-                            {brikke.år && <small>{brikke.år}</small>}
-                          </>
-                        ) : (
-                          <span>—</span>
-                        )}
-                      </span>
-                      <span className="lopskort-info">
-                        <strong className="lopskort-tittel">{fjernt.title}</strong>
-                        <span className="lopskort-meta">
-                          {henterDette ? (
-                            <span>
-                              {hentesFra.framdrift.steg}
-                              {andel !== null ? ` ${Math.round(andel * 100)} %` : ''}
-                            </span>
-                          ) : (
-                            <>
-                              <span>{fjernt.eventDate}</span>
-                              <span>·</span>
-                              <span>{NIVÅNAVN[fjernt.nivå].toLowerCase()}</span>
-                              {!fjernt.delt && (
-                                <>
-                                  <span>·</span>
-                                  <span>ikke delt</span>
-                                </>
-                              )}
-                            </>
-                          )}
-                        </span>
-                        {linje && !henterDette && <Statuslinja linje={linje} />}
-                      </span>
-                      <CloudDownload
-                        className="lopskort-pil"
-                        aria-hidden="true"
-                      />
-                    </button>
-                  </div>
-                )
-              })}
-            </div>
-            {fjernfeil && <p className="feil">{fjernfeil}</p>}
-          </section>
-        )}
-
         {/* Kompakt hjelpelinje for tilbakevendende brukere */}
         {!førstegang && onHjelp && (
           <section className="start-hjelpelinje">
@@ -1613,6 +1872,11 @@ export function ImportView({
           {onInnlogging && (
             <button type="button" onClick={onInnlogging}>
               Innlogging
+            </button>
+          )}
+          {onKlubbprofil && (
+            <button type="button" onClick={onKlubbprofil}>
+              Klubbprofil
             </button>
           )}
           {personvernUrl && (
@@ -2309,7 +2573,7 @@ function arkivkortMeta(k: Arkivkart): string {
   const år = i?.revidert?.trim() || i?.utgitt?.trim()
   const ekv = ekvidistanseTekst(i?.ekvidistanse)
   // Eieren av andre klubbers kart står for seg under navnet (`annenKlubb`).
-  const eier = k.bruksavtale ? null : i?.karteier?.trim()
+  const eier = k.annenEier ? null : i?.karteier?.trim()
   const deler = [normnavn(k), år, ekv, eier].filter(Boolean)
   return deler.length > 0 ? deler.join(' · ') : k.filnavn
 }

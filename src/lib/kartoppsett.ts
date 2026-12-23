@@ -12,7 +12,9 @@
  * skrives for hånd eller av en språkmodell. Se `KI_INSTRUKS` for hele
  * beskrivelsen.
  */
+import { lesToppfelt } from './toppfelt'
 import { hvittUtenfor, nøkkelhull, objekterIVisningen, type Boks } from './layoutverktoy'
+import { NOTO } from './trykk/skrifter'
 import type { EventData, Kartobjekt, KartobjektArt, Punkt } from './types'
 
 export const OPPSETTFORMAT = 'o-loyper-kartoppsett'
@@ -72,8 +74,16 @@ export interface Oppsettobjekt {
   rute?: number
   kolonner?: number
   bilde?: { format: string; data: string }
+  /** Bilde: kretsens godkjenningsmerke, som `Kartobjekt.godkjenningsmerke`. */
+  godkjenningsmerke?: string
   /** Tekst: hvitt felt under teksten, så stort som teksten blir. */
   hvitBunn?: boolean
+  /** Tekst: krymp skriften når teksten ellers ville gått ut av boksen, og sett den midt i høyden. */
+  krymp?: boolean
+  /** Punktene som følger bredden på feltet øverst til høyre, se `Kartobjekt.toppfelt`. */
+  toppfelt?: number[]
+  /** Tekst: plassen i boksen. Standard er til venstre. */
+  juster?: 'midt' | 'slutt'
   /**
    * Kartvinduet objektet hører til (1 er det første), på et oppsett med
    * `vinduer`. Postbeskrivelsen og plassholdere som `$(CoursePart)` gjelder
@@ -131,7 +141,7 @@ export interface Arkramme {
 
 const STANDARD_RUTE_MM = 6
 
-const ARTER: KartobjektArt[] = ['whiteout', 'tekst', 'bilde', 'linje', 'ramme', 'ellipse', 'beskrivelse']
+const ARTER: KartobjektArt[] = ['whiteout', 'tekst', 'bilde', 'linje', 'ramme', 'ellipse', 'beskrivelse', 'flate']
 /** Navn som er lettere å huske enn Purple Pens. */
 const ALIAS: Record<string, KartobjektArt> = {
   hvitt: 'whiteout',
@@ -243,7 +253,7 @@ function lesObjekt(o: unknown, nr: number): Oppsettobjekt {
     const anker = lesAnker(p.anker, hvorP)
     return { x: tall(p.x, `${hvorP}: x`), y: tall(p.y, `${hvorP}: y`), ...(anker ? { anker } : {}) }
   })
-  const trengs = art === 'beskrivelse' ? 1 : art === 'whiteout' ? 3 : 2
+  const trengs = art === 'beskrivelse' ? 1 : art === 'whiteout' || art === 'flate' ? 3 : 2
   if (punkter.length < trengs) {
     throw new Error(`${hvor} (${art}) trenger minst ${trengs} punkt${trengs > 1 ? 'er' : ''}.`)
   }
@@ -273,7 +283,11 @@ function lesObjekt(o: unknown, nr: number): Oppsettobjekt {
     }
   }
   if (o.dekkUtenfor === true) ut.dekkUtenfor = true
+  const toppfelt = lesToppfelt(o.toppfelt, ut.punkter.length)
+  if (toppfelt) ut.toppfelt = toppfelt
   if (art === 'tekst' && o.hvitBunn === true) ut.hvitBunn = true
+  if (art === 'tekst' && o.krymp === true) ut.krymp = true
+  if (art === 'tekst' && (o.juster === 'midt' || o.juster === 'slutt')) ut.juster = o.juster
   if (o.rute !== undefined) {
     ut.rute = tall(o.rute, `${hvor}: rute`)
     if (ut.rute <= 0) throw new Error(`${hvor}: rute må være større enn null.`)
@@ -281,6 +295,9 @@ function lesObjekt(o: unknown, nr: number): Oppsettobjekt {
   if (o.kolonner !== undefined) ut.kolonner = Math.max(1, Math.round(tall(o.kolonner, `${hvor}: kolonner`)))
   if (erObjekt(o.bilde) && typeof o.bilde.data === 'string') {
     ut.bilde = { format: typeof o.bilde.format === 'string' ? o.bilde.format : 'jpeg', data: o.bilde.data }
+  }
+  if (art === 'bilde' && typeof o.godkjenningsmerke === 'string' && o.godkjenningsmerke) {
+    ut.godkjenningsmerke = o.godkjenningsmerke
   }
   if (art === 'bilde' && !ut.bilde) throw new Error(`${hvor}: bilde uten «bilde.data».`)
   if (o.vindu !== undefined) {
@@ -352,7 +369,7 @@ export function tilKartobjekter(
     if (o.tekst !== undefined) ut.tekst = o.tekst
     if (o.skrift) ut.skrift = { navn: 'Arial', fet: false, kursiv: false, ...o.skrift }
     if (o.farge) ut.farge = o.farge
-    else if (o.art === 'tekst' || o.art === 'linje' || o.art === 'ramme' || o.art === 'ellipse') {
+    else if (o.art === 'tekst' || o.art === 'flate' || o.art === 'linje' || o.art === 'ramme' || o.art === 'ellipse') {
       ut.farge = 'purple'
     }
     if (o.linje) ut.linje = o.linje
@@ -360,7 +377,11 @@ export function tilKartobjekter(
       ut.linje = { slag: 'single', bredde: 0.35 }
     }
     if (o.bilde) ut.bilde = o.bilde
+    if (o.godkjenningsmerke) ut.godkjenningsmerke = o.godkjenningsmerke
+    if (o.toppfelt) ut.toppfelt = o.toppfelt
     if (o.art === 'tekst' && o.hvitBunn) ut.hvitBunn = true
+    if (o.art === 'tekst' && o.krymp) ut.krymp = true
+    if (o.art === 'tekst' && o.juster) ut.juster = o.juster
     return ut
   })
 }
@@ -438,7 +459,11 @@ export function fraKartobjekter(
     return { x: rund(x - a.x), y: rund(y - a.y), anker }
   }
   // En korridor følger terrenget i ett kart, og er ikke en del av arket.
-  const ut: Oppsettobjekt[] = objekter.filter((o) => o.art !== 'korridor').map((o) => {
+  // Tekst langs linje følger som regel noe i kartet, og har ingen plass i
+  // arkmalformatet.
+  const ut: Oppsettobjekt[] = objekter
+    .filter((o) => o.art !== 'korridor' && o.art !== 'filterområde' && o.art !== 'linjetekst')
+    .map((o) => {
     const obj: Oppsettobjekt = { art: o.art, punkter: [] }
     if (o.art === 'beskrivelse') {
       const [a, b] = o.punkter as [Punkt, Punkt]
@@ -456,7 +481,11 @@ export function fraKartobjekter(
     if (o.farge) obj.farge = o.farge
     if (o.linje) obj.linje = { ...o.linje }
     if (o.bilde) obj.bilde = o.bilde
+    if (o.godkjenningsmerke) obj.godkjenningsmerke = o.godkjenningsmerke
+    if (o.toppfelt) obj.toppfelt = o.toppfelt
     if (o.art === 'tekst' && o.hvitBunn) obj.hvitBunn = true
+    if (o.art === 'tekst' && o.krymp) obj.krymp = true
+    if (o.art === 'tekst' && (o.juster === 'midt' || o.juster === 'slutt')) obj.juster = o.juster
     return forenkleAnker(obj)
   })
   return {
@@ -545,7 +574,14 @@ Objektarter ("art"):
   $(MapName), $(MapPublished), $(MapRevised), $(MapContourInterval) og
   $(MapOwner), og $(MapCredits) konstruksjon, synfaring, rentegning og
   revisjon (én linje per slag). "hvitBunn": true legger et hvitt felt under teksten, så
-  stort som teksten blir — tomt blir ingenting.
+  stort som teksten blir — tomt blir ingenting. "krymp": true krymper skriften
+  når teksten ellers ville gått ut av boksen, og setter den midt i høyden.
+  "juster": "midt" eller "slutt" (til høyre) flytter teksten i boksen.
+  "skrift" kan ha "navn": "${NOTO}", som følger med appen;
+  ellers brukes Helvetica. $(MapScale) er målestokk og ekvidistanse kort,
+  $(MapFooter) kartopplysningene til en smal stripe nederst.
+- "flate": en fylt flate i "farge"; punktene er hjørnene, i rekkefølge. Den
+  ligger over hvite felt og under tekst og bilder.
 - "ramme": to motstående hjørner. "linje": {"bredde": strekbredde i mm,
   "slag": "single" eller "dashed", "strek": 2, "mellomrom": 0.5}.
 - "ellipse": to motstående hjørner av boksen rundt, "linje" som for ramme.

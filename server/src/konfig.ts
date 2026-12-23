@@ -73,6 +73,11 @@ export interface Konfig {
    * kan forfalske avsenderadressen. `0` stoler ikke på videresendte hoder.
    */
   antallProxier: number
+  /**
+   * MCP for KI-assistenter (`MCP`), av som standard: `/mcp` og innloggingen
+   * med OAuth, se `mcp/server.ts`. Krever brukere og `SERVER_URL`.
+   */
+  mcp: boolean
 }
 
 /** Et oppsett serveren ikke kan starte med. Meldingen er til verten. */
@@ -183,6 +188,18 @@ export function lesKonfig(miljø: Miljø): { konfig: Konfig; advarsler: string[]
     }
   }
 
+  const mcp = bryter('MCP', tekst(miljø, 'MCP'))
+  if (mcp) {
+    // En assistent kobles til en bruker; det felles passordet har ingen.
+    if (!måter.some((navn) => GIR_BRUKERE.includes(navn))) {
+      throw new Konfigfeil(
+        `MCP trenger en innloggingsmåte som gir brukere. Måter som gir brukere: ${GIR_BRUKERE.join(', ')}.`,
+      )
+    }
+    // Adressen står i nøklene og i det assistenten finner om tjenesten.
+    if (!serverUrl) throw new Konfigfeil('MCP trenger SERVER_URL, adressen tjenesten nås på.')
+  }
+
   let eventorInnlogging: EventorOppsett | undefined
   if (måter.includes('eventor')) {
     try {
@@ -202,10 +219,7 @@ export function lesKonfig(miljø: Miljø): { konfig: Konfig; advarsler: string[]
 
   const eventornøkkel = tekst(miljø, 'EVENTOR_API_KEY')
 
-  // Bryteren het KOK_ARRANGOR før; den godtas fortsatt, med en advarsel.
-  const gammelBryter = tekst(miljø, 'ARRANGORSYSTEM') === undefined ? tekst(miljø, 'KOK_ARRANGOR') : undefined
-  if (gammelBryter !== undefined) advarsler.push('KOK_ARRANGOR heter nå ARRANGORSYSTEM: bytt navnet i .env')
-  const arrangørsystem = bryter('ARRANGORSYSTEM', tekst(miljø, 'ARRANGORSYSTEM') ?? gammelBryter)
+  const arrangørsystem = bryter('ARRANGORSYSTEM', tekst(miljø, 'ARRANGORSYSTEM'))
   if (!arrangørsystem && varselUrl && tekst(miljø, 'VARSEL_HEMMELIGHET')) {
     // Slik var en server koblet til arrangørsystemet satt opp før bryteren fantes.
     // Varslene sendes fortsatt, men resten av koblingen er av til verten slår
@@ -241,6 +255,7 @@ export function lesKonfig(miljø: Miljø): { konfig: Konfig; advarsler: string[]
         fil: tekst(miljø, 'KILDEKODE_FIL') ?? './kildekode.tar.gz',
       },
       antallProxier: antallProxier(tekst(miljø, 'ANTALL_PROXIER')),
+      mcp,
     },
     advarsler,
   }

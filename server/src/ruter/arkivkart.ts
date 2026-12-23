@@ -3,6 +3,7 @@ import {
   type Arkivhjørner,
   type Arkivkartinfo,
   erJpeg,
+  jpegMål,
   lesArkivhjørner,
   lesMmboks,
   MAKS_ARKIVKART_BYTE,
@@ -17,11 +18,21 @@ import {
   type Klokkeløp,
 } from '../../../src/lib/klokkelop.ts'
 import { sporSomGpx } from '../../../src/lib/lopsspor.ts'
-import { HttpFeil, lesJson, send } from '../http.ts'
+import { ENGANGSBILDE_MAKS_PIKSLER, ENGANGSBILDE_MAKS_SIDE } from '../../../src/lib/engangsloype.ts'
+import {
+  type Eksportbilde,
+  erLøypebildeId,
+  erLøypebildemerke,
+  type Løypebildeinfo,
+  MAKS_LØYPEBILDE_BYTE,
+  MAKS_LØYPEBILDER,
+  tilEksportbilde,
+} from '../../../src/lib/loypebilder.ts'
+import { HttpFeil, lesJson, lesKropp, send } from '../http.ts'
 import type { LagretKlokkeløp } from '../klokkelop.ts'
 import type { DelingsArrangement, Store } from '../store.ts'
 import type { Rutekontekst } from '../api.ts'
-import type { Arkivkart } from '../../../src/lib/kartarkiv.ts'
+import { type Arkivkart, type Kartslag, kartslag, normnavn } from '../../../src/lib/kartarkiv.ts'
 
 /** Formen på eksporten. Økes når noe endres som en mottaker ikke tåler. */
 export const EKSPORTVERSJON = 1
@@ -52,6 +63,11 @@ export interface Klokkeløpseksport {
     lengde: number
     poengloep: boolean
     poster: Løpspost[]
+    /**
+     * Løypa tegnet på kartet slik utskriften gjør det, se src/lib/loypebilder.ts.
+     * Bare når appen har lastet det opp; hentes med `…/eksport/loyper/<id>.jpg`.
+     */
+    bilde?: Eksportbilde
     /** Kodene `tider` i et resultat står for, i samme rekkefølge. Slås opp i `poster`. */
     stemplingsposter: string[]
   }[]
@@ -75,7 +91,8 @@ export interface Arrangementseksport {
   tittel: string
   dato: string | null
   kart: Eksportkart | null
-  loyper: { id: string; navn: string; lengde: number; poster: Løpspost[] }[]
+  /** `bilde` som i `Klokkeløpseksport`, hentet med `…/arrangementer/<kode>/loyper/<id>.jpg`. */
+  loyper: { id: string; navn: string; lengde: number; poster: Løpspost[]; bilde?: Eksportbilde }[]
   /**
    * Klokkeløpene i arrangementet der personen har et resultat, kjent på
    * Eventor-ID-en i resultatet (fra klokkeappen eller resultatlista). Sporet
@@ -107,6 +124,24 @@ export interface Kartarkiveksport {
   malestokk: number | null
   /** `[lon, lat]`, som `Arkivkart.omriss`. */
   omriss: [number, number][]
+  /** Normen som tekst (`normnavn`): «ISSprOM 2019-2», eller tomt når den ikke er kjent. */
+  norm: string
+  /** Slaget kartet er (`kartslag`), som farger omrisset i oversiktskartet. */
+  slag: Kartslag
+  /** Kartopplysningene som kan vises fram; tomme felt er utelatt. */
+  kartinfo: {
+    navn?: string
+    utgitt?: string
+    revidert?: string
+    ekvidistanse?: string
+    karteier?: string
+  }
+  /** Kartet eies av en annen klubb (`Arkivkart.annenEier`). */
+  annenEier: boolean
+  /** Id-en til det større kartet dette er et utsnitt av, eller `null`. */
+  utsnittAv: string | null
+  /** Millisekunder. */
+  lagtTil: number
 }
 
 
@@ -117,7 +152,26 @@ export function tilKartarkiveksport(kart: Arkivkart): Kartarkiveksport {
     beskrivelse: kart.beskrivelse,
     malestokk: kart.målestokk,
     omriss: kart.omriss ?? [],
+    norm: normnavn(kart),
+    slag: kartslag(kart),
+    kartinfo: utdragAvKartinfo(kart.kartinfo),
+    annenEier: kart.annenEier,
+    utsnittAv: kart.utsnittAv,
+    lagtTil: kart.lagtTil,
   }
+}
+
+/**
+ * Det av kartopplysningene som hører hjemme i en kartvelger: navn, år,
+ * ekvidistanse og eier. Hvem som har laget kartet og merknadene blir i appen.
+ */
+function utdragAvKartinfo(info: Arkivkart['kartinfo']): Kartarkiveksport['kartinfo'] {
+  const ut: Kartarkiveksport['kartinfo'] = {}
+  for (const felt of ['navn', 'utgitt', 'revidert', 'ekvidistanse', 'karteier'] as const) {
+    const v = info?.[felt]?.trim()
+    if (v) ut[felt] = v
+  }
+  return ut
 }
 
 const likeNavn = (a: string, b: string) =>
@@ -175,6 +229,8 @@ export function byggKlokkeløpseksport(
     harSpor: (resultatId: string) => boolean
     kanSes: boolean
     kart: Arkivkartinfo | null
+    /** Løypebildene til arrangementet, etter løype. */
+    bilder?: Map<string, Løypebildeinfo>
   },
 ): Klokkeløpseksport {
   return {
@@ -194,6 +250,7 @@ export function byggKlokkeløpseksport(
       poengloep: erPoengløp(l),
       poster: l.poster,
       stemplingsposter: stemplingsposter(l).map((p) => p[0]),
+      ...medBilde(felt.bilder, l.id),
     })),
     resultater: felt.resultater.map((r) => ({
       id: r.id,
@@ -208,6 +265,12 @@ export function byggKlokkeløpseksport(
   }
 }
 
+/** `{ bilde }` når løypa har et løypebilde, ellers ingenting: feltet er valgfritt. */
+function medBilde(bilder: Map<string, Løypebildeinfo> | undefined, id: string): { bilde?: Eksportbilde } {
+  const bilde = tilEksportbilde(bilder?.get(id))
+  return bilde ? { bilde } : {}
+}
+
 /**
  * Løypene i versjonen som er i bruk (den IOF XML-fila gir), med postene i
  * WGS84 regnet med hjørnene til arkivkartet. Serveren har ikke kartfilas
@@ -217,6 +280,7 @@ export function arrangementsløyper(
   store: Pick<Store, 'finnRevisjon'>,
   arrangement: DelingsArrangement,
   kart: Arkivkartinfo | null,
+  bilder?: Map<string, Løypebildeinfo>,
 ): Arrangementseksport['loyper'] {
   if (!kart || !arrangement.courseRevId) return []
   const revisjon = store.finnRevisjon(arrangement.courseRevId)
@@ -225,7 +289,7 @@ export function arrangementsløyper(
   const tilWgs84 = (x: number, y: number) => mmTilWgs84(kart, x, y)
   return courses.flatMap((c) => {
     const l = byggLøpsløype(c, controls, new Map(), tilWgs84)
-    return l ? [{ id: l.id, navn: l.navn, lengde: l.lengde, poster: l.poster }] : []
+    return l ? [{ id: l.id, navn: l.navn, lengde: l.lengde, poster: l.poster, ...medBilde(bilder, l.id) }] : []
   })
 }
 
@@ -300,7 +364,73 @@ export function arkivkartruter(k: Rutekontekst) {
     send(res, 200, { fv: info.fv })
   })
 
+  // --- Løypebildene ------------------------------------------------------------
+  //
+  // Se src/lib/loypebilder.ts. Appen spør først hvilke merker serveren har,
+  // og laster bare opp løypene der merket er et annet.
+
+  /** `{ loyper: { <løype>: <merke> } }` for bildene serveren har. */
+  lukket('GET', '/api/events/:kode/loypebilder', ({ res, params }) => {
+    const arrangement = krev(params.kode)
+    const loyper: Record<string, string> = {}
+    for (const [id, b] of store.hentLøypebilder(arrangement.id)) loyper[id] = b.fv
+    send(res, 200, { loyper }, { 'cache-control': 'no-store' })
+  })
+
+  /**
+   * Bildet av én løype: JPEG rett i kroppen, med merket og hjørnene
+   * (`{ nw, ne, se, sw }`, [lat, lon], JSON) i adressen. Størrelsen leses av
+   * fila. Erstatter et bilde av samme løype.
+   */
+  lukket('PUT', '/api/events/:kode/loypebilder/:loype', async ({ req, res, params, url }) => {
+    const arrangement = krev(params.kode)
+    if (!erLøypebildeId(params.loype)) throw new HttpFeil(400, 'Ugyldig løype.', 'ugyldig-loype')
+    const fv = url.searchParams.get('fv')
+    if (!erLøypebildemerke(fv)) throw new HttpFeil(400, 'Ugyldig merke.', 'ugyldig-merke')
+    let hjørner = null
+    try {
+      hjørner = lesArkivhjørner(JSON.parse(url.searchParams.get('hjorner') ?? ''))
+    } catch {
+      // Avvist under.
+    }
+    if (!hjørner) throw new HttpFeil(400, 'Ugyldige hjørner.', 'ugyldige-hjorner')
+    const type = String(req.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase()
+    if (type !== 'image/jpeg') throw new HttpFeil(415, 'Bildet må være et JPEG.', 'ikke-jpeg')
+    const oppgitt = Number(req.headers['content-length'])
+    if (Number.isFinite(oppgitt) && oppgitt > MAKS_LØYPEBILDE_BYTE) {
+      throw new HttpFeil(413, 'Bildet er for stort.', 'for-stort')
+    }
+    const jpeg = await lesKropp(req, MAKS_LØYPEBILDE_BYTE)
+    const mål = jpegMål(jpeg)
+    if (!mål) throw new HttpFeil(400, 'Bildet er ikke et JPEG som kan leses.', 'ikke-jpeg')
+    if (
+      mål.bredde > ENGANGSBILDE_MAKS_SIDE ||
+      mål.høyde > ENGANGSBILDE_MAKS_SIDE ||
+      mål.bredde * mål.høyde > ENGANGSBILDE_MAKS_PIKSLER
+    ) {
+      throw new HttpFeil(400, 'Bildet har for mange piksler.', 'for-stort')
+    }
+    const info = { fv, bredde: mål.bredde, høyde: mål.høyde, hjørner }
+    if (!store.skrivLøypebilde(arrangement.id, params.loype, info, jpeg, MAKS_LØYPEBILDER)) {
+      throw new HttpFeil(400, `Det kan høyst være ${MAKS_LØYPEBILDER} løypebilder.`, 'for-mange-bilder')
+    }
+    send(res, 200, { fv, bredde: mål.bredde, hoyde: mål.høyde }, { 'cache-control': 'no-store' })
+  })
+
+  /** Sletter bildet av en løype som ikke finnes lenger. Også et som ikke finnes. */
+  lukket('DELETE', '/api/events/:kode/loypebilder/:loype', ({ res, params }) => {
+    const arrangement = krev(params.kode)
+    if (erLøypebildeId(params.loype)) store.slettLøypebilde(arrangement.id, params.loype)
+    res.writeHead(204, { 'cache-control': 'no-store' }).end()
+  })
+
   type Req = Parameters<typeof spørrer>[0]
+
+  /** Løype-id-en i `<id>.jpg`, eller `null`. */
+  const løypeIFil = (fil: string | undefined): string | null => {
+    const id = /^(.+)\.jpg$/.exec(fil ?? '')?.[1]
+    return erLøypebildeId(id) ? id : null
+  }
 
   const sendJpeg = (req: Req, res: import('node:http').ServerResponse, jpeg: Buffer) => {
     res.writeHead(200, {
@@ -332,6 +462,7 @@ export function arkivkartruter(k: Rutekontekst) {
       harSpor: (id) => løpsspor.harSpor(løp.id, id),
       kanSes: klokkeløp.kanSes(løp),
       kart: store.hentArkivkartinfo(løp.eventId),
+      bilder: store.hentLøypebilder(løp.eventId),
     })
     send(res, 200, eksport, { 'cache-control': 'no-store' }, req)
   })
@@ -340,6 +471,15 @@ export function arkivkartruter(k: Rutekontekst) {
     const løp = løpForTjenesten(req, params.lopskode)
     const jpeg = store.hentArkivkartbilde(løp.eventId)
     if (!jpeg) throw new HttpFeil(404, 'Løpet har ikke noe kart ennå.', 'ingen-arkivkart')
+    sendJpeg(req, res, jpeg)
+  })
+
+  /** Bildet av en løype i løpet (src/lib/loypebilder.ts), som JPEG. */
+  lukket('GET', '/api/klokkelop/:lopskode/eksport/loyper/:fil', ({ req, res, params }) => {
+    const løp = løpForTjenesten(req, params.lopskode)
+    const id = løypeIFil(params.fil)
+    const jpeg = id && løp.løyper.some((l) => l.id === id) ? store.hentLøypebilde(løp.eventId, id) : null
+    if (!jpeg) throw new HttpFeil(404, 'Løypa har ikke noe bilde.', 'ukjent-bilde')
     sendJpeg(req, res, jpeg)
   })
 
@@ -395,7 +535,7 @@ export function arkivkartruter(k: Rutekontekst) {
         tittel: a.title,
         dato: datoFra(a.eventDate),
         kart: tilEksportkart(kart),
-        loyper: arrangementsløyper(store, a, kart),
+        loyper: arrangementsløyper(store, a, kart, store.hentLøypebilder(a.id)),
         klokkelop: egneKlokkeløp(klokkeløp.liste(a.id), params.personId!, navnTil(params.personId!), (l, r) =>
           løpsspor.harSpor(l, r),
         ),
@@ -438,6 +578,20 @@ export function arkivkartruter(k: Rutekontekst) {
       const a = arrangementerFor(params.personId).find((x) => x.shareCode === params.arrangement)
       const jpeg = a ? store.hentArkivkartbilde(a.id) : null
       if (!jpeg) throw new HttpFeil(404, 'Fant ikke kartet.')
+      sendJpeg(req, res, jpeg)
+    },
+  )
+
+  /** Bildet av en løype i arrangementet, med samme krav som arkivkartet. */
+  lukket(
+    'GET',
+    '/api/tjeneste/eventor/:personId/arrangementer/:arrangement/loyper/:fil',
+    ({ req, res, params }) => {
+      krevTjenesten(req)
+      const a = arrangementerFor(params.personId).find((x) => x.shareCode === params.arrangement)
+      const id = løypeIFil(params.fil)
+      const jpeg = a && id ? store.hentLøypebilde(a.id, id) : null
+      if (!jpeg) throw new HttpFeil(404, 'Fant ikke bildet.', 'ukjent-bilde')
       sendJpeg(req, res, jpeg)
     },
   )

@@ -136,6 +136,17 @@ describe('sideinnhold', () => {
 describe('farger som blandes, og bilder', () => {
   const LILLA: Farge = { nummer: -1, navn: 'Lilla', cmyk: [0.35, 0.85, 0, 0], orden: -1, blandes: true }
 
+  it('skriver klubbfarger som RGB, og svart og hvitt som CMYK', () => {
+    const liste = new Tegneliste()
+    const farger: Farge[] = [[1, 0, 0.5, 0.2], [0, 0, 0, 0]].map((cmyk, i) => ({
+      nummer: -10 - i, navn: 'Klubb', cmyk: cmyk as Farge['cmyk'], orden: -10 - i, skjermfarge: true,
+    }))
+    for (const f of farger) liste.strek(f.nummer, [FLYTT, 0, 0, LINJE, 1, 0], 0.35, ENDE_BUTT, HJØRNE_SKÅRET)
+    const sida = sidedeler(liste, farger, side).side.join('')
+    expect(sida).toContain('0 0.8 0.4 rg 0 0.8 0.4 RG\n')
+    expect(sida).toContain('0 0 0 0 k 0 0 0 0 K\n')
+  })
+
   it('tegner en farge som blandes i sin egen gruppe, så den ikke blandes med seg selv', () => {
     const liste = new Tegneliste()
     liste.strek(LILLA.nummer, [FLYTT, 0, 0, LINJE, 1, 0], 0.35, ENDE_BUTT, HJØRNE_SKÅRET)

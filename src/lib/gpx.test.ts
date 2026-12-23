@@ -137,9 +137,9 @@ describe('gpx-dokumentet', () => {
   it('lar tegn som ville brutt xml-en stå trygt', () => {
     const punkter = gpxPunkter([post('31', 0, 0)], new Map(), georef)
     punkter[0].notat = 'stein & "kløft" < 5 m'
-    const gpx = byggGpx(punkter, { ...meta, navn: 'Kløfta & Vestheiene' })
+    const gpx = byggGpx(punkter, { ...meta, navn: 'Kløfta & Heimby' })
     expect(gpx).toContain('<cmt>stein &amp; &quot;kløft&quot; &lt; 5 m</cmt>')
-    expect(gpx).toContain('<name>Kløfta &amp; Vestheiene</name>')
+    expect(gpx).toContain('<name>Kløfta &amp; Heimby</name>')
   })
 
   it('utelater kommentaren når posten ikke har notat', () => {

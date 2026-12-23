@@ -521,7 +521,16 @@ describe('flere løyper på samme ark', () => {
     const ark = samleark({ ark: 'a4', antall: 4, felt: 'liggende' })
     expect(feltstørrelse(ark)).toEqual({ bredde: 148.5, høyde: 105 })
     expect(feltplass(ark, 3)).toEqual({ ark: 0, x: 148.5, y: 0 })
-    expect(samlenavn({ ark: 'a4', antall: 4 })).toBe('4 per A4 (A6-felt)')
+    expect(samlenavn({ ark: 'a4', antall: 4 })).toBe('4 ruter på A4 (A6)')
+    expect(samlenavn({ ark: 'a3', antall: 2 })).toBe('2 ruter på A3 (A4)')
+  })
+
+  it('deler arket i tre, seks og åtte ruter', () => {
+    expect(samleark({ ark: 'a4', antall: 3, felt: 'stående' })).toEqual({ bredde: 297, høyde: 210, kolonner: 3, rader: 1 })
+    expect(samleark({ ark: 'a4', antall: 6, felt: 'liggende' })).toEqual({ bredde: 210, høyde: 297, kolonner: 2, rader: 3 })
+    expect(feltstørrelse(samleark({ ark: 'a4', antall: 8, felt: 'stående' }))).toEqual({ bredde: 74.25, høyde: 105 })
+    expect(samlenavn({ ark: 'a4', antall: 8 })).toBe('8 ruter på A4 (A7)')
+    expect(samlenavn({ ark: 'a4', antall: 3 })).toBe('3 ruter på A4 (99 × 210 mm)')
   })
 
   it('lar feltet gå foran arkvalget, også «tilpasset utsnittet»', () => {
@@ -557,6 +566,53 @@ describe('største målestokk som passer', () => {
   it('gir opp når ingen målestokk er liten nok', () => {
     const v = valg({ målestokk: 5000, felt: { bredde: 30, høyde: 30 } })
     expect(passendeMålestokk(arrangement(), v, PAATRYKK, MÅLESTOKKER)).toBeNull()
+  })
+
+  it('legger ruta midt på løypa når arket i fila ville satt poster utenfor', () => {
+    const område = { minX: -40, minY: -200, maxX: 170, maxY: 97 }
+    const event = arrangement({}, { utskrift: { område, ark: { bredde: 210, høyde: 297 } } })
+    const v = valg({ målestokk: 10000, papir: 'fil' })
+    const midtX = (u: { minX: number; maxX: number }) => (u.minX + u.maxX) / 2
+    const midtY = (u: { minY: number; maxY: number }) => (u.minY + u.maxY) / 2
+    // Et helt ark står der fila har det.
+    expect(midtY(utskriftsoppsett(event, v, PAATRYKK).utsnitt)).toBeCloseTo(-51.5)
+    // I ei rute der løypa ellers falt utenfor, står den midt på.
+    const rute = utskriftsoppsett(event, { ...v, felt }, PAATRYKK)
+    expect(rute.løypaPasser).toBe(true)
+    expect(midtX(rute.utsnitt)).toBeCloseTo(50)
+    // Er det plass der arket i fila står, flyttes ingenting.
+    const stor = utskriftsoppsett(event, { ...v, felt: { bredde: 297, høyde: 420 } }, PAATRYKK)
+    expect(midtY(stor.utsnitt)).toBeCloseTo(-51.5)
+  })
+
+  it('lar et forbudt område for alle løypene verken flytte ruta eller gi advarsel', () => {
+    const område = { minX: 0, minY: -100, maxX: 100, maxY: 160 }
+    const event = arrangement(
+      { symboler: [{ id: 'f', art: 'forbudt-område', punkter: [{ x: 900, y: 900 }, { x: 950, y: 900 }, { x: 950, y: 950 }] }] },
+      { utskrift: { område, ark: { bredde: 210, høyde: 297 } } },
+    )
+    const u = utskriftsoppsett(event, valg({ målestokk: 10000, papir: 'fil', felt }), PAATRYKK)
+    expect(u.løypaPasser).toBe(true)
+    expect((u.utsnitt.minX + u.utsnitt.maxX) / 2).toBeCloseTo(50)
+    // Det samme uten et ark i løypefila.
+    const uten = { ...event, courses: event.courses.map(({ utskrift: _, ...l }) => l) }
+    const v = utskriftsoppsett(uten, valg({ målestokk: 10000, papir: 'a4-stående', felt }), PAATRYKK)
+    expect(v.løypaPasser).toBe(true)
+    expect((v.utsnitt.minX + v.utsnitt.maxX) / 2).toBeCloseTo(50)
+  })
+
+  it('legger ruta midt på draget, som bare har arvet arket til hele løypa', () => {
+    const event = arrangement(
+      { controls: [...POSTER, post('b', 'normal', 300, 0), post('m2', 'finish', 310, 0)] },
+      {
+        controlIds: ['s', 'a', 'b', 'm2'],
+        kartbytter: [{ plass: 2, drag: 'kartbytte' }],
+        utskrift: { område: { minX: 0, minY: -100, maxX: 297, maxY: 110 }, ark: { bredde: 297, høyde: 210 } },
+      },
+    )
+    const u = utskriftsoppsett(event, valg({ målestokk: 10000, papir: 'fil', felt, del: 1 }), PAATRYKK)
+    expect((u.utsnitt.minX + u.utsnitt.maxX) / 2).toBeCloseTo(305)
+    expect(u.løypaPasser).toBe(true)
   })
 
   it('regner hver del ved et kartbytte for seg', () => {

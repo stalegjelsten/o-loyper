@@ -8,6 +8,7 @@
  * (`meta`-lageret i IndexedDB, felles for alle arrangementer), og bildene som
  * alt står på arkene i arrangementet som er åpent.
  */
+import { klubbnordpil } from './nordpil'
 import { getMeta, setMeta } from './db'
 import type { Klubbprofil } from './klubbprofil'
 import { bildetype, lesSvg, svgData } from './svgVektor'
@@ -23,22 +24,26 @@ export interface Logo {
   /** Høyde delt på bredde. */
   forhold: number
   /**
-   * Kretsens godkjenningsmerke (`lib/godkjenningsmerke.ts`): legges ut i sin
-   * egen størrelse, med `Kartobjekt.godkjenningsmerke`. Står aldri i banken.
+   * Kretsens godkjenningsmerke fra klubbprofilen (`lib/godkjenningsmerke.ts`),
+   * med navnet på kretsen: legges ut i sin egen størrelse, med
+   * `Kartobjekt.godkjenningsmerke`. Står aldri i banken.
    */
   godkjenningsmerke?: string
+  /** Godkjenningsmerket: trykkfargen (CMYK), når profilen har satt den. */
+  farge?: string
 }
 
 const NØKKEL = 'logobank'
 /** Banken skal være en håndfull logoer, ikke et bildearkiv. */
 export const MAKS_LOGOER = 40
 
-/** Bildene i klubbprofilen: merket, nordpila og de andre logoene. */
+/** Bildene i klubbprofilen: merket, nordpila og de andre logoene, og nordpila appen tegner i klubbfargene. */
 export function innebygdeLogoer(profil: Klubbprofil | null): Logo[] {
   if (!profil) return []
   const bilder = [
     ...(profil.merke ? [{ id: 'profil-merke', b: profil.merke }] : []),
     ...(profil.nordpil ? [{ id: 'profil-nordpil', b: profil.nordpil }] : []),
+    ...(profil.farger.length > 0 ? [{ id: 'profil-nordpil-farger', b: { ...klubbnordpil(profil), navn: 'Nordpil i klubbfargene' } }] : []),
     ...profil.logoer.map((b, i) => ({ id: `profil-${i}`, b })),
   ]
   return bilder.map(({ id, b }) => ({ id, navn: b.navn, format: b.format, data: b.data, forhold: b.forhold }))
@@ -61,7 +66,7 @@ export function bilderIArrangementet(objekter: readonly Kartobjekt[] | undefined
   const sett = new Set<string>()
   const ut: Logo[] = []
   for (const o of objekter ?? []) {
-    // Godkjenningsmerket tegnes fra merket, ikke fra bildet, og hører ikke hjemme i banken.
+    // Godkjenningsmerket får året når det tegnes, og hører ikke hjemme i banken.
     if (o.art !== 'bilde' || !o.bilde || o.godkjenningsmerke || sett.has(o.bilde.data)) continue
     sett.add(o.bilde.data)
     const [a, b] = o.punkter

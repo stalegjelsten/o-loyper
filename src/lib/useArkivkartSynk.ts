@@ -4,6 +4,7 @@ import { ARKIVKART_KVALITET, arkivområde, type Mmboks } from './arkivkart'
 import { posisjon } from './control'
 import { haversineM, mmToWgs84 } from './geo'
 import { hentArkivkartmerke, sendArkivkart, type ServerConfig } from './server'
+import { iTegnekø } from './tegneko'
 import type { Control, ControlStatus, Georef, Rasterplassering } from './types'
 
 /** Hvor mange meter én kartmillimeter er, målt rundt et punkt i kartet. */
@@ -57,7 +58,7 @@ export function useArkivkartSynk(valg: {
   server: ServerConfig
   /** Delingsnøkkelen, når arrangementet er delt. */
   delingskode: string | undefined
-  /** Om brukeren får føre for laget (retten `felt`). */
+  /** Om brukeren får føre for laget (retten `felt`), og en tjeneste kan hente bildet. */
   kanSkrive: boolean
   georef: Georef | null
   alleControls: Control[]
@@ -111,27 +112,30 @@ export function useArkivkartSynk(valg: {
           return
         }
         if (avbrutt) return
-        const { workerMotor } = await import('./trykk/utskriftMotor')
-        const motor = workerMotor(async () => {
-          const kart = await db.getMap(kartRevId)
-          if (!kart) throw new Error('Fant ikke kartfila for arrangementet.')
-          return kart.buffer
-        }, kartRaster)
-        try {
-          let bilde
+        // Én tegning om gangen, se lib/tegneko.ts.
+        await iTegnekø(async () => {
+          const { workerMotor } = await import('./trykk/utskriftMotor')
+          const motor = workerMotor(async () => {
+            const kart = await db.getMap(kartRevId)
+            if (!kart) throw new Error('Fant ikke kartfila for arrangementet.')
+            return kart.buffer
+          }, kartRaster)
           try {
-            bilde = await motor.arkivkart!(georef, plan.område, ARKIVKART_KVALITET)
-          } catch (feil) {
-            feilet.current = plan.fv
-            console.warn('[arkivkart] ble ikke tegnet:', feil)
-            return
+            let bilde
+            try {
+              bilde = await motor.arkivkart!(georef, plan.område, ARKIVKART_KVALITET)
+            } catch (feil) {
+              feilet.current = plan.fv
+              console.warn('[arkivkart] ble ikke tegnet:', feil)
+              return
+            }
+            const { jpeg, ...info } = bilde
+            await sendArkivkart(server, delingskode, { fv: plan.fv, ...info }, jpeg)
+            sendt.current = nøkkel
+          } finally {
+            motor.avslutt()
           }
-          const { jpeg, ...info } = bilde
-          await sendArkivkart(server, delingskode, { fv: plan.fv, ...info }, jpeg)
-          sendt.current = nøkkel
-        } finally {
-          motor.avslutt()
-        }
+        })
       } catch (feil) {
         // Uten dekning, eller uten tilgang (en gjest). Prøves igjen ved neste synk.
         console.warn('[arkivkart] ble ikke sendt:', feil)

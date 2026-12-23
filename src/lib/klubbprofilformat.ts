@@ -3,11 +3,13 @@
  * serveren kan bruke det (`server/src/klubbprofil.ts`). Resten står i
  * `klubbprofil.ts`.
  */
+import { rensLøypefarge } from './loypefarge.ts'
+
 // Typene står her, og ikke importert fra trykket, så serveren slipper å
 // typesjekke tegnerne (`PaatrykkModus` og `Symbolstørrelser` i kartnorm.ts,
 // `Strekgruppe` i strektynning.ts, `Lilla` i loypeTegner.ts).
 type PaatrykkModus = 'forstørret' | 'utskrift' | 'kart'
-type Strekgruppe = 'terreng' | 'stein' | 'vann' | 'vegetasjon' | 'menneskeskapt'
+export type Strekgruppe = 'terreng' | 'stein' | 'vann' | 'vegetasjon' | 'menneskeskapt'
 type Lilla = 'under' | 'blandet' | 'over'
 interface Symbolstørrelser {
   ring: number
@@ -28,6 +30,16 @@ export interface Profilbilde {
   forhold: number
 }
 
+/**
+ * Kretsens godkjenningsmerke, se `godkjenningsmerke.ts`: en SVG med «{år}» i
+ * teksten der året skal stå. `navn` er kretsen: «Heimby o-krets».
+ */
+export interface Profilmerke extends Profilbilde {
+  format: 'svg'
+  /** Trykkfargen til hele merket som CMYK i andeler («1,0,0,0»). Uten: fargene i SVG-en. */
+  farge?: string
+}
+
 export interface Klubbprofil {
   /** Kort navn foran arkmalene: «HOK A4 stående». */
   kortnavn: string
@@ -39,6 +51,8 @@ export interface Klubbprofil {
   nordpil: Profilbilde | null
   /** Andre bilder til logobanken. */
   logoer: Profilbilde[]
+  /** Godkjenningsmerkene klubben kan legge på et godkjent kart. */
+  godkjenningsmerker: Profilmerke[]
   /**
    * Klubbens egne utskriftsinnstillinger, som oppsettveiviseren tilbyr for en trening eller et nærløp, ved
    * siden av normen, se `lib/trykk/klubbutskrift.ts`.
@@ -67,6 +81,8 @@ export interface Klubbutskrift {
   /** Hvitt omriss rundt postnumrene i normens mm (`Paatrykk.nummeromriss`). */
   nummeromriss?: number
   lilla?: Lilla
+  /** Fargen på løypetrykket som CMYK i andeler («0.35,0.85,0,0»), se `loypefarge.ts`. */
+  løypefarge?: string
   /** Strekforstørrelsen kartets streker tynnes til (`Trykkvalg.strek`), eller `null` for ren forstørrelse. */
   strek: number | null
   /** Gruppene som tynnes. */
@@ -112,6 +128,7 @@ function lesKlubbutskrift(v: unknown): Klubbutskrift | null {
   }
   const strekluft = iIntervall(u.strekluft, 0, 2)
   const nummeromriss = iIntervall(u.nummeromriss, 0, 1)
+  const løypefarge = rensLøypefarge(u.løypefarge)
   const strek = iIntervall(u.strek, 0.5, 4) ?? null
   return {
     navn,
@@ -122,6 +139,7 @@ function lesKlubbutskrift(v: unknown): Klubbutskrift | null {
     ...(strekluft !== undefined ? { strekluft } : {}),
     ...(nummeromriss !== undefined ? { nummeromriss } : {}),
     ...(LILLA.includes(u.lilla as Lilla) ? { lilla: u.lilla as Lilla } : {}),
+    ...(løypefarge ? { løypefarge } : {}),
     strek,
     grupper,
     ...(Object.keys(perGruppe).length > 0 ? { perGruppe } : {}),
@@ -149,6 +167,8 @@ function lesKlubbutskrifter(v: unknown): Klubbutskrift[] {
 
 /** Høyst så mange bilder i `logoer`. */
 export const MAKS_PROFILLOGOER = 20
+/** Høyst så mange godkjenningsmerker. */
+export const MAKS_GODKJENNINGSMERKER = 10
 
 const HEX = /^#[0-9a-f]{6}$/i
 
@@ -159,6 +179,13 @@ function lesBilde(v: unknown): Profilbilde | null {
   if (b.format !== 'svg' && b.format !== 'png' && b.format !== 'jpeg') return null
   if (typeof b.forhold !== 'number' || !(b.forhold > 0) || !Number.isFinite(b.forhold)) return null
   return { navn: b.navn.slice(0, 120), format: b.format, data: b.data, forhold: b.forhold }
+}
+
+function lesMerke(v: unknown): Profilmerke | null {
+  const b = lesBilde(v)
+  if (!b || b.format !== 'svg' || !b.navn.trim()) return null
+  const farge = rensLøypefarge((v as Record<string, unknown>).farge)
+  return { ...b, navn: b.navn.trim(), format: 'svg', ...(farge ? { farge } : {}) }
 }
 
 /** Leser en profil fra serveren eller lageret, og gir `null` når den ikke henger sammen. */
@@ -181,7 +208,51 @@ export function lesKlubbprofil(v: unknown): Klubbprofil | null {
           return b ? [b] : []
         }).slice(0, MAKS_PROFILLOGOER)
       : [],
+    godkjenningsmerker: Array.isArray(p.godkjenningsmerker)
+      ? p.godkjenningsmerker.flatMap((m) => lesMerke(m) ?? []).slice(0, MAKS_GODKJENNINGSMERKER)
+      : [],
     utskrift: lesKlubbutskrifter(p.utskrift),
   }
 }
 
+
+/** Høyst så mye bildedata (base64) i en profil lagret i appen: den huskes i localStorage på hver enhet. */
+export const MAKS_PROFILDATA = 2_000_000
+
+/** Det `GET /api/klubbprofil` gir. */
+export interface Klubbprofilsvar {
+  profil: Klubbprofil | null
+  /** Hvor profilen kommer fra: lagret i appen, eller mappa verten har lagt inn. */
+  kilde: 'app' | 'mappe' | null
+  /** Om det ligger en profil i mappa, som en lagret profil kan byttes tilbake til. */
+  harMappe: boolean
+  /** Om den som spør, kan endre profilen. */
+  kanStyre: boolean
+}
+
+/**
+ * Leser en profil som skal lagres. Der `lesKlubbprofil` hopper over det som
+ * er galt, sier denne fra, så ingenting forsvinner stille.
+ */
+export function lesNyKlubbprofil(v: unknown): Klubbprofil {
+  const profil = lesKlubbprofil(v)
+  if (!profil) throw new Error('Klubbprofilen må ha et kortnavn.')
+  const p = v as Record<string, unknown>
+  const antall = (x: unknown) => (Array.isArray(x) ? x.length : 0)
+  if (antall(p.farger) !== profil.farger.length) throw new Error('Høyst to farger, skrevet som #rrggbb.')
+  if (antall(p.utskrift) !== profil.utskrift.length) {
+    throw new Error(`Utskriftsinnstillingene må ha hvert sitt navn, og det kan være høyst ${MAKS_KLUBBUTSKRIFTER}.`)
+  }
+  if ((p.merke && !profil.merke) || (p.nordpil && !profil.nordpil) || antall(p.logoer) !== profil.logoer.length) {
+    throw new Error('Et av bildene kan ikke leses.')
+  }
+  if (antall(p.godkjenningsmerker) !== profil.godkjenningsmerker.length) {
+    throw new Error(`Godkjenningsmerkene må ha navn og være SVG, og det kan være høyst ${MAKS_GODKJENNINGSMERKER}.`)
+  }
+  const bilder = [profil.merke, profil.nordpil, ...profil.logoer, ...profil.godkjenningsmerker].filter((b): b is Profilbilde => b !== null)
+  if (bilder.some((b) => !/^[A-Za-z0-9+/]+=*$/.test(b.data))) throw new Error('Et av bildene kan ikke leses.')
+  if (bilder.reduce((sum, b) => sum + b.data.length, 0) > MAKS_PROFILDATA) {
+    throw new Error('Bildene i klubbprofilen er for store til sammen. Bruk mindre bilder, eller legg logoer i «Klubbens logoer».')
+  }
+  return profil
+}

@@ -8,7 +8,10 @@ import type { Grunneier } from './grunneiere'
  * Felles for appen og serveren (`server/src/kartarkiv.ts`). Hvert kart har en
  * synlighet: `admin` er bare for administratorene på tjenesten — slik er et
  * nytt kart til verten sier noe annet — og `alle` er for alle som er logget
- * inn (ikke gjester). Arkivet styres av en administrator, som brukerne.
+ * inn (ikke gjester). `privat` er bare for den ene administratoren som satte
+ * det (`privatFor`): et kart hen vil ha for seg selv, som de andre
+ * administratorene verken ser eller kan endre. Arkivet styres av en
+ * administrator, som brukerne.
  *
  * Kartene i arkivet skal være georeferert: omrisset (`omriss`) regnes av
  * georefereringen i fila når kartet legges inn (`lib/kartarkivOmriss.ts`), og
@@ -17,12 +20,25 @@ import type { Grunneier } from './grunneiere'
  * kan ikke deles med andre før fila er byttet med en som er georeferert.
  */
 
-export type Kartsynlighet = 'admin' | 'alle'
+export type Kartsynlighet = 'privat' | 'admin' | 'alle'
 
 export const KARTSYNLIGHETER: { verdi: Kartsynlighet; navn: string }[] = [
+  { verdi: 'privat', navn: 'Bare meg' },
   { verdi: 'admin', navn: 'Bare administratorer' },
   { verdi: 'alle', navn: 'Alle med tilgang til kartarkivet' },
 ]
+
+/** En som har fått et kart i kartarkivet. */
+export interface Kartmottaker {
+  brukerId: string
+  navn: string
+}
+
+/** Et treff når man søker etter noen å gi et kart: en bruker, eller et medlem som ikke har logget inn. */
+export type Mottakertreff = { navn: string } & (
+  | { brukerId: string; eksternId?: undefined }
+  | { eksternId: string; brukerId?: undefined }
+)
 
 export interface Arkivkart {
   id: string
@@ -34,6 +50,31 @@ export interface Arkivkart {
   /** Bytes. */
   størrelse: number
   synlig: Kartsynlighet
+  /**
+   * Bruker-id-en til den ene som ser kartet når det er `privat`, ellers `null`.
+   * Den som setter kartet til privat, blir den.
+   */
+  privatFor: string | null
+  /**
+   * Navnet til den kartet er privat for. Serveren fyller det inn bare for en
+   * superadministrator i superadmin-modus, som ser andres private kart.
+   */
+  privatForNavn?: string
+  /**
+   * Bruker-id-ene til dem som har fått akkurat dette kartet, uansett `synlig`
+   * og uten at de trenger kartarkivet. Bare på serveren: appen får
+   * `mottakere`, `deltMedMeg` og `bareSe` i stedet.
+   */
+  deltMed?: string[]
+  /** De som har fått kartet, med navn. Bare til den som styrer det (`kanStyreKart`). */
+  mottakere?: Kartmottaker[]
+  /** Kartet er gitt til den som spør. */
+  deltMedMeg?: true
+  /**
+   * En administrator som har fått et annet privat kart, ser og bruker det, men
+   * kan ikke endre det.
+   */
+  bareSe?: true
   /** Millisekunder. */
   lagtTil: number
   /** Navnet til den som la det ut. */
@@ -47,7 +88,15 @@ export interface Arkivkart {
    * Fila er en egen fil; dette sier bare hvor den hører hjemme.
    */
   utsnittAv: string | null
-  /** Kartet eies av en annen klubb, og brukes etter en bruksavtale med den. */
+  /**
+   * Kartet eies av en annen klubb enn vår (karteieren). Slike kart står bare
+   * framme bak «Andre klubbers kart» (`components/AndreKlubber.tsx`).
+   */
+  annenEier: boolean
+  /**
+   * Klubben har en bruksavtale med eieren som lar oss bruke kartet, kanskje
+   * under visse vilkår (de står i `merknader`). Gjelder bare når `annenEier`.
+   */
   bruksavtale: boolean
   /** Fritekst om kartet: avtalen, kontaktperson, hva som er nytt … */
   merknader: string
@@ -71,13 +120,49 @@ export interface Arkivkart {
 }
 
 /**
- * Karteieren til et kart en annen klubb eier (`bruksavtale`), til å skrive
+ * Karteieren til et kart en annen klubb eier (`annenEier`), til å skrive
  * under navnet i oversiktskartet, velgeren og kortene på startsida; «Annen
  * klubb» når eieren ikke er fylt inn, og `null` for klubbens egne kart.
  */
-export function annenKlubb(k: Pick<Arkivkart, 'bruksavtale' | 'kartinfo'>): string | null {
-  if (!k.bruksavtale) return null
+export function annenKlubb(k: Pick<Arkivkart, 'annenEier' | 'kartinfo'>): string | null {
+  if (!k.annenEier) return null
   return k.kartinfo?.karteier?.trim() || 'Annen klubb'
+}
+
+/** Navnet på klubben selv, fra klubbprofilen: det fulle navnet, ellers kortnavnet. */
+export function egetKlubbnavn(
+  profil: { navn: string | null; kortnavn: string } | null | undefined,
+): string | null {
+  return profil?.navn?.trim() || profil?.kortnavn?.trim() || null
+}
+
+/** Et klubbnavn til å sammenligne: små bokstaver, «orienteringsklubb» som «ok» og så videre. */
+function klubbnøkkel(navn: string): string {
+  return navn
+    .toLocaleLowerCase('nb')
+    .replace(/[.,]/g, ' ')
+    .replace(/\borienteringsklubb\b/g, 'ok')
+    .replace(/\borienteringslag\b/g, 'ol')
+    .replace(/\bidrettslag\b/g, 'il')
+    .replace(/\bidrettsklubb\b/g, 'ik')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/**
+ * Om karteieren er klubben selv (det fulle navnet eller kortnavnet i
+ * klubbprofilen), eller `null` når det ikke kan sies: uten karteier eller
+ * uten profil. Skjemaet i kartarkivet krysser av for «annen klubb» av det.
+ */
+export function erEgenKlubb(
+  karteier: string | null | undefined,
+  profil: { navn: string | null; kortnavn: string } | null | undefined,
+): boolean | null {
+  const eier = karteier ? klubbnøkkel(karteier) : ''
+  if (!eier || !profil) return null
+  const egne = [profil.navn, profil.kortnavn].filter((n): n is string => !!n?.trim()).map(klubbnøkkel)
+  if (egne.length === 0) return null
+  return egne.includes(eier)
 }
 
 /**
@@ -213,12 +298,53 @@ export interface Kartarkivliste {
 }
 
 export function lesKartsynlighet(verdi: unknown): Kartsynlighet | null {
-  return verdi === 'admin' || verdi === 'alle' ? verdi : null
+  return verdi === 'privat' || verdi === 'admin' || verdi === 'alle' ? verdi : null
 }
 
-/** Om et kart med denne synligheten vises for en administrator eller ikke. */
-export function kanSeKart(synlig: Kartsynlighet, administrator: boolean): boolean {
-  return administrator || synlig === 'alle'
+/** Den som ser på kartarkivet: rollen, retten til kartarkivet og hvem hen er. */
+export interface Kartseer {
+  administrator: boolean
+  /** Om hen har fått kartarkivet (`Bruker.kartarkiv`, eller felles passord). */
+  tilgang: boolean
+  /** Bruker-id-en, eller `null` uten bruker (felles passord, tjenesten). */
+  brukerId: string | null
+  /** Superadmin-modus i økta (`Hvem.superadmin`): ser også de private, til å rydde. */
+  superadmin?: boolean
+}
+
+/**
+ * Om kartet vises for den som ser. Et privat kart bare for den det er privat
+ * for — ikke for de andre administratorene — og i superadmin-modus, så en
+ * superadministrator kan rydde bort det som er blitt liggende. Et kart for
+ * administratorene, og et uten omriss, bare for dem; resten for alle som har
+ * fått kartarkivet. Den som har fått akkurat dette kartet (`deltMed`), ser det
+ * uansett, så lenge det er georeferert.
+ */
+export function kanSeKart(
+  kart: Pick<Arkivkart, 'synlig' | 'privatFor' | 'omriss' | 'deltMed'>,
+  seer: Kartseer,
+): boolean {
+  if (seer.brukerId !== null && kart.omriss !== null && kart.deltMed?.includes(seer.brukerId)) {
+    return true
+  }
+  if (kart.synlig === 'privat') {
+    return !!seer.superadmin || (seer.brukerId !== null && kart.privatFor === seer.brukerId)
+  }
+  if (seer.administrator) return true
+  return seer.tilgang && kart.synlig === 'alle' && kart.omriss !== null
+}
+
+/**
+ * Om den som ser, kan endre kartet, ta det ut og gi det til andre: en
+ * administrator, og for et privat kart bare den det er privat for (eller i
+ * superadmin-modus). Å ha fått kartet er bare å se og bruke det.
+ */
+export function kanStyreKart(
+  kart: Pick<Arkivkart, 'synlig' | 'privatFor'>,
+  seer: Kartseer,
+): boolean {
+  if (!seer.administrator) return false
+  return kart.synlig !== 'privat' || !!seer.superadmin || kart.privatFor === seer.brukerId
 }
 
 /**

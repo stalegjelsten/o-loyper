@@ -856,6 +856,16 @@
 }
 
 /* Panelet har alt bunnrommet i linja. */
+/* Advarselen om misvisningen står over knappen, over hele linja. */
+.utskrift-pdflinje .misvisningsvarsel {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+.utskrift-pdflinje .misvisningsvarsel button {
+  min-width: 0;
+}
+
 .utskrift-panel:has(> .utskrift-pdflinje) {
   padding-bottom: 0;
 }

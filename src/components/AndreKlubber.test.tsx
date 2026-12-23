@@ -3,8 +3,8 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { AndreKlubberBryter, medAndreKlubber, useAndreKlubber } from './AndreKlubber'
 
 const kart = [
-  { id: 'a', bruksavtale: false },
-  { id: 'b', bruksavtale: true },
+  { id: 'a', annenEier: false },
+  { id: 'b', annenEier: true },
 ]
 
 function Prøve() {

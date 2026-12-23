@@ -34,6 +34,13 @@ import {
 } from '../lib/server'
 import { erPoengløype, poengsum } from '../lib/etikett'
 import type { Course } from '../lib/types'
+import {
+  type Bibliotekvalg,
+  iBiblioteket,
+  MAKS_BIBLIOTEKBESKRIVELSE,
+  sluttAvDagen,
+  somDato,
+} from '../lib/bibliotek'
 
 /** Reglene verten setter for en poengløype i løpet, i minutter. */
 interface Poengvalg {
@@ -281,16 +288,21 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onCl
         {løp && løp.length > 0 && (
           <ul className="tilgangsliste gjestelenker klokkelop">
             {løp.map((l) => {
-              const over = l.utløper < Date.now()
+              const iBibl = iBiblioteket(l.bibliotek, Date.now())
+              const over = l.utløper < Date.now() && !iBibl
               return (
                 <li key={l.id}>
                   <div className="gjestelenke-topp">
                     <div className="gjestelenke-tekst">
                       <strong>{l.tittel}</strong>
                       <span className="passnøkkeltid">
-                        {over
-                          ? 'Koden er gått ut'
-                          : `Åpent til ${new Date(l.utløper).toLocaleDateString('nb-NO')}`}{' '}
+                        {iBibl
+                          ? l.bibliotek?.til
+                            ? `I treningsbiblioteket til ${new Date(l.bibliotek.til).toLocaleDateString('nb-NO')}`
+                            : 'I treningsbiblioteket'
+                          : over
+                            ? 'Koden er gått ut'
+                            : `Åpent til ${new Date(l.utløper).toLocaleDateString('nb-NO')}`}{' '}
                         · {l.radius} m{l.hjelp ? '' : ' · uten hjelp'} · {l.resultater.length}{' '}
                         {l.resultater.length === 1 ? 'løper' : 'løpere'} ·{' '}
                         {visesFra(l) <= Date.now()
@@ -330,6 +342,22 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onCl
                   <button className="liten" onClick={() => setÅpen(åpen === l.id ? null : l.id)}>
                     {åpen === l.id ? 'Skjul resultatene' : 'Vis resultatene'}
                   </button>
+                  {åpen === l.id && (
+                    <Bibliotekfelt
+                      løp={l}
+                      jobber={jobber}
+                      onSett={(bibliotek) =>
+                        void jobb(async () => {
+                          const ny = await endreKlokkeløp(config, kode, l.id, { bibliotek })
+                          setLøp((før) =>
+                            (før ?? []).map((x) =>
+                              x.id === l.id ? { ...x, bibliotek: ny.bibliotek, offentlig: ny.offentlig } : x,
+                            ),
+                          )
+                        })
+                      }
+                    />
+                  )}
                   {åpen === l.id && (
                     <Visningsfelt
                       løp={l}
@@ -631,6 +659,93 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onCl
   )
 }
 
+/**
+ * Treningsbiblioteket (lib/bibliotek.ts): å legge løpet ut for klubben, med
+ * en beskrivelse, eller ta det ut igjen.
+ */
+export function Bibliotekfelt({
+  løp,
+  jobber,
+  onSett,
+}: {
+  løp: Pick<KlokkeløpMedResultater, 'id' | 'bibliotek'>
+  jobber: boolean
+  onSett: (bibliotek: Bibliotekvalg | null) => void
+}) {
+  const [tekst, setTekst] = useState(løp.bibliotek?.beskrivelse ?? '')
+  const [dato, setDato] = useState(somDato(løp.bibliotek?.til))
+  useEffect(() => setTekst(løp.bibliotek?.beskrivelse ?? ''), [løp.bibliotek?.beskrivelse])
+  useEffect(() => setDato(somDato(løp.bibliotek?.til)), [løp.bibliotek?.til])
+  const inne = Boolean(løp.bibliotek)
+  const til = sluttAvDagen(dato)
+  const passert = til !== null && til <= Date.now()
+  const uendret =
+    tekst.trim() === (løp.bibliotek?.beskrivelse ?? '') && (til ?? null) === (løp.bibliotek?.til ?? null)
+  const ute = inne && !iBiblioteket(løp.bibliotek, Date.now())
+  return (
+    <div className="felt">
+      <label htmlFor={`bibliotek-${løp.id}`}>Treningsbiblioteket</label>
+      <textarea
+        id={`bibliotek-${løp.id}`}
+        rows={3}
+        maxLength={MAKS_BIBLIOTEKBESKRIVELSE}
+        value={tekst}
+        placeholder="Hvor starten er, hva treningen øver på, om noe i terrenget er verdt å vite …"
+        onChange={(e) => setTekst(e.target.value)}
+      />
+      <label htmlFor={`bibliotek-til-${løp.id}`}>Sluttdato (valgfritt)</label>
+      <div className="knapperad">
+        <input
+          id={`bibliotek-til-${løp.id}`}
+          type="date"
+          value={dato}
+          min={somDato(Date.now())}
+          onChange={(e) => setDato(e.target.value)}
+        />
+        {dato && (
+          <button type="button" disabled={jobber} onClick={() => setDato('')}>
+            Uten sluttdato
+          </button>
+        )}
+      </div>
+      <div className="knapperad">
+        {inne ? (
+          <>
+            <button
+              disabled={jobber || uendret || passert}
+              onClick={() => onSett({ beskrivelse: tekst, til })}
+            >
+              Lagre
+            </button>
+            <button disabled={jobber} onClick={() => onSett(null)}>
+              Ta ut av biblioteket
+            </button>
+          </>
+        ) : (
+          <button
+            className="primar"
+            disabled={jobber || passert}
+            onClick={() => onSett({ beskrivelse: tekst, til })}
+          >
+            Legg i treningsbiblioteket
+          </button>
+        )}
+      </div>
+      <p className="hjelp">
+        {passert
+          ? 'Sluttdatoen er passert. Velg en senere dato, eller ingen.'
+          : ute
+            ? 'Sluttdatoen er passert: treningen står ikke lenger i biblioteket, og koden slipper ingen inn. Velg en ny dato og lagre for å legge den ut igjen.'
+            : inne
+              ? `Klubben ser treningen under «Treningsbiblioteket» på startsida, skriver ut løypene og løper med koden når det passer. Koden går ikke ut ${
+                  løp.bibliotek?.til ? `før sluttdatoen; etter den forsvinner treningen fra biblioteket` : 'så lenge treningen ligger der'
+                }.`
+              : 'Legg løpet ut for klubben: alle som er logget inn, ser det på startsida, skriver ut løypene og løper med koden når det passer. Koden går da ikke ut, og resultatene og sporene blir bare for innloggede. Med en sluttdato forsvinner treningen fra biblioteket og koden stenger etter den dagen; uten står den til du tar den ut.'}
+      </p>
+    </div>
+  )
+}
+
 /** Når kartet og sporene kan ses av alle med koden, og knapper for å flytte det. */
 function Visningsfelt({
   løp,
@@ -642,7 +757,7 @@ function Visningsfelt({
   onSett: (visningFra: number | null) => void
 }) {
   const [verdi, setVerdi] = useState(somLokalTid(visesFra(løp)))
-  useEffect(() => setVerdi(somLokalTid(visesFra(løp))), [løp.visningFra, løp.utløper]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setVerdi(somLokalTid(visesFra(løp))), [løp.visningFra, løp.utløper, løp.bibliotek]) // eslint-disable-line react-hooks/exhaustive-deps
   const åpent = visesFra(løp) <= Date.now()
   return (
     <div className="felt">

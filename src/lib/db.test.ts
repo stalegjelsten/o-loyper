@@ -160,14 +160,14 @@ describe('opprydding', () => {
       eventDate: '2026-06-01',
       event: {
         title: 'Sommercup',
-        mapFile: 'vestheiene.ocd',
+        mapFile: 'heimby.ocd',
         mapScale: 10000,
         controls: [],
         courses: [],
       },
       courseFileName: 'løyper.ppen',
       courseBuffer: new ArrayBuffer(8),
-      mapFileName: 'vestheiene.ocd',
+      mapFileName: 'heimby.ocd',
       mapBuffer: new ArrayBuffer(64),
     })
 
@@ -197,7 +197,7 @@ describe('automatisk opprydding av gamle arrangementer', () => {
   const NÅ = new Date('2026-07-30T09:00:00.000Z')
 
   const tomLøype = (): EventData => ({
-    title: 'Sørlandsgaloppen',
+    title: 'Heimby-løpet',
     mapFile: 'kart.ocd',
     mapScale: 10000,
     controls: [],
@@ -215,7 +215,7 @@ describe('automatisk opprydding av gamle arrangementer', () => {
     eventDate: string,
   ) {
     const stored = await db.createEvent({
-      title: 'Sørlandsgaloppen',
+      title: 'Heimby-løpet',
       eventDate,
       event: tomLøype(),
       courseFileName: 'løyper.ppen',
@@ -280,7 +280,7 @@ describe('automatisk opprydding av gamle arrangementer', () => {
     // arrangementet ikke åpnes i det hele tatt.
     const db = await friskDb()
     const stored = await db.createEvent({
-      title: 'Sørlandsgaloppen',
+      title: 'Heimby-løpet',
       eventDate: '2024-06-01',
       event: tomLøype(),
       courseFileName: 'løyper.ppen',
@@ -301,7 +301,7 @@ describe('automatisk opprydding av gamle arrangementer', () => {
   it('rører ikke et arrangement som bare har én versjon av hver art', async () => {
     const db = await friskDb()
     await db.createEvent({
-      title: 'Sørlandsgaloppen',
+      title: 'Heimby-løpet',
       eventDate: '2020-06-01',
       event: tomLøype(),
       courseFileName: 'løyper.ppen',
@@ -350,10 +350,10 @@ describe('streng modus', () => {
   /** Et nytt arrangement, til å se hva sikringen står på når det opprettes. */
   async function nyttArrangement(db: Awaited<ReturnType<typeof friskDb>>) {
     return db.createEvent({
-      title: 'Sørlandsgaloppen',
+      title: 'Heimby-løpet',
       eventDate: '2026-08-01',
       event: {
-        title: 'Sørlandsgaloppen',
+        title: 'Heimby-løpet',
         mapFile: 'kart.ocd',
         mapScale: 10000,
         controls: [],
@@ -618,7 +618,7 @@ describe('feltdata gjennom et programbytte', () => {
   /** Samme to poster, navngitt slik hvert av programmene gjør det. */
   const ppen: EventData = {
     title: 'Sommercup',
-    mapFile: 'vestheiene.ocd',
+    mapFile: 'heimby.ocd',
     mapScale: 10000,
     controls: [post('pp:11', '31', 200, 200), post('pp:12', '32', 200, 300)],
     courses: [],
@@ -635,7 +635,7 @@ describe('feltdata gjennom et programbytte', () => {
       event: ppen,
       courseFileName: 'sommercup.ppen',
       courseBuffer: new ArrayBuffer(8),
-      mapFileName: 'vestheiene.ocd',
+      mapFileName: 'heimby.ocd',
       mapBuffer: new ArrayBuffer(8),
     })
   }

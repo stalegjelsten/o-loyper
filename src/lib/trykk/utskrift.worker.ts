@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { lesKart, løypetegning, løyperPdf, løyperPåArk, rasterBitmap, utskriftsark, type Kartkilde, type Sidevalg } from './loypePdf'
+import { leggTilRelieff, lesKart, løypetegning, løyperPdf, løyperPåArk, rasterBitmap, utskriftsark, type Kartkilde, type Sidevalg } from './loypePdf'
 import { kartfaste, objekterIVisningen } from '../layoutverktoy'
 import type { Arkbilde, Forespørsel, Svar } from './utskriftMotor'
 import type { Samleark } from './utskriftsvalg'
@@ -8,6 +8,7 @@ import { omapKartfarger, omapNordlinjegitter, tegnOmap } from './omapTegner'
 import { kartsymboler } from './symboljustering'
 import { mørkekartFor } from './morkekart'
 import { tegnRaster } from './rasterTegner'
+import { hentRelieff } from './relieff'
 import { klippTil } from './tegneliste'
 import { arkTilLerret, arketIKartet, tilLerret, type Boks } from './tilLerret'
 import { tegnKlokkebilder, tegnKlokkefliser } from './klokkebildeTegner'
@@ -15,7 +16,7 @@ import { lagKml, lagZip, planleggGarminkart } from '../garminkart'
 import { haversineM, mmToWgs84, wgs84ToMm } from '../geo'
 import { hvittTilGjennomsiktig, overleggHjørner, overleggStørrelse } from '../overlegg'
 import { arkivkartstørrelse, somArkivhjørner } from '../arkivkart'
-import { ENGANGSBILDE_KVALITET, engangsbildestørrelse, engangsområde } from '../engangsloype'
+import { arkbildeskala, ENGANGSBILDE_KVALITET, engangsbildestørrelse, engangsområde } from '../engangsloype'
 import { bildestørrelse } from '../worldfil'
 
 /**
@@ -276,6 +277,39 @@ self.onmessage = async (ev: MessageEvent<Forespørsel>) => {
       }
       return
     }
+    if (f.t === 'løypebilde' && f.side?.papir) {
+      // Løypebildet til et klokkeløp, se `løypebildeside` i
+      // lib/trykk/engangsbilder.ts: hele arket, som i PDF-en, i
+      // `ARKBILDE_DPI`. Hjørnene er hjørnene til arket regnet om til kartet.
+      const r = await utskriftsark(kart, [f.side])
+      const ark = r.ark[0]
+      const skala = ark ? arkbildeskala(ark.bredde, ark.høyde, f.maksPiksler) : null
+      if (!ark || !skala) throw new Error('Arket har ingen størrelse.')
+      const lerret = await arkTilLerret(ark, skala)
+      try {
+        const kartet = arketIKartet(ark, skala)
+        if (!kartet) throw new Error('Arket har mer enn ett kartfelt.')
+        const bredde = lerret.width
+        const høyde = lerret.height
+        const o: Boks = {
+          minX: kartet.minX,
+          maxY: kartet.maxY,
+          maxX: kartet.minX + bredde / kartet.skala,
+          minY: kartet.maxY - høyde / kartet.skala,
+        }
+        const blob = await lerret.convertToBlob({ type: 'image/jpeg', quality: ENGANGSBILDE_KVALITET })
+        const jpeg = new Uint8Array(await blob.arrayBuffer())
+        const hjørner = somArkivhjørner(overleggHjørner(o, (x, y) => mmToWgs84(f.georef, x, y)))
+        svar(
+          { t: 'løypebilde', id: f.id, ok: true, bilde: { jpeg, område: o, bredde, høyde, hjørner } },
+          [jpeg.buffer as ArrayBuffer],
+        )
+      } finally {
+        lerret.width = 0
+        lerret.height = 0
+      }
+      return
+    }
     if (f.t === 'løypebilde') {
       // Bildet av en engangsløype, se lib/trykk/engangsbilder.ts: kartfeltet
       // med løypetrykket, eller hele kartet uten, på hvit bunn.
@@ -382,6 +416,17 @@ self.onmessage = async (ev: MessageEvent<Forespørsel>) => {
           await rasterBitmap(kart as RasterKilde).catch(() => undefined),
         ))
       if (!tegning && kart.kropp) klippTil(t.liste, kart.kropp)
+      // Høyderelieffet: arbeideren vet først nå hvor stort kartet er, så den
+      // henter terrengmodellen selv. En feil gir et kart uten, og en advarsel.
+      const advarsler: string[] = []
+      if (f.relieff) {
+        try {
+          const kilde = await hentRelieff(område, { epsg: f.relieff.epsg, affin: f.relieff.affin }, f.relieff.styrke)
+          advarsler.push(...(await leggTilRelieff(t, kilde, område, kart.kropp)))
+        } catch (e) {
+          advarsler.push(`Kartet er uten høyderelieff: ${e instanceof Error ? e.message : String(e)}`)
+        }
+      }
       const lerret = await tilLerret(t, område, skala, bredde, høyde)
       const blob = await lerret.convertToBlob(
         f.format === 'png' ? { type: 'image/png' } : { type: 'image/jpeg', quality: 0.9 },
@@ -390,7 +435,7 @@ self.onmessage = async (ev: MessageEvent<Forespørsel>) => {
       lerret.height = 0
       const data = new Uint8Array(await blob.arrayBuffer())
       svar(
-        { t: 'bilde', id: f.id, ok: true, bilde: { data, område, skala, bredde, høyde, nedskalert } },
+        { t: 'bilde', id: f.id, ok: true, bilde: { data, område, skala, bredde, høyde, nedskalert, advarsler } },
         [data.buffer as ArrayBuffer],
       )
       return

@@ -37,6 +37,8 @@ export interface Spesialrad {
   meter?: number
   /** Sant når et kartbytte på post er en kartvending (snu kartet til baksiden). */
   vending?: boolean
+  /** Kartbyttet er et nytt drag på samme kart: raden er den samme, teksten sier det. */
+  drag?: boolean
 }
 
 /** Hva et strekk er merket med, og hvor langt det og merkinga er. */

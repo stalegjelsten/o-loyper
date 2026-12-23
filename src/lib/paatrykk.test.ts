@@ -22,7 +22,7 @@ import {
  */
 const EKTE_FIL = resolve(
   process.cwd(),
-  'Løypefil Sørlandsgaloppen mellomdistanse.ocd',
+  'testfil løypefil OCAD 2018.ocd',
 )
 const harEkteFil = existsSync(EKTE_FIL)
 

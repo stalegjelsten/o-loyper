@@ -300,7 +300,7 @@ describe('revisjoner og filer', () => {
     eventId: '11111111-1111-4111-8111-111111111111',
     kind: 'kart',
     n: 1,
-    fileName: 'Vestheiene_2009.ocd',
+    fileName: 'Heimby_2009.ocd',
     at: '2026-07-01T10:00:00.000Z',
     byteLength: 4,
   }
@@ -372,7 +372,7 @@ describe('kartversjoner som viser til kartarkivet', () => {
     eventId: '11111111-1111-4111-8111-111111111111',
     kind: 'kart',
     n: 1,
-    fileName: 'Vestheiene_2009.ocd',
+    fileName: 'Heimby_2009.ocd',
     at: '2026-07-01T10:00:00.000Z',
     byteLength: 4,
     arkivkart: ARKIV,
@@ -439,7 +439,7 @@ describe('automatisk opprydding', () => {
     return store.opprettArrangement({
       id: ID,
       shareCode: 'GAML-EGAM',
-      title: 'Sørlandsgaloppen',
+      title: 'Heimby-løpet',
       eventDate,
     })
   }
@@ -464,7 +464,7 @@ describe('automatisk opprydding', () => {
             kind,
             fileName: `løyper v0${n}.ppen`,
             event: {
-              title: 'Sørlandsgaloppen',
+              title: 'Heimby-løpet',
               mapFile: 'kart.ocd',
               mapScale: 10000,
               controls: [],

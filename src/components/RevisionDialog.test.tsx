@@ -8,7 +8,7 @@ import type { EventData } from '../lib/types'
 
 const EVENT: EventData = {
   title: 'Sommercup',
-  mapFile: 'vestheiene.ocd',
+  mapFile: 'heimby.ocd',
   mapScale: 10000,
   controls: [
     { id: '31', kind: 'normal', code: '31', x: 100, y: 100, descriptions: [] },
@@ -312,7 +312,7 @@ describe('varsel når løypefila kommer fra et annet program', () => {
 <course-scribe-event id="1">
   <event id="2">
     <title>Sommercup</title>
-    <map kind="OCAD" scale="10000">vestheiene.ocd</map>
+    <map kind="OCAD" scale="10000">heimby.ocd</map>
   </event>
   <control id="11" kind="normal"><location x="100" y="100"/><code>31</code></control>
 </course-scribe-event>`

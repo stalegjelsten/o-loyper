@@ -12,6 +12,7 @@
  * klokka. De regnes om ved inngangen, så resten av koden er i millimeter og
  * radianer.
  */
+import { tekstvinkel } from './dreining'
 import type { OcadKoordinat } from '../kartsymboler'
 import type { Bane, Polylinje } from './bane'
 import {
@@ -89,6 +90,8 @@ export interface OcadSymbol {
   number: string
   description: string
   status: number
+  /** Bit 0: symbolet kan dreies («Rotatable»). Uten står det mot nord. */
+  flags?: number
   elements?: OcadElement[]
 
   // Linje
@@ -218,6 +221,10 @@ interface Kontekst {
   symboler: Map<number, OcadSymbol>
   farger: Set<number>
   advarsler: Set<string>
+  /** Se `tekstdreining` i valgene. */
+  tekstdreining: number
+  /** Se `symboldreining` i valgene. */
+  symboldreining: number
   /** Andelen av linjebredden et linjesymbol tegnes med, se `strektynning.ts`. */
   strekandel: (s: OcadSymbol) => number
 }
@@ -300,6 +307,24 @@ export function tegnOcad(
     symboler?: Symboljustering
     /** Fargen nordlinjene trykkes i, se nordlinjevalg.ts. */
     nordlinjefarge?: Nordlinjefarge
+    /**
+     * Kartets egne nordlinjer tegnes ikke, men rutenettet leses som ellers,
+     * så utskriften kan tegne nye (misvisningen, se lib/misvisning.ts).
+     */
+    utenEgneNordlinjer?: boolean
+    /**
+     * Tekst som står vannrett i kartet, dreies så mye (radianer mot klokka),
+     * så den står vannrett på et ark der kartet er dreid for misvisningen,
+     * se `tekstvinkel` i dreining.ts.
+     */
+    tekstdreining?: number
+    /**
+     * Symboler som står mot nord — punktsymboler og flatemønstre som ikke
+     * kan dreies («Rotatable» av), eller som kan, men ikke har fått noen
+     * vinkel — dreies så mye (radianer mot klokka), så
+     * de står mot nord på et ark der kartet er dreid for misvisningen.
+     */
+    symboldreining?: number
   } = {},
 ): Karttegning {
   const farger: Farge[] = []
@@ -361,6 +386,8 @@ export function tegnOcad(
     farger: new Set(farger.map((f) => f.nummer)),
     advarsler: new Set(),
     strekandel: råStrekandel ? (s) => strekandelPerSym.get(s.symNum) ?? 1 : () => 1,
+    tekstdreining: valg.tekstdreining ?? 0,
+    symboldreining: valg.symboldreining ?? 0,
   }
 
   const skjulte = new Set<number>()
@@ -368,6 +395,11 @@ export function tegnOcad(
     for (const s of kart.symbols) {
       if (!skalTegneSymbol(s.number, s.description, valg.filter)) skjulte.add(s.symNum)
     }
+  }
+  // Kartets egne nordlinjer teller med i hvor kartet er, men tegnes ikke.
+  const egneNordlinjer = new Set<number>()
+  if (valg.utenEgneNordlinjer) {
+    for (const s of kart.symbols) if (erNordlinje(s.number ?? '', s.description ?? '')) egneNordlinjer.add(s.symNum)
   }
 
   const kropp = valg.kropp ?? undefined
@@ -389,6 +421,7 @@ export function tegnOcad(
     if (minY < u.minY) u.minY = minY
     if (maxX > u.maxX) u.maxX = maxX
     if (maxY > u.maxY) u.maxY = maxY
+    if (egneNordlinjer.has(objekt.sym)) continue
     tegnObjekt(k, objekt)
   }
 
@@ -562,7 +595,7 @@ function tegnObjekt(k: Kontekst, o: OcadObjekt): void {
       if (s.type !== 1) return
       {
         const c = o.coordinates[0]!
-        tegnElementer(k, k.punktSamler, s.elements ?? [], c[0]! / 100, c[1]! / 100, rad(o.ang))
+        tegnElementer(k, k.punktSamler, s.elements ?? [], c[0]! / 100, c[1]! / 100, rad(o.ang) + motNord(k, s, o))
       }
       return
     case 2:
@@ -990,6 +1023,17 @@ function tegnDobbeltlinje(k: Kontekst, d: OcadDobbeltlinje, p: Polylinje): void 
 
 // --- Flater -----------------------------------------------------------------
 
+/**
+ * Dreiningen et symbol som står mot nord, får når kartet er dreid for
+ * misvisningen: et symbol som ikke kan dreies (ikke «Rotatable»), og et som
+ * kan, men ikke har fått noen vinkel. Et symbol med en vinkel følger
+ * terrenget og dreies med kartet.
+ */
+function motNord(k: Kontekst, s: OcadSymbol, o: OcadObjekt): number {
+  if (!k.symboldreining) return 0
+  return ((s.flags ?? 1) & 1) === 0 || !o.ang ? k.symboldreining : 0
+}
+
 function tegnFlate(k: Kontekst, s: OcadSymbol, o: OcadObjekt): void {
   const bane = ocadBane(o.coordinates, true)
 
@@ -997,7 +1041,7 @@ function tegnFlate(k: Kontekst, s: OcadSymbol, o: OcadObjekt): void {
     k.liste.fyll(s.fillColor!, bane, true)
   }
 
-  const dreining = rad(o.ang)
+  const dreining = rad(o.ang) + motNord(k, s, o)
 
   // Skravur: parallelle streker over hele flata, klippet mot kanten.
   if ((s.hatchMode ?? 0) > 0 && mm(s.hatchDist) > 0 && k.farger.has(s.hatchColor ?? -1)) {
@@ -1220,7 +1264,7 @@ function tegnTekst(k: Kontekst, s: OcadSymbol, o: OcadObjekt): void {
   const vannrett = (s.alignment ?? 0) & 3
   const loddrett = (s.alignment ?? 0) & 12
   const juster = vannrett === 1 ? 'midt' : vannrett === 2 ? 'høyre' : 'venstre'
-  const vinkel = rad(o.ang)
+  const vinkel = tekstvinkel(rad(o.ang), k.tekstdreining)
   const fet = (s.weight ?? 400) > 550
   const smal = smalhetFor(s.fontName)
 

@@ -5,6 +5,7 @@ import {
   lesKoordinatsystem,
   rutenettFor,
   sjekkKoordinatsystem,
+  skrivGeoreferering,
 } from './ocadKoordinatsystem'
 
 /**
@@ -123,5 +124,35 @@ describe('arvKoordinatsystem', () => {
 
   it('kjenner OCAD-nummeret for UTM sone 32N', () => {
     expect(rutenettFor(25832)).toBe(8007)
+  })
+})
+
+describe('skrivGeoreferering', () => {
+  const ny = { easting: 598123.25, northing: 6461234.5, grivation: 2.345678, code: 25832 }
+
+  it('skriver origo, grivasjon og koordinatsystem, og lar målestokken stå', () => {
+    const ut = skrivGeoreferering(ocadMed(UTEN), ny)
+    expect(lesKoordinatsystem(ut)).toEqual({
+      easting: 598123.25,
+      northing: 6461234.5,
+      scale: 10000,
+      rutenett: 8007,
+      code: 25832,
+      grivation: 2.345678,
+    })
+    // Fila er like stor, og den gamle er urørt.
+    expect(ut.byteLength).toBe(ocadMed(UTEN).byteLength)
+    expect(lesKoordinatsystem(ocadMed(UTEN))?.code).toBeNull()
+  })
+
+  it('legger strengen bakerst når den ikke får plass der den står', () => {
+    const trang = ocadMed(UTEN, UTEN.length + 2)
+    const ut = skrivGeoreferering(trang, ny)
+    expect(ut.byteLength).toBeGreaterThan(trang.byteLength)
+    expect(lesKoordinatsystem(ut)).toMatchObject({ code: 25832, easting: 598123.25, scale: 10000 })
+  })
+
+  it('avviser et koordinatsystem OCAD ikke har et nummer for', () => {
+    expect(() => skrivGeoreferering(ocadMed(UTEN), { ...ny, code: 3857 })).toThrow()
   })
 })

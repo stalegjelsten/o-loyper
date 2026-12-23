@@ -68,6 +68,39 @@ describe('Livelox', () => {
     expect(u.maxX).toBeGreaterThanOrEqual(100)
   })
 
+  it('følger arket til en løype eller en utgave, og faller tilbake til «Alle poster»', () => {
+    const husket = {
+      a: { løypeId: 'a', målestokk: 7500, papir: 'a4-stående' as const, lilla: 'under' as const },
+      'a~u1abcdef': { løypeId: 'a', målestokk: 5000, papir: 'a3-liggende' as const, lilla: 'under' as const },
+    }
+    const side = liveloxKartside(løp(), PAATRYKK, { husket, ark: 'a' })!
+    expect(side).toMatchObject({ løypeId: null, utenLøype: true, papir: { bredde: 210, høyde: 297 } })
+    expect(side.paatrykk.utskriftsmålestokk).toBe(7500)
+    expect(side).not.toHaveProperty('filter')
+    expect(liveloxKartside(løp(), PAATRYKK, { husket, ark: 'borte' })!.utsnitt).toEqual(
+      liveloxKartside(løp(), PAATRYKK)!.utsnitt,
+    )
+  })
+
+  it('tegner et eget utsnitt uten layouten på arket, og uten nordlinjer', () => {
+    const eget = { minX: 10, minY: 0, maxX: 90, maxY: 40 }
+    const event = {
+      ...løp(),
+      objekter: [{ id: 'o', art: 'tekst' as const, tekst: 'Tittel', punkter: [{ x: 0, y: 0 }, { x: 10, y: 5 }] }],
+    }
+    const side = liveloxKartside(event, PAATRYKK, { eget, utenNordlinjer: true })!
+    expect(side.utsnitt).toEqual(eget)
+    expect(side.papir).toEqual({ bredde: 80, høyde: 40 })
+    expect(side.event.objekter).toEqual([])
+    expect(side.filter).toEqual({ skjul: ['nordlinjer'] })
+    // Løypetrykket står på arket sitt; bare bildene med kart får utsnittet.
+    expect(liveloxSider(event, PAATRYKK, { eget, utenNordlinjer: true })[0]!.side).not.toMatchObject({ utsnitt: eget })
+    expect(liveloxSider(event, PAATRYKK, { eget, utenNordlinjer: true, medKart: true })[0]!.side).toMatchObject({
+      utsnitt: eget,
+      filter: { skjul: ['nordlinjer'] },
+    })
+  })
+
   it('tar med kartet som PNG med world-fil og .prj når motoren lager bilder', async () => {
     const lagPdf = vi.fn(async () => ({ pdf: new Uint8Array([1]), advarsler: [[]] }))
     const arkbilder = vi.fn(async () => ({
@@ -87,6 +120,38 @@ describe('Livelox', () => {
       'Sommercup løyper.xml',
     ])
     expect(r.advarsler).toEqual(['Kartet: oppløsningen er satt ned til 250 dpi, for arket er stort.'])
+  })
+
+  it('legger høyderelieffet under kartet, eller sier fra når det ikke kom med', async () => {
+    const lagPdf = vi.fn(async () => ({ pdf: new Uint8Array([1]), advarsler: [[]] }))
+    const arkbilder = vi.fn(async () => ({
+      bilder: [{ data: new Uint8Array([2]), bredde: 10, høyde: 10, dpi: 300, kart: { minX: 0, maxY: 100, skala: 10 } }],
+      advarsler: [[]],
+    }))
+    const tiff = new Uint8Array([0x49, 0x49, 42, 0, 8, 0, 0, 0])
+    const hent = vi.fn(async () => new Response(tiff)) as unknown as typeof fetch
+    const projeksjon = { epsg: 25832, affin: [10, 0, 0, 10, 500000, 6600000] as const }
+    const r = await liveloxFiler({ lagPdf, arkbilder }, løp(), PAATRYKK, {
+      tittel: 'Sommercup',
+      projeksjon: { ...projeksjon, affin: [...projeksjon.affin] },
+      relieff: { styrke: 0.5, hent },
+    })
+    expect(hent).toHaveBeenCalledWith(expect.stringContaining('nhm_dtm_topo_25832'), expect.anything())
+    expect(arkbilder).toHaveBeenCalledWith(
+      [expect.objectContaining({ relieff: expect.objectContaining({ tiff, styrke: 0.5 }) })],
+      'png',
+      LIVELOX_DPI,
+    )
+    expect(r.advarsler).toEqual([])
+
+    const feil = vi.fn(async () => new Response('nei', { status: 503 })) as unknown as typeof fetch
+    const r2 = await liveloxFiler({ lagPdf, arkbilder }, løp(), PAATRYKK, {
+      tittel: 'Sommercup',
+      projeksjon: { ...projeksjon, affin: [...projeksjon.affin] },
+      relieff: { styrke: 0.5, hent: feil },
+    })
+    expect(r2.advarsler).toEqual(['Kartet er uten høyderelieff: Kartverket svarte 503.'])
+    expect(arkbilder).toHaveBeenLastCalledWith([expect.not.objectContaining({ relieff: expect.anything() })], 'png', LIVELOX_DPI)
   })
 
   it('sier fra når ingen løype har noe å trykke', async () => {

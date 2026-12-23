@@ -19,6 +19,7 @@ describe('Kartarkivdata', () => {
       {
         navn: 'Kolsås',
         utsnittAv: null,
+        annenEier: false,
         bruksavtale: false,
         merknader: '',
         norm: null,
@@ -29,7 +30,25 @@ describe('Kartarkivdata', () => {
     const tabeller = db
       .prepare("select name from sqlite_master where type = 'table'")
       .all() as { name: string }[]
-    expect(tabeller.map((t) => t.name)).toEqual(['kartarkiv'])
+    expect(tabeller.map((t) => t.name)).toEqual(['kartarkiv', 'kartarkivdeling'])
+  })
+
+  it('gjør et kart med bruksavtale fra før til en annen klubbs kart', () => {
+    const db = new DatabaseSync(':memory:')
+    db.exec(`create table kartarkiv (id text primary key, navn text not null, filnavn text not null,
+      beskrivelse text not null default '', storrelse integer not null default 0,
+      synlig text not null default 'admin', lagt_til integer not null,
+      lagt_til_av text, klar integer not null default 0,
+      bruksavtale integer not null default 0)`)
+    db.exec(
+      `insert into kartarkiv (id, navn, filnavn, lagt_til, klar, bruksavtale)
+       values ('a', 'Egen', 'a.ocd', 1, 1, 0), ('b', 'Lånt', 'b.ocd', 1, 1, 1)`,
+    )
+    const arkiv = new Kartarkivdata(db)
+    expect(arkiv.liste().map((k) => [k.navn, k.annenEier, k.bruksavtale])).toEqual([
+      ['Egen', false, false],
+      ['Lånt', true, true],
+    ])
   })
 
   it('setter normen fra en ny fil bare når kartet ikke har noen', () => {
@@ -84,6 +103,6 @@ describe('Kartarkivdata', () => {
     db.exec('create table kartarkivbilde (kart_id text primary key, jpeg blob)')
     new Kartarkivdata(db)
     const tabeller = db.prepare("select name from sqlite_master where type = 'table'").all() as { name: string }[]
-    expect(tabeller.map((t) => t.name)).toEqual(['kartarkiv'])
+    expect(tabeller.map((t) => t.name)).toEqual(['kartarkiv', 'kartarkivdeling'])
   })
 })

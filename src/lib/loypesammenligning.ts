@@ -103,7 +103,7 @@ export function løypevalg(før: EventData, etter: EventData): Løypevalg[] {
 /** Postene i løypa, med alle greinene i en gaflet løype. */
 function posterI(løype: Course | undefined): Set<string> {
   if (!løype) return new Set()
-  return new Set(harGafling(løype) ? allePostIderILøype(løype) : løype.controlIds)
+  return new Set(allePostIderILøype(løype))
 }
 
 /** Postrekkene løypa kan løpes i: én, eller én per variant med gafling. */

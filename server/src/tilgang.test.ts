@@ -23,6 +23,7 @@ import { Eiendomshenter } from './eiendommer.ts'
 import { GML } from '../../src/test/grunneiere.ts'
 import { lagJpeg } from '../../src/test/jpeg.ts'
 import { Medlemsliste } from './medlemmer.ts'
+import { tilKartarkiveksport } from './ruter/arkivkart.ts'
 import { Store } from './store.ts'
 
 const KODE = 'ABCD-EFGH'
@@ -576,6 +577,35 @@ describe('arrangementene følger brukeren', () => {
     expect(hans.body.arrangementer).toEqual([expect.objectContaining({ nivå: 'felt' })])
   })
 
+  it('merker treningene i lista etter trinnoppsettet laget deler', async () => {
+    await start(() => [prøvemåte])
+    const kari = await somBruker('kari')
+    await lagArrangement(kari)
+    expect((await be(kari, 'GET', '/api/mine-arrangementer')).body.arrangementer[0].trening).toBe(
+      undefined,
+    )
+    const satt = await be(kari, 'PUT', `/api/events/${KODE}`, {
+      trinnoppsett: { steg: ['planlagt', 'utsatt', 'innhentet'], kontrollAvAnnen: [] },
+    })
+    expect(satt.status).toBe(200)
+    expect((await be(kari, 'GET', '/api/mine-arrangementer')).body.arrangementer[0].trening).toBe(
+      true,
+    )
+  })
+
+  it('tar med serien i lista', async () => {
+    await start(() => [prøvemåte])
+    const kari = await somBruker('kari')
+    await lagArrangement(kari)
+    expect((await be(kari, 'GET', '/api/mine-arrangementer')).body.arrangementer[0].serie).toBe(
+      undefined,
+    )
+    await be(kari, 'PUT', `/api/events/${KODE}`, { serie: 'KM-helga' })
+    expect((await be(kari, 'GET', '/api/mine-arrangementer')).body.arrangementer[0].serie).toBe(
+      'KM-helga',
+    )
+  })
+
   it('teller utsettingen i arrangementene i lista', async () => {
     await start(() => [prøvemåte])
     const kari = await somBruker('kari')
@@ -932,6 +962,22 @@ describe('administratorene og arrangementene', () => {
     expect(påNytt.body.code).toBe('i-papirkurven')
   })
 
+  it('lar eieren legge arrangementet i papirkurven', async () => {
+    // Administratoren står ikke i tilgangslista, og kommer ikke til med denne ruta.
+    expect((await be(admin, 'DELETE', `/api/events/${KODE}`)).status).toBe(403)
+    const svar = await be(eier, 'DELETE', `/api/events/${KODE}`)
+    expect(svar.status).toBe(200)
+    expect(arrangementsvarsler).toEqual([['slettet', EVENT_ID]])
+    expect((await be(eier, 'GET', `/api/events/${KODE}`)).status).toBe(404)
+    expect((await be(eier, 'GET', '/api/mine-arrangementer')).body.arrangementer).toEqual([])
+    expect((await be(eier, 'DELETE', `/api/events/${KODE}`)).status).toBe(404)
+    expect((await be(admin, 'GET', '/api/arrangementer')).body.papirkurv).toEqual([
+      expect.objectContaining({ id: EVENT_ID, slettetAv: 'eier' }),
+    ])
+    expect((await be(admin, 'POST', `/api/arrangementer/${EVENT_ID}/gjenopprett`)).status).toBe(200)
+    expect((await be(eier, 'GET', `/api/events/${KODE}`)).status).toBe(200)
+  })
+
   it('gjenoppretter arrangementet slik det var', async () => {
     expect((await be(eier, 'POST', `/api/events/${KODE}/revisions`, løype)).status).toBeLessThan(300)
     store.skrivFil(løype.id, Buffer.from('løyper'))
@@ -1097,6 +1143,132 @@ describe('kartarkivet', () => {
     expect((await fetch(`${base}/api/kartarkiv/${id}/fil`, { headers: admin })).status).toBe(404)
   })
 
+  it('kan gis til enkelte brukere, som ser og bruker kartet uten å kunne endre det', async () => {
+    const medlemmer = new Medlemsliste('prøve', async () => [
+      { eksternId: 'kari', navn: 'kari' },
+      { eksternId: 'per', navn: 'per' },
+    ])
+    await start(() => [prøvemåte], true, medlemmer)
+    const admin = await somBruker('admin')
+    const kari = await somBruker('kari')
+    const ola = await somBruker('ola')
+    const idTil = async (h: Hoder) => (await be(h, 'GET', '/api/okt')).body.bruker.id as string
+    const kariId = await idTil(kari)
+    const olaId = await idTil(ola)
+    const ider = async (h: Hoder) =>
+      (await be(h, 'GET', '/api/kartarkiv')).body.kart.map((k: { id: string }) => k.id)
+    const hentFil = (h: Hoder, id: string) =>
+      fetch(`${base}/api/kartarkiv/${id}/fil`, { headers: h })
+
+    const id = (await lastOpp(admin, medOmriss('navn=Kolsås&filnavn=k.ocd&synlig=privat'))).body.id
+    await lastOpp(admin, medOmriss('navn=Annet&filnavn=a.ocd'))
+    const sti = `/api/kartarkiv/${id}/mottakere`
+
+    // Bare en administrator søker og gir.
+    expect((await be(kari, 'GET', '/api/kartarkiv/mottakere?q=per')).status).toBe(403)
+    expect((await be(kari, 'PUT', sti, { gi: [{ brukerId: kariId }] })).status).toBe(403)
+    const søk = async (q: string) =>
+      (await be(admin, 'GET', `/api/kartarkiv/mottakere?q=${q}`)).body.treff
+    // Kari har logget inn og står én gang; per er bare i medlemslista.
+    expect(await søk('kari')).toEqual([{ brukerId: kariId, navn: 'kari' }])
+    expect(await søk('per')).toEqual([{ eksternId: 'per', navn: 'per' }])
+
+    // En ukjent gir ingen halv endring.
+    const feil = await be(admin, 'PUT', sti, { gi: [{ brukerId: kariId }, { brukerId: 'tull' }] })
+    expect(feil.status).toBe(400)
+    expect(await ider(kari)).toEqual([])
+
+    const gitt = await be(admin, 'PUT', sti, { gi: [{ brukerId: kariId }, { eksternId: 'per' }] })
+    expect(gitt.status).toBe(200)
+    const rad = gitt.body.kart.find((k: { id: string }) => k.id === id)
+    expect(rad.mottakere.map((m: { navn: string }) => m.navn)).toEqual(['kari', 'per'])
+
+    const hos = (await be(kari, 'GET', '/api/kartarkiv')).body
+    expect(hos.kanStyre).toBe(false)
+    expect(hos.kart).toHaveLength(1)
+    expect(hos.kart[0]).toMatchObject({ id, deltMedMeg: true, privatForNavn: 'admin' })
+    // Hvem andre som har fått kartet, sies ikke.
+    expect(hos.kart[0]).not.toHaveProperty('mottakere')
+    expect(hos.kart[0]).not.toHaveProperty('deltMed')
+    // Uten kartarkivet er fila bare til bruk i appen.
+    const fil = await hentFil(kari, id)
+    expect(fil.status).toBe(200)
+    expect(fil.headers.get('content-disposition')).toBeNull()
+    expect(await ider(ola)).toEqual([])
+    expect((await hentFil(ola, id)).status).toBe(404)
+    // Per har det ved første innlogging.
+    expect(await ider(await somBruker('per'))).toEqual([id])
+
+    // En administrator som har fått kartet, kan heller ikke endre det.
+    await be(admin, 'PUT', `/api/brukere/${olaId}`, { rolle: 'admin' })
+    const olaAdmin = await somBruker('ola')
+    expect((await be(olaAdmin, 'PUT', sti, { gi: [{ brukerId: olaId }] })).status).toBe(404)
+    await be(admin, 'PUT', sti, { gi: [{ brukerId: olaId }] })
+    const hosOla = (await be(olaAdmin, 'GET', '/api/kartarkiv')).body.kart
+    expect(hosOla.find((k: { id: string }) => k.id === id)).toMatchObject({ bareSe: true })
+    expect((await be(olaAdmin, 'PUT', `/api/kartarkiv/${id}`, { synlig: 'privat' })).status).toBe(403)
+    expect((await be(olaAdmin, 'PUT', sti, { ta: [kariId] })).status).toBe(403)
+    expect((await be(olaAdmin, 'DELETE', `/api/kartarkiv/${id}`)).status).toBe(403)
+    expect((await lastOpp(olaAdmin, medOmriss('filnavn=ny.ocd'), 'PUT', `/api/kartarkiv/${id}/fil`)).status).toBe(403)
+
+    // En fil uten georeferering slipper ikke inn på et kart andre har fått.
+    expect((await lastOpp(admin, 'filnavn=ny.ocd', 'PUT', `/api/kartarkiv/${id}/fil`)).status).toBe(400)
+
+    await be(admin, 'PUT', sti, { ta: [kariId] })
+    expect(await ider(kari)).toEqual([])
+    expect((await hentFil(kari, id)).status).toBe(404)
+
+    // Et kart uten omriss kan ikke gis til noen.
+    const uten = (await lastOpp(admin, 'navn=Skisse&filnavn=s.ocd')).body.id
+    const nei = await be(admin, 'PUT', `/api/kartarkiv/${uten}/mottakere`, { gi: [{ brukerId: kariId }] })
+    expect(nei.status).toBe(400)
+  })
+
+  it('har private kart som bare den ene administratoren ser', async () => {
+    await start(() => [prøvemåte])
+    const admin = await somBruker('admin')
+    const kari = await somBruker('kari')
+    const kariId = (await be(kari, 'GET', '/api/okt')).body.bruker.id as string
+    expect((await be(admin, 'PUT', `/api/brukere/${kariId}`, { rolle: 'admin' })).status).toBe(200)
+    const kariAdmin = await somBruker('kari')
+
+    const lagt = await lastOpp(admin, medOmriss('navn=Mitt&filnavn=mitt.ocd&synlig=privat'))
+    expect(lagt.status).toBe(201)
+    expect(lagt.body.synlig).toBe('privat')
+    const id = lagt.body.id as string
+    // Også et kart som ikke er georeferert, kan være privat.
+    const uten = await lastOpp(admin, 'navn=Uten&filnavn=uten.ocd&synlig=privat')
+    expect(uten.body.synlig).toBe('privat')
+
+    expect((await be(admin, 'GET', '/api/kartarkiv')).body.kart).toHaveLength(2)
+    expect((await be(kariAdmin, 'GET', '/api/kartarkiv')).body.kart).toEqual([])
+    expect((await fetch(`${base}/api/kartarkiv/${id}/fil`, { headers: kariAdmin })).status).toBe(404)
+    expect((await be(kariAdmin, 'PUT', `/api/kartarkiv/${id}`, { navn: 'Tatt' })).status).toBe(404)
+    expect((await be(kariAdmin, 'DELETE', `/api/kartarkiv/${id}`)).status).toBe(404)
+    expect(
+      (await lastOpp(kariAdmin, medOmriss(`navn=Del&filnavn=del.ocd&utsnittAv=${id}`))).status,
+    ).toBe(400)
+
+    // Lagt ut for administratorene ser Kari det; gjør hun det privat, er det hennes.
+    expect((await be(admin, 'PUT', `/api/kartarkiv/${id}`, { synlig: 'admin' })).status).toBe(200)
+    expect((await be(kariAdmin, 'GET', '/api/kartarkiv')).body.kart).toHaveLength(1)
+    expect((await be(kariAdmin, 'PUT', `/api/kartarkiv/${id}`, { synlig: 'privat' })).status).toBe(200)
+    expect((await be(admin, 'GET', '/api/kartarkiv')).body.kart.map((k: any) => k.navn)).toEqual(['Uten'])
+    expect((await be(kariAdmin, 'GET', '/api/kartarkiv')).body.kart).toMatchObject([
+      { id, synlig: 'privat', privatFor: kariId },
+    ])
+
+    // Superadmin-modus ser de private kartene, med navnet, og kan rydde dem bort.
+    const superadmin = await somSuperadmin()
+    expect((await be(superadmin, 'POST', '/api/superadmin', { på: false })).status).toBe(200)
+    expect((await be(superadmin, 'GET', '/api/kartarkiv')).body.kart).toEqual([])
+    expect((await be(superadmin, 'POST', '/api/superadmin', { på: true })).status).toBe(200)
+    const alle = (await be(superadmin, 'GET', '/api/kartarkiv')).body.kart
+    expect(alle.find((k: any) => k.id === id)).toMatchObject({ privatForNavn: 'kari' })
+    expect((await be(superadmin, 'DELETE', `/api/kartarkiv/${id}`)).status).toBe(200)
+    expect((await be(kariAdmin, 'GET', '/api/kartarkiv')).body.kart).toEqual([])
+  })
+
   it('henter eiendommene fra Kartverket og tar vare på grunneierne', async () => {
     let spurt = 0
     const henter = new Eiendomshenter({
@@ -1168,12 +1340,36 @@ describe('kartarkivet', () => {
     expect(bruk.headers.get('etag')).toBeNull()
   })
 
-  it('tar bare inn kart som er georeferert', async () => {
+  it('tar inn et kart uten georeferering bare for administratorene', async () => {
     await start(() => [prøvemåte])
     const admin = await somBruker('admin')
-    const uten = await lastOpp(admin, 'navn=Kolsås&filnavn=kolsas.ocd')
-    expect(uten.status).toBe(400)
-    expect(uten.body.code).toBe('ikke-georeferert')
+    const medlem = await somBruker('kari')
+    const kari = (await be(medlem, 'GET', '/api/okt')).body.bruker
+    await be(admin, 'PUT', `/api/brukere/${kari.id}`, { kartarkiv: true })
+    // Også om det bes om at alle skal se det.
+    const uten = await lastOpp(admin, 'navn=Kolsås&filnavn=kolsas.ocd&synlig=alle')
+    expect(uten.status).toBe(201)
+    expect(uten.body).toMatchObject({ omriss: null, synlig: 'admin' })
+    const id = uten.body.id as string
+    expect((await be(medlem, 'GET', '/api/kartarkiv')).body.kart).toEqual([])
+    expect((await be(admin, 'PUT', `/api/kartarkiv/${id}`, { synlig: 'alle' })).body.code).toBe(
+      'ikke-georeferert',
+    )
+
+    // Georeferert i kartarkivet: den nye fila har et omriss, og kartet kan gis til andre.
+    const georeferert = await lastOpp(admin, medOmriss('filnavn=kolsas.ocd'), 'PUT', `/api/kartarkiv/${id}/fil`)
+    expect(georeferert.status).toBe(200)
+    expect(georeferert.body.kart[0].omriss).toEqual(OMRISS)
+    expect((await be(admin, 'PUT', `/api/kartarkiv/${id}`, { synlig: 'alle' })).status).toBe(200)
+    expect((await be(medlem, 'GET', '/api/kartarkiv')).body.kart).toHaveLength(1)
+    // Et kart andre ser, får ikke en fil uten georeferering.
+    const tilbake = await lastOpp(admin, 'filnavn=kolsas.ocd', 'PUT', `/api/kartarkiv/${id}/fil`)
+    expect(tilbake.body.code).toBe('ikke-georeferert')
+  })
+
+  it('avviser et omriss som ikke kan stemme', async () => {
+    await start(() => [prøvemåte])
+    const admin = await somBruker('admin')
     // Over hele Sør-Norge: feil sone eller feil målestokk.
     const forStort = await lastOpp(
       admin,
@@ -1215,6 +1411,19 @@ describe('kartarkivet', () => {
     )
     expect(byttet.status).toBe(200)
     expect(byttet.body.kart[0]).toMatchObject({ filnavn: 'kolsas-2026.ocd', omriss: nyttOmriss })
+  })
+
+  it('lar bare en administrator endre klubbprofilen', async () => {
+    await start(() => [prøvemåte])
+    const admin = await somBruker('admin')
+    const medlem = await somBruker('kari')
+    expect((await be(medlem, 'PUT', '/api/klubbprofil', { kortnavn: 'HOK' })).status).toBe(403)
+    expect((await be(medlem, 'DELETE', '/api/klubbprofil')).status).toBe(403)
+    expect((await be(admin, 'PUT', '/api/klubbprofil', { kortnavn: 'HOK' })).body.kanStyre).toBe(true)
+    expect((await be(medlem, 'GET', '/api/klubbprofil')).body).toMatchObject({
+      profil: { kortnavn: 'HOK' },
+      kanStyre: false,
+    })
   })
 
   it('gir klubbens fargeoppsett til alle innloggede, og knytter dem til kart', async () => {
@@ -1308,7 +1517,7 @@ describe('kartarkivet', () => {
     expect(liste.body.kart).toHaveLength(1)
   })
 
-  it('tar vare på utsnitt, bruksavtale og merknader', async () => {
+  it('tar vare på utsnitt, annen klubb, bruksavtale og merknader', async () => {
     await start(() => [prøvemåte])
     const admin = await somBruker('admin')
     const stor = (await lastOpp(admin, medOmriss('navn=Kolsås&filnavn=kolsas.ocd'))).body.id as string
@@ -1317,7 +1526,8 @@ describe('kartarkivet', () => {
       medOmriss(`navn=Kolsås nord&filnavn=nord.ocd&utsnittAv=${stor}&bruksavtale=1`),
     )
     expect(lite.status).toBe(201)
-    expect(lite.body).toMatchObject({ utsnittAv: stor, bruksavtale: true, merknader: '' })
+    // En bruksavtale uten «annen klubb» (fra en eldre app) er en annen klubbs kart.
+    expect(lite.body).toMatchObject({ utsnittAv: stor, annenEier: true, bruksavtale: true, merknader: '' })
     const id = lite.body.id as string
 
     expect((await lastOpp(admin, medOmriss('navn=X&utsnittAv=finnes-ikke'))).status).toBe(400)
@@ -1332,9 +1542,21 @@ describe('kartarkivet', () => {
     expect(endret.status).toBe(200)
     expect(endret.body.kart.find((k: { id: string }) => k.id === id)).toMatchObject({
       merknader: 'Avtale med Fossum IF til 2027.\nKontakt: Kari',
+      annenEier: true,
       bruksavtale: false,
       utsnittAv: stor,
     })
+
+    // Uten en annen eier forsvinner avtalen også.
+    await be(admin, 'PUT', `/api/kartarkiv/${id}`, { bruksavtale: true })
+    const egen = await be(admin, 'PUT', `/api/kartarkiv/${id}`, { annenEier: false })
+    expect(egen.body.kart.find((k: { id: string }) => k.id === id)).toMatchObject({
+      annenEier: false,
+      bruksavtale: false,
+    })
+    const uten = await lastOpp(admin, medOmriss('navn=Fossum&filnavn=fossum.ocd&annenEier=1'))
+    expect(uten.body).toMatchObject({ annenEier: true, bruksavtale: false })
+    expect((await be(admin, 'DELETE', `/api/kartarkiv/${uten.body.id}`)).status).toBe(200)
 
     // Tas det store kartet ut, står utsnittet videre for seg.
     expect((await be(admin, 'DELETE', `/api/kartarkiv/${stor}`)).status).toBe(200)
@@ -1360,6 +1582,12 @@ describe('kartarkivet', () => {
       normAnnet: '  Skolekart ',
     })
     expect(annet.body.kart[0]).toMatchObject({ norm: 'annet', normAnnet: 'Skolekart' })
+    // Et kartarkiv utenfor appen får normen som tekst, slaget og kartopplysningene til velgeren.
+    expect(tilKartarkiveksport({ ...annet.body.kart[0], kartinfo: { karteier: ' HOK ', utgitt: '', arbeid: [] } })).toMatchObject({
+      norm: 'Skolekart',
+      slag: 'annet',
+      kartinfo: { karteier: 'HOK' },
+    })
     const ukjent = await be(admin, 'PUT', `/api/kartarkiv/${id}`, { norm: null })
     expect(ukjent.body.kart[0]).toMatchObject({ norm: null })
   })
@@ -1457,7 +1685,21 @@ describe('kartarkivet og engangsløypene for et kartarkiv utenfor appen', () => 
     expect((await liste('4711')).body).toEqual({ kart: [] })
     await gi(kari, { kartarkiv: true })
     expect((await liste('4711')).body).toEqual({
-      kart: [{ id: utlagt, navn: 'Kolsås', beskrivelse: '', malestokk: null, omriss: OMRISS }],
+      kart: [
+        {
+          id: utlagt,
+          navn: 'Kolsås',
+          beskrivelse: '',
+          malestokk: null,
+          omriss: OMRISS,
+          norm: '',
+          slag: 'annet',
+          kartinfo: {},
+          annenEier: false,
+          utsnittAv: null,
+          lagtTil: expect.any(Number),
+        },
+      ],
     })
     expect((await liste('47x11')).body).toEqual({ kart: [] })
     // En administrator ser også kartene som bare er for administratorene.
@@ -1631,6 +1873,42 @@ describe('kartarkivet og engangsløypene for et kartarkiv utenfor appen', () => 
     expect((await lastOppBilde(kari, id, 'l0', liten)).status).toBe(200)
   })
 
+  it('tar imot sporet og stemplingene på et arkivkart', async () => {
+    const { utlagt, gi } = await medKart()
+    const kari = await somBruker('4711')
+    await gi(kari, { kartarkiv: true })
+    const t0 = 1_750_000_000_000
+    const spor = [
+      [59.9, 10.5, t0],
+      [59.901, 10.501, t0 + 60_000],
+    ]
+    const stemplinger = {
+      klokkeavvik: -5,
+      poster: [
+        { kode: '', art: 's', t: t0 },
+        { kode: '31', art: 'p', t: t0 + 30_000 },
+        { kode: '', art: 'm', t: t0 + 60_000 },
+      ],
+    }
+    const felles = { kart: utlagt, tittel: 'Trening', tilbake: 'https://kart.example.org/' }
+    const bestill = (kropp: unknown) => be(TJENESTEN, 'POST', '/api/tjeneste/eventor/4711/engangsloyper', kropp)
+    expect((await bestill({ ...felles, spor: 'nei' })).body.code).toBe('ugyldig-spor')
+    expect((await bestill({ ...felles, stemplinger })).body.code).toBe('ugyldige-stemplinger')
+    const id = (await bestill({ ...felles, spor, stemplinger })).body.id as string
+    const bestilling = (await be(kari, 'GET', `/api/engangsloyper/${id}`)).body
+    expect(bestilling.kart).toBe(utlagt)
+    expect(bestilling.egetKart).toBeUndefined()
+    expect(bestilling.spor).toEqual(spor)
+    expect(bestilling.stemplinger.poster).toHaveLength(3)
+    // Klokkeavviket personen ender på, følger løypene tilbake til kartarkivet.
+    expect((await lastOppBilde(kari, id, '1', JPEG)).status).toBe(200)
+    expect((await be(kari, 'PUT', `/api/engangsloyper/${id}/loyper`, { loyper: LØYPER, klokkeavvik: -12 })).status).toBe(204)
+    expect((await be(TJENESTEN, 'GET', `/api/tjeneste/engangsloyper/${id}`)).body.klokkeavvik).toBe(-12)
+    // Uten spor er bestillingen som før.
+    const uten = (await bestill(felles)).body.id as string
+    expect((await be(kari, 'GET', `/api/engangsloyper/${uten}`)).body.spor).toBeUndefined()
+  })
+
   it('sletter en engangsløype etter et døgn, og tar fila fra personen igjen', async () => {
     const { utlagt, gi } = await medKart()
     const kari = await somBruker('4711')
@@ -1656,5 +1934,117 @@ describe('kartarkivet og engangsløypene for et kartarkiv utenfor appen', () => 
     expect(store.db.prepare('select count(*) as n from engangsbilder').get()).toEqual({ n: 0 })
     expect((await fetch(`${base}/api/kartarkiv/${utlagt}/fil`, { headers: kari })).status).toBe(404)
     expect((await be(TJENESTEN, 'GET', '/api/tjeneste/engangsloyper/ikke-en-id')).status).toBe(404)
+  })
+
+  it('tar imot en engangsløype på eget kart, med fila, sporet og stemplingene', async () => {
+    await medKart()
+    const T0 = Date.UTC(2019, 5, 1, 10)
+    const spor = [
+      [59.92, 10.49, T0],
+      [59.921, 10.495, T0 + 60_000],
+      [59.922, 10.5, T0 + 120_000],
+    ]
+    const stemplinger = {
+      poster: [
+        { kode: '', art: 's', t: T0 },
+        { kode: '31', art: 'p', t: T0 + 55_000 },
+        { kode: '', art: 'm', t: T0 + 118_000 },
+      ],
+      klokkeavvik: 5,
+    }
+    const bilde = { format: 'bilde', hjorner: HJØRNER, malestokk: 10000 }
+    const bestill = (person: string, kropp: Record<string, unknown>) =>
+      be(TJENESTEN, 'POST', `/api/tjeneste/eventor/${person}/engangsloyper`, {
+        tittel: 'Gammelt løp',
+        tilbake: 'https://kart.example.org/kart/1/loype',
+        ...kropp,
+      })
+    // Personen må ha vært innom som bruker, men trenger ikke kartarkivet.
+    expect((await bestill('4711', { egetKart: bilde })).status).toBe(404)
+    const kari = await somBruker('4711')
+    expect((await bestill('4711', { egetKart: { ...bilde, malestokk: 3 } })).status).toBe(400)
+    expect((await bestill('4711', { egetKart: bilde, spor: [spor[1], spor[0]] })).status).toBe(400)
+    // Stemplinger uten spor kan ikke settes noe sted.
+    expect((await bestill('4711', { egetKart: bilde, stemplinger })).status).toBe(400)
+    expect((await bestill('4711', { egetKart: { format: 'mapant', malestokk: 10000 } })).status).toBe(400)
+
+    // Auto: bare som sannhetsverdi, og bare med stemplingene å legge postene etter.
+    expect((await bestill('4711', { egetKart: bilde, auto: 'ja' })).status).toBe(400)
+    const utenStempl = (await bestill('4711', { egetKart: bilde, spor, auto: true })).body.id as string
+    expect((await be(kari, 'GET', `/api/engangsloyper/${utenStempl}`)).body.auto).toBeUndefined()
+    const medAuto = (await bestill('4711', { egetKart: bilde, spor, stemplinger, auto: true })).body.id as string
+    expect((await be(kari, 'GET', `/api/engangsloyper/${medAuto}`)).body.auto).toBe(true)
+
+    expect((await bestill('4711', { egetKart: bilde, loypenavn: 42 })).status).toBe(400)
+    expect((await bestill('4711', { egetKart: bilde, loypenavn: 'x'.repeat(101) })).status).toBe(400)
+    const bestilt = await bestill('4711', { egetKart: bilde, spor, stemplinger, loypenavn: ' H45 ' })
+    expect(bestilt.status).toBe(201)
+    const id = bestilt.body.id as string
+    const lesBestilling = () => be(kari, 'GET', `/api/engangsloyper/${id}`)
+    expect((await lesBestilling()).body).toEqual({
+      id,
+      kart: '',
+      tittel: 'Gammelt løp',
+      tilbake: 'https://kart.example.org/kart/1/loype',
+      sendt: false,
+      loypenavn: 'H45',
+      egetKart: bilde,
+      harKart: false,
+      spor,
+      stemplinger,
+    })
+    expect((await fetch(`${base}/api/engangsloyper/${id}/kart`, { headers: kari })).status).toBe(404)
+
+    // Kartfila fra kartarkivet: bare tjenesten, og bare det kartet sier.
+    const lastOppKart = (fil: Uint8Array, hoder: Hoder = TJENESTEN) =>
+      fetch(`${base}/api/tjeneste/engangsloyper/${id}/kart`, {
+        method: 'PUT',
+        headers: { ...hoder, 'Content-Type': 'application/octet-stream' },
+        body: new Blob([fil as Uint8Array<ArrayBuffer>]),
+      })
+    expect((await lastOppKart(JPEG, kari)).status).toBe(403)
+    expect((await lastOppKart(OCAD)).status).toBe(415)
+    expect((await lastOppKart(JPEG)).status).toBe(204)
+    expect((await lesBestilling()).body.harKart).toBe(true)
+    const fil = await fetch(`${base}/api/engangsloyper/${id}/kart`, { headers: kari })
+    expect(fil.status).toBe(200)
+    expect(fil.headers.get('content-type')).toBe('image/jpeg')
+    expect(fil.headers.get('cache-control')).toBe('private, no-store')
+    expect(Buffer.from(await fil.arrayBuffer()).equals(JPEG)).toBe(true)
+    const ola = await somBruker('4712')
+    expect((await fetch(`${base}/api/engangsloyper/${id}/kart`, { headers: ola })).status).toBe(404)
+
+    // Løypene kommer tilbake med klokkeavviket.
+    expect((await lastOppBilde(kari, id, '1', JPEG)).status).toBe(200)
+    const send = (klokkeavvik: unknown) =>
+      be(kari, 'PUT', `/api/engangsloyper/${id}/loyper`, { loyper: LØYPER, klokkeavvik })
+    expect((await send(99_999)).status).toBe(400)
+    expect((await send(-12)).status).toBe(204)
+    expect((await be(TJENESTEN, 'GET', `/api/tjeneste/engangsloyper/${id}`)).body).toMatchObject({
+      sendt: true,
+      kart: '',
+      klokkeavvik: -12,
+    })
+
+    // En OCAD-fil, og MapAnt uten fil.
+    const ocad = (await bestill('4711', { egetKart: { format: 'ocad' } })).body.id as string
+    const oppOcad = await fetch(`${base}/api/tjeneste/engangsloyper/${ocad}/kart`, {
+      method: 'PUT',
+      headers: { ...TJENESTEN, 'Content-Type': 'application/octet-stream' },
+      body: new Blob([OCAD as Uint8Array<ArrayBuffer>]),
+    })
+    expect(oppOcad.status).toBe(204)
+    const mapant = (await bestill('4711', { egetKart: { format: 'mapant', malestokk: 7500 }, spor })).body.id as string
+    expect((await be(kari, 'GET', `/api/engangsloyper/${mapant}`)).body.harKart).toBe(true)
+    const oppMapant = await fetch(`${base}/api/tjeneste/engangsloyper/${mapant}/kart`, {
+      method: 'PUT',
+      headers: { ...TJENESTEN, 'Content-Type': 'application/octet-stream' },
+      body: new Blob([JPEG as Uint8Array<ArrayBuffer>]),
+    })
+    expect(oppMapant.status).toBe(404)
+
+    // Kartfila slettes med bestillingen.
+    expect((await be(TJENESTEN, 'DELETE', `/api/tjeneste/engangsloyper/${ocad}`)).status).toBe(204)
+    expect(store.db.prepare('select count(*) as n from engangskart').get()).toEqual({ n: 1 })
   })
 })

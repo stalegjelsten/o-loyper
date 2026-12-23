@@ -238,6 +238,32 @@ export function plasserMedWorldfil(
 }
 
 /**
+ * Georefererer et kartbilde ut fra hjørnene i WGS84 (`[lat, lon]`), slik et
+ * kartarkiv utenfor appen gir dem med en engangsløype på eget kart
+ * (lib/engangsloype.ts). Hjørnene er bildets ytterkanter: øverst til venstre,
+ * øverst til høyre og nederst til venstre spenner ut bildet. De regnes om til
+ * UTM-sona midt i kartet og blir en world-fil, så resten er som
+ * `plasserMedWorldfil`.
+ */
+export function plasserMedHjørner(
+  hjørner: { nw: [number, number]; ne: [number, number]; se: [number, number]; sw: [number, number] },
+  størrelse: { bredde: number; høyde: number },
+  målestokk: number,
+): Rasterplassering {
+  const { nw, ne, se, sw } = hjørner
+  const epsg = utmEpsg((nw[0] + ne[0] + se[0] + sw[0]) / 4, (nw[1] + ne[1] + se[1] + sw[1]) / 4)
+  const [x0, y0] = wgs84TilProjeksjon(epsg, nw[0], nw[1])
+  const [xh, yh] = wgs84TilProjeksjon(epsg, ne[0], ne[1])
+  const [xv, yv] = wgs84TilProjeksjon(epsg, sw[0], sw[1])
+  const A = (xh - x0) / størrelse.bredde
+  const D = (yh - y0) / størrelse.bredde
+  const B = (xv - x0) / størrelse.høyde
+  const E = (yv - y0) / størrelse.høyde
+  // World-fila gir midten av pikselen øverst til venstre.
+  return plasserMedWorldfil([A, D, B, E, x0 + (A + B) / 2, y0 + (D + E) / 2], størrelse, målestokk, epsg)
+}
+
+/**
  * Legger et kartbilde inn i en kartramme som alt finnes.
  *
  * Dette er kartbyttet: arrangementet har poster, og de står i kartmillimeter i

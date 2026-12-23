@@ -36,6 +36,13 @@ export interface Nordlinjegitter {
    * Mangler når rutenettet er lest av en skravur.
    */
   kartlinjer?: { avstand: number; linjer: { c: number; stykker: [number, number][] }[] }
+  /**
+   * Hvor det er kart når rutenettet er dreid (misvisningen, `dreidGitter`):
+   * et rektangel rundt hvert stykke av kartets egne linjer, så bredt som
+   * avstanden mellom dem og forlenget i endene. `kartlinjer` gjelder ikke
+   * lenger, siden de nye linjene går på skrå over de gamle.
+   */
+  kartflate?: Punkt[][]
 }
 
 /**

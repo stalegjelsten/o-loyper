@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { basename, extname, join } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
 import {
   type Klubbprofil,
   lesKlubbprofil,
+  MAKS_GODKJENNINGSMERKER,
   MAKS_PROFILLOGOER,
   type Profilbilde,
   type Profilformat,
@@ -21,12 +23,14 @@ import {
  *   "merke": "merke.svg",
  *   "nordpil": "nordpil.png",
  *   "logoer": [{ "navn": "Heimby-løpet", "fil": "heimbylopet.svg" }],
+ *   "godkjenningsmerker": [{ "navn": "Heimby o-krets", "fil": "godkjent.svg", "farge": "1,0,0,0" }],
  *   "utskrift": [{ "navn": "Klubbstandard", "standard": true, "modus": "utskrift",
  *                  "strek": 1.25, "grupper": ["terreng", "stein"], "isom2030Norge": true }]
  * }
  * ```
  *
- * Bare `kortnavn` må med. `utskrift` er klubbens utskriftsinnstillinger
+ * Bare `kortnavn` må med. `godkjenningsmerker` er kretsens stempler, SVG med
+ * «{år}» der året skal stå (`src/lib/godkjenningsmerke.ts`). `utskrift` er klubbens utskriftsinnstillinger
  * (`Klubbutskrift`, lest i `lesKlubbprofil`), se `lib/trykk/klubbutskrift.ts`. Bildene er SVG, PNG eller JPEG, høyst `MAKS_BILDE`
  * hver, og leses ved hver henting, så en endret profil gjelder uten omstart.
  */
@@ -140,12 +144,70 @@ export function lesProfilmappe(mappe: string): { profil: Klubbprofil | null; fei
         return b ? [b] : []
       })
     : []
+  const godkjenningsmerker = Array.isArray(rå.godkjenningsmerker)
+    ? rå.godkjenningsmerker.slice(0, MAKS_GODKJENNINGSMERKER).flatMap((m) => {
+        if (!m || typeof m !== 'object') return []
+        const { fil, navn, farge } = m as Record<string, unknown>
+        const b = bilde(fil, navn)
+        if (!b) return []
+        if (b.format !== 'svg') {
+          feil.push(`${b.navn}: godkjenningsmerket må være en SVG`)
+          return []
+        }
+        return [{ ...b, farge }]
+      })
+    : []
   const profil = lesKlubbprofil({
     ...rå,
     merke: bilde(rå.merke),
     nordpil: bilde(rå.nordpil),
     logoer,
+    godkjenningsmerker,
   })
   if (!profil) feil.push(`${PROFILFIL} mangler «kortnavn»`)
   return { profil, feil }
+}
+
+const SKJEMA = `
+create table if not exists klubbprofil (
+  id     integer primary key check (id = 1),
+  profil text not null,
+  endret integer not null
+);
+`
+
+/**
+ * Klubbprofilen en administrator har lagret i appen, med bildene i. Den går
+ * foran mappa, som står urørt og gjelder igjen når den lagrede slettes.
+ */
+export class Klubbprofildata {
+  #db: DatabaseSync
+
+  constructor(db: DatabaseSync) {
+    this.#db = db
+    db.exec(SKJEMA)
+  }
+
+  hent(): Klubbprofil | null {
+    const rad = this.#db.prepare('select profil from klubbprofil where id = 1').get() as { profil: string } | undefined
+    if (!rad) return null
+    try {
+      return lesKlubbprofil(JSON.parse(rad.profil))
+    } catch {
+      return null
+    }
+  }
+
+  lagre(profil: Klubbprofil) {
+    this.#db
+      .prepare(
+        `insert into klubbprofil (id, profil, endret) values (1, ?, ?)
+         on conflict (id) do update set profil = excluded.profil, endret = excluded.endret`,
+      )
+      .run(JSON.stringify(profil), Date.now())
+  }
+
+  slett() {
+    this.#db.prepare('delete from klubbprofil where id = 1').run()
+  }
 }

@@ -8,12 +8,23 @@ import {
   type Klubblogoliste,
 } from '../../../src/lib/klubblogoer.ts'
 import { lesKlubbfargefelt, type Klubbfargeliste } from '../../../src/lib/klubbfarger.ts'
+import { lesNyKlubbprofil, MAKS_PROFILDATA, type Klubbprofilsvar } from '../../../src/lib/klubbprofilformat.ts'
 import type { Rutekontekst } from '../api.ts'
 import { MAKS_KROPP_KARTINFO } from './felles.ts'
 
 /** Det klubben har felles på tjenesten: fargeoppsettene, klubbprofilen, logoene og sponsorene. */
 export function klubbruter(k: Rutekontekst) {
-  const { spørrer, klubbfarger, erAdministrator, lukket, oppsett, klubblogoer, krevId } = k
+  const { spørrer, klubbfarger, erAdministrator, lukket, oppsett, klubblogoer, klubbprofiler, krevId } = k
+
+  /** Logoene og klubbprofilen styres av en administrator, eller alle med det felles passordet. */
+  const kanStyreKlubben = (req: import('node:http').IncomingMessage) =>
+    spørrer(req).hvem.slag === 'felles' || erAdministrator(req)
+
+  const klubbadministrator = (req: import('node:http').IncomingMessage, avslag: string) => {
+    if (!kanStyreKlubben(req)) throw new HttpFeil(403, avslag, 'ikke-admin')
+    const { hvem } = spørrer(req)
+    return hvem.slag === 'bruker' ? hvem.bruker.navn : 'en med det felles passordet'
+  }
 
   // --- Klubbens fargeoppsett --------------------------------------------------
   //
@@ -82,12 +93,49 @@ export function klubbruter(k: Rutekontekst) {
     send(res, 200, fargeliste(req))
   })
 
-  /**
-   * Klubbprofilen: kortnavnet, fargene og bildene arkmalene og logobanken
-   * bygges av, eller `null`. Lest fra mappa ved hver henting.
-   */
-  lukket('GET', '/api/klubbprofil', ({ res }) => {
-    send(res, 200, { profil: oppsett.klubbprofil ? lesProfilmappe(oppsett.klubbprofil).profil : null })
+  // --- Klubbprofilen ----------------------------------------------------------
+  //
+  // Kortnavnet, fargene og bildene arkmalene og logobanken bygges av, og
+  // klubbens utskriftsinnstillinger. Den som er lagret i appen, går foran
+  // mappa verten har lagt inn (lest ved hver henting). Endres av de samme som
+  // klubbens logoer.
+
+  const profilsvar = (req: import('node:http').IncomingMessage): Klubbprofilsvar => {
+    const lagret = klubbprofiler.hent()
+    const mappe = oppsett.klubbprofil ? lesProfilmappe(oppsett.klubbprofil).profil : null
+    return {
+      profil: lagret ?? mappe,
+      kilde: lagret ? 'app' : mappe ? 'mappe' : null,
+      harMappe: mappe !== null,
+      kanStyre: kanStyreKlubben(req),
+    }
+  }
+
+  lukket('GET', '/api/klubbprofil', ({ req, res }) => {
+    send(res, 200, profilsvar(req))
+  })
+
+  /** Lagrer hele profilen, med bildene i. */
+  lukket('PUT', '/api/klubbprofil', async ({ req, res }) => {
+    const hvem = klubbadministrator(req, 'Bare en administrator kan endre klubbprofilen.')
+    const kropp = await lesJson<unknown>(req, MAKS_PROFILDATA + 256 * 1024)
+    let profil
+    try {
+      profil = lesNyKlubbprofil(kropp)
+    } catch (feil) {
+      throw new HttpFeil(400, feil instanceof Error ? feil.message : String(feil))
+    }
+    klubbprofiler.lagre(profil)
+    console.info(`[server] ${hvem} lagret klubbprofilen «${profil.kortnavn}»`)
+    send(res, 200, profilsvar(req))
+  })
+
+  /** Tar bort den lagrede profilen; mappa gjelder igjen. */
+  lukket('DELETE', '/api/klubbprofil', ({ req, res }) => {
+    const hvem = klubbadministrator(req, 'Bare en administrator kan endre klubbprofilen.')
+    klubbprofiler.slett()
+    console.info(`[server] ${hvem} tok bort klubbprofilen lagret i appen`)
+    send(res, 200, profilsvar(req))
   })
 
   // --- Klubbens logoer -------------------------------------------------------
@@ -97,20 +145,9 @@ export function klubbruter(k: Rutekontekst) {
   // (rollen), eller hvem som helst med det felles passordet, der alle er
   // eiere, legger inn, endrer og tar bort. Gjester slipper ikke til.
 
-  const kanStyreLogoer = (req: import('node:http').IncomingMessage) =>
-    spørrer(req).hvem.slag === 'felles' || erAdministrator(req)
-
-  const logoadministrator = (req: import('node:http').IncomingMessage) => {
-    if (!kanStyreLogoer(req)) {
-      throw new HttpFeil(403, 'Bare en administrator kan endre klubbens logoer.', 'ikke-admin')
-    }
-    const { hvem } = spørrer(req)
-    return hvem.slag === 'bruker' ? hvem.bruker.navn : 'en med det felles passordet'
-  }
-
   const logoliste = (req: import('node:http').IncomingMessage): Klubblogoliste => ({
     logoer: klubblogoer.liste(),
-    kanStyre: kanStyreLogoer(req),
+    kanStyre: kanStyreKlubben(req),
   })
 
   const logofelt = (kropp: unknown) => {
@@ -127,7 +164,7 @@ export function klubbruter(k: Rutekontekst) {
 
   /** Legger inn en logo: `navn`, `format`, `data` og `forhold` må med, `slag` kan. */
   lukket('POST', '/api/klubblogoer', async ({ req, res }) => {
-    const hvem = logoadministrator(req)
+    const hvem = klubbadministrator(req, 'Bare en administrator kan endre klubbens logoer.')
     const felt = logofelt(await lesJson<unknown>(req, MAKS_LOGODATA + 16 * 1024))
     if (!felt.navn) throw new HttpFeil(400, 'Logoen må ha et navn.', 'mangler-navn')
     if (!felt.format || !felt.data || !felt.forhold) throw new HttpFeil(400, 'Bildet mangler.')
@@ -147,14 +184,14 @@ export function klubbruter(k: Rutekontekst) {
 
   /** Endrer det som står i kroppen: `navn`, `slag`, eller bildet (`format`, `data`, `forhold`). */
   lukket('PUT', '/api/klubblogoer/:id', async ({ req, res, params }) => {
-    logoadministrator(req)
+    klubbadministrator(req, 'Bare en administrator kan endre klubbens logoer.')
     const felt = logofelt(await lesJson<unknown>(req, MAKS_LOGODATA + 16 * 1024))
     if (!klubblogoer.endre(params.id, felt)) throw new HttpFeil(404, 'Fant ikke logoen.', 'ukjent-logo')
     send(res, 200, logoliste(req))
   })
 
   lukket('DELETE', '/api/klubblogoer/:id', ({ req, res, params }) => {
-    const hvem = logoadministrator(req)
+    const hvem = klubbadministrator(req, 'Bare en administrator kan endre klubbens logoer.')
     const før = klubblogoer.finn(params.id)
     if (!før) throw new HttpFeil(404, 'Fant ikke logoen.', 'ukjent-logo')
     klubblogoer.slett(params.id)

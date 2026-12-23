@@ -5,7 +5,7 @@ type Fargeoppsett
 } from '../lib/fargejustering'
 import type { Kartinfo } from '../lib/kartinfo'
 import type { Kartkropp } from '../lib/kartkropp'
-import { VANLIGE_MALESTOKKER,målestokkTekst,type Paatrykk } from '../lib/kartnorm'
+import { målestokkTekst,type Paatrykk } from '../lib/kartnorm'
 import type { Kartoppsett } from '../lib/kartoppsett'
 import { mineOppsett,standardoppsett } from '../lib/kartoppsettBibliotek'
 import type { Klubbfargekobling } from '../lib/klubbfarger'
@@ -14,7 +14,6 @@ import { lesJson,lesStreng,skrivJson,skrivStreng } from '../lib/lagring'
 import {
 type Kartform
 } from '../lib/trykk/dreining'
-import type { Lilla } from '../lib/trykk/loypeTegner'
 import {
 delNøkkel,
 type Utskriftsutgaver
@@ -187,26 +186,6 @@ export interface UtskriftsmodusProps {
   onLukk: () => void
 }
 
-export const LILLA: { verdi: Lilla; navn: string; hjelp: string }[] = [
-  {
-    verdi: 'under',
-    navn: 'Under kartets streker — anbefalt',
-    hjelp:
-      'Stier, skrenter og steiner tegnes oppå ringen, slik kartnormen legger opp til. Ser likt ut på alle skrivere.',
-  },
-  {
-    verdi: 'blandet',
-    navn: 'Blandet med kartet',
-    hjelp:
-      'Alt under synes gjennom, men lilla skifter farge etter underlaget — over vann blir den blå.',
-  },
-  {
-    verdi: 'over',
-    navn: 'Over alt',
-    hjelp: 'Lilla dekker det som ligger under.',
-  },
-]
-
 export const mm = (v: number) => Math.round(v)
 
 /**
@@ -214,7 +193,7 @@ export const mm = (v: number) => Math.round(v)
  * knekkene og symbolene; layouten er lagt på arket og regnes for seg.
  */
 export function plassmelding(oppsett: Utskriftsoppsett, målestokk: number, samle: boolean): string {
-  const ark = samle ? 'feltet' : 'arket'
+  const ark = samle ? 'ruta' : 'arket'
   if (!oppsett.løypaPasser && oppsett.rundt) {
     return 'Løypa går utenfor sirkelen. Dra kartet til løypa er innenfor, gjør sirkelen større eller velg en mindre målestokk.'
   }
@@ -229,7 +208,7 @@ export function plassmelding(oppsett: Utskriftsoppsett, målestokk: number, saml
     return `Løypa er ${mm(løype.bredde)} × ${mm(løype.høyde)} mm i ${målestokkTekst(målestokk)}, og det er plass til ${mm(plass.bredde)} × ${mm(plass.høyde)} mm ${oppsett.ramme ? 'innenfor ramma' : `på ${ark}`}. Velg ${samle ? 'færre løyper per ark' : 'et større ark'} eller en mindre målestokk.`
   }
   if (samle) {
-    return 'Layouten er for stor for feltet. Bruk en arkmal for små ark (felt) i løypa, under Arkmal.'
+    return 'Layouten er for stor for ruta. Bruk en arkmal for små ark (felt) i løypa, under Arkmal.'
   }
   return `Layouten går utenfor ${ark}. Den er lagt for et annet ark, eller arket er flyttet fra den. Legg arkmalen på igjen under Arkmal.`
 }
@@ -238,22 +217,16 @@ export function plassmelding(oppsett: Utskriftsoppsett, målestokk: number, saml
 // 1,1 og 1 gir et synlig valg også når forstørrelsen er liten, som fra
 // 1:10 000 til 1:7 500 (133 %), der 125 % bare er 6 % tynnere. Under 100 %
 // blir strekene tynnere enn kartet er tegnet, for kart med kraftige streker.
-export const STREKFORSTØRRELSER = [1.75, 1.5, 1.25, 1.1, 1, 0.9, 0.8]
 
-/** Valgene for flere løyper per ark, i den rekkefølgen de står i lista. */
-export const SAMLEVALG: Pick<Samlevalg, 'ark' | 'antall'>[] = [
-  { ark: 'a4', antall: 2 },
-  { ark: 'a4', antall: 4 },
-  { ark: 'a3', antall: 2 },
-  { ark: 'a3', antall: 4 },
-]
+/** Hvor mange ruter arket kan deles i når flere løyper deler det. */
+export const RUTEANTALL: Samlevalg['antall'][] = [2, 3, 4, 6, 8]
 
 export const SAMLENØKKEL = 'loypelegging.samleark'
 
 /** Valget fra sist, så den som alltid skriver ut to per ark slipper å velge på nytt. */
 export function lesSamlevalg(): Samlevalg | null {
   const v = lesJson<Partial<Samlevalg>>(SAMLENØKKEL)
-  if (!v || !SAMLEVALG.some((s) => s.ark === v.ark && s.antall === v.antall)) return null
+  if (!v || (v.ark !== 'a4' && v.ark !== 'a3') || !RUTEANTALL.some((a) => a === v.antall)) return null
   return {
     ark: v.ark!,
     antall: v.antall!,
@@ -306,14 +279,6 @@ export const OMGIVELSER = 0.18
 /** Forhåndsvisningen tegnes på nytt så lenge etter siste endring, i ms. */
 export const VENT_MS = 200
 
-/** «150 % — som i 1:10 000» når strekene da blir som i en vanlig målestokk. */
-export function strekTekst(strek: number, kartmålestokk: number): string {
-  const prosent = `${Math.round(strek * 100)} %`
-  if (strek === 1) return `${prosent} — som tegnet i ${målestokkTekst(kartmålestokk)}`
-  if (strek < 1) return `${prosent} — tynnere enn tegnet`
-  const som = Math.round(kartmålestokk / strek)
-  return VANLIGE_MALESTOKKER.includes(som) ? `${prosent} — som i ${målestokkTekst(som)}` : prosent
-}
 
 /**
  * Nøkkelen valgene lagres under: `''` (alle poster), `id`, `id@var`, `id#del`,

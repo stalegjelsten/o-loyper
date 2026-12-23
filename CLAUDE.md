@@ -47,10 +47,11 @@ standardadressen sin fra `klokke/bygg.sh` (`KLOKKE_SERVER` eller
 `klokke/standardserver.txt`), ikke fra koden.
 
 **Koblingen til arrangørsystemet er en modul som er av som standard**
-(`ARRANGORSYSTEM=på` slår den på, `Konfig.arrangørsystem`; det gamle navnet
-`KOK_ARRANGOR` godtas med en advarsel). Den er laget mot API-et til KOK
-arrangør, men koden og det brukerne ser, sier bare «arrangørsystemet» —
-ingen klubbs navn skal stå i koden. Uten den tar serveren ikke imot og gir ikke ut
+(`ARRANGORSYSTEM=på` slår den på, `Konfig.arrangørsystem`). API-et den
+bruker, står i `docs/teknisk.md`, og koden, dokumentasjonen og det brukerne
+ser, sier bare «arrangørsystemet» — ingen klubbs navn, krets eller lokale
+løp og steder skal stå i repoet, heller ikke i tester og eksempler («Heimby»
+er den oppdiktede klubben). Uten den tar serveren ikke imot og gir ikke ut
 klasseplanen og postregisteret (`utenArrangørsystem` i `api.ts`), utkastene av
 klasseplanen finnes ikke, og brikketidene hentes bare fra Eventor. Appen får
 bryteren fra `/api/konfig` og husker den (`useArrangørsystem` i
@@ -78,13 +79,27 @@ OCAD AG. En ny avhengighet må ha en lisens som går sammen med AGPL-3.0.
 
 Ingen klubbs merke, farger eller navn står i koden. Det som gjør arkene til
 klubbens egne — kortnavnet foran arkmalene, fargene i ramma, klubbmerket,
-nordpila og andre logoer — er klubbprofilen (`lib/klubbprofil.ts`): en mappe
+nordpila, andre logoer og kretsens godkjenningsmerke — er klubbprofilen (`lib/klubbprofil.ts`): en mappe
 på serveren (`KLUBBPROFIL`, standard `klubbprofil` i datamappa) med
 `klubbprofil.json` og bildene, lest av `server/src/klubbprofil.ts` og gitt ut
-på `/api/klubbprofil`. Appen henter den med tjenesteoppsettet og husker den
+på `/api/klubbprofil`. **Profilen kan også settes i appen**
+(`KlubbprofilDialog`: fra `InnloggingDialog` for en administrator, nederst på
+startsida med det felles passordet): `PUT /api/klubbprofil` lagrer hele
+profilen med bildene i databasen (`Klubbprofildata`), og den går foran mappa
+til den slettes. `lesNyKlubbprofil` sier fra om det `lesKlubbprofil` ellers
+hopper over. Et nytt felt i profilen skal inn begge steder: i
+`klubbprofilformat.ts` og i dialogen. Nye innstillinger der starter med
+`foreslåttKlubbutskrift` (ringer forstørret fra 1:15 000, blandet løypetrykk,
+høydekurver på høyst 125 %). Appen henter den med tjenesteoppsettet og husker den
 på enheten (`useKlubbprofil`). Arkmalene med ramme og tittelfelt bygges av
 den (`standardoppsett`), og bildene står i logobanken (`innebygdeLogoer`).
-Uten profil er ramma svart og tittelfeltet uten bilder. Profilen kan også ha
+Uten profil er ramma svart og tittelfeltet uten bilder. **Godkjenningsmerkene**
+(`godkjenningsmerker`, `Profilmerke`, `lib/godkjenningsmerke.ts`) er SVG med
+«{år}» i teksten der året skal stå, og eventuelt en trykkfarge i CMYK. SVG-en
+med «{år}» følger med i løypefila (`Kartobjekt.godkjenningsmerke`,
+`layout-approval-stamp`), og året fra Kartopplysninger settes inn når det
+tegnes (`merkeMedÅr`), så arket er likt uten profilen. Teksten i en SVG
+tegnes bare i et slikt merke (`Vektorbilde.tekster`). Profilen kan også ha
 klubbens egne utskriftsinnstillinger (`utskrift`, `Klubbutskrift`): hvordan
 ringene måles opp, hvor mye strekene i hver symbolgruppe forstørres, og
 Norges forslag til ISOM 2030 på stup og skrenter. Oppsettveiviseren spør i
@@ -191,7 +206,10 @@ dager (`PAPIRKURV_DAGER`), der en administrator kan gjenopprette det nederst
 i `ArrangementerDialog`; så sletter oppryddingen det for godt
 (`tømPapirkurven`, `slettArrangement`). Finnerne i `store.ts`, listene i
 `brukere.ts` og klokkeløpene i `klokkelop.ts` ser bort fra det som er
-slettet. **En ny spørring som går rett mot `events`, eller finner et
+slettet. Eieren (retten `styre`, med brukere) legger selv arrangementet i
+papirkurven med `DELETE /api/events/:kode`, fra søppelbøtta på startsida
+(`SlettArrangementDialog`, «Slett også fra serveren, for alle»); med felles
+passord går det ikke, siden ingen administrator da kan gjenopprette det. **En ny spørring som går rett mot `events`, eller finner et
 arrangement på noe annet enn disse, må ha `slettet is null`.** Ingen rute
 sletter for godt. Arrangørsystemet får pinget `arrangement-slettet` og
 `arrangement-gjenopprettet` (`lagArrangementsvarsler` i `varsel.ts`,
@@ -211,8 +229,9 @@ Med brukere følger arrangementene brukeren, ikke enheten. Et nytt arrangement
 lastes aldri opp uten at brukeren har sagt ja (`LagringDialog`, eller «Lagre på
 serveren» i `ShareDialog`). Å lagre er ikke å dele: det opprettes med
 `privat`, som setter lenkenivået til `ingen`, så nøkkelen slipper ingen inn før
-eieren deler det. Startsida viser under «På serveren» det brukeren har tilgang
-til og som ikke ligger på enheten (`GET /api/mine-arrangementer`). I
+eieren deler det. Startsida viser det brukeren har tilgang til og som ikke
+ligger på enheten (`GET /api/mine-arrangementer`), merket «På serveren», i
+den samme lista som det enheten har (se «Startsida» under). I
 `TilgangDialog` søker eieren i medlemslista til klubben (`GET /api/medlemmer`,
 `server/src/medlemmer.ts`, hentet fra Eventor med klubbens API-nøkkel og holdt
 en time). Den som får tilgang, legges inn med `ventPå`, så tilgangen står klar
@@ -237,12 +256,31 @@ det i `KartarkivDialog`, fra «Kartarkivet …» i `InnloggingDialog` og under
 kartfeltet bak «Nytt». Hvert kart har `synlig`: `admin` (standard for et nytt
 kart, bare administratorene ser det) eller `alle` (de som har fått
 kartarkivet av en administrator, se «Kartarkivet krever tillatelse»; ikke
-gjester). **Kartene skal være georeferert**: omrisset (`Arkivkart.omriss`,
+gjester), eller `privat` («Bare meg»): bare for den ene administratoren i
+`privatFor`, som blir den som gjør kartet privat. De andre administratorene
+ser det ikke, og for dem finnes det ikke (`finnSynlig` i
+`ruter/kartarkiv.ts`: 404 på endring, sletting, fila og som `utsnittAv`).
+**Et kart kan gis til enkelte brukere** (`Arkivkart.deltMed`, tabellen
+`kartarkivdeling`, `PUT /api/kartarkiv/:id/mottakere`, `Kartmottakere` i
+dialogen), uansett `synlig` og uten at de har kartarkivet: de ser og bruker
+kartet, men endrer det ikke. Hvem som kan endre, avgjør `kanStyreKart`
+(`krevStyrbart` i rutene), aldri `kanSeKart`: en administrator som har fått en
+annens private kart, får `bareSe`. Et kart uten omriss kan ikke gis bort.
+I superadmin-modus (`Kartseer.superadmin`) ser en superadministrator dem,
+merket med hvem de er for (`privatForNavn`), så hen kan rydde bort det som
+er blitt liggende. Hvem som ser et kart, avgjøres ett sted: `kanSeKart` i
+`lib/kartarkiv.ts` med en `Kartseer` (`kartseer` i konteksten). **Kartene skal være georeferert**: omrisset (`Arkivkart.omriss`,
 `[lon, lat]`) regnes i appen av georefereringen i fila (`finnOmriss` i
 `lib/kartarkivOmriss.ts`, før opplastingen og ved «Bytt fila»), og serveren
-avviser et kart uten omriss, eller der `omrissTvil` sier det ikke kan stemme
-(over `MAKS_KARTSTØRRELSE_M`). Et kart uten omriss (lagt inn før kravet) ser
-bare administratorene, og kan ikke settes til `alle`. Oversiktskartet er
+avviser et omriss der `omrissTvil` sier det ikke kan stemme (over
+`MAKS_KARTSTØRRELSE_M`). Et kart uten omriss (ikke georeferert, eller lagt
+inn før kravet) tas inn, men ser bare administratorene, og kan ikke settes
+til `alle` (`valgfrittOmriss` i `ruter/kartarkiv.ts`). En OCAD-fil
+georefereres da i arkivet («Georeferer kartet …», `lib/kartarkivGeoref.ts`):
+punkter i kartfila (tegnet med `overlegg`) og et bakgrunnskart i
+`GeorefDialog`, med målestokken fra fila, gir origo og grivasjon, som
+`skrivGeoreferering` skriver inn i streng 1039 i en kopi, og kopien byttes
+inn som ny fil. Oversiktskartet er
 `KartarkivKart`, i dialogen og i velgeren på startsida. `KartarkivDialog` er
 et arbeidsområde over nesten hele skjermen: oversiktskartet til venstre, og
 til høyre én ting om gangen — lista (med søk, `søketekst` felles med
@@ -258,7 +296,8 @@ fylt inn øverst. Hva som må og bør med, står ett sted: `arkivfelt` i
 `lib/kartarkiv.ts`. Et nytt kart legges ikke inn før det som må med, er
 fylt inn; lista merker kart lagt inn før det med «Mangler» (`manglerMåMed`).
 Endringer lagres samlet («Lagre endringene», `lagringsform`). Til vanlig står
-bare klubbens egne kart framme; kart med `bruksavtale` kommer fram med
+bare klubbens egne kart framme; kart en annen klubb eier (`annenEier`, med
+eller uten bruksavtale) kommer fram med
 knappen «Andre klubbers kart» (`AndreKlubberBryter`,
 `useAndreKlubber` i `components/AndreKlubber.tsx`, husket på enheten), i
 dialogen, velgeren og bolken på startsida (som viser alle når klubben ingen
@@ -290,8 +329,9 @@ avgjør bare hvilken flate som er kartet. Har flaten ikke det meste av kurvene o
 «Finn omrisset» regner det på nytt for et kart som alt ligger der.
 Et kart kan være et utsnitt av et større kart i arkivet (`utsnittAv`, en egen
 fil; `kanVæreUtsnittAv` stenger for seg selv og ringer, og utsnittene løses
-når det store tas ut), eies av en annen klubb med bruksavtale
-(`bruksavtale`), og ha `merknader` (fritekst, satt med PUT etter
+når det store tas ut), eies av en annen klubb (`annenEier`), med eller
+uten en bruksavtale som lar oss bruke det (`bruksavtale`, bare med
+`annenEier`; vilkårene står i merknadene), og ha `merknader` (fritekst, satt med PUT etter
 opplastingen, siden de kan være for lange til adressen). Velgeren viser dem
 i tabellen, og merknadene til det merkede kartet under den. Startsida viser kartene
 den innloggede ser, bak «Velg fra kartarkivet» under bakgrunnskartet
@@ -315,8 +355,14 @@ brukeren ser kartet i arkivet, viser versjonen dit (`arkivlenker`,
 `lenkTilKartarkiv` i `store.ts`; `filInfo`, `harFil` og `lesFil` gir
 arkivfila). Før fila i arkivet byttes eller kartet tas ut, får hver
 versjon som viser dit, sin egen kopi (`løsArkivlenker`), så løpet står på
-kartet det ble laget med. Enheten har alltid sin egen kopi. Merknadene står under
-bruksavtalen, i «Eierskap og merknader». **Grunneierne** (`lib/grunneiere.ts`,
+kartet det ble laget med. Enheten har alltid sin egen kopi. Karteieren fylles ut
+med klubbens navn fra klubbprofilen for et nytt kart (`egetKlubbnavn`), og
+avkrysningene «En annen klubb eier kartet» og «Vi har en bruksavtale» står
+rett under den: den første følger karteieren som skrives (`erEgenKlubb`
+holder den opp mot navnet og kortnavnet i profilen), og kan krysses om for
+hånd. Et kart med bruksavtale fra før avtalen fikk sin egen avkrysning, er
+en annen klubbs kart (`annen_eier` settes av `bruksavtale` ved oppstart).
+Merknadene står i «Eierskap og merknader». **Grunneierne** (`lib/grunneiere.ts`,
 `Arkivkart.grunneiere`, `Grunneierbolk` i `components/Grunneiere.tsx`,
 bolken «Grunneiere» etter «Eierskap og merknader») er eiendommene kartet
 dekker, med eier, kontakt og merknad skrevet inn for hånd. Eiendommene
@@ -361,7 +407,14 @@ slipp (`useVinduslipp` i App), så filer går til slippfeltene i dialogen.
 **Arkivkartet** (`lib/arkivkart.ts`, `useArkivkartSynk`,
 `Utskriftsmotor.arkivkart`, `PUT /api/events/:kode/arkivkart`) er et
 georeferert JPEG av kartet i et arrangement, uten løypetrykk, som appen
-tegner og laster opp når noen som kan føre for laget har det åpent. Et
+tegner og laster opp når noen som kan føre for laget har det åpent, og bare
+når verten har satt `TJENESTE_NOKKEL` (`eksternTjeneste` i `/api/konfig`):
+uten den kan ingen hente det. Ved
+siden av tegner appen **løypebildene** (`lib/loypebilder.ts`,
+`useLøypebildeSynk`, `/api/events/:kode/loypebilder`): hele arket hver
+løype får i utskriften, med ramma og layouten, i 300 dpi
+(`løypebildeside`), og eksportene gir dem som
+`bilde` på løypa. Et
 kartarkiv utenfor appen henter det med tjenestenøkkelen
 (`ruter/arkivkart.ts`): klokkeløpene (`/api/klokkelop/:lopskode/eksport`) og
 arrangementene en Eventor-person står i tilgangslista til
@@ -381,7 +434,25 @@ løypene i WGS84 med bildets størrelse og hjørner, sletter arrangementet og
 går tilbake. Uten løyper sendes hele kartet. Er kartet beskåret
 («Beskjær kartet» i linja, arbeidsområdet), er arbeidsområdet hele bildet
 (`engangsområde`). Serveren tegner aldri kartet. Se «Et kartarkiv utenfor appen» i `docs/teknisk.md`. En feil
-i tegningen skal aldri merkes av resten av appen.
+i tegningen skal aldri merkes av resten av appen. En engangsløype kan også
+være på **eget kart** fra kartarkivet utenfor (`egetKart`: et kartbilde med
+hjørner og målestokk, en OCAD-fil i tabellen `engangskart`, eller MapAnt rundt
+sporet), med løperens spor og stemplingene: sporet står under løypa i
+Løyper, farget etter farten og med minuttene (`lib/engangsspor.ts`),
+stemplingene som merker der løperen var
+(`lib/stemplingsmerker.ts`), og klokkeavviket (`Klokkeavvikpanel`) sendes med
+løypene. Merkene viser bare hvor løperen var; appen foreslår aldri hvor
+postene skal stå.
+
+**KI-assistenter (MCP)** (`MCP=på`, `server/src/mcp/`, `src/lib/mcp.ts`):
+en bruker kobler en assistent til `<SERVER_URL>/mcp` med OAuth (PKCE,
+dynamisk registrering, godkjenningssida `/mcp/autoriser` med kapselen fra
+appen), og velger bare lese eller også skrive. Verktøyene (`verktoy.ts`) er
+kall på de samme rutene som appen, merket som brukerens
+(`Adgang.somBruker`, `intern.ts`), så `lukket`, `KREVER` og nivåene avgjør
+hva assistenten får — aldri superadmin-modus. Et nytt verktøy skal gå
+gjennom rutene, ikke rett på lagrene. Koblingene står under «Innlogging»
+(`/api/mcp/koblinger`). Se «KI-assistenter (MCP)» i `docs/teknisk.md`.
 
 `lokal` i `INNLOGGING` gir brukere med brukernavn og passord på serveren, for
 klubber uten Eventor: `server/src/lokale.ts` (passord med scrypt,
@@ -422,7 +493,7 @@ dialog de en gang havnet i. Appen er delt i fem arbeidsområder:
 | **Løyper** | Løypelegging: poster, rekkefølge, strekk og terrengpåtrykk (forbudt område, drikke, grenser …), klasser og klasseplanen fra arrangørsystemet, kvalitetskontroll og løypeversjoner |
 | **Utskrift** (i koden `layout`) | Alt som gjelder arket og trykking: rammer, hvite felt/nøkkelhull, logo og tekst, plassering av postbeskrivelse, kartoppsett, kartvinduer, plassering av arket over kartet, utseende og påtrykk, forhåndsvisning og PDF-utskrift, løse postbeskrivelser |
 | **Poster** | Utsetting og kontroll av poster, postoversikt, oppgaver og roller, trinn og sjekklister, loggspor |
-| **Eksport** | Filer ut av appen som ikke er arklayout: GPX, IOF XML, CSV, postoversikt-PDF, råfiler (.ppen/.ocd) og Garmin-klokke |
+| **Eksport** | Filer ut av appen som ikke er arklayout, i sidepanelet: GPX, IOF XML, CSV, postoversikt-PDF, Livelox, georefererte bilder av kartet og løypene (med høyderelieff), råfiler (.ppen/.ocd) og Garmin-klokke |
 
 Det som gjelder selve arrangementet (navn og dato, deling og synk, tilkobling,
 innlogging), ligger i en meny bak tittelen. Appen åpner i Poster (i koden
@@ -641,7 +712,14 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   Loypelegger og MapView), og en valgt post dras med musa hvor som helst inne i ringen,
   med et trådkors på midten mens den dras, Shift for finjustering og Esc for
   å avbryte (`ringdrag` og `DragHandle.ringFor` i MapView; knotten under
-  punktet vises bare for berøring, også i Poster), terrengpåtrykk (`Kartsymbol`:
+  punktet vises bare for berøring, også i Poster; alle andre punkter som
+  dras med mus — håndtakene i MapView (endene av en sperring, knekkpunkter,
+  hjørner), og ankerpunktene i kartredigereren (`sikte` i MapView) — skjuler
+  pekeren og viser det samme trådkorset på punktet, `sikteSvg` og
+  `.kart.drar-punkt`; Esc avbryter, og håndtakene dras med musa gjennom
+  `ringdrag` uten finjustering, siden Shift der er vinkellåsen; noe nytt
+  som drar et punkt, skal gjøre det samme),
+  terrengpåtrykk (`Kartsymbol`:
   forbudt/farlig/stengt område, grense, drikke, førstehjelp, kryssingspunkt,
   forbudt rute), linjal, klasser (`KlasserDialog`, med klasseplanen fra
   arrangørsystemet holdt opp mot løypefila via `planMotLøypene` i `lib/planavvik.ts`),
@@ -697,7 +775,49 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   kolon). Lengdene regnes fra `Course.lengthM`, som `$(CourseLength)`. Det trykkes som løypetrykket, ikke som layout:
   fargen ligger rett over den lilla og følger `Lilla` (under kartets streker,
   blandet eller over, og oppå hvite felt), `kuttnummer` i `tegnLøype`. I .ppen står det som en farget linje (`kind="line"` med
-  `layout-cut="true"`), som Purple Pen viser likt. Ringklipp finnes i
+  `layout-cut="true"`), som Purple Pen viser likt. **Klype-O** («Klype-O», E,
+  `lib/klypeo.ts`) er en ekstrapost for den som tar en klesklype på en post:
+  `Course.klyper` (`Klypepost`: posten, ekstraposten, antall klyper). Det er
+  ikke en gafling: ekstraposten står aldri i `controlIds`, så lengden,
+  numrene, klokkeløpene og IOF XML er løypa uten klyper. Alt som skal vise
+  den, går over `klypevisning` (postene, strekkene ut og videre, og
+  etiketten), som gjelder strekkene som vises. Strekkene er lilla og stiplet
+  kortere enn merket løype (`KLYPESTREK_MM`), og ekstraposten står uten
+  nummer, som i «Klypeløp» i Aktivitetsbanken; koden står bare når løypa viser
+  koder, og i Poster (`visKode`). `allePostIderILøype` har ekstrapostene med,
+  og `med()` i `lib/loypelegging.ts` rydder klyper som ikke lenger henger
+  sammen (`ryddKlyper`). En løype med poster som ikke er med i
+  `controlIds`, må derfor spørre `allePostIderILøype`, ikke `controlIds`. I
+  .ppen står de i `layout-clothespins` på `<course>`, med plassen til
+  nummeret og ringklippene til ekstraposten, siden den ikke har noe ledd.
+  Resultatene teller ikke klyper. **Intervalløyper** («Intervaller …» i
+  løypeskjemaet, `IntervallDialog`, og «Nytt drag» i postpanelet) er én
+  sammenhengende løype med flere drag på det samme kartet. En start- og
+  stopp-post er et `KartbyttePåPost` med `drag`, som sier hva
+  postbeskrivelsen viser under posten (`Dragrad`: raden for kartbytte, «Drag
+  2 · 1,2 km» eller ingenting). Posten beholder ring og nummer, og får en
+  trekant i ringen for hvert drag som begynner der (`Delvisning.dragstarter`,
+  `trekantretninger`). Løypa deles **ikke** til vanlig: `løypedeler` gir
+  dragene som deler med `drag: true` bare når løypa ikke har ekte kartbytter,
+  og den som ikke ber om en del (`del` null), får hele løypa. Kode som går
+  over delene, må derfor spørre `deler[0]?.drag` før den deler noe opp. I
+  .ppen står det i `layout-interval` på `<course-control>`, uten
+  `map-exchange`, så Purple Pen har én hel løype. I Utskrift velges «Alle
+  dragene på ett kart» eller «Hvert drag for seg» (`velgDragoppsett`).
+  **Tsjekkisk stafett** («Tsjekkisk stafett …» i
+  løypeskjemaet, `TsjekkiskDialog`, `lib/tsjekkisk.ts`) lager løypene til to
+  løpere av én **grunnløype** (`Course.tsjekkisk`, `TsjekkiskOppsett`) der noen
+  av postene er vekslingspunkter. Løypene er vanlige løyper med flere starter
+  og mål: sløyfe fra start til mål, og transporten (mål → neste start) merket
+  hele veien langs stien (`langsStien` i `lib/stifolging.ts`, korteste vei i
+  nettet av stier i kartindeksen; uten sti rett fram). `lagTsjekkisk` både
+  lager og oppdaterer: id-ene på løypene, startene og målene står, og knekk på
+  transporten med dem. Rekkefølgen er `etapper`, og `erUtdatert` sier om
+  grunnløypa er endret siden. Noe nytt som endrer rekkefølgen i løypene, skal
+  gjøres i grunnløypa. En start løypa går ut fra to ganger, tegnes med en
+  trekant for hver vei (`starttrekanter` i `lib/loypedeler.ts`). Klokkeløp tar
+  bare løyper med én start (`harFlereStarter`). I .ppen
+  `layout-czech-relay` på grunnløypa. Ringklipp finnes i
   tre slag, og tegnes samlet (`ringklippSomTegnes` i `lib/ringklipp.ts`):
   for alle løyper (`Control.ringklipp`, det saksa gjør i Alle poster, eller
   med «Alle løyper» valgt), for én løype (`Course.ringklipp`, `<circle-gaps>`
@@ -861,6 +981,20 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   `alleVarianterVisning` i kolonne A, som ved ringene på kartet.
 - **Arkmal** er navnet i grensesnittet på et ferdig oppsett av rammer, tekst,
   postbeskrivelse og kartvinduer (i koden `Kartoppsett`, `KartoppsettDialog`).
+  Malene med **skråbånd** (`skråbåndmaler` i `lib/arkmalSkrabaand.ts`) har en
+  topp i klubbprofilens to farger og en nordpil tegnet i dem
+  (`lib/nordpil.ts`, også i logobanken). Løypenavnet står ikke der, det er
+  i postbeskrivelsen; feltet til høyre har kartnavnet, året og
+  målestokken, og bredden på det endres i `Toppfeltvalg` (`lib/toppfelt.ts`,
+  `Kartobjekt.toppfelt`). De er bygget av fylte flater
+  (`Kartobjekt.art === 'flate'`, `layout-fill` i .ppen; Purple Pen ser en
+  skravert linje, `lib/fyltflate.ts`) og tekst i Noto Sans, som følger med som
+  bokstavformer (`NOTO` i `lib/trykk/skrifter.ts`) og ikke trenger noen
+  fontfil. Tekst legges ut ett sted, `tekstoppsett` i `lib/tekstoppsett.ts`:
+  arket, kartet, forhåndsvisningen av malene og .ppen-fila bruker den, også
+  for «Krymp til boksen» (`krymp`) og `juster`. Layout i egne farger og
+  SVG-bilder skrives som RGB i PDF-en (`Farge.skjermfarge`), kartet og
+  løypetrykket som CMYK.
 - **1:1-visning** nede til venstre i både Løyper og Utskrift: kartet zoomes til
   samme størrelse som på arket, og zoomen låses. Pikselstørrelsen anslås ut
   fra kjente skjermer eller kalibreres med diagonalen eller et bankkort
@@ -905,7 +1039,31 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   kart per løype, IOF XML og kartet: arket til «Alle poster» som PNG i 300
   dpi med world-fil (`liveloxKartside`, `Sidevalg.utenLøype`: kartet og
   layouten som står i alle løypene, uten poster, strekk, påtrykk og
-  postbeskrivelse, og med `$(CourseName)` tomt).
+  postbeskrivelse, og med `$(CourseName)` tomt). Kartet kan i stedet følge
+  arket til en løype eller en utgave, eller et eget utsnitt dratt ut i kartet
+  i Eksport (`lib/trykk/eksportutsnitt.ts`, husket på enheten per
+  arrangement; bare kartet, uten layouten på arket), og er uten nordlinjer
+  til «Nordlinjer» krysses av (`utenNordlinjer`). «Løypene som bilder, til
+  kartarkivet» (`løypebildeFiler` i `lib/trykk/loypebildeEksport.ts`) gir
+  de samme sidene med kartet under (`Liveloxvalg.medKart`): ett
+  georeferert bilde per løype, PNG eller JPEG, i en ZIP. Bildene av kartet
+  — Livelox-kartet, hele kartet og løypebildene — kan få høyderelieff under
+  seg (en velger ved hver, huskes på enheten for hver for seg,
+  `useRelieffvalg` i `Eksportpanel`):
+  `lib/trykk/relieff.ts` henter Kartverkets DTM (1 m, åpen WCS på
+  geonorge.no, UTM 32/33/35) i nettleseren (`hentRelieff`; for løypebildene
+  én gang for rektangelet rundt alle arkene, for hele kartet i arbeideren,
+  som først da vet hvor stort kartet er, `Kartbilderelieff`), og arbeideren
+  skyggelegger det i «alpenglow» (lav sol fra nordvest, varmt lys og blå
+  skygge, flatt terreng hvitt) og legger det som et JPEG i en farge som
+  blandes, over kartets farger og under påtrykket (`Sidevalg.relieff`,
+  `leggTilRelieff` i `loypePdf.ts`). En feil gir en advarsel, og kartet
+  kommer uten.
+  **Eksport har ingen dialog**: eksportene står rett i sidepanelet
+  (`Eksportpanel`, montert i `områdepanel` i App), med kartet framme, i
+  bolkene «Postene», «Løypene», «Kartet» (med Garmin-klokka) og «Filene»,
+  som legges sammen (`Foldbolk`). En ny eksport legges i bolken den hører
+  til.
   Alle filer ut av appen går gjennom `lastNedFil` i `lib/eksport.ts`. På
   iPhone og iPad gir den fila til delingsarket (`navigator.share`), siden en
   lenke til en blob der åpnes i en visning og gir «WebKitBlobResource»-feil;
@@ -1050,7 +1208,9 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   løypene kan legges og skrives ut på MapAnt.
   Knappen «Spor» viser lagets loggspor fra utsettingen og kontrollen, med
   det samme valget som i Poster (`SporDialog`, `sporIKartet` i App); spor fra
-  klokkeløp og GPX/FIT står i Spor (`bareLagetsSpor`).
+  klokkeløp og GPX/FIT står i Spor (`bareLagetsSpor`). Løyper har også «Spor»
+  i verktøyraden (`spor`, `onVelgSpor` i Loypelegger), med alle sporene,
+  under løypa; Utskrift viser dem ikke.
   Knappen «Kartkommentarer» viser lappene merket «Gjelder kartet» over
   tegningen, med en liste i sidepanelet som zoomer til den man trykker på.
   De er av til de slås på (huskes på enheten), og de løste står bare framme
@@ -1354,6 +1514,9 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   i lista, og hver strekgruppe som tynnes (1xx–5xx) har en glider for sin
   egen tykkelse (`Strektynning.perGruppe`); en ny verdi i lista setter alle
   likt igjen.
+  «Farge på løypetrykket» (`Løypefargevalg`, `lib/loypefarge.ts`,
+  `Trykkvalg.løypefarge`, CMYK i andeler) bytter kartets lilla i `tegnLøype`
+  mot en ferdig eller egen farge, bare i utskriften; klubbprofilen kan ha den.
   «Symboler» (`Kartsymboler.tsx`, `lib/trykk/symboljustering.ts`,
   `Trykkvalg.symboler`) endrer enkeltsymboler i et OCAD-kart bare i
   utskriften: strekbredde, taggelengde (målt fra kanten av grunnlinja),
@@ -1384,11 +1547,48 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   fra Mapper får nye linjer i stedet), mens linjene som legges til, er hele
   (`tegnNordlinjer` i `loypePdf.ts`) og klippes med saksa i
   forhåndsvisningen (`klipp`, strøk i kartets millimeter; Alt og et trykk
-  tar bort ett, `utenKlippVed`). Hvite felt som slipper nordlinjene
+  tar bort ett, `utenKlippVed`). På et dreid eller speilvendt kart, også
+  for misvisningen, regnes trykket om til kartet før dreiningen
+  (`fraKartformen`, og `medKartformen` når klippene tegnes), så saksa
+  klipper de nye linjene misvisningen gir. Hvite felt som slipper nordlinjene
   gjennom, får det tettere rutenettet.
   Panelet viser avstanden i meter og på arket mot normen (`nordlinjeavstand`,
   `NORMAVSTAND_M`: 300 m i ISOM, 120 m i ISSprOM), med kartets avstand fra
   motoren (`nordlinjeavstand()` i `Utskriftsmotor`).
+  **Misvisningen** (`lib/misvisning.ts`, `Nordlinjevalg.misvisning`, øverst
+  i «Nordlinjer»): retningen kartets «opp» har i terrenget leses av
+  georefereringen (`kartnordGrader`, så grivasjonen, meridiankonvergensen og
+  en dreining kartet har fått før er med), og magnetisk nord på løpsdagen
+  regnes med World Magnetic Model 2025 (`magnetiskNord`, koeffisientene i
+  fila, uten nett). Rettingen foreslås bare fra `MINSTE_RETTING_GRADER`
+  (2°), og bare for et georeferert vektorkart. Er den ikke slått på, står
+  en advarsel ved «Lag PDF» og under «Nordlinjer» (`misvisningsvarsel` i
+  Utskriftsmodus). Slått på legges den til
+  dreiningen (`medRetting`, `formFor` i Utskriftsmodus, med desimaler),
+  kartets egne nordlinjer tegnes ikke (`utenEgneNordlinjer` i tegnerne, men
+  de teller i utstrekningen), og `løypetegning` tegner nye av rutenettet
+  dreid like mye motsatt vei (`Sidevalg.misvisning`, `dreidGitter`), så de
+  står parallelt med arket; postnumrene står rett (`nummervinkel`). De nye
+  linjene står bare der kartet har egne: `dreidGitter` gjør `kartlinjer` om
+  til rektangler rundt stykkene (`Nordlinjegitter.kartflate`, forlenget
+  `NORDLINJER_UT_MM` på arket i endene), og `nordlinjestykker` klipper til
+  dem (`iKartflata`), så tittelen, tegnforklaringen og blankt papir står
+  uten. Tekst som står vannrett i kartfila (innenfor 1°), dreies tilbake så
+  den står vannrett på arket (`tekstvinkel` i `trykk/dreining.ts`,
+  `tekstdreining` i `tegnOcad`/`tegnOmap`); tekst på skrå følger kartet.
+  Avkrysningen «Vannrett tekst i kartet står rett på arket» under rettingen
+  slår det av (`Nordlinjevalg.tekstMedKartet`). Kartsymboler som står mot
+  nord — punktsymboler og flatemønstre uten «Rotatable», og de som kan
+  dreies, men ikke har fått noen vinkel (groper, myrskravur …) — dreies
+  tilbake mot magnetisk nord (`symboldreining` i `tegnOcad`/`tegnOmap`,
+  `motNord`); et symbol med en vinkel følger terrenget. Påtrykket som står mot nord,
+  rettes mot magnetisk nord (`nordvinkel` i `tegnLøype`, `nord` i
+  `symbolgeometri`): starttrekanten uten løype og i poengløyper,
+  piktogrammene (drikke, førstehjelp …), kryssene for forbudt rute og
+  skraveringen. Det som følger terrenget — strekkene, ringklippene,
+  kryssingspunktet og kartutdelingen med egen vinkel — dreies med kartet.
+  Noe nytt i påtrykket som står mot nord, skal bruke `nordvinkel`. Kartfila
+  endres aldri.
   **Treningskart** står ikke framme før brukeren ber om dem
   (`lib/treningskart.ts`, `useTreningskart`, på enheten per arrangement):
   avkrysningen i løypesteget i oppsettveiviseren, eller ved å åpne bolken
@@ -1413,7 +1613,20 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   gjøres grått når utsnittet klippes ut, `tegnRaster` med `gråtoner`; det er
   det eneste filteret et bildekart har), og uten nordlinjer
   tegnes de heller ikke i hvite felt. Det felles filteret huskes på
-  arrangementet (`Utskriftsutgaver.trykk`), ikke på tvers av arrangementer. «Maskering» samme sted
+  arrangementet (`Utskriftsutgaver.trykk`), ikke på tvers av arrangementer.
+  **Områder med eget kartinnhold** (`lib/filteromrade.ts`, verktøyet A i
+  Utskrift, bak treningskart-bryteren som «Korridor») gjør ulike deler av
+  kartet til ulike treningskart: et layoutobjekt
+  (`Kartobjekt.art === 'filterområde'`, `filter.skjul`) med omrisset i
+  kartets millimeter, som ligger på kartet (`kartfaste`) og står i løypene
+  det er lagt i. `løypetegning` tegner kartet én gang per filter (samme
+  buffer som grunnkartet) og setter det sammen med klipp
+  (`medFilterområder`): grunnkartet utenfor alle områdene, og hvert område
+  inni omrisset, utenom områdene over det, så det øverste gjelder der de
+  overlapper. Det felles filteret gjelder utenfor; gråtonene gjelder hele
+  kartet. Kartet i Utskrift viser bare omrisset stiplet i blått. I .ppen
+  står det som en lukket, hvit hårstrek (`kind="line"`) med
+  `layout-map-filter`. «Maskering» samme sted
   (`lib/trykk/teknikkmaske.ts`, `Trykkvalg.maske`) dekker kartet med hvitt ut
   fra løypa selv: golf (vinduer rundt postene, strekene over det hvite),
   smultring (ringer rundt postene, med hull i postringen — `innover` dekker en del av den, i prosent av radien — og egen radius per post i `perPost`) og blinde strekk (belter over midten av
@@ -1486,6 +1699,18 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   og da har hvert punkt sin knott som i andre hvite felt. «Legg rundt løypa»
   bruker `plasserOmriss`. «Form» under «Maskering» i Treningskart er den
   eldre veien, som legger samme form rundt hver løype av seg selv.
+  **Masker kartet** (M i Utskrift, id-en `maskering`, `lib/kurvemaske.ts`)
+  er et område tegnet med bézierkurver, med alt utenfor hvitt. Et trykk gir et
+  mykt punkt (håndtaket regnes av naboene, `håndtakFor`) eller et hjørne, og
+  et drag drar ut håndtaket som i kartredigereren (`maskestrøk` i Loypelegger).
+  Som en kartform er den et hvitt felt utenfor et område (`hvittUtenfor`), med
+  kurven delt i rette stykker, så Purple Pen og tegnerne ikke trenger å vite om
+  den. Ankerpunktene står i `Kartobjekt.kurve` (`layout-map-curve` i .ppen) i
+  enhetsruta til hullet, så de følger med når `punkter` flyttes eller skaleres;
+  les dem med `kurveIKartet` og skriv dem med `medKurve`, aldri hver for seg.
+  Håndtakene står bare ved punktet som er valgt (`kurvevalg`), og
+  `kartform` på den samme masken gir størrelsesboksen i stedet. En arkmal
+  beholder formen, men ikke kurvepunktene.
   **Korridor** (`Kartobjekt.art === 'korridor'`, `lib/korridor.ts`) er et
   layoutverktøy i Utskrift (K): `punkter` er midtlinja og `bredder` bredden i
   hvert punkt, i kartets millimeter. Alt utenfor korridorene i løypa er
@@ -1520,7 +1745,12 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   A6-felt. Malene med ramme og tittelfelt bygges av klubbprofilen
   (`standardoppsett(profil)` i `kartoppsettBibliotek.ts`, se «Klubbprofilen»).
   Et kartoppsett kan også ha `vinduer` (kartvinduer, f.eks. kartbyttemalen).
-  Det velges under «Løyper per ark» → «Felles ark med kartvinduer»: arket får
+  Det velges under «Løyper per ark» → «Kartvinduer» (`Arkdeling`, der også
+  «Én løype» og «Flere, i ruter» med 2–8 ruter står, `rutenett` i
+  `utskriftsvalg.ts`; retningen på rutene følger det flest løyper får plass i,
+  `retningFor`; ei rute står midt på løypa eller draget når arket i fila
+  ville satt poster utenfor, og påtrykk for alle løypene teller ikke,
+  `stårBedreMidtPåLøypa` og `utenFellesSymboler`): arket får
   én felles ramme og info, og hver løype eller del klippes til sitt vindu.
   Objekter med `vindu: n` tegnes med den løypa som står i vinduet
   (`arkMedVinduer`, `medArklayout` i `loypePdf.ts`). Løypenes egen layout
@@ -1529,8 +1759,9 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   den er satt i stedet for oppsettets, og hvite felt som dekker terreng
   (`kartfaste`), som klippes til vinduet (`iKartvinduet`). Har
   vinduene ulik målestokk, får løypenavnet i hvert vindu målestokken bak.
-  En løype kan likevel få et ark for seg mens de andre deler («Eget ark»
-  under «Løyper per ark», `Utskriftsvalg.egetArk`, `Sidevalg.egetArk`):
+  En løype kan likevel få et ark for seg mens de andre deler («Gi noen av
+  løypene et eget ark» under «Løyper per ark», `Utskriftsvalg.egetArk`,
+  `Sidevalg.egetArk`):
   `arkfordeling` i `utskriftsvalg.ts` sier hvilke løyper som står på hvilket
   ark, og PDF-en, bildene og forhåndsvisningen følger den; en slik løype har
   sitt eget ark og sin egen layout, ikke kartvinduene.
@@ -1541,6 +1772,39 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   (`begynnFeltdrag`): bare kartet og løypa glir, og layouten står i ro over
   (`arkILag` i arbeideren gir lagene, som `Forhåndsvisning.lag`). Et todelt valg i linja over, «Hele arket» |
   løypenavnet, viser i stedet feltet til løypa alene, med kartet rundt.
+
+**Startsida** (`ImportView`, `lib/startliste.ts`) deler arrangementene
+etter hva de er og når de er, ikke etter hvor de ligger: «Dine arrangementer»
+har det enheten har og det som bare ligger på serveren i én liste, i «Denne
+uka» (i dag og seks dager fram), «Kommende», «Tidligere» (per år i en
+`details` når de er mange, `ÅR_FRA`) og «Kart uten løp». Slaget
+(`Startslag`: løp, trening, kart) leses av trinnene (`erTreningstrinn` i
+`lib/trinnoppsett.ts`, det steget «Løpet» i oppsettveiviseren setter), og
+serveren merker treningene med `MittArrangement.trening` etter
+trinnoppsettet laget deler. Med mange arrangementer (`VERKTØY_FRA`) står
+valget «Alle · Løp · Treninger · Kart» (husket på enheten,
+`startside.filter`) og søket over lista. Arrangementer i samme **serie**
+(`lib/serie.ts`, `StoredEvent.serie`, satt under «Serie» i «Navn og dato»)
+samles til ett kort (`samleSerier`) med datoen til det neste i serien, og
+et trykk legger dem ut under kortet. Serien er bare et navn, uten egen liste
+på serveren, og deles med laget som modulene (`serieUsendt`, `synkSerie`,
+feltet `serie`, retten `løyper`). Noe nytt som skal sile eller ordne
+lista, hører til i `lib/startliste.ts`.
+
+**Treningsbiblioteket** (`lib/bibliotek.ts`, `ruter/bibliotek.ts`,
+`Treningsbibliotek.tsx` på startsida) er klokkeløp verten har lagt ut for
+klubben, uten dato: «Legg i treningsbiblioteket» under løpet i
+`KlokkelopDialog` (`Bibliotekfelt`, `bibliotek` i PATCH, `Klokkeløp.bibliotek`
+med beskrivelsen, `lagtUt` og en valgfri sluttdato `til`). Et løp der
+utløper ikke før `til` (`iBiblioteket`, `erÅpent`, i `åpentMedKode`;
+etter den er det borte fra lista og rutene), settes til ikke offentlig når det legges ut, og kartet og
+sporene vises fra `lagtUt` (`visesFra`). Alle som er logget inn (bruker
+eller felles passord, ikke gjester), får lista (`GET /api/bibliotek`) uten
+tilgang til arrangementet, og løypene bare som løypebildet: `GET
+/api/bibliotek/:lopskode/loyper/<id>.jpg` og utskriftssida
+`/bibliotek/<kode>/<løype>` (arket i millimeter fra 300 dpi, `arkMm`).
+Biblioteket er bare for klubben; noe nytt der skal ikke gi ut mer av
+arrangementet enn løypebildene.
 
 **Hjelp og veiledninger** (`lib/hjelp.ts`, `components/Hjelp.tsx`). Det står
 **alltid** en hjelpeknapp («?», `hjelpeknapp` i App) ytterst i toppbaren —

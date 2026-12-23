@@ -491,6 +491,18 @@ describe('tegnOcad', () => {
     expect(høyder(b!)).toEqual([0.9, 1.35, 1.8])
   })
 
+  it('dreier myrskravuren mot nord ved misvisningen', () => {
+    const myr = { type: 3, symNum: 3000, flags: 0, hatchMode: 1, hatchColor: BLÅ, hatchLineWidth: 15, hatchDist: 45, hatchAngle1: 0 }
+    const t = tegnOcad(
+      kart([myr], [{ objType: 3, sym: 3000, coordinates: [pkt(0, 0), pkt(300, 0), pkt(300, 300), pkt(0, 300)] }]),
+      undefined,
+      { symboldreining: 0.2 },
+    )
+    const [k] = alle(t.liste.lag.get(BLÅ), 'klipp') as Klipp[]
+    const bane = (k!.innhold[0] as Strek).bane
+    expect(Math.atan2(bane[5]! - bane[2]!, bane[4]! - bane[1]!) % Math.PI).toBeCloseTo(0.2)
+  })
+
   it('legger kryss-skravur i to retninger', () => {
     const t = tegnOcad(
       kart(
@@ -557,6 +569,34 @@ describe('tegnOcad', () => {
     expect(omriss(sirkel.bane).maxX).toBeCloseTo(5 + 0.4)
   })
 
+  it('dreier symboler som står mot nord tilbake ved misvisningen, men ikke dem med en vinkel', () => {
+    // En strek fra midten og rett opp, 0,69 mm.
+    const strek = { type: 1, flags: 1, color: BRUN, lineWidth: 21, diameter: 0, coords: [pkt(0, 0), pkt(0, 69)] }
+    const spiss = (flags: number, ang: number) => {
+      const t = tegnOcad(
+        kart(
+          [{ type: 1, symNum: 1000, flags, elements: [strek] }],
+          [{ objType: 1, sym: 1000, ang, coordinates: [pkt(500, 500)] }],
+        ),
+        undefined,
+        { symboldreining: -Math.PI / 2 },
+      )
+      const s = (alle(t.liste.lag.get(BRUN), 'strek') as Strek[])[0]!
+      return [s.bane[4]!, s.bane[5]!]
+    }
+    // Kan ikke dreies, eller kan, men uten vinkel: står mot nord, som her er
+    // 90° med klokka i kartet, så streken peker mot øst.
+    for (const [flags, ang] of [[0, 0], [1, 0]] as const) {
+      const [x, y] = spiss(flags, ang)
+      expect(x).toBeCloseTo(5 + 0.69)
+      expect(y).toBeCloseTo(5)
+    }
+    // Med en vinkel (90° mot klokka) følger den terrenget: mot vest.
+    const [x, y] = spiss(1, 900)
+    expect(x).toBeCloseTo(5 - 0.69)
+    expect(y).toBeCloseTo(5)
+  })
+
   it('plasserer tekst på grunnlinja, med størrelsen regnet om fra punkt', () => {
     const t = tegnOcad(
       kart(
@@ -569,6 +609,25 @@ describe('tegnOcad', () => {
     expect(tekst!.størrelse).toBeCloseTo((8.8 * 25.4) / 72)
     expect(tekst!.linjeavstand).toBeCloseTo(tekst!.størrelse * 1.2)
     expect(t.advarsler).toEqual([])
+  })
+
+  it('dreier vannrett tekst tilbake når kartet dreies for misvisningen, men ikke tekst på skrå', () => {
+    const symbol = { type: 4, symNum: 4000, fontName: 'Arial', fontColor: SVART, fontSize: 88, weight: 400, italic: false, alignment: 0, lineSpace: 120 }
+    const t = tegnOcad(
+      kart(
+        [symbol],
+        [
+          { objType: 4, sym: 4000, ang: 0, text: 'Tittel', coordinates: [pkt(100, 200)] },
+          { objType: 4, sym: 4000, ang: 300, text: 'Bekken', coordinates: [pkt(300, 200)] },
+        ],
+      ),
+      undefined,
+      { tekstdreining: -0.2 },
+    )
+    const [tittel, bekk] = alle(t.liste.lag.get(SVART), 'tekst') as Tekst[]
+    expect(tittel!.vinkel).toBeCloseTo(-0.2)
+    expect(tittel).toMatchObject({ x: 1, y: 2 })
+    expect(bekk!.vinkel).toBeCloseTo((30 * Math.PI) / 180)
   })
 
   it('setter høyrestilt tekst i boks inntil høyre kant av boksen', () => {

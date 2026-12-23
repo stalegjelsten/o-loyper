@@ -9,7 +9,7 @@ klokkas egne kartskjermer og helst i Connect IQ-appens `MapView`.
 nettleseren og kopiert til klokka over USB.** Kartet ser da ut nøyaktig som på
 papir, og vi har allerede alt som trengs for å tegne det med georeferanse.
 En prototype ligger i [`verktoy/garmin-kart/`](../verktoy/garmin-kart/) og har
-laget en KMZ av Hæstad–Åmland–Eidjord-kartet (11 fliser, 2,6 MB).
+laget en KMZ av et skogskart i 1:10 000 (11 fliser, 2,6 MB).
 
 Vektorveien (`.img` via mkgmap) er mulig, men krever at hvert OCAD-symbol
 oversettes til en Garmin-type og en egen TYP-fil, og resultatet blir aldri likt
@@ -125,18 +125,18 @@ npx vitest run --config verktoy/garmin-kart/vitest.config.ts verktoy/garmin-kart
 
 Valg: `KMZ_MPP` (meter per piksel, standard 1,5), `KMZ_MAKS_FLISER` (standard
 40) og `KMZ_DRAWORDER` (standard 50). Ved siden av KMZ-en skrives `.txt` med
-flisantall og boks. For Hæstad-kartet: 11 fliser, 2299 × 3474 px, 2,6 MB, tar
+flisantall og boks. For kartet vi prøvde med: 11 fliser, 2299 × 3474 px, 2,6 MB, tar
 fire sekunder. Kartet krever georeferanse i fila (EPSG-kode), som appen.
 
 ### Slik prøver du den på klokka
 
 1. Åpne KMZ-en i Google Earth først og se at kartet ligger riktig.
 2. Koble klokka til Mac-en med kabel og åpne den i OpenMTP.
-3. Kopier `haestad.kmz` til `GARMIN/CustomMaps/` (lag mappa om den mangler).
+3. Kopier `kartet.kmz` til `GARMIN/CustomMaps/` (lag mappa om den mangler).
 4. Koble fra. På klokka: hold MENU → Kart (eller i en aktivitet: Kart →
    Kartoppsett) → Konfigurer kart, og se etter kartet med navnet
-   «Hæstad Åmland Eidjord 2025 v012». Slå det på.
-5. Åpne kartet i en aktivitet og zoom inn ved Hæstad. Sjekk:
+   «Heimby 2025 v012». Slå det på.
+5. Åpne kartet i en aktivitet og zoom inn i kartet. Sjekk:
    - om o-kartet vises, og over eller under Garmins topokart;
    - om posisjonen stemmer med terrenget;
    - om Connect IQ-appens kartskjerm (`MapView`) også viser det.
@@ -167,7 +167,7 @@ Antatt:
 1. Prøv prototypens KMZ på klokka (punktene over).
 2. **Gjort:** «Last ned kart til klokka» under Garmin-klokke i delingsdialogen
    tegner KMZ-en i utskriftsarbeideren (`src/lib/garminkart.ts`) og laster den
-   ned. For Hæstad-kartet: 11 fliser, 2,4 MB, under ett sekund.
+   ned. For kartet vi prøvde med: 11 fliser, 2,4 MB, under ett sekund.
 3. Virker det også i `MapView`: la klokkeappen bruke kartskjermen i stedet for
    å hente bilder rundt postene.
 

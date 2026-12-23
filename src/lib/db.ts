@@ -1,3 +1,4 @@
+import type { Engangssporpunkt, Stemplinger } from './engangsloype'
 import type { Utskriftsprofiler } from './trykk/utskriftsprofil'
 import type { Modul } from './moduler'
 import type { Utskriftsutgaver } from './trykk/utgaver'
@@ -87,8 +88,19 @@ export interface StoredEvent {
    * Det deles aldri, kartet er låst (`MapRevision.låst`), og det slettes når
    * løypene er sendt, når brukeren avbryter, og ved oppstart når bestillingen
    * er gått ut. `tilbake` er adressen kartarkivet vil ha brukeren tilbake til.
+   * På eget kart står sporet og stemplingene fra kartarkivet, og
+   * klokkeavviket løperen har valgt (sekunder), se lib/stemplingsmerker.ts.
    */
-  engangsløype?: { id: string; tilbake: string; laget: string }
+  engangsløype?: {
+    id: string
+    tilbake: string
+    laget: string
+    spor?: Engangssporpunkt[]
+    stemplinger?: Stemplinger
+    klokkeavvik?: number
+    /** Legges og sendes av seg selv, se `Engangsbestilling.auto`. Faller bort når det er prøvd. */
+    auto?: boolean
+  }
   /**
    * Modulene brukeren valgte for arrangementet, se `lib/moduler.ts`. Uten
    * feltet gjelder alle, slik det var før valget fantes. Ligger bare på
@@ -287,6 +299,16 @@ export interface StoredEvent {
    * i lib/deltarrangement.ts.
    */
   trinnoppsettUsendt?: boolean
+  /**
+   * Serien arrangementet hører til («Tirsdagstreninger høst 2026»), se
+   * lib/serie.ts. Startsida samler arrangementene i samme serie.
+   */
+  serie?: string
+  /**
+   * Sann når serien er endret her og ikke sendt til laget ennå, som
+   * `modulerUsendt`. Se `synkSerie` i lib/deltarrangement.ts.
+   */
+  serieUsendt?: boolean
   createdAt: string
   updatedAt: string
 }

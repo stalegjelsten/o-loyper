@@ -16,6 +16,7 @@ import { sammePerson } from './annen'
 import { mineTrinn } from './tildeling'
 import { erNotat, erÅpen, type Annotation } from './annotations'
 import { kortKode, spesialnumre, visningskode } from './control'
+import { allePostIderILøype } from './gafling'
 import { beskrivPost } from './merking'
 import { taggerPå } from './tagger'
 import {
@@ -169,7 +170,7 @@ export function postoversikt(arg: OversiktArg): OversiktRad[] {
 
   const iLøyper = new Map<string, string[]>()
   for (const løype of event.courses) {
-    for (const id of løype.controlIds) {
+    for (const id of allePostIderILøype(løype)) {
       const liste = iLøyper.get(id)
       if (liste) {
         if (!liste.includes(løype.name)) liste.push(løype.name)

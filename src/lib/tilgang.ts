@@ -255,6 +255,13 @@ export interface MittArrangement {
    */
   delt: boolean
   /**
+   * En trening: trinnoppsettet laget deler, er bare satt ut og hentet inn
+   * (`erTreningstrinn` i lib/trinnoppsett.ts). Startsida siler på det.
+   */
+  trening?: true
+  /** Serien arrangementet hører til, se lib/serie.ts. */
+  serie?: string
+  /**
    * Hvor langt utsettingen er kommet, og hva som står ute, regnet av statusene
    * på serveren (`lib/lopsstatus.ts`). Mangler når løpet ikke har poster eller
    * ikke bruker Postutsetting.

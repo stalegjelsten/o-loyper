@@ -17,6 +17,7 @@ export const TESTPROFIL: Klubbprofil = {
   merke: { navn: 'HOK logo.svg', format: 'svg', data: btoa(MERKE_SVG), forhold: 852 / 760 },
   nordpil: { navn: 'HOK nordpil.png', format: 'png', data: PIKSEL_PNG, forhold: 371 / 160 },
   logoer: [],
+  godkjenningsmerker: [],
   utskrift: [],
 }
 

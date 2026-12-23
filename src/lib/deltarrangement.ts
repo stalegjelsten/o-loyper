@@ -9,6 +9,7 @@ import type { DeltArrangement, ServerConfig, SlankRevisjon } from './server'
 import { sammeKartinfo } from './kartinfo'
 import { sammeFargejustering } from './fargejustering'
 import { sammeModuler } from './moduler'
+import { vaskSerie } from './serie'
 import { aktiveSteg } from './status'
 import { sammeTrinnoppsett, type Trinnoppsett } from './trinnoppsett'
 import { sammeKartkropp } from './kartkropp'
@@ -141,6 +142,7 @@ export async function delArrangement(
     ...(stored.kartfarger ? { kartfarger: stored.kartfarger } : {}),
     ...(stored.moduler ? { moduler: stored.moduler } : {}),
     ...(stored.kartkropp ? { kartkropp: stored.kartkropp } : {}),
+    ...(stored.serie ? { serie: stored.serie } : {}),
     ...(ingenDelte(delteUtgaver(stored.utskriftsutgaver))
       ? {}
       : { utskriftsutgaver: delteUtgaver(stored.utskriftsutgaver) }),
@@ -362,7 +364,8 @@ export async function hentDeltArrangement(
     fjernt.moduler ||
     fjernt.trinnoppsett ||
     fjernt.kartkropp ||
-    fjernt.utskriftsutgaver
+    fjernt.utskriftsutgaver ||
+    fjernt.serie
   ) {
     await db.saveEvent({
       ...stored,
@@ -375,6 +378,7 @@ export async function hentDeltArrangement(
       // Og trinnene laget bruker, med kravene som hører til.
       ...(fjernt.trinnoppsett ? medTrinnoppsett({}, fjernt.trinnoppsett) : {}),
       ...(fjernt.kartkropp ? { kartkropp: fjernt.kartkropp } : {}),
+      ...(fjernt.serie ? { serie: fjernt.serie } : {}),
       ...(fjernt.utskriftsutgaver
         ? { utskriftsutgaver: medDelte(undefined, fjernt.utskriftsutgaver) }
         : {}),
@@ -457,8 +461,9 @@ export async function synkRevisjoner(
   const trinn = await synkTrinnoppsett(config, nøkkel, eventId, fjernt)
   const kartkropp = await synkKartkropp(config, nøkkel, eventId, fjernt)
   const utgaver = await synkUtgaver(config, nøkkel, eventId, fjernt)
+  const serie = await synkSerie(config, nøkkel, eventId, fjernt)
   const register =
-    fraArrangør || kartinfo || kartfarger || moduler || trinn || kartkropp || utgaver
+    fraArrangør || kartinfo || kartfarger || moduler || trinn || kartkropp || utgaver || serie
 
   // Lista er slank: den bærer ikke løypene, bare hvem og hvilket nummer. Det er
   // den som spørres hvert halve minutt, se `hentRevisjonsliste`.
@@ -609,6 +614,29 @@ async function synkModuler(
   })
 }
 
+/**
+ * Sender serien som er endret her, eller tar imot lagets — som `synkModuler`,
+ * med `serieUsendt` som merket. `null` er ingen serie.
+ */
+async function synkSerie(
+  config: ServerConfig,
+  nøkkel: string,
+  eventId: string,
+  fjernt: DeltArrangement,
+): Promise<boolean> {
+  return synkFelt(config, nøkkel, eventId, fjernt, undefined, {
+    felt: 'serie',
+    usendt: 'serieUsendt',
+    lokal: (e) => vaskSerie(e.serie),
+    like: (a, b) => vaskSerie(a) === vaskSerie(b),
+    sett: (e, v) => {
+      const ut: StoredEvent = { ...e, serie: v ?? undefined }
+      if (!v) delete ut.serie
+      return ut
+    },
+  })
+}
+
 /** Trinnoppsettet slik det står på enheten, i formen laget deler. */
 export function trinnoppsettFra(e: StoredEvent): Trinnoppsett {
   const steg = aktiveSteg(e.steg)
@@ -691,7 +719,13 @@ async function synkUtgaver(
   })
 }
 
-type Deltfelt = 'kartinfo' | 'kartfarger' | 'moduler' | 'trinnoppsett' | 'utskriftsutgaver'
+type Deltfelt =
+  | 'kartinfo'
+  | 'kartfarger'
+  | 'moduler'
+  | 'trinnoppsett'
+  | 'utskriftsutgaver'
+  | 'serie'
 
 /** Et felt på arrangementet som skrives fra appen, og der den siste som sender, vinner. */
 interface DeltFelt<K extends Deltfelt> {
@@ -702,6 +736,7 @@ interface DeltFelt<K extends Deltfelt> {
     | 'modulerUsendt'
     | 'trinnoppsettUsendt'
     | 'utskriftsutgaverUsendt'
+    | 'serieUsendt'
   lokal: (e: StoredEvent) => NonNullable<DeltArrangement[K]> | null
   like: (a: DeltArrangement[K], b: DeltArrangement[K]) => boolean
   sett: (e: StoredEvent, v: NonNullable<DeltArrangement[K]> | null) => StoredEvent

@@ -11,7 +11,7 @@ import {
 } from '../lib/etikett'
 import { KOLONNE_NAVN } from '../lib/iof'
 import { harGafling, variantLøype } from '../lib/gafling'
-import { delvisning } from '../lib/loypedeler'
+import { delvisning, dragILøypa, dragtekst } from '../lib/loypedeler'
 import { beskrivPost, merkeradEtter, postrad, type Spesialrad } from '../lib/merking'
 import {
   endreTekstlinje,
@@ -93,6 +93,7 @@ export const BeskrivelsesarkPanel = memo(function BeskrivelsesarkPanel({
   const fraIndeks = delInfo?.fraIndeks ?? 0
   const poster = visning.poster
   const kartbyttePerPlass = new Map((løype.kartbytter ?? []).map((k) => [k.plass, k]))
+  const drag = dragILøypa(utkast.event, løype)
   const tekstlinjer = løype.tekstlinjer ?? []
   const linjerMedIndeks = tekstlinjer.map((linje, indeks) => ({ linje, indeks }))
   const vanligePoster = poster.filter((c) => c.kind === 'normal')
@@ -203,7 +204,8 @@ export const BeskrivelsesarkPanel = memo(function BeskrivelsesarkPanel({
               (x) => x.linje.plass === 'etter-post' && x.linje.postId === post.id,
             )
             const hel = !erSeparatBytteStart ? postrad(utkast.event, løype, løypeIndeks) : null
-            const byttePåDenne = !erKartbytteStart ? kartbyttePerPlass.get(løypeIndeks) : undefined
+            const bytte = !erKartbytteStart ? kartbyttePerPlass.get(løypeIndeks) : undefined
+            const byttePåDenne = bytte?.drag === 'ingen' ? undefined : bytte
             const merket =
               i < poster.length - 1 ? merkeradEtter(utkast.event, løype, løypeIndeks) : null
             const erValgt = post.id === valgtId
@@ -285,7 +287,13 @@ export const BeskrivelsesarkPanel = memo(function BeskrivelsesarkPanel({
                 {byttePåDenne && (
                   <tr className={`iof-ark-helrad${gruppeSkille && !merket ? ' skille' : ''}`}>
                     <td colSpan={8}>
-                      {spesialBeskrivelse({ ref: '15.6', vending: Boolean(byttePåDenne.vending) })}
+                      {byttePåDenne.drag === 'tekst'
+                        ? dragtekst(drag, løypeIndeks)
+                        : spesialBeskrivelse({
+                            ref: '15.6',
+                            vending: Boolean(byttePåDenne.vending),
+                            ...(byttePåDenne.drag ? { drag: true } : {}),
+                          })}
                     </td>
                   </tr>
                 )}

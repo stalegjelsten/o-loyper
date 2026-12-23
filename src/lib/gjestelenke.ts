@@ -1,4 +1,7 @@
-import type { Course, EventData } from './types'
+// Endelsene står med vilje: serveren importerer denne fila rett i Node.
+import { allePostIderILøype } from './gafling.ts'
+import { klyperFraAttributt } from './klypeo.ts'
+import type { Course, EventData } from './types.ts'
 
 /**
  * Lenker til enkelte løyper: til en løypekontrollør, eller bare til å se på.
@@ -100,7 +103,7 @@ export function løypeIder(courses: readonly Pick<Course, 'id' | 'name'>[], valg
 export function silArrangement(event: EventData, beholdt: ReadonlySet<string>): EventData {
   const courses = event.courses.filter((c) => beholdt.has(c.id))
   const poster = new Set(
-    courses.flatMap((c) => [...c.controlIds, ...(c.ledd ?? []).map((l) => l.postId)]),
+    courses.flatMap(allePostIderILøype),
   )
   const iLøypene = <T extends { løyper?: string[]; deler?: Record<string, number[]> }>(
     ting: T,
@@ -144,7 +147,7 @@ export function silArrangement(event: EventData, beholdt: ReadonlySet<string>): 
 /** Post-id-ene i løypene, slik appen navngir dem (`pp:11`). */
 export function posterILøypene(event: EventData): Set<string> {
   return new Set(
-    event.courses.flatMap((c) => [...c.controlIds, ...(c.ledd ?? []).map((l) => l.postId)]),
+    event.courses.flatMap(allePostIderILøype),
   )
 }
 
@@ -254,6 +257,10 @@ export function silPpen(xml: string, beholdt: ReadonlySet<string>): string {
   const poster = new Set(
     [...nådd].map((id) => ledd.get(id)!.attr.control ?? '').filter(Boolean),
   )
+  // Ekstrapostene i klype-O har ikke noe ledd: de står i et attributt på løypa.
+  for (const el of løyper) {
+    for (const k of klyperFraAttributt(el.attr['layout-clothespins'])) poster.add(k.ekstra)
+  }
 
   const erstatt = new Map<Toppelement, string | null>()
   for (const el of elementer) {

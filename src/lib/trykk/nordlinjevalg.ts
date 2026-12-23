@@ -38,6 +38,17 @@ export interface Nordlinjevalg {
   /** Hvor mange ganger så tett som i kartet (2–4); uten står de som i kartet. */
   tetthet?: number
   klipp?: Nordlinjeklipp[]
+  /**
+   * Nordlinjene skal peke mot magnetisk nord på løpsdagen: kartet dreies på
+   * arket, og linjene tegnes på nytt, se lib/misvisning.ts. Gjelder bare når
+   * rettingen er minst `MINSTE_RETTING_GRADER`.
+   */
+  misvisning?: true
+  /**
+   * Med misvisningen: tekst som står vannrett i kartet, dreies med kartet og
+   * står på skrå. Uten dreies den tilbake og står vannrett på arket.
+   */
+  tekstMedKartet?: true
 }
 
 export const NORDLINJEFARGER: { farge: Nordlinjefarge | undefined; navn: string }[] = [
@@ -86,6 +97,8 @@ export function rensNordlinjevalg(v: unknown): Nordlinjevalg | undefined {
         .slice(-MAKS_KLIPP)
     : []
   const ut: Nordlinjevalg = {
+    ...(x.misvisning === true ? { misvisning: true as const } : {}),
+    ...(x.tekstMedKartet === true ? { tekstMedKartet: true as const } : {}),
     ...(farge ? { farge } : {}),
     ...(tetthet ? { tetthet } : {}),
     ...(klipp.length > 0 ? { klipp } : {}),
@@ -103,6 +116,98 @@ export function tettereGitter(g: Nordlinjegitter, tetthet: number): Nordlinjegit
   if (!(tetthet > 1)) return g
   const avstand = g.avstand / tetthet
   return { ...g, avstand, fase: ((g.fase % avstand) + avstand) % avstand }
+}
+
+/**
+ * Rutenettet dreid `vinkel` radianer mot klokka om origo. Linjene står like
+ * langt fra hverandre, og fasen følger med, siden normalen dreies like mye.
+ * Hvor kartets egne linjer gikk, blir `kartflate`: rektangler rundt stykkene
+ * deres, forlenget `ut` (kartets millimeter) i endene, og de ytterste én
+ * avstand ut til siden — som `kartPåLinja` i lib/nordlinjer.ts. Uten
+ * kartlinjer (et rutenett lest av en skravur) er hele kartet kart.
+ */
+export function dreidGitter(g: Nordlinjegitter, vinkel: number, ut = 0): Nordlinjegitter {
+  const c = Math.cos(vinkel)
+  const s = Math.sin(vinkel)
+  const { kartlinjer, kartflate: _, ...uten } = g
+  const dreid = { ...uten, retning: { x: c * g.retning.x - s * g.retning.y, y: s * g.retning.x + c * g.retning.y } }
+  const linjer = kartlinjer?.linjer ?? []
+  if (linjer.length === 0) return dreid
+  const u = g.retning
+  const n = { x: u.y, y: -u.x }
+  const a = kartlinjer!.avstand
+  const første = linjer[0]!.c
+  const siste = linjer[linjer.length - 1]!.c
+  const kartflate: Punkt[][] = []
+  for (const l of linjer) {
+    const fra = l.c - (l.c === første ? a : a / 2)
+    const til = l.c + (l.c === siste ? a : a / 2)
+    for (const [t0, t1] of l.stykker) {
+      const p = (cc: number, t: number): Punkt => ({ x: cc * n.x + t * u.x, y: cc * n.y + t * u.y })
+      kartflate.push([p(fra, t0 - ut), p(til, t0 - ut), p(til, t1 + ut), p(fra, t1 + ut)])
+    }
+  }
+  return { ...dreid, kartflate }
+}
+
+/**
+ * Stykket av `p`–`q` (som [fra, til], 0–1 langs det) som ligger inne i en
+ * konveks ring, eller `null`.
+ */
+function iKonveks(p: Punkt, q: Punkt, ring: readonly Punkt[]): [number, number] | null {
+  let areal = 0
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!
+    const b = ring[(i + 1) % ring.length]!
+    areal += a.x * b.y - b.x * a.y
+  }
+  const retning = areal >= 0 ? 1 : -1
+  let fra = 0
+  let til = 1
+  const d = { x: q.x - p.x, y: q.y - p.y }
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!
+    const b = ring[(i + 1) % ring.length]!
+    // Normalen inn i ringen.
+    const nx = -(b.y - a.y) * retning
+    const ny = (b.x - a.x) * retning
+    const verdi = (p.x - a.x) * nx + (p.y - a.y) * ny
+    const endring = d.x * nx + d.y * ny
+    if (Math.abs(endring) < 1e-12) {
+      if (verdi < 0) return null
+      continue
+    }
+    const t = -verdi / endring
+    if (endring > 0) fra = Math.max(fra, t)
+    else til = Math.min(til, t)
+    if (fra >= til) return null
+  }
+  return [fra, til]
+}
+
+/** Stykkene klippet til det som ligger i minst én av de konvekse ringene. */
+export function iKartflata(stykker: readonly [Punkt, Punkt][], flate: readonly (readonly Punkt[])[]): [Punkt, Punkt][] {
+  const ut: [Punkt, Punkt][] = []
+  for (const [p, q] of stykker) {
+    const deler = flate
+      .map((r) => iKonveks(p, q, r))
+      .filter((x): x is [number, number] => x !== null)
+      .sort((x, y) => x[0] - y[0])
+    const forent: [number, number][] = []
+    for (const [a, b] of deler) {
+      const sist = forent[forent.length - 1]
+      if (sist && a <= sist[1] + 1e-9) sist[1] = Math.max(sist[1], b)
+      else forent.push([a, b])
+    }
+    for (const [a, b] of forent) {
+      if (b - a < 1e-9) continue
+      ut.push([
+        { x: p.x + (q.x - p.x) * a, y: p.y + (q.y - p.y) * a },
+        { x: p.x + (q.x - p.x) * b, y: p.y + (q.y - p.y) * b },
+      ])
+    }
+  }
+  return ut
 }
 
 /**
@@ -205,7 +310,8 @@ export function nordlinjestykker(
     { x: boks.maxX, y: boks.maxY },
     { x: boks.minX, y: boks.maxY },
   ]
-  const stykker = nordlinjerIFelter([{ ringer: [ramme], kanter: [ramme] }], klipp.flatMap(klippefelt), tett)
+  const iBoksen = nordlinjerIFelter([{ ringer: [ramme], kanter: [ramme] }], klipp.flatMap(klippefelt), tett)
+  const stykker = g.kartflate ? iKartflata(iBoksen, g.kartflate) : iBoksen
   if (alle) return stykker
   const n = { x: g.retning.y, y: -g.retning.x }
   return stykker.filter(([p]) => {

@@ -7,6 +7,7 @@
  */
 import type { Paatrykk } from '../kartnorm'
 import { allePostIderILøype, harGafling, variantLøype } from '../gafling'
+import { ekstraposterI } from '../klypeo'
 import { delNavn, delvisning, utskriftForDel } from '../loypedeler'
 import { lesOcadFil } from '../ocadLes'
 import { GAMMEL_OMAP_FEIL, lesOmapFil, omapFormat, type OmapKart } from '../omapLes'
@@ -24,16 +25,19 @@ import { skrivPdf, skrivPdfArk, skrivPdfSider, type Pdfark, type Sideoppsett } f
 import { arkfordeling, feltplass, feltstørrelse, omLøypa, perArk, type Arkfordeling, type Samleark } from './utskriftsvalg'
 import { Tegneliste, klippTil, type Farge } from './tegneliste'
 import { FLYTT, LINJE, type Bane } from './bane'
-import { nordlinjestykker, tettereGitter, type Nordlinjevalg } from './nordlinjevalg'
+import { dreidGitter, nordlinjestykker, tettereGitter, type Nordlinjevalg } from './nordlinjevalg'
 import type { Kartkropp } from '../kartkropp'
+import { NORDLINJER_UT_MM } from '../nordlinjer'
 import type { Kartinfo } from '../kartinfo'
 import { filternøkkel, iGråtoner, type Kartfilter } from './kartfilter'
+import { filterIOmrådet, filterområderI, medFilterområder } from '../filteromrade'
 import type { Symboljustering } from './symboljustering'
 import type { Teknikkmaske } from './teknikkmaske'
 import { dreidBoks, dreidListe, speiletBoks } from './dreining'
 import { kartfaste, objekterIVisningen } from '../layoutverktoy'
 import { strekandel, type Strektynning } from './strektynning'
 import { mørkekartFor } from './morkekart'
+import { FARGE_RELIEFF, relieffJpeg, relieffpiksler, type Relieffkilde } from './relieff'
 
 export interface LøypePdfValg {
   /** Kartfila: OCAD, eller et bilde (PNG, JPEG) sammen med `raster`. */
@@ -62,6 +66,8 @@ export interface LøypePdfValg {
   papir?: { bredde: number; høyde: number }
   /** Hvordan lilla legges på kartet. Følger løypefila når det ikke er oppgitt. */
   lilla?: Lilla
+  /** Fargen på løypetrykket som CMYK, i stedet for kartets lilla, se lib/loypefarge.ts. */
+  løypefarge?: string
   /** Tynnere streker i noen symbolgrupper når kartet forstørres. */
   tynning?: Strektynning
   /**
@@ -84,6 +90,13 @@ export interface LøypePdfValg {
    * dreies hvert postnummer for seg i en tilfeldig vinkel.
    */
   rotasjon?: { grader: number; midt?: Punkt; frø?: string }
+  /**
+   * Retting for misvisningen, i grader mot klokka, se lib/misvisning.ts. Den
+   * er med i `rotasjon`; her står den for nordlinjene, som tegnes på nytt så
+   * de står slik kartets egne sto på arket, og for postnumrene, som står rett.
+   * Gjelder vektorkart.
+   */
+  misvisning?: number
   /**
    * Speilvendt kart: kartet og løypa speiles om den loddrette linja gjennom
    * midten av utsnittet (før en dreining). Layouten på arket står rett.
@@ -111,6 +124,11 @@ export interface LøypePdfValg {
    * maskering gjelder ikke.
    */
   utenLøype?: boolean
+  /**
+   * Høyderelieffet (alpenglow) under kartet, fra terrengmodellen hentet på
+   * forhånd, se relieff.ts. Bare kartet til Livelox har det.
+   */
+  relieff?: Relieffkilde
   /** Endringer i kartets farger, se lib/fargejustering.ts. Gjelder ikke løypa. */
   fargejustering?: Fargejustering
 }
@@ -223,7 +241,12 @@ export async function løypetegning(
     ? undefined
     : harGafling(løype) && !valg.variant
       ? allePostIderILøype(løype)
-      : visning?.poster.map((c) => c.id)
+      : visning
+        ? [
+          ...visning.poster.map((c) => c.id),
+          ...ekstraposterI(løype, visning.poster.map((c) => c.id)),
+        ]
+        : undefined
   const utsnitt =
     valg.utsnitt ??
     oppsett?.område ??
@@ -245,6 +268,13 @@ export async function løypetegning(
   const dreiemidt = valg.rotasjon?.midt ??
     valg.sirkel?.midt ?? { x: (utsnitt.minX + utsnitt.maxX) / 2, y: (utsnitt.minY + utsnitt.maxY) / 2 }
   const speilet = valg.speilet === true
+  // Retting for misvisningen: kartets egne nordlinjer peker dit magnetisk
+  // nord var, og tegnes ikke; nye tegnes dreid like mye motsatt vei, så de
+  // står som kartets egne på arket når alt er dreid.
+  const misvisning = kilde.t !== 'raster' && valg.misvisning ? (valg.misvisning * Math.PI) / 180 : 0
+  // Tekst som sto vannrett i kartet, dreies tilbake så den står vannrett på
+  // arket, med mindre den skal følge kartet.
+  const tekstdreining = misvisning && !valg.nordlinjer?.tekstMedKartet ? -misvisning : 0
   const udreid = vinkel !== 0 ? dreidBoks(utsnitt, -vinkel, dreiemidt) : utsnitt
   const kartutsnitt = speilet ? speiletBoks(udreid, dreiemidt) : udreid
 
@@ -260,46 +290,64 @@ export async function løypetegning(
     const tynningNøkkel = valg.tynning
       ? `${valg.tynning.strekforstørrelse}:${valg.tynning.grupper.join(',')}:${JSON.stringify(valg.tynning.perGruppe ?? {})}`
       : ''
-    const kartNøkkel = grunnkartCache
-      ? `${kartutsnitt.minX},${kartutsnitt.minY},${kartutsnitt.maxX},${kartutsnitt.maxY}|${forstørrelse}|${tynningNøkkel}|${filternøkkel(valg.filter)}|${valg.symboler ? JSON.stringify(valg.symboler) : ''}|${valg.nordlinjer?.farge ?? ''}`
-      : null
-    const bufret = kartNøkkel ? grunnkartCache?.get(kartNøkkel) : undefined
-    if (bufret) {
-      tegning = {
-        ...bufret,
-        liste: bufret.liste.kopi(),
-        farger: bufret.farger.slice(),
-      }
-    } else {
+    /** Kartet tegnet med ett filter, fra mellomlageret når det er tegnet før. */
+    const tegnMed = (filter: Kartfilter | undefined): Karttegning => {
+      const kartNøkkel = grunnkartCache
+        ? `${kartutsnitt.minX},${kartutsnitt.minY},${kartutsnitt.maxX},${kartutsnitt.maxY}|${forstørrelse}|${tynningNøkkel}|${filternøkkel(filter)}|${valg.symboler ? JSON.stringify(valg.symboler) : ''}|${valg.nordlinjer?.farge ?? ''}|${misvisning}|${tekstdreining}`
+        : null
+      const bufret = kartNøkkel ? grunnkartCache?.get(kartNøkkel) : undefined
+      if (bufret) return { ...bufret, liste: bufret.liste.kopi(), farger: bufret.farger.slice() }
       const ny =
         kilde.t === 'omap'
           ? tegnOmap(kilde.omap, kartutsnitt, {
               strekandel: (s) => strekandel(s.kode, forstørrelse, valg.tynning),
               kropp: kilde.kropp,
-              filter: valg.filter,
+              filter,
               ...(valg.nordlinjer?.farge ? { nordlinjefarge: valg.nordlinjer.farge } : {}),
+              ...(misvisning ? { utenEgneNordlinjer: true } : {}),
+              ...(tekstdreining ? { tekstdreining } : {}),
+              ...(misvisning ? { symboldreining: -misvisning } : {}),
             })
           : tegnOcad(kilde.ocad, kartutsnitt, {
               strekandel: (s) => strekandel(s.number, forstørrelse, valg.tynning),
               kropp: kilde.kropp,
-              filter: valg.filter,
+              filter,
               ...(valg.symboler ? { symboler: valg.symboler } : {}),
               ...(valg.nordlinjer?.farge ? { nordlinjefarge: valg.nordlinjer.farge } : {}),
+              ...(misvisning ? { utenEgneNordlinjer: true } : {}),
+              ...(tekstdreining ? { tekstdreining } : {}),
+              ...(misvisning ? { symboldreining: -misvisning } : {}),
             })
-      if (kartNøkkel) {
-        grunnkartCache!.set(kartNøkkel, ny)
-        tegning = { ...ny, liste: ny.liste.kopi(), farger: ny.farger.slice() }
-      } else {
-        tegning = ny
-      }
+      if (!kartNøkkel) return ny
+      grunnkartCache!.set(kartNøkkel, ny)
+      return { ...ny, liste: ny.liste.kopi(), farger: ny.farger.slice() }
     }
-    if (valg.nordlinjer) {
-      tegnNordlinjer(tegning, valg.nordlinjer, {
+    const nordlinjer = (t: Karttegning) => {
+      if (misvisning) {
+        const g = t.liste.nordlinjegitter
+        if (g) t.liste.nordlinjegitter = dreidGitter(g, -misvisning, NORDLINJER_UT_MM / forstørrelse)
+      } else if (!valg.nordlinjer) return
+      tegnNordlinjer(t, valg.nordlinjer ?? {}, {
         boks: kartutsnitt,
         kropp: kilde.kropp,
-        alle: kilde.t === 'omap' && Boolean(valg.nordlinjer.farge),
+        alle: misvisning !== 0 || (kilde.t === 'omap' && Boolean(valg.nordlinjer?.farge)),
         strekandel: strekandel('601', forstørrelse, valg.tynning),
       })
+    }
+    tegning = tegnMed(valg.filter)
+    nordlinjer(tegning)
+    // Områder med eget kartinnhold: kartet tegnes med hvert områdes filter
+    // og klippes til omrisset, se lib/filteromrade.ts.
+    const områder = filterområderI(
+      objekterIVisningen(event.objekter, valg.utenLøype ? null : valg.løypeId, valg.del),
+    )
+    if (områder.length > 0) {
+      const tegnet = områder.map((område) => {
+        const t = tegnMed(filterIOmrådet(område, valg.filter))
+        nordlinjer(t)
+        return { område, liste: t.liste }
+      })
+      medFilterområder(tegning.liste, tegnet, kartutsnitt)
     }
     // Etter bufferet, som holder kartfilas farger: justeringen er billig å
     // legge på, og skal ikke tegne kartet på nytt. Før løypa, så lilla ikke
@@ -308,6 +356,9 @@ export async function løypetegning(
     // Gråtonene regnes av de justerte fargene, og før løypa legger til lilla.
     if (valg.filter?.gråtoner) tegning.farger = iGråtoner(tegning.farger)
   }
+  const relieffAdvarsler = valg.relieff && !valg.utenKart
+    ? await leggTilRelieff(tegning, valg.relieff, kartutsnitt, kilde.kropp)
+    : []
   const felles = {
     event,
     løype,
@@ -316,6 +367,7 @@ export async function løypetegning(
     paatrykk,
     posisjon,
     lilla: valg.lilla,
+    ...(valg.løypefarge ? { løypefarge: valg.løypefarge } : {}),
     bilder: ferdigeBilder ?? (await lesBilder(event)),
     kartinfo: valg.kartinfo,
     løpsdato: valg.løpsdato,
@@ -325,15 +377,20 @@ export async function løypetegning(
   const påKartet = {
     ...(valg.maske ? { maske: valg.maske } : {}),
     ...(valg.sirkel ? { sirkel: { ...valg.sirkel, midt: valg.sirkel.midt ?? dreiemidt } } : {}),
-    ...(valg.rotasjon?.frø !== undefined && vinkel !== 0 ? { nummerfrø: valg.rotasjon.frø } : {}),
+    ...(valg.rotasjon?.frø !== undefined && vinkel !== 0
+      ? { nummerfrø: valg.rotasjon.frø }
+      : misvisning
+        ? { nummervinkel: -misvisning }
+        : {}),
+    ...(misvisning ? { nordvinkel: -misvisning } : {}),
     // Hele kartets mørke, også utenfor utsnittet og når kartet ikke tegnes
     // (layoutlaget i forhåndsvisningen): numrene skal stå likt overalt.
     mørke: await mørkekartFor(kilde),
   }
-  const advarsler = [...tegning.advarsler]
+  const advarsler = [...tegning.advarsler, ...relieffAdvarsler]
   if (valg.utenLøype) {
     const objekter = objekterIVisningen(event.objekter, null).filter(
-      (o) => o.art !== 'beskrivelse' && o.art !== 'korridor',
+      (o) => o.art !== 'beskrivelse' && o.art !== 'korridor' && o.art !== 'filterområde',
     )
     advarsler.push(
       ...tegnLøype(tegning.liste, tegning.farger, { ...felles, løype: null, bareLayout: true, utenLøype: true, objekter }),
@@ -370,7 +427,7 @@ export async function løypetegning(
     løype && valg.variant && harGafling(løype) ? `${løype.name} ${valg.variant}` : løype?.name
   const løypeTittel =
     baseNavn && visning?.delInfo && visning.antallDeler > 1
-      ? delNavn(baseNavn, visning.delInfo.del, visning.antallDeler)
+      ? delNavn(baseNavn, visning.delInfo.del, visning.antallDeler, visning.delInfo.drag)
       : baseNavn
   const side: Sideoppsett = {
     bredde: papir.bredde,
@@ -382,6 +439,50 @@ export async function løypetegning(
     tittel: løypeTittel ? `${event.title} – ${løypeTittel}` : event.title,
   }
   return { liste: tegning.liste, farger: tegning.farger, side, advarsler, papir, utsnitt }
+}
+
+/**
+ * Legger høyderelieffet i lista som et bilde over kartet, i en farge som
+ * blandes (multiply), så kartet synes gjennom og flatt terreng (hvitt) ikke
+ * endrer noe. Det ligger over alle kartets farger og under alt påtrykk og
+ * layout. Bare der kartet er: utsnittet, kartets utstrekning og
+ * arbeidsområdet. En feil gir en advarsel, aldri et kart som ikke tegnes.
+ */
+export async function leggTilRelieff(
+  tegning: Karttegning,
+  kilde: Relieffkilde,
+  utsnitt: { minX: number; minY: number; maxX: number; maxY: number },
+  kropp: Kartkropp | null | undefined,
+): Promise<string[]> {
+  const u = tegning.utstrekning
+  const boks = {
+    minX: Math.max(utsnitt.minX, u.minX, kropp?.minX ?? -Infinity),
+    minY: Math.max(utsnitt.minY, u.minY, kropp?.minY ?? -Infinity),
+    maxX: Math.min(utsnitt.maxX, u.maxX, kropp?.maxX ?? Infinity),
+    maxY: Math.min(utsnitt.maxY, u.maxY, kropp?.maxY ?? Infinity),
+  }
+  if (!(boks.maxX > boks.minX && boks.maxY > boks.minY)) return []
+  try {
+    const p = relieffpiksler(kilde, boks)
+    const jpeg = p ? await relieffJpeg(p) : null
+    if (!p || !jpeg) return ['Høyderelieffet kunne ikke tegnes her.']
+    const øverst = Math.min(0, ...tegning.farger.map((f) => f.orden))
+    tegning.farger = [
+      ...tegning.farger,
+      { nummer: FARGE_RELIEFF, navn: 'Høyderelieff', cmyk: [0, 0, 0, 0], orden: øverst - 0.5, blandes: true },
+    ]
+    tegning.liste.bilde(FARGE_RELIEFF, {
+      x: p.boks.minX,
+      y: p.boks.minY,
+      bredde: p.boks.maxX - p.boks.minX,
+      høyde: p.boks.maxY - p.boks.minY,
+      jpeg,
+      piksler: { bredde: p.bredde, høyde: p.høyde, kanaler: 3 },
+    })
+    return []
+  } catch (e) {
+    return [`Høyderelieffet kunne ikke tegnes: ${e instanceof Error ? e.message : String(e)}`]
+  }
 }
 
 /**
@@ -609,6 +710,7 @@ export async function medArklayout(
       // Kartets millimeter er arkets: layouten står i millimeter på arket.
       paatrykk: { ...s.paatrykk, kartmålestokk: s.paatrykk.utskriftsmålestokk },
       ...(s.lilla ? { lilla: s.lilla } : {}),
+      ...(s.løypefarge ? { løypefarge: s.løypefarge } : {}),
       bilder,
       kartinfo: s.kartinfo,
       løpsdato: s.løpsdato,

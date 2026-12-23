@@ -209,6 +209,8 @@ export function ringSvg(opts: {
    * Brukes bare av kryssingspunkt og kartutdeling, se `Control.orientation`.
    */
   retning?: number
+  /** Trekanter til på en start løypa går ut fra flere ganger, se `starttrekanter`. */
+  flereRetninger?: number[]
   color: string
   selected: boolean
   draggable: boolean
@@ -243,6 +245,11 @@ export function ringSvg(opts: {
    * innskrevet starttrekant inni postringen (ISOM 2017 / ISSprOM 713).
    */
   kartbytteStart?: boolean
+  /**
+   * Start- og stopp-post i en intervalløype: retningene trekanten i ringen
+   * har på skjermen, én for hvert drag som begynner her.
+   */
+  dragretninger?: number[]
   /**
    * Skjuler selve symbolet (brukes for `map-issue` når kartutdelinga ligger
    * midt på strekket eller ved starttrekanten), men beholder klikkflaten.
@@ -281,6 +288,7 @@ export function ringSvg(opts: {
     labelVinkel,
     labelPlass,
     retning,
+    flereRetninger = [],
     color,
     selected,
     draggable,
@@ -289,6 +297,7 @@ export function ringSvg(opts: {
     valgt,
     ringklipp,
     kartbytteStart,
+    dragretninger = [],
     skjulSymbol,
     startInni,
     målklipp,
@@ -339,7 +348,7 @@ export function ringSvg(opts: {
       .join('')
   } else if (kind === 'start' || kind === 'map-exchange') {
     const r = (norm.start / Math.sqrt(3)) * enhet
-    form = trekant(r, retning ?? 90)
+    form = [retning ?? 90, ...flereRetninger].map((v) => trekant(r, v)).join('')
   } else if (kind === 'finish') {
     const ring = (rMm: number, klipp: Ringklipp[] | undefined) => {
       const r = rMm * enhet
@@ -380,6 +389,7 @@ export function ringSvg(opts: {
     if (kartbytteStart) {
       form += trekant(Math.max(4, r - strek * 0.6), retning ?? 90)
     }
+    form += dragretninger.map((v) => trekant(Math.max(4, r - strek * 0.6), v)).join('')
   }
 
   // Postnummeret settes utenfor ringen, som på et løypekart — i den retningen

@@ -11,6 +11,9 @@
  * `stroke-linecap`, `fill-rule` og `transform`, også fra `style` og arvet fra
  * `g`. Tekst, bilder, gradienter, `use` og CSS-klasser tegnes ikke; da sier
  * `utelatt` fra, så brukeren kan gjøre tekst om til stier i tegneprogrammet.
+ *
+ * Teksten leses likevel (`tekster`), til godkjenningsmerket, der året må være
+ * tekst (`lib/godkjenningsmerke.ts`). Andre bilder tegnes uten den.
  */
 import { FLYTT, KURVE, LINJE, LUKK, type Bane } from './trykk/bane'
 
@@ -26,6 +29,21 @@ export interface Vektorform {
   strek?: { farge: string; bredde: number; ende: 'butt' | 'rund'; hjørne: 'gjæret' | 'rundt' | 'skåret' }
 }
 
+/** En tekstlinje i bildet, i viewBox-rommet. */
+export interface Vektortekst {
+  /** Grunnlinja der teksten er forankret (`juster`), med y nedover som i SVG. */
+  x: number
+  y: number
+  /** Dreining i radianer, med klokka på skjermen, som i SVG. */
+  vinkel: number
+  størrelse: number
+  tekst: string
+  farge: string
+  fet: boolean
+  kursiv: boolean
+  juster: 'venstre' | 'midt' | 'høyre'
+}
+
 export interface Vektorbilde {
   /** viewBox: øvre venstre hjørne og størrelse. */
   x: number
@@ -33,6 +51,7 @@ export interface Vektorbilde {
   bredde: number
   høyde: number
   former: Vektorform[]
+  tekster: Vektortekst[]
   /** Elementer som ikke kunne tegnes, som «text» eller «linearGradient». */
   utelatt: string[]
 }
@@ -41,9 +60,13 @@ interface Node {
   navn: string
   attr: Record<string, string>
   barn: Node[]
+  /** Teksten i en tekstnode (`navn` er `#text`). */
+  tekst?: string
 }
 
-/** En enkel XML-leser: elementer og attributter, uten tekst. */
+const TEKSTNODE = '#text'
+
+/** En enkel XML-leser: elementer, attributter og tekst. */
 function lesXml(tekst: string): Node {
   const rot: Node = { navn: '#rot', attr: {}, barn: [] }
   const stabel: Node[] = [rot]
@@ -51,6 +74,10 @@ function lesXml(tekst: string): Node {
   while (i < tekst.length) {
     const lt = tekst.indexOf('<', i)
     if (lt < 0) break
+    if (lt > i) {
+      const mellom = entiteter(tekst.slice(i, lt)).replace(/\s+/g, ' ')
+      if (mellom.trim()) stabel[stabel.length - 1]!.barn.push({ navn: TEKSTNODE, attr: {}, barn: [], tekst: mellom })
+    }
     if (tekst.startsWith('<!--', lt)) {
       const slutt = tekst.indexOf('-->', lt + 4)
       i = slutt < 0 ? tekst.length : slutt + 3
@@ -441,6 +468,10 @@ interface Stil {
   'stroke-linecap': string
   'fill-rule': string
   color: string
+  'font-size': string
+  'font-weight': string
+  'font-style': string
+  'text-anchor': string
   display: string
   visibility: string
 }
@@ -453,6 +484,10 @@ const ARVET: (keyof Stil)[] = [
   'stroke-linecap',
   'fill-rule',
   'color',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'text-anchor',
   'visibility',
 ]
 
@@ -540,6 +575,7 @@ export function lesSvg(tekst: string): Vektorbilde {
   const y = vb.length === 4 ? vb[1]! : 0
 
   const former: Vektorform[] = []
+  const tekster: Vektortekst[] = []
   const utelatt = new Set<string>()
   const start: Stil = {
     fill: 'black',
@@ -549,11 +585,67 @@ export function lesSvg(tekst: string): Vektorbilde {
     'stroke-linecap': 'butt',
     'fill-rule': 'nonzero',
     color: 'black',
+    'font-size': '16',
+    'font-weight': 'normal',
+    'font-style': 'normal',
+    'text-anchor': 'start',
     display: 'inline',
     visibility: 'visible',
   }
 
+  /** Linjene i et `text`-element: en ny når en `tspan` har egen plass, ellers fortsetter den forrige. */
+  const lesTekst = (rot: Node, rotstil: Stil, m: Matrise) => {
+    const plass = { x: 0, y: 0 }
+    let linje: Vektortekst | null = null
+    const gå = (node: Node, stil: Stil) => {
+      if (node.navn === TEKSTNODE) {
+        if (stil.visibility === 'hidden') return
+        if (linje) {
+          linje.tekst += node.tekst!
+          return
+        }
+        const farge = lesFarge(stil.fill, lesFarge(stil.color) ?? '#000000')
+        if (!farge) return
+        const vekt = stil['font-weight']
+        linje = {
+          x: m[0] * plass.x + m[2] * plass.y + m[4],
+          y: m[1] * plass.x + m[3] * plass.y + m[5],
+          vinkel: Math.atan2(m[1], m[0]),
+          størrelse: (parseFloat(stil['font-size']) || 16) * Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])),
+          tekst: node.tekst!,
+          farge,
+          fet: vekt === 'bold' || Number(vekt) >= 600,
+          kursiv: stil['font-style'] === 'italic' || stil['font-style'] === 'oblique',
+          juster: stil['text-anchor'] === 'middle' ? 'midt' : stil['text-anchor'] === 'end' ? 'høyre' : 'venstre',
+        }
+        tekster.push(linje)
+        return
+      }
+      const navn = lokalt(node.navn)
+      if (navn !== 'text' && navn !== 'tspan') return
+      const lengde = (felt: string) => {
+        const v = parseFloat(node.attr[felt] ?? '')
+        if (!Number.isFinite(v)) return undefined
+        return /em\s*$/.test(node.attr[felt]!) ? v * (parseFloat(stil['font-size']) || 16) : v
+      }
+      const [nx, ny, dx, dy] = [lengde('x'), lengde('y'), lengde('dx'), lengde('dy')]
+      if (nx !== undefined || ny !== undefined || dx !== undefined || dy !== undefined) {
+        plass.x = (nx ?? plass.x) + (dx ?? 0)
+        plass.y = (ny ?? plass.y) + (dy ?? 0)
+        linje = null
+      }
+      for (const b of node.barn) {
+        const s = b.navn === TEKSTNODE ? stil : stilFor(b, stil)
+        if (s.display !== 'none') gå(b, s)
+      }
+    }
+    const fra = tekster.length
+    gå(rot, rotstil)
+    for (const t of tekster.slice(fra)) t.tekst = t.tekst.trim()
+  }
+
   const besøk = (node: Node, forelder: Stil, matrise: Matrise) => {
+    if (node.navn === TEKSTNODE) return
     const navn = lokalt(node.navn)
     if (IKKE_TEGNET.has(navn)) return
     const stil = stilFor(node, forelder)
@@ -564,6 +656,7 @@ export function lesSvg(tekst: string): Vektorbilde {
       return
     }
     if (!FORMER.has(navn)) {
+      if (navn === 'text') lesTekst(node, stil, m)
       if (navn !== 'sodipodi:namedview' && !node.navn.includes(':')) utelatt.add(navn)
       return
     }
@@ -593,7 +686,7 @@ export function lesSvg(tekst: string): Vektorbilde {
     if (form.fyll || form.strek) former.push(form)
   }
   for (const b of svg.barn) besøk(b, stilFor(svg, start), IDENTITET)
-  return { x, y, bredde, høyde, former, utelatt: [...utelatt] }
+  return { x, y, bredde, høyde, former, tekster, utelatt: [...utelatt] }
 }
 
 /** SVG-teksten i et layoutbilde (`bilde.data` er base64 av UTF-8). */

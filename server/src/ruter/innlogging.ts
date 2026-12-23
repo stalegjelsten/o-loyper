@@ -7,6 +7,7 @@ import { PasskeyFeil } from '../passkey.ts'
 import { HttpFeil, lesJson, send } from '../http.ts'
 import type { Rutekontekst } from '../api.ts'
 import { MAKS_INNLOGGING } from './felles.ts'
+import { MCP_STI } from '../../../src/lib/mcp.ts'
 
 /** Svaret fra en passnøkkel: signaturen og det enheten sier om seg selv, noen kB. */
 const MAKS_PASSKEY = 64 * 1024
@@ -70,6 +71,8 @@ export function innloggingsruter(k: Rutekontekst) {
       // Om kartfilene til kart fra kartarkivet kan lastes ned og lagres på
       // enheten, se `Bruker.kartfiler`.
       kartfiler: kanLasteNedKartfiler(hvem),
+      // Adressen KI-assistenter kobles til, når verten har slått på MCP.
+      mcp: oppsett.mcp && oppsett.serverUrl ? { adresse: `${oppsett.serverUrl}${MCP_STI}` } : null,
     })
   })
 
@@ -220,6 +223,8 @@ export function innloggingsruter(k: Rutekontekst) {
       // 400 framfor 401: appen skal ikke tro at økta er borte.
       throw new HttpFeil(feil.status === 401 ? 400 : feil.status, feil.message, feil.kode)
     }
+    // Som de andre øktene: et nytt passord kobler fra assistentene også.
+    oppsett.mcp?.koblFraAlle(hvem.bruker.id)
     send(res, 200, { ok: true })
   })
 
@@ -311,6 +316,30 @@ export function innloggingsruter(k: Rutekontekst) {
   lukket('DELETE', '/api/passkey/:id', ({ req, res, params }) => {
     if (!passkey().fjern(innloggetBruker(req), params.id)) {
       throw new HttpFeil(404, 'Fant ikke passnøkkelen.', 'ukjent-passnøkkel')
+    }
+    send(res, 200, { ok: true })
+  })
+
+  // --- KI-assistenter (MCP) ------------------------------------------------
+  //
+  // Koblingene brukeren har gitt, se `mcp/server.ts`. Bare brukerens egne.
+
+  const mcp = () => {
+    if (!oppsett.mcp) throw new HttpFeil(404, 'MCP er ikke slått på her.', 'mcp-av')
+    return oppsett.mcp
+  }
+
+  lukket('GET', '/api/mcp/koblinger', ({ req, res }) => {
+    const lager = mcp()
+    const { hvem } = spørrer(req)
+    send(res, 200, { koblinger: hvem.slag === 'bruker' ? lager.koblinger(hvem.bruker.id) : [] })
+  })
+
+  lukket('DELETE', '/api/mcp/koblinger/:id', ({ req, res, params }) => {
+    const lager = mcp()
+    const { hvem } = spørrer(req)
+    if (hvem.slag !== 'bruker' || !lager.koblFra(hvem.bruker.id, params.id)) {
+      throw new HttpFeil(404, 'Fant ikke koblingen.', 'ukjent-kobling')
     }
     send(res, 200, { ok: true })
   })

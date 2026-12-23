@@ -1,4 +1,6 @@
 import type { EventData } from './types'
+import { medNyeIder } from './klypeo'
+import { medAndreIder } from './tsjekkiskOppsett'
 
 /**
  * Post-id-er som bærer med seg hvilket program de kom fra.
@@ -106,6 +108,8 @@ export function medPostId(event: EventData, format: Kildeformat): EventData {
             ledd: c.ledd.map((l) => ({ ...l, postId: ny(l.postId) })),
           }
         : {}),
+      ...(c.klyper ? { klyper: medNyeIder(c.klyper, ny) } : {}),
+      ...(c.tsjekkisk ? { tsjekkisk: medAndreIder(c.tsjekkisk, ny) } : {}),
       ...(c.poeng
         ? {
             poeng: Object.fromEntries(

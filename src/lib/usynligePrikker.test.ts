@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { LayerSpecification } from 'maplibre-gl'
-import { fjernUsynligePrikker } from './usynligePrikker'
+import { fjernUsynligePrikker, rettRinger } from './usynligePrikker'
+import { eksp } from './dobbeltlinjer'
 import type { PrikkSymbol } from './usynligePrikker'
 
 function prikk(id: string): LayerSpecification {
@@ -46,5 +47,20 @@ describe('fjernUsynligePrikker', () => {
     const style = [prikk('symbol-999000-element-0'), prikk('noe-annet')]
     fjernUsynligePrikker(style, [AVLANG])
     expect(style).toHaveLength(2)
+  })
+})
+
+describe('rettRinger', () => {
+  it('legger streken innenfor diameteren og skalerer den med målestokken', () => {
+    // Et tre på et sprintkart i 1:4000: ring 0,6 mm med 0,15 mm strek.
+    const tre: PrikkSymbol = { symNum: 418000, elements: [{ type: 3, diameter: 60, lineWidth: 15 }] }
+    const style = [prikk('symbol-418000-element-0'), prikk('symbol-112000-element-0')]
+    const skala = 4000 / 15000
+    rettRinger(style, [tre, PUNKTHØYDE], skala)
+    const paint = (style[0] as { paint: Record<string, unknown> }).paint
+    expect(paint['circle-radius']).toEqual(eksp(1.5 * skala))
+    expect(paint['circle-stroke-width']).toEqual(eksp(1.5 * skala))
+    // Prikkene røres ikke.
+    expect((style[1] as { paint: Record<string, unknown> }).paint).toEqual({})
   })
 })

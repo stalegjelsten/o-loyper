@@ -5,11 +5,13 @@ import {
   dreidListe,
   formarkIKartet,
   graderLangsLøypa,
+  fraKartformen,
   medKartformen,
   sirkelradius,
   størsteDiameter,
   kanForveksles,
   rensKartform,
+  tekstvinkel,
   speiletBoks,
   tilfeldigAv,
   tilfeldigKartform,
@@ -168,6 +170,15 @@ describe('arket og løypa på et dreid kart', () => {
     expect(p.y).toBeCloseTo(-5)
   })
 
+  it('finner punktet i kartet igjen fra arket, også dreid og speilvendt', () => {
+    const midt = { x: 5, y: 5 }
+    for (const form of [undefined, { grader: 3.4 }, { speilet: true }, { speilet: true, grader: 250 }]) {
+      const p = fraKartformen(medKartformen({ x: 17, y: -2 }, form, midt), form, midt)
+      expect(p.x).toBeCloseTo(17)
+      expect(p.y).toBeCloseTo(-2)
+    }
+  })
+
   it('dreier arket den andre veien i kartet, og samme vei når kartet er speilvendt', () => {
     const ark = { minX: -20, minY: -10, maxX: 20, maxY: 10 }
     expect(formarkIKartet(ark, undefined)[0]).toEqual({ x: -20, y: -10 })
@@ -192,5 +203,15 @@ describe('arket og løypa på et dreid kart', () => {
     expect(graderLangsLøypa(østvest, true)).toBe(0)
     expect(graderLangsLøypa(østvest, false)).toBe(90)
     expect(graderLangsLøypa([{ x: 1, y: 1 }], true)).toBe(0)
+  })
+})
+
+describe('tekstvinkel', () => {
+  it('dreier bare tekst som står vannrett', () => {
+    expect(tekstvinkel(0, -0.2)).toBeCloseTo(-0.2)
+    expect(tekstvinkel(2 * Math.PI, -0.2)).toBeCloseTo(2 * Math.PI - 0.2)
+    expect(tekstvinkel(0.5, -0.2)).toBe(0.5)
+    expect(tekstvinkel(Math.PI, -0.2)).toBe(Math.PI)
+    expect(tekstvinkel(0, 0)).toBe(0)
   })
 })

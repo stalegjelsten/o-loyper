@@ -228,13 +228,13 @@ describe('erstattTekstmakroer og målLinje', () => {
   })
 
   it('skriver løpsdatoen på norsk, og ingenting uten dato', () => {
-    const event = { title: 'Coca-Cola Cup 3', mapFile: '', mapScale: 10000, controls: [], courses: [] }
+    const event = { title: 'Heimby-cupen 3', mapFile: '', mapScale: 10000, controls: [], courses: [] }
     const tekst = '$(EventTitle) · $(EventDate) · $(PrintScale)'
     expect(erstattTekstmakroer(tekst, { event, løype: null, utskriftsmålestokk: 10000, løpsdato: '2026-12-12' })).toBe(
-      'Coca-Cola Cup 3 · 12. desember 2026 · 1:10\u00a0000',
+      'Heimby-cupen 3 · 12. desember 2026 · 1:10\u00a0000',
     )
     expect(erstattTekstmakroer(tekst, { event, løype: null, utskriftsmålestokk: 10000 })).toBe(
-      'Coca-Cola Cup 3 · 1:10\u00a0000',
+      'Heimby-cupen 3 · 1:10\u00a0000',
     )
   })
 

@@ -206,6 +206,28 @@ export function kartinfoBlokk(info: Kartinfo | null | undefined, målestokk?: st
     .join('\n')
 }
 
+/** «1:10 000 · Ekv. 5 m», kort nok til et felt i toppen av arket. */
+export function kartmålLinje(info: Kartinfo | null | undefined, målestokk: string): string {
+  const ekv = ekvidistanseTekst(info?.ekvidistanse)
+  return ekv ? `${målestokk} · Ekv. ${ekv}` : målestokk
+}
+
+/**
+ * Kolofonen til en smal stripe nederst på arket: hvem som har gitt ut kartet og
+ * når på én linje, og hvem som har laget det på en til når det er valgt for
+ * arket. Kartnavnet er ikke med: det står i toppen (`$(MapName)`). Målestokken når det ikke er noe annet å si.
+ */
+export function kartinfoFot(info: Kartinfo | null | undefined, målestokk: string): string {
+  return (
+    [
+      utgittAvTekst(info),
+      info?.arbeidPåArket ? kartarbeidLinjer(info).join(' · ') : '',
+    ]
+      .filter(Boolean)
+      .join('\n') || `Målestokk ${målestokk}`
+  )
+}
+
 /**
  * «Godkjent av Heimby o-krets 2020», eller den delen som finnes. Tom når kartet
  * ikke er merket som godkjent — det er det godkjenningsmerket ser etter.

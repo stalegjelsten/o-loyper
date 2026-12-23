@@ -233,10 +233,26 @@ export function KartarkivVelger({ kart, valgt = null, onBruk, onClose }: Kartark
                               </small>
                             </>
                           )}
-                          {k.synlig === 'admin' && (
+                          {k.deltMedMeg && (
+                            <>
+                              <br />
+                              <small className="svak">
+                                Gitt til deg{k.privatForNavn ? ` av ${k.privatForNavn}` : ''}
+                              </small>
+                            </>
+                          )}
+                          {!k.deltMedMeg && k.synlig === 'admin' && (
                             <>
                               <br />
                               <small className="svak">Bare administratorer</small>
+                            </>
+                          )}
+                          {!k.deltMedMeg && k.synlig === 'privat' && (
+                            <>
+                              <br />
+                              <small className="svak">
+                                {k.privatForNavn ? `Privat for ${k.privatForNavn}` : 'Privat, bare for deg'}
+                              </small>
                             </>
                           )}
                           {medKart && !k.omriss && (
@@ -262,10 +278,12 @@ export function KartarkivVelger({ kart, valgt = null, onBruk, onClose }: Kartark
                         </td>
                         <td>
                           {info.karteier || '–'}
-                          {k.bruksavtale && (
+                          {k.annenEier && (
                             <>
                               <br />
-                              <small className="kartarkivvelger-avtale">Bruksavtale</small>
+                              <small className="kartarkivvelger-avtale">
+                                {k.bruksavtale ? 'Bruksavtale' : 'Uten bruksavtale'}
+                              </small>
                             </>
                           )}
                         </td>

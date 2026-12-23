@@ -538,14 +538,15 @@ function diffCourseList(
       før.controlIds.every(
         (id, i) => (flyttet.get(id) ?? id) === etter.controlIds[i],
       )
-    if (sammeRekkefølge && før.name === etter.name) continue
+    const sammeKlyper = klypetekst(før, (id) => flyttet.get(id) ?? id) === klypetekst(etter)
+    if (sammeRekkefølge && sammeKlyper && før.name === etter.name) continue
 
     endringer.push({
       kind: 'endret',
       name: etter.name,
       before: før,
       after: etter,
-      summary: oppsummerLøype(før, etter),
+      summary: oppsummerLøype(før, etter, sammeRekkefølge, sammeKlyper),
     })
   }
 
@@ -562,14 +563,28 @@ function diffCourseList(
   return endringer
 }
 
-function oppsummerLøype(før: Course, etter: Course): string {
+/** Klypene i klype-O-løypa, uavhengig av rekkefølgen de ble lagt inn i. */
+function klypetekst(løype: Course, id: (id: string) => string = (i) => i): string {
+  return (løype.klyper ?? [])
+    .map((k) => `${id(k.post)}>${id(k.ekstra)}:${k.antall ?? ''}`)
+    .sort()
+    .join(';')
+}
+
+function oppsummerLøype(
+  før: Course,
+  etter: Course,
+  sammeRekkefølge: boolean,
+  sammeKlyper: boolean,
+): string {
   const deler: string[] = []
   if (før.name !== etter.name) deler.push(`het «${før.name}»`)
   if (før.controlIds.length !== etter.controlIds.length) {
     deler.push(`${etter.controlIds.length} poster, var ${før.controlIds.length}`)
-  } else {
+  } else if (!sammeRekkefølge || sammeKlyper) {
     deler.push('samme antall poster, ny rekkefølge')
   }
+  if (!sammeKlyper) deler.push('klypepostene endret')
   if (Math.abs(etter.lengthM - før.lengthM) >= 50) {
     deler.push(`${km(etter.lengthM)}, var ${km(før.lengthM)}`)
   }

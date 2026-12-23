@@ -42,7 +42,7 @@ type Innsettingspunkt
 } from '../lib/gafling'
 import { oversiktsstrekk } from '../lib/gaflingsoversikt'
 import { mmToSynth,synthToMm } from '../lib/geo'
-import { finnMerke } from '../lib/godkjenningsmerke'
+import { merkebreddeMm } from '../lib/godkjenningsmerke'
 import {
 enhetsring,
 formIRuta,
@@ -53,6 +53,8 @@ størsteRing,
 type Kartformvalg
 } from '../lib/kartform'
 import { foreslaBeskrivelse } from '../lib/kartgjenkjenning'
+import { håndtakFor, kurvefelt, kurveIKartet, kurvelinje, medKurve, midtPåStykket, utenKurvepunkt } from '../lib/kurvemaske'
+import { finnDetaljen } from '../lib/postdetalj'
 import type { Kartinfo } from '../lib/kartinfo'
 import { bakgrunnFra,type Mørkekart } from '../lib/kartmorke'
 import type { Kartnorm,Paatrykk,PaatrykkModus,Symbolstørrelser } from '../lib/kartnorm'
@@ -77,6 +79,8 @@ korridorbredde,
 meterTilKartMm,
 STANDARD_KORRIDORBREDDE_M
 } from '../lib/korridor'
+import { STANDARD_LINJETEKSTHØYDE } from '../lib/linjetekst'
+import { klypestrekk, klypevisning, klyperI, parIRekken } from '../lib/klypeo'
 import {
 KUTTFARGE,
 kuttinfo,
@@ -141,6 +145,8 @@ ledigLøypenavn,
 leggTilKnekk,
 leggTilObjekt,
 leggTilPost,
+kanHaKlyper,
+settKlypepost,
 leggTilRingklipp,
 leggTilStrekklipp,
 leggTilSymbol,
@@ -201,6 +207,8 @@ import { kryssluftKartMm,radiusKartMm,ringVisningsskala,strekkuttKartMm } from '
 import { ringklippSomTegnes } from '../lib/ringklipp'
 import { useBredSkjerm,useMediaQuery } from '../lib/skjerm'
 import { harKorridor } from '../lib/treningskart'
+import { OMRÅDEVALG, STANDARD_OMRÅDEVALG, områdevalgFor } from '../lib/filteromrade'
+import type { Filtergruppe } from '../lib/trykk/kartfilter'
 import { formarkIKartet,sirkelradius,type Kartform } from '../lib/trykk/dreining'
 import { omrissFraSvg,omrissIKartet,plasserOmriss } from '../lib/trykk/formmaske'
 import type { Utskriftsutgaver } from '../lib/trykk/utgaver'
@@ -216,9 +224,12 @@ type Utskriftsvalg,
 import type {
 Control,
 ControlKind,
+Course,
+DescriptionEntry,
 EventData,
 Georef,
 Kartobjekt,
+Kurvepunkt,
 Kartsymbol,
 Leg,
 Merking,
@@ -240,7 +251,7 @@ gruppemidt,INGEN_VALGT,isKartobjekt,iSkrivefelt,LAYOUT,LAYOUT_HURTIGTASTER,
 LAYOUT_VERKTØY_ID,LAYOUT_VERKTØYLINJE_BRED,LAYOUT_VERKTØYLINJE_SMAL,LØYPE_HURTIGTASTER,
 LØYPE_VERKTØY_ID,LØYPE_VERKTØYLINJE_BRED,LØYPE_VERKTØYLINJE_SMAL,
 medDrag,
-mellomknotter,MERKEVALG,midtpunkt,MOD,objektmidt,objektnavn,OMRÅDENAVN,punktform,PUNKTHJELP,PUNKTSYMBOL_ART,SNAPPER,STANDARD_KORRIDOR_MM,strekFra,strekknøkkelFor,strøkbane,SYMBOLNAVN,TRENINGSVERKTØY,VERKTØY,verktøyinfo,vinkelTil,
+mellomknotter,MERKEVALG,midtpunkt,MOD,objektmidt,objektnavn,OMRÅDENAVN,punktform,KURVEHJELP,PUNKTHJELP,PUNKTSYMBOL_ART,SNAPPER,STANDARD_KORRIDOR_MM,strekFra,strekknøkkelFor,strøkbane,SYMBOLNAVN,TRENINGSVERKTØY,VERKTØY,verktøyinfo,vinkelTil,
 type Hvittvalg,type Kartformstate,type Klippforslag,type Layoutverktøy,
 type Strekkforslag,type Strekstil,type Strøk,type Verktøy,type Verktøygruppe,
 type Verktøyinfo
@@ -250,7 +261,10 @@ Flervalgpanel,
 Layoutpanel,Objektpanel,Strekvalg,Valgknapper
 } from './LoypeleggerLayoutPaneler'
 import { AllePoster,antallPoster,Lagredialog,Løypeskjema,Postnummerpanel,Postpanel,Symbolpanel } from './LoypeleggerPostPaneler'
-import { kroppBounds,MapView,type DragHandle,type Kropp } from './MapView'
+import { kroppBounds,MapView,type DragHandle,type Kartspor,type Kropp } from './MapView'
+import type { Kartstempling } from './kartlagSpor'
+import { Klokkeavvikpanel } from './Klokkeavvik'
+import { type Kartforslag, leggPosterFraForslag } from '../lib/postforslag'
 import type { Arbeidsvisning } from './Utskriftsmodus'
 
 const Utskriftsmodus = lazyNamed(() => import('./Utskriftsmodus'), 'Utskriftsmodus')
@@ -260,6 +274,8 @@ const EkteStorrelseDialog = lazyNamed(() => import('./EkteStorrelseDialog'), 'Ek
 const BeskrivelsesPdfDialog = lazyNamed(() => import('./LoypeleggerDialoger'), 'BeskrivelsesPdfDialog')
 const OmnummererDialog = lazyNamed(() => import('./LoypeleggerDialoger'), 'OmnummererDialog')
 const StafettDialog = lazyNamed(() => import('./LoypeleggerDialoger'), 'StafettDialog')
+const IntervallDialog = lazyNamed(() => import('./IntervallDialog'), 'IntervallDialog')
+const TsjekkiskDialog = lazyNamed(() => import('./TsjekkiskDialog'), 'TsjekkiskDialog')
 const KlasserDialog = lazyNamed(() => import('./LoypeleggerDialoger'), 'KlasserDialog')
 const NivaguideDialog = lazyNamed(() => import('./Nivaguide'), 'NivaguideDialog')
 const Utseendedialog = lazyNamed(() => import('./LoypeleggerDialoger'), 'Utseendedialog')
@@ -435,6 +451,27 @@ export interface LoypeleggerProps {
    * er tatt med i en versjon.
    */
   versjoner?: { merke: string; varsel: boolean; onÅpne: () => void }
+  /**
+   * Sporene som er slått på, i kartets millimeter: loggsporene fra
+   * utsettingen og sporene fra løpet. Vises bare i Løyper, under løypa.
+   */
+  spor?: Kartspor[]
+  /** Åpner valget av spor («Spor» i verktøyraden i Løyper). */
+  onVelgSpor?: () => void
+  /**
+   * En engangsløype på eget kart med stemplinger (lib/stemplingsmerker.ts):
+   * hvor løperen var ved hver stempling, og klokkeavviket som flytter dem.
+   */
+  stemplingsmerker?: readonly Kartstempling[]
+  klokkeavvik?: { verdi: number; forslag: number; onEndre: (sek: number) => void }
+  /** Forslag til postene ut fra sporet og stemplingene (lib/postforslag.ts), i kartets millimeter. */
+  postforslag?: { forslag: readonly Kartforslag[]; rekkefølge: readonly number[]; utenfor: number }
+  /**
+   * Kartarkivet ba om at løypa legges av seg selv (`Engangsbestilling.auto`):
+   * postene legges på merkene med en gang forslagene er klare, én gang, og
+   * dette får kvitteringen, så appen kan sende løypa.
+   */
+  onAutoLagt?: (kvittering: string) => void
 }
 
 
@@ -445,7 +482,12 @@ const SLAG = {
   kartutdeling: 'map-issue',
   kartbytte: 'map-exchange',
   kryssing: 'crossing-point',
+  klype: 'normal',
 } as const
+
+/** Om posten står i løypa selv, på hovedveien eller i en grein (ikke som ekstrapost). */
+const medILøypa = (løype: Course | null, id: string) =>
+  Boolean(løype?.controlIds.includes(id) || løype?.ledd?.some((l) => l.postId === id))
 
 const INGEN_NUMRE: Map<string, number[]> = new Map()
 const INGEN_STREKK: Map<string, Leg> = new Map()
@@ -537,6 +579,12 @@ export const Loypelegger = memo(function Loypelegger({
   kartpåtrykk,
   onKartopplysninger,
   versjoner,
+  spor,
+  onVelgSpor,
+  stemplingsmerker,
+  klokkeavvik,
+  postforslag,
+  onAutoLagt,
 }: LoypeleggerProps) {
   const bredSkjerm = useBredSkjerm()
   /** Romslig nok til å vise de sjeldne knappene rett i verktøyraden uten at den bryter til to linjer. */
@@ -605,9 +653,15 @@ export const Loypelegger = memo(function Loypelegger({
   const [utpekt, setUtpekt] = useState<{ punkt: Innsettingspunkt; valgt: string | null } | null>(null)
   /** Teksten det neste tekstobjektet får, når en ferdig tekstblokk (variantkoden) skal settes ut. */
   const [nesteTekst, setNesteTekst] = useState<string | null>(null)
-  const [verktøy, setVerktøy] = useState<Verktøy>(
-    modus === 'løyper' && start.event.controls.length === 0 ? 'post' : 'velg',
-  )
+  const [verktøy, setVerktøy] = useState<Verktøy>(() => {
+    if (modus !== 'løyper') return 'velg'
+    // En tom løype som er valgt når den åpnes, begynner med starten, som en ny løype.
+    // Med forslag fra sporet legges postene på merkene, og så flyttes de: «Velg og flytt».
+    if (postforslag && postforslag.forslag.length > 0) return 'velg'
+    const l = start.event.courses.find((c) => c.id === løypeId)
+    if (l && l.controlIds.length === 0) return 'start'
+    return start.event.controls.length === 0 ? 'post' : 'velg'
+  })
   /** Fanen på telefon. `'utskrift'` er forhåndsvisningen i området Utskrift. */
   const [visning, setVisning] = useState<'kart' | 'liste' | 'utskrift'>('kart')
   /** Banen strekkene tegnes med, til draget som regnes før den er klar i tegningen, se `vistBane`. */
@@ -809,6 +863,8 @@ export const Loypelegger = memo(function Loypelegger({
   const [beskrivelserÅpen, setBeskrivelserÅpen] = useState(false)
   /** Om dialogen for stafettoppsett og gaflingsvarianter er åpen. */
   const [stafettÅpen, setStafettÅpen] = useState(false)
+  const [tsjekkiskÅpen, setTsjekkiskÅpen] = useState(false)
+  const [intervallerÅpen, setIntervallerÅpen] = useState(false)
   const [klasserÅpen, setKlasserÅpen] = useState(false)
   /** Om «Løypenivåer», guiden til nivåene N1–A, er åpen. */
   const [nivåerÅpen, setNivåerÅpen] = useState(false)
@@ -855,7 +911,15 @@ export const Loypelegger = memo(function Loypelegger({
     setValgtId(null)
   }
   /** Punktene i flata, linja, ramma eller målelinja som tegnes akkurat nå. */
-  const [tegner, setTegner] = useState<Punkt[]>([])
+  // «Masker kartet» legger håndtakene på punktene; de andre verktøyene bruker bare stedet.
+  const [tegner, setTegner] = useState<Kurvepunkt[]>([])
+  /** «Masker kartet»: om et trykk gir et mykt punkt eller et hjørne. */
+  const [maskepunkt, setMaskepunkt] = useState<'myk' | 'hjørne'>('myk')
+  /** Punktet som settes i masken mens musa er nede, med håndtaket som dras ut. */
+  const [maskedrag, setMaskedrag] = useState<Kurvepunkt | null>(null)
+  const maskedragRef = useRef<{ punkt: Kurvepunkt; slag: 'nytt' | 'lukk' | 'dobbelt' } | null>(null)
+  /** Ankerpunktet som er valgt i masken som formes, og masken det hører til. */
+  const [kurvevalg, setKurvevalg] = useState<{ id: string; i: number } | null>(null)
   /** Samleknappen som står åpen, og verktøyet som sist ble brukt fra hver av dem. */
   const [åpenGruppe, setÅpenGruppe] = useState<string | null>(null)
   const [sistIGruppe, setSistIGruppe] = useState<Record<string, Verktøy>>({})
@@ -905,6 +969,8 @@ export const Loypelegger = memo(function Loypelegger({
   const [ringklippGjelder, setRingklippGjelder] = useState<'løypa' | 'alle'>('løypa')
   /** Forbudt rute: enkelt kryss eller kryss langs en opptegnet linje. */
   const [forbudtForm, setForbudtForm] = useState<'punkt' | 'linje'>('punkt')
+  /** Kartinnholdet et nytt område med eget kartinnhold får (symbolgruppene som skjules). */
+  const [filterområdevalg, setFilterområdevalg] = useState<Filtergruppe[]>(STANDARD_OMRÅDEVALG)
   /** Ferdig måling (avstand eller overflate) som blir stående i kartet etter dobbeltklikk. */
   const [ferdigMåling, setFerdigMåling] = useState<{
     modus: 'linje' | 'flate'
@@ -1090,7 +1156,7 @@ export const Loypelegger = memo(function Loypelegger({
   useEffect(() => {
     if (!kartet) return
     let raf = 0
-    const les = () => setRingskala(ringVisningsskala('normal', aktivtPaatrykk, kartet.getZoom()))
+    const les = () => setZoomNå(kartet.getZoom())
     const oppdater = () => {
       if (raf) return
       raf = requestAnimationFrame(() => {
@@ -1104,7 +1170,7 @@ export const Loypelegger = memo(function Loypelegger({
       if (raf) cancelAnimationFrame(raf)
       kartet.off('zoom', oppdater)
     }
-  }, [kartet, aktivtPaatrykk])
+  }, [kartet])
   const [hjelp, setHjelp] = useState(false)
 
   /**
@@ -1175,7 +1241,7 @@ export const Loypelegger = memo(function Loypelegger({
       setValgtObjektId(null)
       // Verktøy som setter et punkt inn i løypa, setter det inn etter posten som
       // er valgt. Da må valget få stå.
-      if (v !== 'post' && v !== 'kartbytte' && v !== 'kryssing') setValgtId(null)
+      if (v !== 'post' && v !== 'kartbytte' && v !== 'kryssing' && v !== 'klype') setValgtId(null)
     }
   }
 
@@ -1283,7 +1349,13 @@ export const Loypelegger = memo(function Loypelegger({
    * ringen innenfor en fast størrelse på skjermen, se `ringPiksler`; det som
    * skal ligge på selve ringen, må følge det.
    */
-  const [ringskala, setRingskala] = useState(1)
+  const [zoomNå, setZoomNå] = useState<number | null>(null)
+  /** Hvor mye et symbol av slaget forstørres på skjermen nå, se `ringVisningsskala`. */
+  const visningsskala = useCallback(
+    (kind: Control['kind']) => (zoomNå === null ? 1 : ringVisningsskala(kind, aktivtPaatrykk, zoomNå)),
+    [zoomNå, aktivtPaatrykk],
+  )
+  const ringskala = visningsskala('normal')
   const ringradius = normradius * ringskala
   const valgt = valgtId ? (perId.get(valgtId) ?? null) : null
   /** Posten løypa fortsetter fra når en post i den er valgt, slik den heter i løypa. */
@@ -1384,6 +1456,13 @@ export const Loypelegger = memo(function Loypelegger({
     return ut
   }, [løype, iLøypa, sekvens, greinposter])
   const strekkPar = alleVar?.strekkPar
+  /** Ekstrapostene i klype-O-løypa og strekkene til dem (lib/klypeo.ts). */
+  const klyper = useMemo(
+    () => klypevisning(løype, perId, strekkPar ?? parIRekken(iLøypa.map((c) => c.id))),
+    [løype, perId, strekkPar, iLøypa],
+  )
+  /** Postene i løypa med ekstrapostene, for det som gjelder ringene i kartet. */
+  const medEkstra = useMemo(() => (klyper ? [...iLøypa, ...klyper.poster] : iLøypa), [iLøypa, klyper])
   const kartbytteStartId = aktivDelVisning?.kartbytteStartId ?? null
   const ekstraMål = aktivDelVisning?.ekstraMål ?? null
   const lagredeStrekk = useMemo(
@@ -1411,9 +1490,8 @@ export const Loypelegger = memo(function Loypelegger({
    */
   const vistePar = useMemo<(readonly [string, string])[]>(() => {
     const ider = (effektivLøype ?? løype)?.controlIds ?? []
-    const alle = alleVar
-      ? alleVar.strekkPar.map((s) => [s.fromId, s.toId] as const)
-      : ider.slice(1).map((til, i) => [ider[i]!, til] as const)
+    const hoved = alleVar ? alleVar.strekkPar : parIRekken(ider)
+    const alle = [...hoved, ...klypestrekk(klyperI(løype), hoved)].map((s) => [s.fromId, s.toId] as const)
     const sett = new Set<string>()
     return alle.filter(([fra, til]) => fra !== til && !sett.has(`${fra}|${til}`) && Boolean(sett.add(`${fra}|${til}`)))
   }, [alleVar, effektivLøype, løype])
@@ -1516,16 +1594,16 @@ export const Loypelegger = memo(function Loypelegger({
     const løypeGeo = erPoengløype(løype)
       ? null
       : løypeStrekkGeometri(
-          iLøypa,
+          medEkstra,
           strekk,
           (kind) => strekkuttKartMm(kind, aktivtPaatrykk),
           positionOf,
-          strekkPar,
+          klyper ? [...(strekkPar ?? parIRekken(iLøypa.map((c) => c.id))), ...klyper.par] : strekkPar,
         )
     const allePoster =
       ekstraMål && !iLøypa.some((c) => c.id === ekstraMål.id)
-        ? [...iLøypa, ekstraMål]
-        : iLøypa
+        ? [...medEkstra, ekstraMål]
+        : medEkstra
     return plasserNumre(
       allePoster.map((c) => ({
         id: c.id,
@@ -1535,7 +1613,7 @@ export const Loypelegger = memo(function Loypelegger({
         label:
           kartbytteStartId && c.id === kartbytteStartId
             ? ''
-            : (etiketter?.get(c.id) ?? sekvens.get(c.id)?.join('/') ?? ''),
+            : (klyper?.etiketter.get(c.id) ?? etiketter?.get(c.id) ?? sekvens.get(c.id)?.join('/') ?? ''),
         naboer: løypeGeo?.naboer.get(c.id) ?? [],
       })),
       skrift,
@@ -1544,7 +1622,7 @@ export const Loypelegger = memo(function Loypelegger({
       løypeGeo?.strekk ?? [],
       bakgrunnFra(mørkekart),
     )
-  }, [løype, sekvens, etiketter, iLøypa, ekstraMål, kartbytteStartId, strekk, strekkPar, positionOf, aktivtPaatrykk, mørkekart])
+  }, [løype, sekvens, etiketter, iLøypa, medEkstra, klyper, ekstraMål, kartbytteStartId, strekk, strekkPar, positionOf, aktivtPaatrykk, mørkekart])
   const nummerpunkt = useCallback(
     (post: Control): Punkt | null => {
       const plass = nummerplasser?.get(post.id)
@@ -1598,7 +1676,7 @@ export const Loypelegger = memo(function Loypelegger({
     if (verktøy === 'klipp') {
       // Ankrene i endene av hvert klipp, der streken som står igjen slutter.
       const ut: DragHandle[] = []
-      const iLøypaId = new Set(iLøypa.map((c) => c.id))
+      const iLøypaId = new Set(medEkstra.map((c) => c.id))
       // Bare klippene saksa endrer nå: løypas egne eller dem for alle løyper.
       const klippLøype = løype && ringklippGjelder === 'løypa' ? løype : null
       for (const c of vist.controls) {
@@ -1727,6 +1805,36 @@ export const Loypelegger = memo(function Loypelegger({
         },
       ]
     }
+    // En maske tegnet med kurver dras i ankerpunktene. Håndtakene står bare
+    // ved punktet som er valgt, så knottene ikke dekker hele kartet.
+    const kurve = o.kartform ? null : kurveIKartet(o)
+    if (kurve) {
+      const aktiv = kurvevalg?.id === o.id ? kurvevalg.i : -1
+      const h = kurve[aktiv] && håndtakFor(kurve, aktiv)
+      const nytt = drag?.id.startsWith('o|kn|') ? drag : null
+      const førKurven = nytt
+        ? (kurveIKartet((event.objekter ?? []).find((q) => q.id === o.id) ?? o) ?? kurve)
+        : kurve
+      const midt = kurve[aktiv]
+      return [
+        ...førKurven.map((punkt, i) => ({ id: `o|k|${i}`, point: { x: punkt.x, y: punkt.y }, etikett: 'punkt' })),
+        ...førKurven.map((_, i) => ({
+          id: `o|kn|${i}`,
+          point: nytt?.id === `o|kn|${i}` ? { x: nytt.x, y: nytt.y } : midtPåStykket(førKurven, i),
+          etikett: '+',
+          stil: 'mellom' as const,
+        })),
+        ...(h && midt && !nytt && (h.x || h.y)
+          ? (['ut', 'inn'] as const).map((side) => ({
+              id: `o|kh|${aktiv}|${side}`,
+              point: { x: midt.x + (side === 'ut' ? h.x : -h.x), y: midt.y + (side === 'ut' ? h.y : -h.y) },
+              etikett: 'bøy',
+              stil: 'mellom' as const,
+            }))
+          : []),
+        { id: 'o|flytt', point: objektmidt(o), etikett: 'flytt' },
+      ]
+    }
     // En kartform dras i boksen rundt seg: hjørnene og kantene setter
     // størrelsen, så hvert punkt i omrisset slipper sin egen knott.
     const form = o.art === 'whiteout' && o.kartform ? nøkkelhull(o.punkter) : null
@@ -1779,7 +1887,7 @@ export const Loypelegger = memo(function Loypelegger({
       ...breddeknotter,
       { id: 'o|flytt', point: objektmidt(o), etikett: 'flytt' },
     ])
-  }, [valgt, valgtObjekt, valgtSymbol, valgtObjektId, flervalg, event, drag, verktøy, løype, vist, arkFor, nummerpunkt, iLøypa, ringradius, erLayoutModus, ringklippGjelder, nummerhåndtak])
+  }, [valgt, valgtObjekt, valgtSymbol, valgtObjektId, flervalg, event, drag, kurvevalg, verktøy, løype, vist, arkFor, nummerpunkt, iLøypa, medEkstra, ringradius, erLayoutModus, ringklippGjelder, nummerhåndtak])
   /** Rammer, ellipser og hvite rektangler settes med to trykk; resten punkt for punkt. */
   /** «Hvitt felt» og «Kartform» tegnes likt: en kartform er et hvitt felt utenfor formen. */
   const hvittverktøy = verktøy === 'whiteout' || verktøy === 'kartform'
@@ -1810,19 +1918,23 @@ export const Loypelegger = memo(function Loypelegger({
     verktøy === 'mål' ||
     verktøy === 'kryssing' ||
     verktøy === 'kartbytte' ||
+    verktøy === 'klype' ||
     (verktøy === 'kartutdeling' && kartutdelingForm === 'før-start')
 
   /**
    * Posten som er i ferd med å settes: der pekeren er, eller fanget av en post
    * som står der fra før — og postene før og etter den i løypa, som i Purple Pen.
    */
+  const klypeutgang =
+    verktøy === 'klype' && løype && valgtId && kanHaKlyper(event, løype, valgtId) ? valgtId : null
   const innsetting = useMemo(() => {
     if (!plasserer || !peker) return null
+    if (verktøy === 'klype' && !klypeutgang) return null
     const slag = SLAG[verktøy as keyof typeof SLAG]
     const treff = postVed(
       event.controls.filter((c) => c.kind === slag),
       peker,
-      radiusKartMm(slag, aktivtPaatrykk),
+      radiusKartMm(slag, aktivtPaatrykk) * visningsskala(slag),
     )
     const p = treff ? { x: treff.x, y: treff.y } : peker
     let fra: Control | undefined
@@ -1830,7 +1942,19 @@ export const Loypelegger = memo(function Loypelegger({
     /** Etter en gafling kommer strekket fra den siste posten i hver grein. */
     let fraFlere: Control[] = []
     const mellom = slag === 'normal' || slag === 'crossing-point' || slag === 'map-exchange'
-    if (løype && erGaflet && mellom) {
+    if (klypeutgang) {
+      // Ut fra posten, og videre dit løypa går fra den. En post i løypa kan
+      // ikke være ekstrapost: et trykk på den bytter posten klypene henger på.
+      if (!treff || !medILøypa(løype, treff.id)) {
+        fra = perId.get(klypeutgang)
+        const videre = vistePar
+          .filter(([a, b]) => a === klypeutgang && medILøypa(løype, b))
+          .map(([, b]) => perId.get(b))
+          .filter((c): c is Control => Boolean(c))
+        til = videre[0]
+        fraFlere = videre.slice(1)
+      }
+    } else if (løype && erGaflet && mellom) {
       // I en gaflet løype er det innsettingspunktet som gjelder, ikke plassen
       // i den første varianten: ellers pekte strekkene mot målet.
       const poster = (innsettingsted?.fra ?? [])
@@ -1871,7 +1995,7 @@ export const Loypelegger = memo(function Loypelegger({
       fraFlere = []
     }
     return { slag, p, treff, fra, til, fraFlere }
-  }, [plasserer, peker, verktøy, event, aktivtPaatrykk, løype, perId, valgtId, erGaflet, innsettingsted])
+  }, [plasserer, peker, verktøy, event, aktivtPaatrykk, løype, perId, valgtId, erGaflet, innsettingsted, visningsskala, klypeutgang, vistePar])
 
   /** Det som følger pekeren: formen som tegnes, eller posten som settes. */
   const skisse = useMemo<Kartobjekt[]>(() => {
@@ -1917,7 +2041,12 @@ export const Loypelegger = memo(function Loypelegger({
     }
     if (innsetting) {
       const { slag, p, fra, til, fraFlere } = innsetting
-      const r = radiusKartMm(slag, aktivtPaatrykk)
+      // Skissen er pekeren (den vanlige er skjult), så den holdes like stor på
+      // skjermen som postene i kartet: på et stort kart, zoomet langt ut, ble
+      // ringen og streken ellers knøttsmå og pekeren borte.
+      const skala = visningsskala(slag)
+      const r = radiusKartMm(slag, aktivtPaatrykk) * skala
+      const vistRadius = (c: Control) => radiusKartMm(c.kind, aktivtPaatrykk) * visningsskala(c.kind)
       const ut: Kartobjekt[] = []
       const sirkel = (radius: number) =>
         Array.from({ length: 49 }, (_, i) => {
@@ -1929,17 +2058,17 @@ export const Loypelegger = memo(function Loypelegger({
           strek('skisse-ring', [90, 210, 330, 90].map((g) => {
             const v = (g * Math.PI) / 180
             return { x: p.x + r * Math.cos(v), y: p.y + r * Math.sin(v) }
-          })),
+          }), false, 'purple', 0.35 * skala),
         )
       } else {
-        ut.push(strek('skisse-ring', sirkel(r)))
-        if (slag === 'finish') ut.push(strek('skisse-ring2', sirkel(r * 0.7)))
+        ut.push(strek('skisse-ring', sirkel(r), false, 'purple', 0.35 * skala))
+        if (slag === 'finish') ut.push(strek('skisse-ring2', sirkel(r * 0.7), false, 'purple', 0.35 * skala))
       }
       // Trådkorset midt i ringen: punktet posten havner i.
       const k = r * 0.45
       ut.push(
-        strek('skisse-kors1', [{ x: p.x - k, y: p.y }, { x: p.x + k, y: p.y }], false, 'purple', 0.18),
-        strek('skisse-kors2', [{ x: p.x, y: p.y - k }, { x: p.x, y: p.y + k }], false, 'purple', 0.18),
+        strek('skisse-kors1', [{ x: p.x - k, y: p.y }, { x: p.x + k, y: p.y }], false, 'purple', 0.18 * skala),
+        strek('skisse-kors2', [{ x: p.x, y: p.y - k }, { x: p.x, y: p.y + k }], false, 'purple', 0.18 * skala),
       )
       // Strekkene inn til og ut fra posten, kuttet ved ringene.
       const strekk = (a: Control, ra: number, b: Punkt, rb: number) => {
@@ -1953,16 +2082,16 @@ export const Loypelegger = memo(function Loypelegger({
         ]
       }
       if (fra) {
-        const linje = strekk(fra, radiusKartMm(fra.kind, aktivtPaatrykk), p, r)
-        if (linje) ut.push(strek('skisse-fra', linje, true))
+        const linje = strekk(fra, vistRadius(fra), p, r)
+        if (linje) ut.push(strek('skisse-fra', linje, true, 'purple', 0.35 * skala))
       }
       fraFlere.forEach((c, i) => {
-        const linje = strekk(c, radiusKartMm(c.kind, aktivtPaatrykk), p, r)
-        if (linje) ut.push(strek(`skisse-fra-${i}`, linje, true))
+        const linje = strekk(c, vistRadius(c), p, r)
+        if (linje) ut.push(strek(`skisse-fra-${i}`, linje, true, 'purple', 0.35 * skala))
       })
       if (til) {
-        const linje = strekk(til, radiusKartMm(til.kind, aktivtPaatrykk), p, r)
-        if (linje) ut.push(strek('skisse-til', linje.reverse(), true))
+        const linje = strekk(til, vistRadius(til), p, r)
+        if (linje) ut.push(strek('skisse-til', linje.reverse(), true, 'purple', 0.35 * skala))
       }
       return ut
     }
@@ -2009,6 +2138,37 @@ export const Loypelegger = memo(function Loypelegger({
       return ut
     }
     if (strøk) return [strek('strøk', strøkbane(strøk, event, ringradius, vistBane), false, '0,1,1,0', 0.6)]
+    if (verktøy === 'maskering') {
+      // Kurven slik den blir, med punktene som er satt og håndtaket som dras ut.
+      const siste = tegner.at(-1)
+      const under: Kurvepunkt | null =
+        maskedrag ??
+        (peker && siste && Math.hypot(peker.x - siste.x, peker.y - siste.y) > ringradius * 0.1
+          ? {
+              ...(shift.current ? låsRetning(siste, peker) : peker),
+              ...(maskepunkt === 'myk' ? { myk: true } : {}),
+            }
+          : null)
+      const punkter = under ? [...tegner, under] : tegner
+      const r = ringradius * 0.12
+      const merke = (p: Punkt, i: string) =>
+        strek(`tegner-anker-${i}`, [...rektangel({ x: p.x - r, y: p.y - r }, { x: p.x + r, y: p.y + r }), { x: p.x - r, y: p.y - r }])
+      const ut: Kartobjekt[] = punkter.map((p, i) => merke(p, String(i)))
+      if (punkter.length >= 2) {
+        const lukket = punkter.length >= 3
+        const linje = kurvelinje(punkter, lukket)
+        ut.push(strek('tegner', lukket ? [...linje, linje[0]!] : linje, true))
+      }
+      if (maskedrag && (maskedrag.hx || maskedrag.hy)) {
+        const { x, y, hx = 0, hy = 0 } = maskedrag
+        ut.push(
+          strek('tegner-arm', [{ x: x - hx, y: y - hy }, { x: x + hx, y: y + hy }], false, 'purple', 0.2),
+          merke({ x: x + hx, y: y + hy }, 'ut'),
+          merke({ x: x - hx, y: y - hy }, 'inn'),
+        )
+      }
+      return ut
+    }
     if (tegner.length === 0) return []
     if (verktøy === 'linjal' || verktøy === 'areal') return []
     // Det som tegnes, vises stiplet til det er ferdig — med pekeren som neste
@@ -2043,7 +2203,7 @@ export const Loypelegger = memo(function Loypelegger({
       if (verktøy === 'kartform' && kartform.myk && punkter.length >= 3) {
         const myk = mykRing(punkter)
         punkter = [...myk, myk[0]!]
-      } else if ((hvittverktøy || verktøy === 'område' || verktøy === 'stengt-område') && punkter.length >= 3) {
+      } else if ((hvittverktøy || verktøy === 'område' || verktøy === 'stengt-område' || verktøy === 'filterområde') && punkter.length >= 3) {
         punkter = [...punkter, tegner[0]!]
       }
     }
@@ -2111,7 +2271,7 @@ export const Loypelegger = memo(function Loypelegger({
     return [
       strek('tegner', punkter, true, stil?.farge ?? (verktøy === 'kutt' ? KUTTFARGE : 'purple'), Math.max(0.35, stil?.bredde ?? 0.35)),
     ]
-  }, [innsetting, aktivtPaatrykk, tegner, verktøy, peker, toHjørner, linjestil, rammestil, ellipsestil, strøk, klippforslag, klippValgt, event, ringradius, fortsetter, penselM, penselVisker, penselbane, områdeart, sperrebelteMm])
+  }, [innsetting, aktivtPaatrykk, tegner, maskedrag, maskepunkt, verktøy, peker, toHjørner, linjestil, rammestil, ellipsestil, strøk, klippforslag, klippValgt, event, ringradius, fortsetter, penselM, penselVisker, penselbane, områdeart, sperrebelteMm, visningsskala])
 
   /**
    * Arket løypa skrives ut på i gjeldende målestokk, stiplet hele tiden: det
@@ -2270,6 +2430,24 @@ export const Loypelegger = memo(function Loypelegger({
     const { dx, dy, linjer } = snappBoks(flyttet, andre, 6 / pikslerPerMm)
     return { p: { x: p.x + dx, y: p.y + dy }, linjer }
   }
+  /** Streken mellom håndtakene i ankerpunktet som er valgt i en maske. */
+  const kurvearmer = useMemo<Kartobjekt[]>(() => {
+    if (verktøy !== 'velg' || !valgtObjekt || valgtObjekt.kartform || kurvevalg?.id !== valgtObjekt.id) return []
+    const kurve = kurveIKartet(valgtObjekt)
+    const p = kurve?.[kurvevalg.i]
+    if (!kurve || !p || drag?.id.startsWith('o|kn|')) return []
+    const h = håndtakFor(kurve, kurvevalg.i)
+    if (!h.x && !h.y) return []
+    return [
+      {
+        id: 'kurvearm',
+        art: 'linje',
+        punkter: [{ x: p.x - h.x, y: p.y - h.y }, { x: p.x + h.x, y: p.y + h.y }],
+        farge: '1,0.5,0,0',
+        linje: { slag: 'single', bredde: 0.25 },
+      },
+    ]
+  }, [verktøy, valgtObjekt, kurvevalg, drag])
   const snapplinjer = useMemo<Kartobjekt[]>(
     () =>
       (drag?.linjer ?? []).map((l, i) => ({
@@ -2282,8 +2460,8 @@ export const Loypelegger = memo(function Loypelegger({
     [drag?.linjer],
   )
   const hjelpestreker = useMemo(
-    () => [...gjeldende, ...skisse, ...flervalgsrammer, ...rammestrek, ...snapplinjer],
-    [gjeldende, skisse, flervalgsrammer, rammestrek, snapplinjer],
+    () => [...gjeldende, ...skisse, ...flervalgsrammer, ...rammestrek, ...snapplinjer, ...kurvearmer],
+    [gjeldende, skisse, flervalgsrammer, rammestrek, snapplinjer, kurvearmer],
   )
 
   /**
@@ -2391,6 +2569,26 @@ export const Loypelegger = memo(function Loypelegger({
     },
     avbryt: () => setPenselbane(null),
   }
+  /**
+   * Et område med eget kartinnhold (`lib/filteromrade.ts`): kartet inni
+   * tegnes med symbolgruppene i `filterområdevalg` tatt bort. Det følger
+   * kartet, ikke arket, som en korridor.
+   */
+  const lagFilterområde = (ring: Punkt[]) => {
+    const ny = leggTilObjekt(visUtkast, {
+      art: 'filterområde',
+      punkter: utenDoble(ring),
+      filter: { skjul: filterområdevalg },
+      ...(løype ? { løyper: [løype.id] } : {}),
+      ...(løype && gyldigDel !== null ? { deler: { [løype.id]: [gyldigDel] } } : {}),
+    })
+    gjør(ny.utkast)
+    setVerktøy('velg')
+    setTegner([])
+    setPeker(null)
+    setValgtId(null)
+    setValgtObjektId(ny.id)
+  }
   /** Korridor langs løypa som er åpen: gjennom postene, med knekkene i strekkene. */
   const korridorLangsLøypa = () => {
     const punkter: Punkt[] = []
@@ -2421,6 +2619,49 @@ export const Loypelegger = memo(function Loypelegger({
       // Et felt man tegner selv, slipper nordlinjene gjennom; arkmalenes gjør det ikke.
       nordlinjer: true,
     })
+  }
+  /** Masken: et hvitt felt som dekker alt utenfor kurven gjennom punktene. */
+  const lagMaske = (punkter: Kurvepunkt[]) => {
+    if (punkter.length < 3) return
+    nyttObjekt({ art: 'whiteout', ...kurvefelt(punkter, ytterkant) })
+    setKurvevalg(null)
+  }
+  /**
+   * «Masker kartet»: et trykk setter et punkt, og et drag drar ut håndtaket i
+   * det, så kurven går i den retningen — som buene i kartredigereren. Et
+   * trykk på det første punktet lukker masken.
+   */
+  const maskestrøk = {
+    start: (råP: Punkt, piksel: number) => {
+      const første = tegner[0]
+      const siste = tegner.at(-1)
+      const nær = (q: Punkt | undefined, piksler: number) =>
+        Boolean(q && Math.hypot(q.x - råP.x, q.y - råP.y) < piksler * piksel)
+      const p = shift.current && siste ? låsRetning(siste, råP) : råP
+      const punkt: Kurvepunkt = { x: p.x, y: p.y, ...(maskepunkt === 'myk' ? { myk: true } : {}) }
+      // Det andre trykket i et dobbeltklikk er ikke et nytt punkt.
+      const slag = tegner.length >= 3 && nær(første, 12) ? 'lukk' : nær(siste, 5) ? 'dobbelt' : 'nytt'
+      maskedragRef.current = { punkt, slag }
+      setMaskedrag(slag === 'nytt' ? punkt : null)
+      return true
+    },
+    flytt: (p: Punkt) => {
+      const d = maskedragRef.current
+      if (!d || d.slag !== 'nytt') return
+      const q = shift.current ? låsRetning(d.punkt, p) : p
+      d.punkt = { x: d.punkt.x, y: d.punkt.y, hx: q.x - d.punkt.x, hy: q.y - d.punkt.y }
+      setMaskedrag(d.punkt)
+    },
+    slutt: () => {
+      const d = maskedragRef.current
+      maskestrøk.avbryt()
+      if (d?.slag === 'lukk') lagMaske(tegner)
+      else if (d?.slag === 'nytt') setTegner((t) => [...t, d.punkt])
+    },
+    avbryt: () => {
+      maskedragRef.current = null
+      setMaskedrag(null)
+    },
   }
   /** Formen lagt rundt løypa som er åpen, så liten som mulig med litt luft til postene. */
   const kartformRundtLøypa = () => {
@@ -2478,8 +2719,8 @@ export const Loypelegger = memo(function Loypelegger({
     const v: Verktøy | null =
       mål.art === 'korridor'
         ? 'korridor'
-        : mål.art === 'linje'
-          ? 'linje'
+        : mål.art === 'linje' || mål.art === 'linjetekst'
+          ? mål.art
           : mål.art === 'forbudt-grense'
             ? 'grense'
             : mål.art === 'kryssingsseksjon'
@@ -2638,12 +2879,16 @@ export const Loypelegger = memo(function Loypelegger({
       setPeker(null)
       return
     }
-    if (hvittverktøy && !toHjørner && tegner.length >= 3) {
+    if (verktøy === 'maskering' && tegner.length >= 3) {
+      lagMaske(tegner)
+    } else if (hvittverktøy && !toHjørner && tegner.length >= 3) {
       lagHvittFelt(tegner)
     } else if (verktøy === 'område' && tegner.length >= 3) {
       lagOmråde(tegner)
     } else if (verktøy === 'stengt-område' && tegner.length >= 3) {
       nyttSymbol({ art: 'stengt-område', punkter: tegner })
+    } else if (verktøy === 'filterområde' && tegner.length >= 3) {
+      lagFilterområde(tegner)
     } else if (verktøy === 'grense' && tegner.length >= 2) {
       nyttSymbol({ art: 'forbudt-grense', punkter: tegner })
     } else if (verktøy === 'sperring' && utenDoble(tegner).length >= 2) {
@@ -2682,6 +2927,14 @@ export const Loypelegger = memo(function Loypelegger({
       setValgtObjektId(sisteId)
     } else if (verktøy === 'korridor' && tegner.length >= 2) {
       lagKorridor(tegner)
+    } else if (verktøy === 'linjetekst' && tegner.length >= 2) {
+      nyttObjekt({
+        art: 'linjetekst',
+        punkter: tegner,
+        tekst: 'Tekst langs linje',
+        farge: 'purple',
+        skrift: { navn: 'Arial', fet: true, kursiv: false, høyde: STANDARD_LINJETEKSTHØYDE },
+      })
     } else if (verktøy === 'linje' && tegner.length >= 2) {
       nyttObjekt({
         art: 'linje',
@@ -2702,7 +2955,7 @@ export const Loypelegger = memo(function Loypelegger({
     if ((v === 'whiteout' || v === 'kartform') && hvittNå.form === 'rektangel') {
       if (tegner.length === 0) setTegner([p])
       else lagHvittFelt(rektangel(tegner[0]!, p))
-    } else if (v === 'whiteout' || v === 'kartform' || v === 'område' || v === 'stengt-område') {
+    } else if (v === 'whiteout' || v === 'kartform' || v === 'område' || v === 'stengt-område' || v === 'filterområde') {
       // Et trykk på det første punktet lukker flata, som i tegneprogrammer.
       const første = tegner[0]
       if (
@@ -2711,10 +2964,11 @@ export const Loypelegger = memo(function Loypelegger({
         Math.hypot(første.x - p.x, første.y - p.y) < ringradius * 0.5
       ) {
         if (v === 'område') lagOmråde(tegner)
+        else if (v === 'filterområde') lagFilterområde(tegner)
         else if (v === 'stengt-område') nyttSymbol({ art: 'stengt-område', punkter: tegner })
         else lagHvittFelt(tegner)
       } else setTegner((t) => [...t, p])
-    } else if (v === 'linje' || v === 'korridor' || v === 'grense' || v === 'sperring' || v === 'kryssingsseksjon') {
+    } else if (v === 'linje' || v === 'linjetekst' || v === 'korridor' || v === 'grense' || v === 'sperring' || v === 'kryssingsseksjon') {
       setTegner((t) => [...t, p])
     } else if (v === 'kutt') {
       // Kuttingen hører til en løype; i «Alle poster» er det ingen å legge den i.
@@ -2767,15 +3021,16 @@ export const Loypelegger = memo(function Loypelegger({
       setNesteTekst(null)
     } else if (v === 'bilde') {
       if (!bilde) return
-      // Et godkjenningsmerke legges ut i størrelsen det har i kretsens fil.
-      const merke = finnMerke(bilde.godkjenningsmerke)
-      const b = (merke ? merke.boks.maxX - merke.boks.minX : 30) * tilKartMm
+      // Et godkjenningsmerke legges ut i størrelsen det har i SVG-en.
+      const merke = bilde.godkjenningsmerke
+      const b = (merke ? merkebreddeMm(bilde.data) : 30) * tilKartMm
       nyttObjekt({
         art: 'bilde',
         punkter: [p, { x: p.x + b, y: p.y - b * bilde.forhold }],
         tekst: bilde.navn,
         bilde: { format: bilde.format, data: bilde.data },
-        ...(merke ? { godkjenningsmerke: merke.id } : {}),
+        ...(merke ? { godkjenningsmerke: merke } : {}),
+        ...(merke && bilde.farge ? { farge: bilde.farge } : {}),
       })
       setBilde(null)
     } else if (v === 'beskrivelse') {
@@ -2849,7 +3104,7 @@ export const Loypelegger = memo(function Loypelegger({
 
   /** Ringen et trykk eller drag treffer: på selve ringen, ikke inni den. */
   const ringVed = (p: Punkt) =>
-    iLøypa
+    medEkstra
       .filter((c) => c.kind === 'normal')
       .find((c) => Math.abs(Math.hypot(c.x - p.x, c.y - p.y) - ringradius) < ringradius * 0.45)
 
@@ -2907,9 +3162,9 @@ export const Loypelegger = memo(function Loypelegger({
     const indeks = mapData.indeks
     if (!indeks) return
     const strek = kartMm(normmål(aktivtPaatrykk).strek, aktivtPaatrykk)
-    const finnes = ringklippSomTegnes(iLøypa, løype, normradius)
+    const finnes = ringklippSomTegnes(medEkstra, løype, normradius)
     const funn = new Map<string, Ringklipp[]>()
-    for (const c of iLøypa) {
+    for (const c of medEkstra) {
       if (c.kind !== 'normal' || funn.has(c.id)) continue
       const liste = foreslåRingklipp(indeks, c, normradius, { strek, linjer: klippLinjer, finnes: finnes.get(c.id) })
       if (liste.length > 0) funn.set(c.id, liste)
@@ -3049,7 +3304,7 @@ export const Loypelegger = memo(function Loypelegger({
     )
     // Et trykk på starten eller målet med «Sett post» velger den. Ellers ble det
     // en ny post oppå starttrekanten, og gaflingen fra starten var ikke å finne.
-    if (!treff && slag === 'normal') {
+    if (!treff && slag === 'normal' && verktøy !== 'klype') {
       const endepunkt =
         postVed(event.controls.filter((c) => c.kind === 'start'), p, radiusKartMm('start', aktivtPaatrykk)) ??
         postVed(event.controls.filter((c) => c.kind === 'finish'), p, radiusKartMm('finish', aktivtPaatrykk))
@@ -3068,6 +3323,21 @@ export const Loypelegger = memo(function Loypelegger({
       return beste
         ? { ...ny, utkast: settBeskrivelse(ny.utkast, ny.id, beste.entries) }
         : ny
+    }
+
+    if (verktøy === 'klype') {
+      if (!løype || erPoengløype(løype)) return
+      // En post i løypa er den klypene henger på; alt annet er ekstraposten.
+      if (treff && medILøypa(løype, treff.id)) {
+        setValgtId(kanHaKlyper(event, løype, treff.id) ? treff.id : null)
+        return
+      }
+      if (!klypeutgang) return
+      const ny = treff ? null : nyPost('normal', p)
+      gjør(settKlypepost(ny?.utkast ?? utkast, løype.id, klypeutgang, treff?.id ?? ny!.id))
+      // Klar for neste post med klyper.
+      setValgtId(null)
+      return
     }
 
     if (!løype) {
@@ -3156,6 +3426,60 @@ export const Loypelegger = memo(function Loypelegger({
     setVisning('kart')
   }
 
+  /** «Legg postene på merkene»: ett angresteg, og kvitteringen til kortet. */
+  const leggPosterPåMerkene = (): string => {
+    if (!postforslag) return ''
+    const indeks = mapData.indeks
+    const fraKartet = indeks
+      ? (p: Punkt) => foreslaBeskrivelse(indeks, p, 1, { ringRadius: normradius })[0]?.entries
+      : undefined
+    const målestokk = mapData.crs.scale
+    const tilDetaljen =
+      indeks && målestokk
+        ? (ankere: Punkt[], beskrivelse: DescriptionEntry[]) =>
+            finnDetaljen(indeks, ankere, beskrivelse, { målestokk, ringRadius: normradius })
+        : undefined
+    const r = leggPosterFraForslag(
+      utkast,
+      postforslag.forslag,
+      postforslag.rekkefølge,
+      løypeId ?? null,
+      fraKartet,
+      tilDetaljen,
+    )
+    gjør(r.utkast)
+    if (r.løypeId && r.løypeId !== løypeId) {
+      setLøypeId(r.løypeId)
+      setValgtId(null)
+    }
+    // Postene står; det som gjenstår, er å flytte dem som bommer. Et verktøy for
+    // neste post ville vist et strekk fra løypa til pekeren som ingen skal legge.
+    setVerktøy('velg')
+    setUtpekt(null)
+    setTegner([])
+    const deler = [
+      r.nye > 0 ? `${r.nye} ${r.nye === 1 ? 'ny post' : 'nye poster'}` : '',
+      r.flyttet > 0 ? `${r.flyttet} flyttet` : '',
+    ].filter(Boolean)
+    let tekst = deler.length > 0 ? deler.join(', ') + '.' : 'Postene står alt på merkene.'
+    if (r.løypeId) tekst += ' Satt inn i løypa i stemplingsrekkefølgen.'
+    if (r.fraLøpet > 0) tekst += ` ${r.fraLøpet} med postbeskrivelsen fra løpet.`
+    if (r.påDetaljen > 0)
+      tekst += ` ${r.påDetaljen} flyttet til detaljen beskrivelsen sier.`
+    else if (indeks) tekst += ' Beskrivelsene er det kartet foreslår.'
+    if (postforslag.utenfor > 0) tekst += ` ${postforslag.utenfor} stemplinger er utenfor sporet.`
+    return tekst + ' Flytt dem som bommer.'
+  }
+
+  // Auto: postene legges på merkene av seg selv, én gang, når forslagene er klare.
+  const autoLagt = useRef(false)
+  useEffect(() => {
+    if (!onAutoLagt || autoLagt.current || !postforslag || postforslag.forslag.length === 0) return
+    autoLagt.current = true
+    onAutoLagt(leggPosterPåMerkene())
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onAutoLagt, postforslag])
+
   const byttLøype = (id: string) => {
     if (id === 'ny') {
       const ny = nyLøype(utkast, '')
@@ -3234,7 +3558,7 @@ export const Loypelegger = memo(function Loypelegger({
       : verktøy === 'areal' && arealMåling && (målepunkterTilKart?.length ?? 0) >= 3
         ? formaterAreal(arealMåling.m2)
         : null
-  const trengerLøype = (verktøy === 'knekk' || verktøy === 'bue' || verktøy === 'merk') && !løype
+  const trengerLøype = (verktøy === 'knekk' || verktøy === 'bue' || verktøy === 'merk' || verktøy === 'klype') && !løype
   const melding =
     feil ??
     (velgerKartsenter
@@ -3269,6 +3593,8 @@ export const Loypelegger = memo(function Loypelegger({
               ? 'Dra i «flytt» for å plassere, «kolonner» for å dele i 1–3 kolonner, eller «størrelse» for rutestørrelsen'
             : erPenselstrøk(valgtObjekt)
               ? 'Dra i «flytt» for å flytte strøket. Med «Skrapepensel» (S) skraper du videre, og Alt (⌥) visker ut'
+            : valgtObjekt.kurve && !valgtObjekt.kartform
+              ? KURVEHJELP
             : punktform(valgtObjekt)
               ? PUNKTHJELP
               : 'Dra i knottene for å flytte og endre størrelsen'
@@ -3283,6 +3609,12 @@ export const Loypelegger = memo(function Loypelegger({
         ? 'Trykk der strekket skal knekke. Dra i en knekk for å flytte den, trykk på den for å ta den bort'
       : verktøy === 'bue'
         ? 'Trykk på en post et strekk går gjennom, så legges strekket i en bue rundt den. Trykk på posten igjen for å ta buen bort, eller på et buet strekk for å gjøre det rett'
+      : verktøy === 'klype'
+        ? erPoengløype(løype)
+          ? 'Klype-O trenger poster i en bestemt rekkefølge, og går ikke i en poengløype'
+          : klypeutgang
+            ? `Trykk der ekstraposten for klypene på post ${perId.get(klypeutgang)?.code ?? ''} skal stå, eller på en post utenfor løypa`
+            : 'Trykk på posten i løypa det skal henge klyper på'
       : verktøy === 'merk'
         ? merkevalg === 'hele'
           ? 'Trykk på strekket som er merket hele veien'
@@ -3304,6 +3636,8 @@ export const Loypelegger = memo(function Loypelegger({
       : erLayout(verktøy)
         ? toHjørner && tegner.length === 1
           ? 'Trykk i det motstående hjørnet'
+          : verktøy === 'maskering'
+            ? 'Trykk rundt det som skal synes — alt utenfor blir hvitt. Hold og dra for å bøye kurven selv. Trykk på første punkt, dobbeltklikk eller Enter for å lukke'
           : verktøy === 'kartform'
             ? kartformring
               ? 'Trykk i to motstående hjørner der formen skal stå — kartet synes bare inni den. Størrelsen kan dras etterpå'
@@ -3374,9 +3708,11 @@ export const Loypelegger = memo(function Loypelegger({
     (verktøy === 'linjal' && tegner.length >= 2) ||
     (verktøy === 'areal' && tegner.length >= 3) ||
     (hvittverktøy && !toHjørner && tegner.length >= 3) ||
+    (verktøy === 'maskering' && tegner.length >= 3) ||
     (verktøy === 'område' && tegner.length >= 3) ||
     (verktøy === 'stengt-område' && tegner.length >= 3) ||
-    ((verktøy === 'linje' || verktøy === 'korridor' || verktøy === 'grense' || verktøy === 'sperring' || verktøy === 'kryssingsseksjon' || verktøy === 'kutt') && tegner.length >= 2) ||
+    (verktøy === 'filterområde' && tegner.length >= 3) ||
+    ((verktøy === 'linje' || verktøy === 'linjetekst' || verktøy === 'korridor' || verktøy === 'grense' || verktøy === 'sperring' || verktøy === 'kryssingsseksjon' || verktøy === 'kutt') && tegner.length >= 2) ||
     (verktøy === 'forbudt-rute' && forbudtForm === 'linje' && tegner.length >= 2)
 
   const dobbeltklikk = () => {
@@ -3393,6 +3729,13 @@ export const Loypelegger = memo(function Loypelegger({
       // postpanelet), og blir stående i kartet og i de andre løypene. Den
       // slettes helt bare fra Alle poster, eller når den ikke er i løypa.
       if (løype) {
+        // Er den ekstraposten i en klype-O, er det koblingen som fjernes.
+        const klype = klyperI(løype).filter((k) => k.ekstra === valgt.id)
+        if (klype.length > 0) {
+          gjør(klype.reduce((u, k) => settKlypepost(u, løype.id, k.post, null), utkast))
+          setValgtId(null)
+          return
+        }
         // Vises alle variantene, gjelder den første som løper posten: ellers
         // ble en post i en annen grein slettet helt, som om den ikke var i løypa.
         const kode = erGaflet
@@ -3488,8 +3831,8 @@ export const Loypelegger = memo(function Loypelegger({
       else punkter.push(...valgtObjekt.punkter)
     } else if (valgtSymbol && !erLayoutModus) {
       punkter.push(...valgtSymbol.punkter)
-    } else if (iLøypa.length > 0) {
-      for (const c of iLøypa) punkter.push({ x: c.x, y: c.y })
+    } else if (medEkstra.length > 0) {
+      for (const c of medEkstra) punkter.push({ x: c.x, y: c.y })
     }
     if (punkter.length === 0) return tilpassHeleKartet()
     setEnTilEn(false)
@@ -3588,7 +3931,7 @@ export const Loypelegger = memo(function Loypelegger({
       velgVerktøy('velg')
       return
     }
-    const postTreff = postVed(iLøypa, p, ringradius * 1.1) ?? (!erLayoutModus ? postVed(event.controls, p, ringradius * 1.1) : undefined)
+    const postTreff = postVed(medEkstra, p, ringradius * 1.1) ?? (!erLayoutModus ? postVed(event.controls, p, ringradius * 1.1) : undefined)
     const valgtObjPunkt =
       erLayoutModus && valgtObjekt && punktform(valgtObjekt) && nærmestePunkt(valgtObjekt.punkter, p, ringradius * 0.9) !== null
         ? valgtObjekt
@@ -3830,6 +4173,10 @@ export const Loypelegger = memo(function Loypelegger({
         return ta(() => setHjelp(true))
       case 'i':
         return erLayoutModus ? ta(() => setLogobankÅpen(true)) : undefined
+      case 't':
+        // ⇧T er tekst langs linje; T alene er vanlig tekst (under).
+        if (erLayoutModus && e.shiftKey && tillatteVerktøy.has('linjetekst')) return ta(() => velgVerktøy('linjetekst'))
+        break
       case 'g':
         // I Løyper er G sperringa (VERKTØY under); saksa har ⌘G der.
         return erLayoutModus ? ta(() => velgVerktøy('klipp')) : undefined
@@ -4282,6 +4629,8 @@ export const Loypelegger = memo(function Loypelegger({
           onHøyreklikk={høyreklikk}
           visMålestokk={visMålestokk}
           onVekslMålestokk={onVekslMålestokk}
+          spor={erLayoutModus ? undefined : spor}
+          stemplingsmerker={erLayoutModus ? undefined : stemplingsmerker}
         controls={iLøypa}
         ekstraPoster={løype ? vist.controls : undefined}
         objekter={erLayoutModus ? objekter : INGEN_OBJEKTER}
@@ -4323,7 +4672,9 @@ export const Loypelegger = memo(function Loypelegger({
         showLegs={Boolean(løype) && !erPoengløype(løype)}
         strekkPar={erPoengløype(løype) ? undefined : strekkPar}
         kartbytteStartId={kartbytteStartId}
+        dragstarter={aktivDelVisning?.dragstarter}
         ekstraMål={ekstraMål}
+        klyper={klyper}
         legs={strekk}
         symboler={symboler}
         selectedId={valgtId}
@@ -4344,8 +4695,29 @@ export const Loypelegger = memo(function Loypelegger({
         onHandleMove={flyttHåndtak}
         nummerhåndtak={nummerhåndtak}
         onHandleAvbryt={avbrytDrag}
+        onHandleTrykk={(id) => {
+          const m = /^o\|k\|(\d+)$/.exec(id)
+          if (m && valgtObjektId) setKurvevalg({ id: valgtObjektId, i: Number(m[1]) })
+        }}
         onHandleDrop={(id, x, y) => {
           setDrag(null)
+          // Punktet som ble dratt i en maske, er det som er valgt etterpå.
+          const m = /^o\|(kn?)\|(\d+)$/.exec(id)
+          if (m && valgtObjektId) {
+            const i = Number(m[2])
+            const o = (event.objekter ?? []).find((q) => q.id === valgtObjektId)
+            const kurve = o && m[1] === 'k' ? kurveIKartet(o) : null
+            const uten = kurve && utenKurvepunkt(kurve, i)
+            const nabo = [-1, 1].some((d) => {
+              const q = kurve?.[(i + d + kurve.length) % kurve.length]
+              return q && Math.hypot(q.x - x, q.y - y) < ringradius * 0.5
+            })
+            if (o && uten && nabo) {
+              setKurvevalg(null)
+              return gjør(endreObjekt(visUtkast, o.id, (q) => medKurve(q, uten)))
+            }
+            setKurvevalg({ id: valgtObjektId, i: m[1] === 'kn' ? i + 1 : i })
+          }
           const uten = punktSluppetPåNabo(id, { x, y })
           if (uten) return gjør(uten)
           const { p } = snappRef.current(id, { x, y })
@@ -4368,8 +4740,11 @@ export const Loypelegger = memo(function Loypelegger({
           verktøy === 'kryssingsseksjon' ||
           verktøy === 'kutt' ||
           verktøy === 'linje' ||
+          verktøy === 'linjetekst' ||
           verktøy === 'korridor' ||
+          verktøy === 'filterområde' ||
           (hvittverktøy && !toHjørner) ||
+          verktøy === 'maskering' ||
           (verktøy === 'forbudt-rute' && forbudtForm === 'linje')
             ? dobbeltklikk
             : undefined
@@ -4383,6 +4758,8 @@ export const Loypelegger = memo(function Loypelegger({
             ? { start: strøkStart, flytt: strøkFlytt, slutt: strøkSlutt, avbryt: () => setStrøk(null) }
             : verktøy === 'pensel'
               ? penselstrøk
+            : verktøy === 'maskering' && !velgerKartsenter
+              ? maskestrøk
             : erLayoutModus && verktøy === 'velg'
               ? layoutstrøk
               : undefined
@@ -4391,6 +4768,14 @@ export const Loypelegger = memo(function Loypelegger({
         paatrykk={aktivtPaatrykk}
         kropp={kropp}
       />
+      {klokkeavvik && !erLayoutModus && (
+        <Klokkeavvikpanel
+          verdi={klokkeavvik.verdi}
+          forslag={klokkeavvik.forslag}
+          onEndre={klokkeavvik.onEndre}
+          onLeggPoster={postforslag && postforslag.forslag.length > 0 ? leggPosterPåMerkene : undefined}
+        />
+      )}
       {erMåling && (
         <div className="måle-kort" role="status" aria-live="polite">
           <div className="måle-kort-modus" role="group" aria-label="Målemåte">
@@ -4566,6 +4951,8 @@ export const Loypelegger = memo(function Loypelegger({
         )}
       </div>
       {(verktøy === 'whiteout' ||
+        verktøy === 'maskering' ||
+        verktøy === 'filterområde' ||
         verktøy === 'kartform' ||
         verktøy === 'klipp' ||
         verktøy === 'merk' ||
@@ -4579,7 +4966,17 @@ export const Loypelegger = memo(function Loypelegger({
         verktøy === 'ramme' ||
         verktøy === 'ellipse') && (
         <div className="verktøyvalg" role="group" aria-label="Valg for verktøyet">
-          {verktøy === 'pensel' ? (
+          {verktøy === 'maskering' ? (
+            <Valgknapper<'myk' | 'hjørne'>
+              navn="Trykk gir"
+              verdi={maskepunkt}
+              valg={[
+                ['myk', 'Mykt punkt'],
+                ['hjørne', 'Hjørne'],
+              ]}
+              onChange={setMaskepunkt}
+            />
+          ) : verktøy === 'pensel' ? (
             <>
               <Valgknapper
                 navn="Penselen"
@@ -4774,6 +5171,13 @@ export const Loypelegger = memo(function Loypelegger({
                 </span>
               )}
             </>
+          ) : verktøy === 'filterområde' ? (
+            <Valgknapper
+              navn="Inni"
+              verdi={områdevalgFor(filterområdevalg) ?? 'kurvekart'}
+              valg={OMRÅDEVALG.map((f) => [f.id, f.navn] as [string, string])}
+              onChange={(id) => setFilterområdevalg(OMRÅDEVALG.find((f) => f.id === id)?.skjul ?? [])}
+            />
           ) : verktøy === 'whiteout' ? (
             <>
               <Valgknapper
@@ -4856,8 +5260,10 @@ export const Loypelegger = memo(function Loypelegger({
           onLukk={() => setValgtObjektId(null)}
           velgFlere={velgFlere}
           onVelgFlere={() => setVelgFlere((v) => !v)}
+          kurvepunkt={kurvevalg?.id === valgtObjekt.id ? kurvevalg.i : null}
+          onKurvepunkt={(i) => setKurvevalg(i === null ? null : { id: valgtObjekt.id, i })}
           onFortsett={
-            (valgtObjekt.art === 'korridor' && !erPenselstrøk(valgtObjekt)) || valgtObjekt.art === 'linje'
+            (valgtObjekt.art === 'korridor' && !erPenselstrøk(valgtObjekt)) || valgtObjekt.art === 'linje' || valgtObjekt.art === 'linjetekst'
               ? (ende) => startFortsett('objekt', valgtObjekt.id, ende)
               : undefined
           }
@@ -4870,6 +5276,7 @@ export const Loypelegger = memo(function Loypelegger({
           variant={gyldigVariant}
           onVelgVariant={setAktivVariant}
           onLeggIGrein={settInnHer}
+          onSettKlype={() => velgVerktøy('klype')}
           antallLøyper={antallLøyper.get(valgt.id) ?? 0}
           kartindeks={mapData.indeks}
           ringradius={normradius}
@@ -5014,6 +5421,9 @@ export const Loypelegger = memo(function Loypelegger({
             setAktivDel(null)
           }}
           onStafett={() => setStafettÅpen(true)}
+          onTsjekkisk={() => setTsjekkiskÅpen(true)}
+          onIntervaller={() => setIntervallerÅpen(true)}
+          onVelgLøype={byttLøype}
           plan={plan}
           onKlasser={() => setKlasserÅpen(true)}
           del={gyldigDel}
@@ -5151,6 +5561,17 @@ export const Loypelegger = memo(function Loypelegger({
           av: event.controls.length === 0 && event.courses.length === 0,
           onClick: () => setRapportÅpen(true),
         },
+        ...(onVelgSpor
+          ? [
+              {
+                navn: 'Spor',
+                merke: spor && spor.length > 0 ? `${spor.length}` : undefined,
+                varsel: false,
+                title: 'Vis loggsporene fra utsettingen eller spor fra løpet under løypa',
+                onClick: onVelgSpor,
+              },
+            ]
+          : []),
         ...(versjoner
           ? [
               {
@@ -5254,13 +5675,15 @@ export const Loypelegger = memo(function Loypelegger({
             onChange={(e) =>
               setAktivDel(e.target.value === 'alle' ? null : Number(e.target.value))
             }
-            aria-label="Kartdel"
-            title="Velg hvilken kartdel som vises"
+            aria-label={delerRå[0]!.drag ? 'Drag' : 'Kartdel'}
+            title={`Velg ${delerRå[0]!.drag ? 'hvilket drag' : 'hvilken kartdel'} som vises`}
           >
-            <option value="alle">Alle deler ({delerRå.length})</option>
+            <option value="alle">
+              {delerRå[0]!.drag ? 'Alle dragene' : 'Alle deler'} ({delerRå.length})
+            </option>
             {delerRå.map((d) => (
               <option key={d.del} value={String(d.del)}>
-                Del {d.del + 1} ({(d.lengdeM / 1000).toFixed(1)} km)
+                {d.drag ? 'Drag' : 'Del'} {d.del + 1} ({(d.lengdeM / 1000).toFixed(1)} km)
                 {d.slutterMedKartbytte?.vending ? ' ↻' : ''}
               </option>
             ))}
@@ -5536,8 +5959,10 @@ export const Loypelegger = memo(function Loypelegger({
                 onLukk={() => setValgtObjektId(null)}
                 velgFlere={velgFlere}
                 onVelgFlere={() => setVelgFlere((v) => !v)}
+                kurvepunkt={kurvevalg?.id === valgtObjekt.id ? kurvevalg.i : null}
+                onKurvepunkt={(i) => setKurvevalg(i === null ? null : { id: valgtObjekt.id, i })}
                 onFortsett={
-                  (valgtObjekt.art === 'korridor' && !erPenselstrøk(valgtObjekt)) || valgtObjekt.art === 'linje'
+                  (valgtObjekt.art === 'korridor' && !erPenselstrøk(valgtObjekt)) || valgtObjekt.art === 'linje' || valgtObjekt.art === 'linjetekst'
                     ? (ende) => startFortsett('objekt', valgtObjekt.id, ende)
                     : undefined
                 }
@@ -5550,6 +5975,7 @@ export const Loypelegger = memo(function Loypelegger({
                 variant={gyldigVariant}
                 onVelgVariant={setAktivVariant}
                 onLeggIGrein={settInnHer}
+          onSettKlype={() => velgVerktøy('klype')}
                 antallLøyper={antallLøyper.get(valgt.id) ?? 0}
                 kartindeks={mapData.indeks}
                 ringradius={normradius}
@@ -5751,6 +6177,25 @@ export const Loypelegger = memo(function Loypelegger({
           onLukk={() => setNivåerÅpen(false)}
         />
       )}
+      {intervallerÅpen && løype && (
+        <IntervallDialog
+          løype={løype}
+          utkast={utkast}
+          gjør={gjør}
+          onLukk={() => setIntervallerÅpen(false)}
+        />
+      )}
+      {tsjekkiskÅpen && løype && (
+        <TsjekkiskDialog
+          key={løype.id}
+          løype={løype}
+          utkast={utkast}
+          indeks={mapData.indeks}
+          gjør={gjør}
+          onVelgLøype={byttLøype}
+          onLukk={() => setTsjekkiskÅpen(false)}
+        />
+      )}
       {stafettÅpen && løype && harGafling(løype) && (
         <StafettDialog
           løype={løype}
@@ -5913,6 +6358,7 @@ export const Loypelegger = memo(function Loypelegger({
                     mål.punkter.length >= 2 &&
                     (mål.art === 'korridor' ||
                       mål.art === 'linje' ||
+                      mål.art === 'linjetekst' ||
                       mål.art === 'forbudt-grense' ||
                       mål.art === 'kryssingsseksjon'),
                 )

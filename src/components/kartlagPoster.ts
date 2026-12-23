@@ -5,7 +5,7 @@ import { vinkelsteg } from '../lib/avspilling'
 import { visningskode } from '../lib/control'
 import { mmToSynth, papirnord } from '../lib/geo'
 import { kartMm, normMmSomLinjebredde, normMmTilPiksler, normmål, nummeromriss, strekluft, type Paatrykk } from '../lib/kartnorm'
-import { retningUtFraPost } from '../lib/loypedeler'
+import { retningUtFraPost, starttrekanter, trekantretninger } from '../lib/loypedeler'
 import type { OcadMapResult } from '../lib/ocadMap'
 import { KODEANDEL, NUMMERVINKLER, nummerSkrift, type PlassertNummer } from '../lib/postnummer'
 import { STATE_COLORS, radiusKartMm, ringPiksler, ringSvg, ringVisningsskala, ringbuer } from '../lib/postsymbol'
@@ -91,7 +91,7 @@ function skjermretning(
   return (Math.atan2(-(b.y - a.y), b.x - a.x) * 180) / Math.PI
 }
 
-type Kartprop = 'paatrykk' | 'controls' | 'positionOf' | 'ekstraMål' | 'sequence' | 'løypeklipp' | 'kartbytteStartId' | 'etiketter' | 'statuses' | 'selectedId' | 'nummerplass' | 'legs' | 'avspilling' | 'showLegs' | 'valgtePoster' | 'nummerhåndtak' | 'moveMode' | 'minePoster' | 'ekstraPoster'
+type Kartprop = 'paatrykk' | 'controls' | 'positionOf' | 'ekstraMål' | 'klyper' | 'sequence' | 'løypeklipp' | 'kartbytteStartId' | 'dragstarter' | 'etiketter' | 'statuses' | 'selectedId' | 'nummerplass' | 'legs' | 'avspilling' | 'showLegs' | 'valgtePoster' | 'nummerhåndtak' | 'moveMode' | 'minePoster' | 'ekstraPoster'
 
 /**
  * Postringene i kartet: ringene med nummer som elementer over kartet (de kan
@@ -144,9 +144,11 @@ export function usePostlag(
     controls,
     positionOf,
     ekstraMål,
+    klyper,
     sequence,
     løypeklipp,
     kartbytteStartId,
+    dragstarter,
     etiketter,
     statuses,
     selectedId,
@@ -161,15 +163,22 @@ export function usePostlag(
     minePoster,
     ekstraPoster,
   } = lag
+  const etikettFor = (control: Control) =>
+    klyper?.etiketter.get(control.id) ??
+    labelFor(control, sequence, statuses.get(control.id), etiketter)
+  const visKode = (control: Control) =>
+    !klyper?.etiketter.has(control.id) && viserKode(control, sequence, etiketter)
   // --- Postringer ---
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
 
     const markers = markersRef.current
-    const løypeListe = ekstraMål && !controls.some((c) => c.id === ekstraMål.id)
-      ? [...controls, ekstraMål]
-      : controls
+    const løypeListe = [
+      ...controls,
+      ...(ekstraMål && !controls.some((c) => c.id === ekstraMål.id) ? [ekstraMål] : []),
+      ...(klyper?.poster ?? []),
+    ]
     const iLøypa = new Set(løypeListe.map((c) => c.id))
     const ekstra = ekstraPoster.filter((c) => !iLøypa.has(c.id))
     const alle = ekstra.length > 0 ? [...løypeListe, ...ekstra] : løypeListe
@@ -306,7 +315,7 @@ export function usePostlag(
       else nummermidtRef.current.delete(control.id)
       const nummerGrep = Boolean(midt && !plukkModus && nummerhåndtak?.(control.id))
       const egenPlass = midt ? { x: midt.x / perNormMm, y: midt.y / perNormMm } : undefined
-      const nummerskala = viserKode(control, sequence, etiketter) ? KODEANDEL : 1
+      const nummerskala = visKode(control) ? KODEANDEL : 1
       const erKartbytteStart = Boolean(kartbytteStartId && control.id === kartbytteStartId)
       const ved = erEkstra ? undefined : startVed.get(control.id)
       const startposten = ved ? perId.get(ved.startId) : undefined
@@ -328,6 +337,17 @@ export function usePostlag(
       ) {
         råRetning = utRetning
       }
+      // En start løypa går ut fra to ganger, får en trekant for hver vei.
+      const flereVeier =
+        control.kind === 'start' && indeksILøype >= 0 && control.orientation === undefined
+          ? starttrekanter(controls, control.id, legs, positionOf).filter((v) => v !== råRetning)
+          : []
+      const påSkjermen = (v: number) =>
+        skjermretning(map, pos, v, mapData.crs) + papirnord(mapData.crs) - map.getBearing()
+      // Start- og stopp-post i en intervalløype: en trekant for hvert drag ut.
+      const dragretninger = (
+        erEkstra ? [] : trekantretninger(controls, dragstarter?.get(control.id) ?? [], legs, positionOf)
+      ).map(påSkjermen)
       const skjulSymbol =
         (!erEkstra && samletStart.has(control.id)) ||
         (control.kind === 'map-issue' &&
@@ -341,10 +361,11 @@ export function usePostlag(
             ? // Som med papirnord opp: ringen dreies med kartet i CSS (`--kartdreining`).
               skjermretning(map, pos, råRetning, mapData.crs) + papirnord(mapData.crs) - map.getBearing()
             : undefined,
+        flereRetninger: flereVeier.map(påSkjermen),
         label:
           skjultAvValg || erKartbytteStart
             ? ''
-            : labelFor(control, sequence, statuses.get(control.id), etiketter),
+            : etikettFor(control),
         labelVinkel: plass?.vinkel ?? NUMMERVINKLER[0],
         labelPlass: egenPlass,
         color: STATE_COLORS[state],
@@ -355,6 +376,7 @@ export function usePostlag(
         valgt: huketAv,
         ringklipp: erEkstra ? control.ringklipp : ringklipp.get(control.id),
         kartbytteStart: erKartbytteStart,
+        dragretninger,
         skjulSymbol,
         startInni: Boolean(startOppå),
         målklipp:
@@ -386,6 +408,7 @@ export function usePostlag(
         opts.labelVinkel,
         egenPlass ? `${egenPlass.x.toFixed(3)},${egenPlass.y.toFixed(3)}` : '',
         opts.retning !== undefined ? Math.round(opts.retning) : '',
+        opts.flereRetninger.map(Math.round).join(','),
         opts.color,
         opts.selected,
         opts.draggable,
@@ -394,6 +417,7 @@ export function usePostlag(
         opts.valgt,
         ringklippSig,
         opts.kartbytteStart ? 1 : 0,
+        opts.dragretninger.map(Math.round).join(','),
         opts.skjulSymbol ? 1 : 0,
         opts.startInni ? 1 : 0,
         opts.målklipp
@@ -439,7 +463,9 @@ export function usePostlag(
     nummerplass,
     løypeklipp,
     kartbytteStartId,
+    dragstarter,
     ekstraMål,
+    klyper,
     showLegs,
     legs,
     nummerhåndtak,
@@ -488,8 +514,11 @@ export function usePostlag(
     const features: GeoJSON.Feature[] = []
     if (avspilling) {
       const norm = normmål(paatrykk)
-      const løypeListe =
-        ekstraMål && !controls.some((c) => c.id === ekstraMål.id) ? [...controls, ekstraMål] : controls
+      const løypeListe = [
+        ...controls,
+        ...(ekstraMål && !controls.some((c) => c.id === ekstraMål.id) ? [ekstraMål] : []),
+        ...(klyper?.poster ?? []),
+      ]
       const ringklipp = ringklippSomTegnes(
         løypeListe,
         løypeklipp ? { ringklipp: løypeklipp } : null,
@@ -536,16 +565,20 @@ export function usePostlag(
           ring(pos, kartMm(norm.målYtre / 2, paatrykk))
           ring(pos, kartMm(norm.målIndre / 2, paatrykk))
         } else if (control.kind !== 'crossing-point' && control.kind !== 'map-issue') {
-          ring(pos, radiusKartMm(control.kind, paatrykk), ringklipp.get(control.id) ?? control.ringklipp)
+          const r = radiusKartMm(control.kind, paatrykk)
+          ring(pos, r, ringklipp.get(control.id) ?? control.ringklipp)
+          for (const v of trekantretninger(controls, dragstarter?.get(control.id) ?? [], legs, positionOf)) {
+            trekant(pos, r - kartMm(norm.strek * 0.6, paatrykk), v)
+          }
         }
-        const label = erKartbytteStart ? '' : labelFor(control, sequence, statuses.get(control.id), etiketter)
+        const label = erKartbytteStart ? '' : etikettFor(control)
         const midt = nummerplass?.[control.id] ?? nummerplasser.get(control.id)?.midt
         if (!label || !midt) continue
         const bilde = `postnummer-${label}`
         if (!map.hasImage(bilde)) map.addImage(bilde, nummerbilde(label), { pixelRatio: 2 })
         features.push({
           type: 'Feature',
-          properties: { bilde, skala: viserKode(control, sequence, etiketter) ? KODEANDEL : 1 },
+          properties: { bilde, skala: visKode(control) ? KODEANDEL : 1 },
           geometry: { type: 'Point', coordinates: mmToSynth(pos.x + midt.x, pos.y + midt.y, mapData.crs) },
         })
       }
@@ -579,10 +612,12 @@ export function usePostlag(
     avspilling,
     controls,
     ekstraMål,
+    klyper,
     positionOf,
     paatrykk,
     løypeklipp,
     kartbytteStartId,
+    dragstarter,
     legs,
     sequence,
     statuses,

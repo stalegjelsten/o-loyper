@@ -463,7 +463,7 @@ export const HURTIGTASTER: Tastegruppe[] = [
       ['J', 'Slå sammen med en annen linje'],
       ['I', 'Snu retningen på linja'],
       ['⌫  ·  Delete', 'Slett objektet, eller punktet som er valgt'],
-      ['Esc', 'Fjern valget'],
+      ['Esc', 'Avbryt draget, eller fjern valget'],
     ],
   },
   {

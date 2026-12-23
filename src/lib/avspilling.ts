@@ -1424,6 +1424,8 @@ const TIDSMERKE_RETNING_MS = 5_000
 
 /** Et tidsmerke: stedet, og retningen sporet går der (`dx`, `dy` i kartets millimeter, ikke normert). */
 export interface Tidsmerke {
+  /** Tiden (ms) løperen var der. */
+  t: number
   x: number
   y: number
   dx: number
@@ -1467,6 +1469,7 @@ export function tidsmerker(
       i1++
     }
     ut.push({
+      t,
       x: a.x + (b.x - a.x) * andel,
       y: a.y + (b.y - a.y) * andel,
       dx: punkter[i1].x - punkter[i0].x,

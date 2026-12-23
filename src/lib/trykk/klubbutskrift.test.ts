@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Klubbutskrift } from '../klubbprofilformat'
-import { klubbinnstillingId, klubbutskriftDetaljer, klubbpaatrykk, medKlubbutskrift, medNormen, valgtUtskrift } from './klubbutskrift'
+import { foreslåttKlubbutskrift, gruppestrek, klubbinnstillingId, klubbutskriftDetaljer, klubbpaatrykk, medGruppestrek, medKlubbutskrift, medNormen, valgtUtskrift } from './klubbutskrift'
 import type { Kartsymbol } from './symboljustering'
 import { INGEN_UTGAVER } from './utgaver'
 
@@ -69,5 +69,26 @@ describe('klubbens utskriftsinnstillinger', () => {
     const linje = d.find((l) => l.startsWith('Høydekurver'))
     expect(linje).toMatch(/1,6 i stedet for 2 i 1:7.500/)
     expect(linje).not.toMatch(/1:10.000/)
+  })
+
+  it('tar med fargen på løypetrykket', () => {
+    const u = medKlubbutskrift(INGEN_UTGAVER, { ...KLUBB, lilla: 'blandet', løypefarge: '0.5,1,0,0' }, SYMBOLER, 'under')
+    expect(u.trykk).toMatchObject({ lilla: 'blandet', løypefarge: '0.5,1,0,0' })
+    expect(medNormen(u, 'under').trykk).not.toHaveProperty('løypefarge')
+  })
+
+  it('setter strektykkelsen gruppe for gruppe, med den minste som felles', () => {
+    const k = medGruppestrek(KLUBB, 'terreng', 0.9)
+    expect(k).toMatchObject({ strek: 0.9, grupper: ['terreng', 'stein'], perGruppe: { stein: 1.25 } })
+    expect([gruppestrek(k, 'terreng'), gruppestrek(k, 'stein'), gruppestrek(k, 'vann')]).toEqual([0.9, 1.25, null])
+    const uten = medGruppestrek(medGruppestrek(k, 'terreng', null), 'stein', null)
+    expect(uten.strek).toBeNull()
+    expect(uten).not.toHaveProperty('perGruppe')
+  })
+
+  it('foreslår blandet løypetrykk, forstørrede ringer og høydekurver på høyst 125 %', () => {
+    const k = foreslåttKlubbutskrift('Trening', true)
+    expect(k).toMatchObject({ lilla: 'blandet', modus: 'forstørret', standard: true })
+    expect(gruppestrek(k, 'terreng')).toBe(1.25)
   })
 })

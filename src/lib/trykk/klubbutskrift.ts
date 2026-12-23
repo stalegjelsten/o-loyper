@@ -16,7 +16,8 @@
  * arrangementet. Norges forslag til ISOM 2030 avhenger av symbolene i
  * kartet, og regnes av dem når valget tas i bruk (`isom2030Norge`).
  */
-import type { Klubbutskrift } from '../klubbprofilformat'
+import type { Klubbutskrift, Strekgruppe } from '../klubbprofilformat'
+import { løypefargenavn } from '../loypefarge'
 import type { Lilla } from './loypeTegner'
 import { isom2030Norge, rensSymboljustering, symbolskala, type Kartsymbol } from './symboljustering'
 import { STANDARDGRUPPER, STREKGRUPPER } from './strektynning'
@@ -56,6 +57,7 @@ export function klubbtrykk(k: Klubbutskrift, symboler: readonly Kartsymbol[], li
   const justering = k.isom2030Norge ? rensSymboljustering(isom2030Norge(symboler, symbolskala(symboler))) : undefined
   return {
     lilla: k.lilla ?? lilla,
+    ...(k.løypefarge ? { løypefarge: k.løypefarge } : {}),
     strek: k.strek,
     grupper: [...k.grupper],
     ...(k.perGruppe ? { perGruppe: { ...k.perGruppe } } : {}),
@@ -111,7 +113,7 @@ export function valgtUtskrift(alle: Utskriftsutgaver | undefined, liste: readonl
   if (aktiv) return null
   const t = alle?.trykk
   if (!t) return 'norm'
-  return t.strek === null && !t.symboler && !t.perGruppe ? 'norm' : null
+  return t.strek === null && !t.symboler && !t.perGruppe && !t.løypefarge ? 'norm' : null
 }
 
 const tall = (v: number) => v.toLocaleString('nb-NO', { maximumFractionDigits: 2 })
@@ -166,8 +168,53 @@ export function klubbutskriftDetaljer(k: Klubbutskrift, kartmålestokk: number):
   } else if (k.lilla === 'over') {
     ut.push('Løypetrykket legges øverst og dekker kartet under.')
   }
+  if (k.løypefarge) ut.push(`Fargen på løypetrykket: ${løypefargenavn(k.løypefarge)}.`)
   if (k.strekluft !== undefined) ut.push(`Luft mellom streken og ringen: ${tall(k.strekluft)} mm.`)
   if (k.nummeromriss) ut.push(`Hvitt omriss rundt postnumrene: ${tall(k.nummeromriss)} mm.`)
   ut.push('Kartfila endres ikke. Alt gjelder bare utskriften, og kan endres under «Trykk» i Utskrift.')
   return ut
+}
+
+/** Hvor tykke strekene i gruppa blir høyst, i forhold til kartfila. `null` er ren forstørrelse. */
+export function gruppestrek(k: Klubbutskrift, gruppe: Strekgruppe): number | null {
+  return k.grupper.includes(gruppe) ? (k.perGruppe?.[gruppe] ?? k.strek) : null
+}
+
+/**
+ * Innstillingene med ny strektykkelse for én gruppe. Den felles verdien er
+ * den minste, så tynningen gjelder i alle målestokker: utskriften tynner
+ * ingenting når den felles verdien er like stor som forstørrelsen.
+ */
+export function medGruppestrek(k: Klubbutskrift, gruppe: Strekgruppe, verdi: number | null): Klubbutskrift {
+  const { perGruppe: _, ...uten } = k
+  const verdier = STREKGRUPPER.map(({ gruppe: g }) => ({ g, v: g === gruppe ? verdi : gruppestrek(k, g) })).filter(
+    (x): x is { g: Strekgruppe; v: number } => x.v !== null,
+  )
+  if (verdier.length === 0) return { ...uten, strek: null, grupper: [...STANDARDGRUPPER] }
+  const strek = Math.min(...verdier.map((x) => x.v))
+  const egne = verdier.filter((x) => x.v !== strek)
+  return {
+    ...uten,
+    strek,
+    grupper: verdier.map((x) => x.g),
+    ...(egne.length > 0 ? { perGruppe: Object.fromEntries(egne.map((x) => [x.g, x.v])) } : {}),
+  }
+}
+
+/**
+ * Forslaget nye innstillinger i klubbprofilen starter med, til trening og
+ * nærløp: ringene forstørret fra 1:15 000 som i normen, løypetrykket blandet
+ * med kartet, og høydekurvene høyst 125 % av det de er tegnet.
+ */
+export function foreslåttKlubbutskrift(navn: string, standard: boolean): Klubbutskrift {
+  return {
+    navn,
+    beskrivelse: null,
+    standard,
+    modus: 'forstørret',
+    lilla: 'blandet',
+    strek: 1.25,
+    grupper: ['terreng'],
+    isom2030Norge: false,
+  }
 }

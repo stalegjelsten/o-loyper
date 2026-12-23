@@ -10,6 +10,7 @@ import type { Paatrykk } from '../kartnorm'
 import { vindusark, type Kartoppsett } from '../kartoppsett'
 import { boks as boksRundt, hvittUtenfor, kartfaste, nøkkelhull, objekterIVisningen } from '../layoutverktoy'
 import { allePostIderILøype, harGafling, variantLøype } from '../gafling'
+import { ekstraposterI } from '../klypeo'
 import { delNavn, delvisning, løypedeler, utskriftForDel } from '../loypedeler'
 import type { Boks, Course, EventData, Kartobjekt, Utskrift } from '../types'
 export type { Boks }
@@ -76,6 +77,8 @@ export interface Utskriftsvalg {
 /** Valgene under «Trykk» i utskriften. */
 export interface Trykkvalg {
   lilla: Lilla
+  /** Fargen på løypetrykket (CMYK), når den ikke er kartets, se lib/loypefarge.ts. */
+  løypefarge?: string
   /** Strekforstørrelsen kartstrekene tynnes til, eller `null` for ren forstørrelse. */
   strek: number | null
   grupper: Strekgruppe[]
@@ -96,7 +99,7 @@ export interface Trykkvalg {
 /** Flere løyper på samme ark: arket, hvor mange felt, og retningen på feltene. */
 export interface Samlevalg {
   ark: 'a4' | 'a3'
-  antall: 2 | 4
+  antall: 2 | 3 | 4 | 6 | 8
   felt: 'stående' | 'liggende'
   /**
    * Navnet på et kartoppsett med kartvinduer. Da er feltene vinduene i
@@ -182,16 +185,28 @@ export function arkfordeling(egne: boolean[], perArk: number): Arkfordeling[] {
 }
 
 /**
- * Arket og rutenettet valgene gir. To stående felt ligger side om side på et
- * liggende ark, to liggende over hverandre på et stående; fire felt har samme
- * retning som arket.
+ * Rutene valgene gir, og om arket ligger eller står. Stående ruter ligger side
+ * om side på et liggende ark, og liggende over hverandre på et stående; med
+ * fire ruter har de samme retning som arket.
  */
+export function rutenett({ antall, felt }: Pick<Samlevalg, 'antall' | 'felt'>): {
+  kolonner: number
+  rader: number
+  stående: boolean
+} {
+  const [lange, korte] = { 2: [2, 1], 3: [3, 1], 4: [2, 2], 6: [3, 2], 8: [4, 2] }[antall] as [number, number]
+  const iStående = felt === 'stående'
+  return {
+    ...(iStående ? { kolonner: lange, rader: korte } : { kolonner: korte, rader: lange }),
+    stående: antall === 4 ? iStående : !iStående,
+  }
+}
+
+/** Arket og rutenettet valgene gir. */
 export function samleark(valg: Samlevalg): Samleark {
   const [kort, lang] = valg.ark === 'a3' ? [297, 420] : [210, 297]
-  const stående = valg.antall === 2 ? valg.felt === 'liggende' : valg.felt === 'stående'
-  const ark = stående ? { bredde: kort, høyde: lang } : { bredde: lang, høyde: kort }
-  if (valg.antall === 4) return { ...ark, kolonner: 2, rader: 2 }
-  return valg.felt === 'stående' ? { ...ark, kolonner: 2, rader: 1 } : { ...ark, kolonner: 1, rader: 2 }
+  const { stående, ...ruter } = rutenett(valg)
+  return { ...(stående ? { bredde: kort, høyde: lang } : { bredde: lang, høyde: kort }), ...ruter }
 }
 
 /**
@@ -224,10 +239,13 @@ export function feltplass(ark: Samleark, i: number): { ark: number; x: number; y
   }
 }
 
-/** «2 per A4 (A5-felt)» og liknende, til lista i dialogen. */
+/** «2 ruter på A4 (A5)» og liknende, til valget og overskriften. */
 export function samlenavn(valg: Pick<Samlevalg, 'ark' | 'antall'>): string {
-  const felt = { a4: { 2: 'A5', 4: 'A6' }, a3: { 2: 'A4', 4: 'A5' } }[valg.ark][valg.antall]
-  return `${valg.antall} per ${valg.ark.toUpperCase()} (${felt}-felt)`
+  const nr = { 2: 1, 3: null, 4: 2, 6: null, 8: 3 }[valg.antall]
+  // Tre og seks ruter har ikke noe A-format, bare mål.
+  const { bredde, høyde } = feltstørrelse(samleark({ ...valg, felt: 'stående' }))
+  const mål = nr === null ? `${Math.round(bredde)} × ${Math.round(høyde)} mm` : `A${(valg.ark === 'a3' ? 3 : 4) + nr}`
+  return `${valg.antall} ruter på ${valg.ark.toUpperCase()} (${mål})`
 }
 
 export interface Utskriftsoppsett {
@@ -396,6 +414,7 @@ export function løypepunkter(
         ? new Set([
             ...visning.poster.map((c) => c.id),
             ...(visning.ekstraMål ? [visning.ekstraMål.id] : []),
+            ...ekstraposterI(løype, visning.poster.map((c) => c.id)),
           ])
         : null
   const gjelderSymbol = (løyper?: string[], deler?: Record<string, number[]>) => {
@@ -592,7 +611,7 @@ export function utskriftsoppsett(
     bredde: (b.maxX - b.minX) * forstørrelse,
     høyde: (b.maxY - b.minY) * forstørrelse,
   })
-  const kjerne = omLøypa(event, valg.løypeId, valg.del, valg.variant)
+  const kjerne = omLøypa(valg.felt ? utenFellesSymboler(event, valg) : event, valg.løypeId, valg.del, valg.variant)
   const løype = kjerne ? størrelse(kjerne) : null
   /**
    * Layouten lagt på arket med midten i `midt`, i målestokken det skrives ut
@@ -657,7 +676,11 @@ export function utskriftsoppsett(
   // over løypa.
   const utsnitt = arkutsnitt(
     valg.midt ??
-      (område ? midten(område) : (standardArkmidt(event, valg.løypeId, valg.del, valg.variant) ?? midten(rundt))),
+      (område && !stårBedreMidtPåLøypa(event, valg, område, kjerne, forstørrelse)
+        ? midten(område)
+        : valg.felt && kjerne
+          ? midten(kjerne)
+          : (standardArkmidt(event, valg.løypeId, valg.del, valg.variant) ?? midten(rundt))),
     papir,
     forstørrelse,
   )
@@ -706,6 +729,45 @@ export function utskriftsoppsett(
 }
 
 /**
+ * Arrangementet uten symbolene som ikke er løypas egne. Ei rute på et felles
+ * ark er liten, og et forbudt område som gjelder alle løypene, kan ligge langt
+ * unna draget: det skal verken trekke ruta bort fra postene eller gi en
+ * advarsel om at løypa ikke får plass.
+ */
+function utenFellesSymboler(event: EventData, valg: Utskriftsvalg): EventData {
+  const id = valg.løypeId
+  if (id === null || !event.symboler?.length) return event
+  const egne = event.symboler.filter(
+    (s) =>
+      s.løyper?.includes(id) &&
+      (event.courses.length === 1 || s.løyper.length < event.courses.length) &&
+      (valg.del == null || s.deler?.[id]?.includes(valg.del)),
+  )
+  return { ...event, symboler: egne }
+}
+
+/**
+ * Om ei rute på et felles ark skal stå midt på løypa i stedet for der arket i
+ * løypefila har midten. Arket i fila er plassert for et helt ark; i ei lita
+ * rute faller postene lett utenfor. Et drag som ikke har fått sitt eget
+ * utsnitt, har bare arvet arket til hele løypa, og står alltid midt på.
+ */
+function stårBedreMidtPåLøypa(
+  event: EventData,
+  valg: Utskriftsvalg,
+  område: Boks,
+  kjerne: Boks | null,
+  forstørrelse: number,
+): boolean {
+  if (!valg.felt || !kjerne) return false
+  const l = løypa(event, valg.løypeId)
+  if (l && valg.del != null && !l.delUtskrift?.[valg.del] && løypedeler(event, l)[valg.del]?.drag) return true
+  const kant = skriverkant(forstørrelse)
+  const iRuta = (midt: { x: number; y: number }) => innenfor(kjerne, arkutsnitt(midt, valg.felt!, forstørrelse), kant)
+  return !iRuta(midten(område)) && iRuta(midten(kjerne))
+}
+
+/**
  * Den største målestokken blant `målestokker` der løypa får plass på arket
  * (eller i feltet) når den står midt på — og midten den da må ha. Bare
  * målestokker som er like store som eller mindre enn den valgte er med: dette
@@ -722,7 +784,10 @@ export function passendeMålestokk(
   if (valg.papir === 'utsnitt' && !valg.felt) return null
   const påtrykk = omPåtrykket(event, valg.løypeId, valg.del, valg.variant)
   if (!påtrykk) return null
-  const midt = standardArkmidt(event, valg.løypeId, valg.del, valg.variant) ?? midten(påtrykk)
+  const kjerne = valg.felt ? omLøypa(utenFellesSymboler(event, valg), valg.løypeId, valg.del, valg.variant) : null
+  const midt = kjerne
+    ? midten(kjerne)
+    : (standardArkmidt(event, valg.løypeId, valg.del, valg.variant) ?? midten(påtrykk))
   const mulige = [...new Set(målestokker)].filter((m) => m >= valg.målestokk).sort((a, b) => a - b)
   for (const målestokk of mulige) {
     if (utskriftsoppsett(event, { ...valg, målestokk, midt }, paatrykk).løypaPasser) return { målestokk, midt }
@@ -1074,7 +1139,7 @@ export function alleArk(event: EventData, paatrykk: Paatrykk): Boks | null {
     event.courses.length > 0
       ? event.courses.flatMap((c) => {
           const deler = løypedeler(event, c)
-          return deler.length > 1
+          return deler.length > 1 && !deler[0]!.drag
             ? deler.map((d) => ({ id: c.id, del: d.del }))
             : [{ id: c.id }]
         })
@@ -1100,11 +1165,12 @@ export function pdfFilnavn(tittel: string, event: EventData, valg: Utskriftsvalg
   const løype = løypa(event, valg.løypeId)
   const base =
     løype && harGafling(løype) ? `${løype.name} ${valg.variant || 'alle gaflinger'}` : løype?.name
-  const antall = løype ? løypedeler(event, løype).length : 1
+  const deler = løype ? løypedeler(event, løype) : []
+  const antall = deler.length || 1
   const løypeNavn = !base
     ? 'Alle poster'
     : valg.del !== undefined && valg.del !== null && antall > 1
-      ? delNavn(base, valg.del, antall)
+      ? delNavn(base, valg.del, antall, deler[0]?.drag)
       : base
   const navn = `${tittel} ${løypeNavn} 1-${valg.målestokk}`
   // Tegn filsystemer ikke tar, byttes ut; resten får stå, også æ, ø og å.

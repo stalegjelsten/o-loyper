@@ -3,8 +3,8 @@ import {
   type Avspillingsspor,
   type Avspillingsvalg,
 } from '../lib/avspilling'
-import { bildetype, svgData } from '../lib/svgVektor'
-import { finnMerke, merkeSvg } from '../lib/godkjenningsmerke'
+import { bildetype } from '../lib/svgVektor'
+import { merkeMedÅr } from '../lib/godkjenningsmerke'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { spredKnotter, type Knott } from '../lib/knottspredning'
 import { useMellomrom } from '../lib/skjerm'
@@ -17,7 +17,8 @@ import {
   type Posisjonsmarkører,
 } from './kartlagPosisjon'
 import { AVSPILLING_POSTFARGE, labelFor, usePostlag, viserKode } from './kartlagPoster'
-import { useSporlag } from './kartlagSpor'
+import type { Minuttmerke } from '../lib/engangsspor'
+import { type Kartstempling, useMinuttall, useSporlag, useStemplingsmerker } from './kartlagSpor'
 import { Navigation2, RotateCcw, RotateCw, RulerDimensionLine } from 'lucide-react'
 import { dekketAvAvspillingen } from './Avspilling'
 import {
@@ -40,6 +41,7 @@ import {
   PILSKAFT_KANT_PX,
   PILSKAFT_PX,
   handtakHtml,
+  sikteSvg,
   kommentarSvg,
 } from '../lib/kommentarsymbol'
 import { mmToSynth, papirnord, synthToMm } from '../lib/geo'
@@ -64,7 +66,6 @@ import {
   objektfarge,
   parallellLinje,
   tegnelag,
-  tekstIBoksen,
 } from '../lib/layoutverktoy'
 import { banelengde, kuttKryssinger, legNøkkel, strekkbiter, utsnitt } from '../lib/legs'
 import { PILARM_ANDEL, strekkpil } from '../lib/gaflingsoversikt'
@@ -101,10 +102,13 @@ import {
 } from '../lib/postsymbol'
 import { symbolgeometri } from '../lib/kartsymboler'
 import { kuttfarge, kuttlinje } from '../lib/kutting'
+import { KLYPEMELLOMROM_MM, KLYPESTREK_MM, parIRekken, type Klypevisning } from '../lib/klypeo'
 import type { Beskrivelsesark } from '../lib/beskrivelsesark'
-import { tekstbredde } from '../lib/trykk/tekstbredde'
+import { tekstoppsett } from '../lib/tekstoppsett'
+import { erInnebygd, skriftSvg } from '../lib/trykk/skrifter'
 import { NORDLINJER_UT_MM, nordlinjerIFelter, type Nordlinjegitter } from '../lib/nordlinjer'
 import { hvittRundtKorridorer, meterTilKartMm, midtlinje, STANDARD_KORRIDORBREDDE_M } from '../lib/korridor'
+import { glyferLangsLinje, linjetekstboks, linjetekststørrelse, type Glyf } from '../lib/linjetekst'
 import type { Kartutsnitt } from '../lib/sistevisning'
 import type {
   Control,
@@ -225,6 +229,10 @@ export interface Kartspor {
   farge: string
   /** Hvert segment er en sammenhengende strek, i kartkoordinater (mm). */
   segmenter: Point[][]
+  /** Sporet i biter med hver sin farge, som tegnes i stedet for segmentene (lib/engangsspor.ts). */
+  biter?: { farge: string; punkter: Point[] }[]
+  /** Et merke på tvers av sporet for hvert minutt, med tallet der det er plass. */
+  minutter?: readonly Minuttmerke[]
 }
 
 export interface DragHandle {
@@ -360,8 +368,12 @@ export interface MapViewProps {
   strekkPar?: { fromId: string; toId: string }[]
   /** Post-id som tegnes som kartbytte-start (trekant inni postring) i denne delen. */
   kartbytteStartId?: string | null
+  /** Start- og stopp-postene i en intervalløype, med plassene i `controls` et drag begynner på (`Delvisning`). */
+  dragstarter?: ReadonlyMap<string, number[]>
   /** Ekstra målpost som vises i en tidligere del uten strekk inn til den. */
   ekstraMål?: Control | null
+  /** Ekstrapostene i en klype-O-løype og strekkene til dem, se lib/klypeo.ts. */
+  klyper?: Klypevisning | null
   /**
    * Strekk med knekk eller merking, slått opp på postparet. Strekk som ikke
    * står her, går rett fra ring til ring — det er det vanlige.
@@ -418,6 +430,11 @@ export interface MapViewProps {
   /** Loggsporene som er slått på, se lib/loggspor.ts. */
   spor?: Kartspor[]
   /**
+   * Hvor på sporet løperen var ved hver stempling, i en engangsløype på eget
+   * kart (lib/stemplingsmerker.ts). Bare til å se på; de tar ikke imot trykk.
+   */
+  stemplingsmerker?: readonly Kartstempling[]
+  /**
    * Sporene som spilles av. Mens den står, tegnes de i stedet for `spor`, og
    * kartet lytter selv på klokka, se lib/avspilling.ts.
    */
@@ -454,6 +471,12 @@ export interface MapViewProps {
   panorerMedMellomrom?: boolean
   /** Høyreklikk i kartet, med kartkoordinater i mm og skjermkoordinater i px. */
   onHøyreklikk?: (p: { x: number; y: number }, skjerm: { x: number; y: number }) => void
+  /**
+   * Punktet (kartets millimeter) et drag med musa i `onStrøk` flytter nå, som
+   * et ankerpunkt i kartredigereren. Så lenge det er satt, skjules pekeren og
+   * et trådkors står på punktet, som når et håndtak eller en post dras.
+   */
+  sikte?: Point | null
   onStrøk?: {
     /** `piksel` er hvor mange kartmillimeter én skjermpiksel er der trykket er. */
     start: (p: { x: number; y: number }, piksel: number) => boolean
@@ -528,6 +551,8 @@ export interface MapViewProps {
   onHandleMove?: (id: string, x: number, y: number) => void
   /** Når håndtaket slippes, og flyttingen skal lagres. */
   onHandleDrop?: (id: string, x: number, y: number) => void
+  /** Et trykk på en knott uten å dra den (ikke for knottene midt på en kant, som gir `onHandleDrop`). */
+  onHandleTrykk?: (id: string) => void
   /**
    * Draget ble avbrutt med Esc: punktet skal tilbake dit det stod. Uten den
    * kan et drag i ringen eller tallet ikke avbrytes.
@@ -642,7 +667,9 @@ export const MapView = memo(function MapView({
   showLegs = false,
   strekkPar,
   kartbytteStartId = null,
+  dragstarter,
   ekstraMål = null,
+  klyper = null,
   legs = INGEN_STREKK,
   symboler = INGEN_SYMBOLER,
   objekter = INGEN_OBJEKTER,
@@ -658,12 +685,14 @@ export const MapView = memo(function MapView({
   ownPosition = null,
   lagPosisjoner,
   spor,
+  stemplingsmerker,
   avspilling,
   followGps = false,
   onFollowGpsAvbrutt,
   onPickPoint,
   onPeker,
   onStrøk,
+  sikte = null,
   panorerMedMellomrom = false,
   onHøyreklikk,
   onKart,
@@ -684,6 +713,7 @@ export const MapView = memo(function MapView({
   handles,
   onHandleMove,
   onHandleDrop,
+  onHandleTrykk,
   onHandleAvbryt,
   nummerhåndtak,
   paatrykk,
@@ -740,6 +770,8 @@ export const MapView = memo(function MapView({
         ark: Beskrivelsesark | undefined
         tekstmakro: ((tekst: string) => string) | undefined
         tilKartMm: number
+        x: number
+        y: number
         b: number
         h: number
         html: string
@@ -757,6 +789,7 @@ export const MapView = memo(function MapView({
     onSelectAnnotation,
     onHandleMove,
     onHandleDrop,
+    onHandleTrykk,
     onHandleAvbryt,
     nummerhåndtak,
     onFollowGpsAvbrutt,
@@ -776,6 +809,7 @@ export const MapView = memo(function MapView({
     onSelectAnnotation,
     onHandleMove,
     onHandleDrop,
+    onHandleTrykk,
     onHandleAvbryt,
     nummerhåndtak,
     onFollowGpsAvbrutt,
@@ -813,6 +847,12 @@ export const MapView = memo(function MapView({
    * Punktet holder avstanden til der man tok tak, så det ikke hopper til
    * pekeren. Shift gir finjustering: punktet flytter seg en firedel så langt
    * som musa. Esc avbryter og legger punktet tilbake.
+   *
+   * Håndtakene dras med musa på samme måte, men uten finjustering: der er
+   * Shift vinkellåsen (`medDrag` i loypeleggerHjelpere).
+   *
+   * Lytterne sitter på vinduet, så draget slippes også om elementet tas bort
+   * underveis (et håndtak som skifter id når det dras).
    */
   function ringdrag(
     kart: MapLibreMap,
@@ -828,7 +868,14 @@ export const MapView = memo(function MapView({
      * det tilsvarende mindre, så tallet følger pekeren.
      */
     skala = 1,
+    valg: {
+      /** Shift gir finjustering. */
+      finjuster?: boolean
+      /** Draget begynner (punktet har flyttet seg) eller er over. */
+      drar?: (på: boolean) => void
+    } = {},
   ) {
+    const finjuster = valg.finjuster ?? true
     const tilMm = (e: PointerEvent): Point => {
       const r = kart.getContainer().getBoundingClientRect()
       const ll = kart.unproject([e.clientX - r.left, e.clientY - r.top])
@@ -839,20 +886,24 @@ export const MapView = memo(function MapView({
     let sist = start
     let flyttet = false
     const ferdig = () => {
-      el.removeEventListener('pointermove', flytt)
-      el.removeEventListener('pointerup', slutt)
-      el.removeEventListener('pointercancel', slutt)
+      window.removeEventListener('pointermove', flytt)
+      window.removeEventListener('pointerup', slutt)
+      window.removeEventListener('pointercancel', slutt)
       window.removeEventListener('keydown', tast, true)
       el.classList.remove(klasse)
+      if (flyttet) valg.drar?.(false)
       if (el.hasPointerCapture(ev.pointerId)) el.releasePointerCapture(ev.pointerId)
     }
     const flytt = (e: PointerEvent) => {
       if (e.pointerId !== ev.pointerId) return
       if (!flyttet && Math.hypot(e.clientX - ev.clientX, e.clientY - ev.clientY) < 3) return
-      if (!flyttet) el.classList.add(klasse)
+      if (!flyttet) {
+        el.classList.add(klasse)
+        valg.drar?.(true)
+      }
       flyttet = true
       const her = tilMm(e)
-      const andel = (e.shiftKey ? 0.25 : 1) / (skala > 0 ? skala : 1)
+      const andel = (finjuster && e.shiftKey ? 0.25 : 1) / (skala > 0 ? skala : 1)
       sist = { x: sist.x + (her.x - forrige.x) * andel, y: sist.y + (her.y - forrige.y) * andel }
       forrige = her
       handlers.current.onHandleMove?.(id, sist.x, sist.y)
@@ -875,9 +926,9 @@ export const MapView = memo(function MapView({
       handlers.current.onHandleAvbryt(id)
     }
     el.setPointerCapture(ev.pointerId)
-    el.addEventListener('pointermove', flytt)
-    el.addEventListener('pointerup', slutt)
-    el.addEventListener('pointercancel', slutt)
+    window.addEventListener('pointermove', flytt)
+    window.addEventListener('pointerup', slutt)
+    window.addEventListener('pointercancel', slutt)
     window.addEventListener('keydown', tast, true)
   }
 
@@ -949,9 +1000,11 @@ export const MapView = memo(function MapView({
 
     map.touchZoomRotate.disableRotation()
     const frigiMidtPan = kobleMidtknappPan(map)
-    // Tverrstreken hvert 15. sekund langs sporet i avspillingen (`spor-merke`).
-    map.on('styleimagemissing', (e: { id: string }) => {
-      if (e.id === TIDSMERKE_BILDE && !map.hasImage(TIDSMERKE_BILDE)) {
+    // Tverrstreken langs sporet (`spor-merke`): hvert 15. sekund i
+    // avspillingen, hvert minutt i en engangsløype. MapLibre venter på
+    // bildet herfra; et bilde lagt til i `styleimagemissing` kommer for sent.
+    map.setMissingStyleImageResolver((id) => {
+      if (id === TIDSMERKE_BILDE && !map.hasImage(TIDSMERKE_BILDE)) {
         map.addImage(TIDSMERKE_BILDE, tidsmerkebilde(), { pixelRatio: 2 })
       }
     })
@@ -1261,7 +1314,7 @@ export const MapView = memo(function MapView({
       const strekBredde = normMmSomLinjebredde(normmål(paatrykk).strek, paatrykk)
       const symBredde = symbolLinjebredde(paatrykk)
       let satt = false
-      for (const id of ['strekk', 'merket-strekk'] as const) {
+      for (const id of ['strekk', 'merket-strekk', 'klype-strekk'] as const) {
         if (map.getLayer(id)) {
           map.setPaintProperty(id, 'line-width', strekBredde)
           satt = true
@@ -1293,13 +1346,18 @@ export const MapView = memo(function MapView({
     // deler strekket i biter som tegnes hver for seg.
     const hele: GeoJSON.Feature[] = []
     const merkede: GeoJSON.Feature[] = []
+    const klypede: GeoJSON.Feature[] = []
     if (showLegs) {
-      const perId = new Map(controls.map((c) => [c.id, c]))
-      const par = strekkPar
-        ? strekkPar
-            .map(({ fromId, toId }) => [perId.get(fromId), perId.get(toId)] as const)
-            .filter((p): p is readonly [Control, Control] => Boolean(p[0] && p[1]))
+      const perId = new Map([...controls, ...(klyper?.poster ?? [])].map((c) => [c.id, c]))
+      const medPoster = (liste: { fromId: string; toId: string }[]) =>
+        liste
+          .map(({ fromId, toId }) => [perId.get(fromId), perId.get(toId)] as const)
+          .filter((p): p is readonly [Control, Control] => Boolean(p[0] && p[1]))
+      const hovedpar = strekkPar
+        ? medPoster(strekkPar)
         : controls.slice(1).map((til, i) => [controls[i]!, til] as const)
+      // Strekkene til ekstrapostene kommer sist, som på arket.
+      const par = [...hovedpar, ...medPoster(klyper?.par ?? [])]
       const alleStrekk = par.map(([fra, til]) =>
         strekkbiter(
           positionOf(fra),
@@ -1321,21 +1379,12 @@ export const MapView = memo(function MapView({
         },
       })
       // Krysser løypa seg selv, kuttes det seneste strekket.
-      for (const biter of kuttKryssinger(alleStrekk, kryssluftKartMm(paatrykk))) {
+      for (const [nr, biter] of kuttKryssinger(alleStrekk, kryssluftKartMm(paatrykk)).entries()) {
+        const vanlig = nr >= hovedpar.length ? klypede : hele
         const pil = pilarm > 0 ? strekkpil(biter.map((b) => b.punkter), pilarm) : null
         if (pil) hele.push(linje(pil))
         for (const bit of biter) {
-          const feature: GeoJSON.Feature = {
-            type: 'Feature',
-            properties: {},
-            geometry: {
-              type: 'LineString',
-              coordinates: bit.punkter.map((p) =>
-                mmToSynth(p.x, p.y, mapData.crs),
-              ),
-            },
-          }
-          ;(bit.merket ? merkede : hele).push(feature)
+          ;(bit.merket ? merkede : vanlig).push(linje(bit.punkter))
         }
       }
     }
@@ -1345,6 +1394,7 @@ export const MapView = memo(function MapView({
       for (const [kilde, features] of [
         ['strekk', hele],
         ['merket-strekk', merkede],
+        ['klype-strekk', klypede],
       ] as const) {
         if (!settKildedata(map, kilde, { type: 'FeatureCollection', features })) {
           satt = false
@@ -1360,7 +1410,7 @@ export const MapView = memo(function MapView({
     return () => {
       map.off('load', apply)
     }
-  }, [controls, strekkPar, positionOf, showLegs, legs, mapData, paatrykk])
+  }, [controls, strekkPar, klyper, positionOf, showLegs, legs, mapData, paatrykk])
 
   // --- Hele kartet på skjermen ---
   useEffect(() => {
@@ -1747,7 +1797,7 @@ export const MapView = memo(function MapView({
     const tilKartMm = paatrykk.utskriftsmålestokk / paatrykk.kartmålestokk
     const zoom = map.getZoom()
     const flater = objekter.filter(
-      (o) => o.art === 'tekst' || o.art === 'bilde' || o.art === 'beskrivelse',
+      (o) => o.art === 'tekst' || o.art === 'bilde' || o.art === 'beskrivelse' || o.art === 'linjetekst',
     )
     const ønsket = new Set(flater.map((o) => o.id))
     for (const [id, marker] of markers) {
@@ -1764,13 +1814,13 @@ export const MapView = memo(function MapView({
             ? beskrivelse(o.kolonner ?? 1)
             : beskrivelse
           : undefined
-      const boks = objektboks(o, ark)
+      const boks = o.art === 'linjetekst' ? linjetekstIKartet(o, tilKartMm, tekstmakro)?.boks : objektboks(o, ark)
       if (!boks) continue
       const lngLat = mmToSynth(boks.x, boks.y, mapData.crs)
       let marker = markers.get(o.id)
       if (!marker) {
         const el = document.createElement('div')
-        el.className = 'kartobjekt'
+        el.className = o.art === 'linjetekst' ? 'kartobjekt linjetekst' : 'kartobjekt'
         el.addEventListener('click', (ev) => {
           ev.stopPropagation()
           handlers.current.onVelgObjekt?.(o.id, ev.shiftKey || ev.metaKey || ev.ctrlKey)
@@ -1796,12 +1846,14 @@ export const MapView = memo(function MapView({
         husket.tekstmakro === tekstmakro &&
         husket.tilKartMm === tilKartMm &&
         husket.b === boks.b &&
-        husket.h === boks.h
+        husket.h === boks.h &&
+        husket.x === boks.x &&
+        husket.y === boks.y
       ) {
         innhold = husket.html
       } else {
         innhold = objektHtml(o, boks, ark, tilKartMm, tekstmakro)
-        objInnholdRef.current.set(o, { ark, tekstmakro, tilKartMm, b: boks.b, h: boks.h, html: innhold })
+        objInnholdRef.current.set(o, { ark, tekstmakro, tilKartMm, x: boks.x, y: boks.y, b: boks.b, h: boks.h, html: innhold })
       }
       if (elInnholdRef.current.get(el) !== innhold) {
         elInnholdRef.current.set(el, innhold)
@@ -1872,17 +1924,18 @@ export const MapView = memo(function MapView({
     const luft = nummerLuft(skrift) + kartMm(normmål(paatrykk).strek, paatrykk) / 2
     const løypeGeo = showLegs
       ? løypeStrekkGeometri(
-          controls,
+          klyper ? [...controls, ...klyper.poster] : controls,
           legs,
           (kind) => strekkuttKartMm(kind, paatrykk),
           positionOf,
-          strekkPar,
+          klyper ? [...(strekkPar ?? parIRekken(controls.map((c) => c.id))), ...klyper.par] : strekkPar,
         )
       : null
-    const allePoster =
-      ekstraMål && !controls.some((c) => c.id === ekstraMål.id)
-        ? [...controls, ekstraMål]
-        : controls
+    const allePoster = [
+      ...controls,
+      ...(ekstraMål && !controls.some((c) => c.id === ekstraMål.id) ? [ekstraMål] : []),
+      ...(klyper?.poster ?? []),
+    ]
     const poster = allePoster.map((control) => ({
       id: control.id,
       ...positionOf(control),
@@ -1890,9 +1943,10 @@ export const MapView = memo(function MapView({
       label:
         kartbytteStartId && control.id === kartbytteStartId
           ? ''
-          : labelFor(control, sequence, statuses.get(control.id), etiketter),
+          : (klyper?.etiketter.get(control.id) ??
+            labelFor(control, sequence, statuses.get(control.id), etiketter)),
       naboer: løypeGeo?.naboer.get(control.id) ?? [],
-      skala: viserKode(control, sequence, etiketter) ? KODEANDEL : 1,
+      skala: !klyper?.etiketter.has(control.id) && viserKode(control, sequence, etiketter) ? KODEANDEL : 1,
     }))
     // Alle numrene plasseres samlet, så de holder seg unna hverandre, ringer og
     // forbindelsesstreker i løypa.
@@ -1909,6 +1963,7 @@ export const MapView = memo(function MapView({
     mørkekart,
     controls,
     ekstraMål,
+    klyper,
     kartbytteStartId,
     legs,
     strekkPar,
@@ -1936,9 +1991,11 @@ export const MapView = memo(function MapView({
     controls,
     positionOf,
     ekstraMål,
+    klyper,
     sequence,
     løypeklipp,
     kartbytteStartId,
+    dragstarter,
     etiketter,
     statuses,
     selectedId,
@@ -2194,6 +2251,38 @@ export const MapView = memo(function MapView({
     })
   }, [])
 
+  // --- Trådkorset på punktet et strøk flytter, se `sikte` ---
+  const sikteMarkerRef = useRef<Marker | null>(null)
+  const sikteX = sikte?.x
+  const sikteY = sikte?.y
+  useEffect(() => {
+    const map = mapRef.current
+    const el = containerRef.current
+    if (!map || !el || sikteX === undefined || sikteY === undefined) {
+      sikteMarkerRef.current?.remove()
+      sikteMarkerRef.current = null
+      el?.classList.remove('drar-punkt')
+      return
+    }
+    const lngLat = mmToSynth(sikteX, sikteY, mapData.crs)
+    if (!sikteMarkerRef.current) {
+      const m = document.createElement('div')
+      m.className = 'strøk-sikte'
+      m.innerHTML = sikteSvg()
+      sikteMarkerRef.current = new Marker({ element: m }).setLngLat(lngLat).addTo(map)
+    } else {
+      sikteMarkerRef.current.setLngLat(lngLat)
+    }
+    el.classList.add('drar-punkt')
+  }, [sikteX, sikteY, mapData])
+  useEffect(
+    () => () => {
+      sikteMarkerRef.current?.remove()
+      sikteMarkerRef.current = null
+    },
+    [mapData],
+  )
+
   // --- Håndtak: punkter som kan flyttes med fingeren ---
   //
   // Markøren sitter på selve punktet, men det eneste som tar imot trykk er
@@ -2232,8 +2321,11 @@ export const MapView = memo(function MapView({
           // Et trykk på en knott midt på en kant setter et punkt der den står,
           // som om den var dratt og sluppet på samme sted. Klikket som kommer
           // etter et drag, er ikke et trykk.
-          if (handle.stil !== 'mellom') return
           if (performance.now() - sluppet < 400) return
+          if (handle.stil !== 'mellom') {
+            handlers.current.onHandleTrykk?.(handle.id)
+            return
+          }
           const [x, y] = punkt()
           handlers.current.onHandleDrop?.(handle.id, x, y)
         })
@@ -2252,6 +2344,41 @@ export const MapView = memo(function MapView({
           const sann = sannFraPost(nå.anker.punkt, { x, y }, skala)
           return [sann.x, sann.y]
         }
+        // Med mus går draget gjennom `ringdrag`, som en post i ringen: Esc
+        // avbryter, pekeren skjules og trådkorset på punktet viser hvor det
+        // havner (`.drar-punkt` i stilarket). En kant av arbeidsområdet
+        // gripes i knotten på kanten, ikke i et punkt, og dras som før.
+        // Berøring dras av MapLibre, med knotten under fingeren.
+        el.addEventListener('pointerdown', (ev) => {
+          if (ev.pointerType !== 'mouse' || ev.button !== 0 || handle.stil === 'kropp') return
+          // Uten dette starter også MapLibres eget drag av markøren og av kartet.
+          ev.preventDefault()
+          ev.stopPropagation()
+          const nå = håndtaksdataRef.current.get(handle.id) ?? handle
+          const skala = nå.anker
+            ? ringVisningsskala(nå.anker.kind, paatrykkRef.current, map.getZoom())
+            : 1
+          ringdrag(
+            map,
+            el,
+            ev,
+            handle.id,
+            nå.point,
+            'drar',
+            () => {
+              sluppet = performance.now()
+            },
+            skala,
+            {
+              finjuster: false,
+              drar: (på) => {
+                knottDras.current = på
+                containerRef.current?.classList.toggle('drar-punkt', på)
+                if (!på) spreKnotter()
+              },
+            },
+          )
+        })
         marker.on('dragstart', () => {
           knottDras.current = true
         })
@@ -2308,6 +2435,8 @@ export const MapView = memo(function MapView({
 
   // --- Loggsporene og avspillingen ---
   useSporlag(mapRef, følgZoomRef, { spor, avspilling, mapData })
+  useMinuttall(mapRef, avspilling ? undefined : spor, mapData)
+  useStemplingsmerker(mapRef, stemplingsmerker, mapData)
 
   // Slås målestokken på, er elementene nye og må fylles før kartet rører seg.
   useEffect(() => {
@@ -2705,7 +2834,11 @@ function buildStyle(
       source: 'objekt-flater',
       // Det hvite rundt en korridor er svakere her enn på arket, så kartet
       // under synes mens korridoren legges.
-      paint: { 'fill-color': '#ffffff', 'fill-opacity': ['case', ['boolean', ['get', 'svak'], false], 0.82, 1] },
+      // En fylt flate har sin egen farge.
+      paint: {
+        'fill-color': ['coalesce', ['get', 'farge'], '#ffffff'],
+        'fill-opacity': ['case', ['boolean', ['get', 'svak'], false], 0.82, 1],
+      },
     },
     {
       id: 'skisse-flater',
@@ -2775,6 +2908,22 @@ function buildStyle(
       },
       // Butte ender: med runde ender ville hver strek i stiplinga blitt en halv
       // linjebredde lengre i hver ende, og mønsteret tettet seg igjen.
+      layout: { 'line-cap': 'butt', 'line-join': 'round' },
+    },
+    // Strekkene til ekstrapostene i klype-O: stiplet kortere enn merket løype.
+    {
+      id: 'klype-strekk',
+      type: 'line',
+      source: 'klype-strekk',
+      paint: {
+        'line-color': '#b0009e',
+        'line-width': normMmSomLinjebredde(normmål(paatrykk).strek, paatrykk),
+        'line-opacity': 0.9,
+        'line-dasharray': [
+          KLYPESTREK_MM / normmål(paatrykk).strek,
+          KLYPEMELLOMROM_MM / normmål(paatrykk).strek,
+        ],
+      },
       layout: { 'line-cap': 'butt', 'line-join': 'round' },
     },
     {
@@ -2869,7 +3018,7 @@ function buildStyle(
       // skille seg tydelig fra kartet, men kartet under skal kunne leses.
       paint: {
         'line-color': ['case', ['==', ['get', 'hode'], true], SPORKANT, '#ffffff'],
-        'line-width': ['case', ['==', ['get', 'hode'], true], SPOR_BREDDE + 3, 5],
+        'line-width': ['case', ['==', ['get', 'hode'], true], SPOR_BREDDE + 3, ['==', ['get', 'fart'], true], 7, 5],
         'line-opacity': ['case', ['==', ['get', 'hode'], true], SPORKANT_OPASITET, 0.7],
       },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -2881,7 +3030,7 @@ function buildStyle(
       filter: ['==', ['geometry-type'], 'LineString'],
       paint: {
         'line-color': ['get', 'farge'],
-        'line-width': ['case', ['==', ['get', 'hode'], true], SPOR_BREDDE, 3],
+        'line-width': ['case', ['==', ['get', 'hode'], true], SPOR_BREDDE, ['==', ['get', 'fart'], true], 4.5, 3],
         'line-opacity': ['case', ['==', ['get', 'hode'], true], SPOR_OPASITET, 0.85],
       },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -3016,6 +3165,10 @@ function buildStyle(
         type: 'geojson',
         data: { type: 'FeatureCollection', features: [] },
       },
+      'klype-strekk': {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      },
       piler: {
         type: 'geojson',
         data: { type: 'FeatureCollection', features: [] },
@@ -3104,6 +3257,9 @@ function byggNordlinjeGeoJson(
   return ut
 }
 
+/** Omrisset av et område med eget kartinnhold i kartet: blått, så det ikke blandes med løypa. */
+const FILTEROMRÅDEFARGE = '#1d6fd6'
+
 function byggObjektGeoJson(
   liste: readonly Kartobjekt[],
   crs: OcadMapResult['crs'],
@@ -3171,10 +3327,36 @@ function byggObjektGeoJson(
   }
   for (const o of iRekke) {
     if (o.art === 'korridor') continue
+    if (o.art === 'flate') {
+      if (o.punkter.length < 3) continue
+      flater.push({
+        type: 'Feature',
+        properties: { farge: objektfarge(o.farge) },
+        geometry: { type: 'Polygon', coordinates: [[...o.punkter, o.punkter[0]!].map(tilKart)] },
+      })
+      continue
+    }
+    // Et område med eget kartinnhold: bare omrisset, stiplet i blått, så det
+    // synes hvor kartinnholdet byttes. Selve kartet inni ser man i
+    // forhåndsvisningen; her er det vanlig kart, så man ser hva man legger.
+    if (o.art === 'filterområde') {
+      if (o.punkter.length < 3) continue
+      for (const bit of stiplet([...o.punkter, o.punkter[0]!], 2.5 * tilKartMm, 1.2 * tilKartMm)) {
+        if (bit.length < 2) continue
+        linjer.push({
+          type: 'Feature',
+          properties: { bredde: 0.4 * normPerMm, farge: FILTEROMRÅDEFARGE },
+          geometry: { type: 'LineString', coordinates: bit.map(tilKart) },
+        })
+      }
+      continue
+    }
     if (o.art === 'whiteout' && o.punkter.length >= 3) {
       flater.push({
         type: 'Feature',
-        properties: {},
+        // Det hvite rundt en maske tegnet med kurver er svakere her enn på
+        // arket, som rundt en korridor, så man ser hva den kan utvides med.
+        properties: o.kurve && !o.kartform ? { svak: true } : {},
         geometry: {
           type: 'Polygon',
           coordinates: hvitfeltRinger(o.punkter).map((r) => [...r, r[0]!].map(tilKart)),
@@ -3293,6 +3475,53 @@ function objektboks(
   }
 }
 
+/**
+ * Tekst langs linje i kartet: bokstavene som på arket (lib/linjetekst.ts),
+ * og boksen rundt dem som elementet står i.
+ */
+function linjetekstIKartet(
+  o: Kartobjekt,
+  tilKartMm: number,
+  tekstmakro?: (tekst: string) => string,
+): { glyfer: Glyf[]; størrelse: number; boks: { x: number; y: number; b: number; h: number } } | null {
+  const tekst = (tekstmakro ? tekstmakro(o.tekst ?? '') : (o.tekst ?? '')).replace(/\s*\r?\n\s*/g, ' ')
+  const størrelse = linjetekststørrelse(o, tilKartMm)
+  const fet = Boolean(o.skrift?.fet)
+  const glyfer = glyferLangsLinje(o.punkter, tekst, størrelse, {
+    fet,
+    navn: o.skrift?.navn,
+    ...(o.juster ? { juster: o.juster } : {}),
+    ...(o.kantet ? { kantet: true } : {}),
+  })
+  const hjørner = linjetekstboks(glyfer, størrelse, fet, o.skrift?.navn)
+  if (!hjørner) return null
+  const [a, b] = hjørner
+  return { glyfer, størrelse, boks: { x: a.x, y: a.y, b: b.x - a.x, h: a.y - b.y } }
+}
+
+function linjetekstHtml(o: Kartobjekt, tilKartMm: number, tekstmakro?: (tekst: string) => string): string {
+  const g = linjetekstIKartet(o, tilKartMm, tekstmakro)
+  if (!g) return ''
+  const { glyfer, størrelse, boks } = g
+  // Ti enheter per millimeter, som vanlig tekst; y nedover i SVG.
+  const bokstaver = glyfer
+    .map((t) => {
+      const x = ((t.x - boks.x) * 10).toFixed(1)
+      const y = ((boks.y - t.y) * 10).toFixed(1)
+      const grader = ((-t.vinkel * 180) / Math.PI).toFixed(2)
+      const d = skriftSvg(t.tegn, o.skrift, { x: 0, y: 0, størrelse: størrelse * 10 })
+      if (d !== null) return `<path transform="translate(${x} ${y}) rotate(${grader})" d="${d}"/>`
+      return `<text transform="translate(${x} ${y}) rotate(${grader})">${escapeHtml(t.tegn)}</text>`
+    })
+    .join('')
+  return (
+    `<svg width="100%" height="100%" style="display:block" viewBox="0 0 ${(boks.b * 10).toFixed(1)} ${(boks.h * 10).toFixed(1)}" overflow="visible">` +
+    `<g font-size="${(størrelse * 10).toFixed(1)}" font-family="${escapeHtml(o.skrift?.navn ?? 'Arial')}, Arial, sans-serif" ` +
+    `font-weight="${o.skrift?.fet ? 700 : 400}" font-style="${o.skrift?.kursiv ? 'italic' : 'normal'}" ` +
+    `fill="${objektfarge(o.farge)}">${bokstaver}</g></svg>`
+  )
+}
+
 function objektHtml(
   o: Kartobjekt,
   boks: { b: number; h: number },
@@ -3301,26 +3530,25 @@ function objektHtml(
   tekstmakro?: (tekst: string) => string,
 ): string {
   const fyll = 'width="100%" height="100%" style="display:block"'
+  if (o.art === 'linjetekst') return linjetekstHtml(o, tilKartMm, tekstmakro)
   if (o.art === 'beskrivelse') {
     return ark ? ark.svg.replace('<svg ', `<svg ${fyll} `) : ''
   }
-  if (o.art === 'bilde' && o.godkjenningsmerke) {
-    const merke = finnMerke(o.godkjenningsmerke)
-    if (merke) {
-      // Som på arket: året fra Kartopplysninger. Er kartet ikke merket som
-      // godkjent, kommer merket ikke på arket; her står det svakt, så det
-      // fortsatt kan velges og flyttes.
-      const godkjent = tekstmakro ? tekstmakro('$(MapApproved)') !== '' : true
-      const år = tekstmakro ? tekstmakro('$(MapApprovedYear)') : ''
-      const tittel = godkjent ? '' : ' title="Kommer ikke på arket: kartet er ikke merket som godkjent i Kartopplysninger"'
-      return `<img alt=""${tittel} draggable="false" src="data:image/svg+xml;base64,${svgData(merkeSvg(merke, år))}" style="width:100%;height:100%;display:block${godkjent ? '' : ';opacity:0.3'}"/>`
-    }
+  let bildestil = ''
+  let bildetittel = ''
+  if (o.art === 'bilde' && o.godkjenningsmerke && tekstmakro && tekstmakro('$(MapApproved)') === '') {
+    // Er kartet ikke merket som godkjent, kommer merket ikke på arket; her
+    // står det svakt, så det fortsatt kan velges og flyttes.
+    bildestil = ';opacity:0.3'
+    bildetittel = ' title="Kommer ikke på arket: kartet er ikke merket som godkjent i Kartopplysninger"'
   }
   if (o.art === 'bilde') {
     if (!o.bilde) return ''
-    const tryggBase64 = o.bilde.data.replace(/[^A-Za-z0-9+/=]/g, '')
+    // Et godkjenningsmerke får året fra Kartopplysninger, som på arket.
+    const data = o.godkjenningsmerke ? merkeMedÅr(o.bilde.data, tekstmakro?.('$(MapApprovedYear)') ?? '') : o.bilde.data
+    const tryggBase64 = data.replace(/[^A-Za-z0-9+/=]/g, '')
     if (!tryggBase64) return ''
-    return `<img alt="" draggable="false" src="data:${bildetype(o.bilde.format)};base64,${tryggBase64}" style="width:100%;height:100%;display:block"/>`
+    return `<img alt=""${bildetittel} draggable="false" src="data:${bildetype(o.bilde.format)};base64,${tryggBase64}" style="width:100%;height:100%;display:block${bildestil}"/>`
   }
   // Tekst: ti enheter per millimeter, så skriftstørrelsen kan settes i de
   // samme målene som boksen.
@@ -3328,35 +3556,36 @@ function objektHtml(
   const linjer = vistTekst.split(/\r?\n/)
   const b = boks.b * 10
   const h = boks.h * 10
-  const lengst = Math.max(1, ...linjer.map((l) => l.length))
-  // Sifferhøyden er omtrent 0,72 av skriftstørrelsen. Uten oppgitt høyde
-  // fylles boksen, slik eldre Purple Pen-filer er ment.
-  const størrelse = o.skrift?.høyde
-    ? tekstIBoksen((o.skrift.høyde * tilKartMm * 10) / 0.72, h, linjer.length, o.tekst ?? '')
-    : Math.min(h / linjer.length / 1.2, b / (lengst * 0.58))
-  const rader = linjer
-    .map(
-      (l, i) =>
-        `<tspan x="0" y="${(størrelse * (0.85 + i * 1.2)).toFixed(1)}">${escapeHtml(l)}</tspan>`,
-    )
+  // Samme oppsett som på arket (lib/tekstoppsett.ts).
+  const oppsett = tekstoppsett(o, { bredde: b, høyde: h }, tilKartMm * 10, linjer)
+  const { størrelse } = oppsett
+  const farge = objektfarge(o.farge)
+  const innebygd = erInnebygd(o.skrift?.navn)
+  const rader = oppsett.linjer
+    .map((l, i) => {
+      const y = oppsett.grunnlinje + i * oppsett.linjeavstand
+      return innebygd
+        ? `<path d="${skriftSvg(l.tekst, o.skrift, { x: l.x, y, størrelse })}" fill="${farge}"/>`
+        : `<tspan x="${l.x.toFixed(1)}" y="${y.toFixed(1)}">${escapeHtml(l.tekst)}</tspan>`
+    })
     .join('')
   // Hvit bunn, regnet ut på samme måte som i PDF-en (lib/trykk/loypeTegner.ts).
-  const vidde = o.hvitBunn
-    ? Math.max(0, ...linjer.map((l) => tekstbredde(l, Boolean(o.skrift?.fet)))) * størrelse
-    : 0
+  const synlige = o.hvitBunn ? oppsett.linjer.filter((l) => l.bredde > 0) : []
   const luft = 0.8 * tilKartMm * 10
+  const venstre = Math.min(...synlige.map((l) => l.x))
   const bunn =
-    vidde > 0
-      ? `<rect x="${(-luft).toFixed(1)}" y="${(størrelse * 0.05 - luft).toFixed(1)}" ` +
-        `width="${(vidde + 2 * luft).toFixed(1)}" ` +
+    synlige.length > 0
+      ? `<rect x="${(venstre - luft).toFixed(1)}" y="${(oppsett.grunnlinje - størrelse * 0.8 - luft).toFixed(1)}" ` +
+        `width="${(Math.max(...synlige.map((l) => l.x + l.bredde)) - venstre + 2 * luft).toFixed(1)}" ` +
         `height="${(størrelse * ((linjer.length - 1) * 1.2 + 1.05) + 2 * luft).toFixed(1)}" fill="#fff"/>`
       : ''
+  const svg = `<svg ${fyll} viewBox="0 0 ${b.toFixed(1)} ${h.toFixed(1)}" preserveAspectRatio="xMinYMin meet" overflow="visible">${bunn}`
+  if (innebygd) return `${svg}${rader}</svg>`
   return (
-    `<svg ${fyll} viewBox="0 0 ${b.toFixed(1)} ${h.toFixed(1)}" preserveAspectRatio="xMinYMin meet" overflow="visible">` +
-    bunn +
+    svg +
     `<text font-size="${størrelse.toFixed(1)}" font-family="${escapeHtml(o.skrift?.navn ?? 'Arial')}, Arial, sans-serif" ` +
     `font-weight="${o.skrift?.fet ? 700 : 400}" font-style="${o.skrift?.kursiv ? 'italic' : 'normal'}" ` +
-    `fill="${objektfarge(o.farge)}">${rader}</text></svg>`
+    `fill="${farge}">${rader}</text></svg>`
   )
 }
 

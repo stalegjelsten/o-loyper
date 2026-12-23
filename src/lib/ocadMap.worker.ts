@@ -11,7 +11,7 @@ import { mapCrsFraOcad } from './ocadGeoref'
 import { clipFeatures } from './clipGeoJson'
 import { leggUtKartstreker } from './kartstreker'
 import { rettDobbeltlinjer } from './dobbeltlinjer'
-import { fjernUsynligePrikker } from './usynligePrikker'
+import { fjernUsynligePrikker, rettRinger } from './usynligePrikker'
 import type { PrikkSymbol } from './usynligePrikker'
 import type { DobbeltlinjeFarge, DobbeltlinjeSymbol } from './dobbeltlinjer'
 import { flatemønsterlag, leggUtFlatemønstre } from './kartflater'
@@ -317,6 +317,9 @@ self.onmessage = async (
     // Prikker uten størrelse — som de to ved avlang punkthøyde — tegnes ikke
     // i OCAD. Se usynligePrikker.ts.
     fjernUsynligePrikker(style, ocad.symbols as unknown as PrikkSymbol[])
+    // Ringene (trær, punkthøyder …) med streken innenfor diameteren og
+    // skalert med målestokken, som i OCAD. Se usynligePrikker.ts.
+    rettRinger(style, ocad.symbols as unknown as PrikkSymbol[], ocad.getCrs().scale / 15000)
     // Veiene og de andre dobbeltlinjene får hovedlinja si tilbake, og kantene
     // der OCAD setter dem. Se dobbeltlinjer.ts.
     rettDobbeltlinjer(

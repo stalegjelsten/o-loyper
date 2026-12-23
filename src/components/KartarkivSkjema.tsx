@@ -4,6 +4,8 @@ import {
   type Arkivkart,
   arkivfelt,
   type Arkivnorm,
+  egetKlubbnavn,
+  erEgenKlubb,
   kanVæreUtsnittAv,
   KARTSLAG,
   kartslag,
@@ -18,6 +20,7 @@ import { Kartarbeidsliste } from './KartinfoDialog'
 import { useKlubbensFarger } from '../lib/klubbensFarger'
 import { medKart } from '../lib/klubbfarger'
 import { type Grunneier, rensGrunneiere } from '../lib/grunneiere'
+import { useKlubbprofil } from '../lib/klubbprofil'
 
 /**
  * Alt som står om et kart i kartarkivet og skrives inn av administratoren, i
@@ -35,6 +38,9 @@ export interface Opplysninger {
   /** Kartopplysningene som følger med inn i løpet, uten valget for arket (`utenArkvalg`). */
   kartinfo: Kartinfo
   utsnittAv: string | null
+  /** En annen klubb eier kartet. Krysses av når karteieren ikke er klubben selv. */
+  annenEier: boolean
+  /** Vi har en bruksavtale med eieren. Gjelder bare når `annenEier`. */
   bruksavtale: boolean
   /** Klubbens fargeoppsett som er anbefalt for kartet, se `lib/klubbfarger.ts`. */
   fargeoppsett: string[]
@@ -52,6 +58,7 @@ export function opplysningerFor(k: Arkivkart): Opplysninger {
     normAnnet: k.normAnnet,
     kartinfo: utenArkvalg(k.kartinfo) ?? {},
     utsnittAv: k.utsnittAv,
+    annenEier: k.annenEier,
     bruksavtale: k.bruksavtale,
     fargeoppsett: k.fargeoppsett ?? [],
     grunneiere: k.grunneiere ?? [],
@@ -69,7 +76,8 @@ export function lagringsform(o: Opplysninger) {
     normAnnet: o.norm === 'annet' ? o.normAnnet.trim() : '',
     kartinfo: utenArkvalg(rensKartinfo(o.kartinfo)),
     utsnittAv: o.utsnittAv,
-    bruksavtale: o.bruksavtale,
+    annenEier: o.annenEier,
+    bruksavtale: o.annenEier && o.bruksavtale,
     fargeoppsett: [...o.fargeoppsett].sort(),
     grunneiere: rensGrunneiere(o.grunneiere),
   }
@@ -113,6 +121,7 @@ export function Opplysningsskjema({
   etterEierskap?: ReactNode
 }) {
   const info = verdier.kartinfo
+  const profil = useKlubbprofil()
   const settInfo = (felt: Partial<Kartinfo>) =>
     onEndre({ ...verdier, kartinfo: { ...info, ...felt } })
   const felt = skjemafelt(verdier)
@@ -168,10 +177,28 @@ export function Opplysningsskjema({
           onNormAnnet={(normAnnet) => onEndre({ ...verdier, normAnnet })}
         />
         {normknapper}
-        {tekstfelt('Karteier', 'Karteier', info.karteier ?? '', (karteier) => settInfo({ karteier }), {
-          placeholder: 'f.eks. Heimby OK',
-          må: true,
-        })}
+        {tekstfelt(
+          'Karteier',
+          'Karteier',
+          info.karteier ?? '',
+          (karteier) => {
+            // Er eieren en annen enn klubben selv, er det en annen klubbs kart.
+            const egen = erEgenKlubb(karteier, profil)
+            onEndre({
+              ...verdier,
+              kartinfo: { ...info, karteier },
+              annenEier: egen === null ? verdier.annenEier : !egen,
+            })
+          },
+          { placeholder: egetKlubbnavn(profil) ?? 'f.eks. Heimby OK', må: true },
+        )}
+        <Eierskap
+          annenEier={verdier.annenEier}
+          bruksavtale={verdier.bruksavtale}
+          disabled={disabled}
+          onAnnenEier={(annenEier) => onEndre({ ...verdier, annenEier })}
+          onBruksavtale={(bruksavtale) => onEndre({ ...verdier, bruksavtale })}
+        />
         <div className="kartarkiv-to">
           {tekstfelt(
             'Ekvidistanse',
@@ -251,19 +278,17 @@ export function Opplysningsskjema({
 
       <section className="kartarkiv-bolk">
         <h4>Eierskap og merknader</h4>
-        <UtsnittOgAvtale
+        <Utsnittvelger
           id={id}
           kart={kart}
           forKart={forKart}
           utsnittAv={verdier.utsnittAv}
-          bruksavtale={verdier.bruksavtale}
           disabled={disabled}
           onUtsnitt={(utsnittAv) => onEndre({ ...verdier, utsnittAv })}
-          onBruksavtale={(bruksavtale) => onEndre({ ...verdier, bruksavtale })}
         />
         <div className="felt">
           <label htmlFor={`${id}-merknader`}>
-            {verdier.bruksavtale ? 'Merknader om avtalen og kartet' : 'Merknader'}
+            {verdier.annenEier && verdier.bruksavtale ? 'Merknader om avtalen og kartet' : 'Merknader'}
           </label>
           <textarea
             id={`${id}-merknader`}
@@ -271,9 +296,11 @@ export function Opplysningsskjema({
             maxLength={MAKS_MERKNADER}
             disabled={disabled}
             placeholder={
-              verdier.bruksavtale
-                ? 'Hvilken klubb, kontaktperson, hva avtalen tillater, hvor lenge den gjelder …'
-                : 'Kontaktperson, hva som er nytt i kartet …'
+              verdier.annenEier && verdier.bruksavtale
+                ? 'Kontaktperson, vilkårene i avtalen (hva vi kan bruke kartet til), hvor lenge den gjelder …'
+                : verdier.annenEier
+                  ? 'Kontaktperson hos eieren, hva vi har lov til uten avtale …'
+                  : 'Kontaktperson, hva som er nytt i kartet …'
             }
             value={verdier.merknader}
             onChange={(e) => onEndre({ ...verdier, merknader: e.target.value })}
@@ -425,59 +452,93 @@ function Normvelger({
 }
 
 /**
- * «Utsnitt av» (et større kart i arkivet) og bruksavtalen. Bare kartene det
- * kan være et utsnitt av, står i lista (`kanVæreUtsnittAv`).
+ * Hvem som eier kartet: en annen klubb (krysset av av seg selv når
+ * karteieren ikke er klubben selv, se `erEgenKlubb`), og om vi da har en
+ * bruksavtale med den. Vilkårene står i merknadene.
  */
-function UtsnittOgAvtale({
+function Eierskap({
+  annenEier,
+  bruksavtale,
+  disabled,
+  onAnnenEier,
+  onBruksavtale,
+}: {
+  annenEier: boolean
+  bruksavtale: boolean
+  disabled: boolean
+  onAnnenEier: (på: boolean) => void
+  onBruksavtale: (på: boolean) => void
+}) {
+  return (
+    <div className="kartarkiv-eierskap">
+      <label className="avkryss">
+        <input
+          type="checkbox"
+          checked={annenEier}
+          disabled={disabled}
+          onChange={(e) => onAnnenEier(e.target.checked)}
+        />
+        <span>
+          En annen klubb eier kartet
+          <small>Står bare framme bak «Andre klubbers kart».</small>
+        </span>
+      </label>
+      {annenEier && (
+        <label className="avkryss kartarkiv-avtale">
+          <input
+            type="checkbox"
+            checked={bruksavtale}
+            disabled={disabled}
+            onChange={(e) => onBruksavtale(e.target.checked)}
+          />
+          <span>
+            Vi har en bruksavtale for kartet
+            <small>Vilkårene skrives i merknadene under «Eierskap og merknader».</small>
+          </span>
+        </label>
+      )}
+    </div>
+  )
+}
+
+/**
+ * «Utsnitt av» (et større kart i arkivet). Bare kartene det kan være et
+ * utsnitt av, står i lista (`kanVæreUtsnittAv`).
+ */
+function Utsnittvelger({
   id,
   kart,
   forKart = null,
   utsnittAv,
-  bruksavtale,
   disabled,
   onUtsnitt,
-  onBruksavtale,
 }: {
   id: string
   kart: Arkivkart[]
   forKart?: string | null
   utsnittAv: string | null
-  bruksavtale: boolean
   disabled: boolean
   onUtsnitt: (id: string | null) => void
-  onBruksavtale: (på: boolean) => void
 }) {
   const mulige = kart.filter((k) => kanVæreUtsnittAv(forKart, k.id, kart))
+  if (mulige.length === 0 && !utsnittAv) return null
   return (
-    <>
-      {(mulige.length > 0 || utsnittAv) && (
-        <div className="felt">
-          <label htmlFor={`${id}-utsnitt`}>Utsnitt av et større kart</label>
-          <select
-            id={`${id}-utsnitt`}
-            value={utsnittAv ?? ''}
-            disabled={disabled}
-            onChange={(e) => onUtsnitt(e.target.value || null)}
-          >
-            <option value="">Nei, et kart for seg</option>
-            {mulige.map((k) => (
-              <option key={k.id} value={k.id}>
-                {k.navn}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-      <label className="avkryss">
-        <input
-          type="checkbox"
-          checked={bruksavtale}
-          disabled={disabled}
-          onChange={(e) => onBruksavtale(e.target.checked)}
-        />
-        Eid av en annen klubb, brukes etter bruksavtale
-      </label>
-    </>
+    <div className="felt">
+      <label htmlFor={`${id}-utsnitt`}>Utsnitt av et større kart</label>
+      <select
+        id={`${id}-utsnitt`}
+        value={utsnittAv ?? ''}
+        disabled={disabled}
+        onChange={(e) => onUtsnitt(e.target.value || null)}
+      >
+        <option value="">Nei, et kart for seg</option>
+        {mulige.map((k) => (
+          <option key={k.id} value={k.id}>
+            {k.navn}
+          </option>
+        ))}
+      </select>
+    </div>
   )
 }
 

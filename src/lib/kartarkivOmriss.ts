@@ -55,12 +55,19 @@ export type Omrissvar =
       /** Normen fila trolig følger (`normFraFil`), eller `null`. */
       norm: Arkivnorm | null
     }
-  | { feil: string }
+  | {
+      feil: string
+      /**
+       * Satt når kartet bare mangler georeferering: det kan da legges inn
+       * likevel, og georefereres i kartarkivet (`lib/kartarkivGeoref.ts`).
+       */
+      ugeoreferert?: { målestokk: number | null; norm: Arkivnorm | null }
+    }
 
 /**
- * Leser kartfila og finner omrisset, eller sier hvorfor kartet ikke kan tas
- * inn i arkivet: ikke georeferert, ukjent koordinatsystem, eller et omriss som
- * ikke kan stemme.
+ * Leser kartfila og finner omrisset, eller sier hvorfor kartet ikke kan gis
+ * til andre i arkivet: ikke georeferert, ukjent koordinatsystem, eller et
+ * omriss som ikke kan stemme.
  */
 export async function finnOmriss(buffer: ArrayBuffer): Promise<Omrissvar> {
   const kart =
@@ -68,8 +75,10 @@ export async function finnOmriss(buffer: ArrayBuffer): Promise<Omrissvar> {
       ? await loadOmapMap(buffer.slice(0))
       : await loadOcadMap(buffer.slice(0))
   if (!kart.crs.code) {
+    const målestokk = lesMålestokk(kart.crs.scale)
     return {
-      feil: 'Kartet er ikke georeferert. Georeferer det i OCAD (Kart → Georeferering), og prøv igjen.',
+      feil: 'Kartet er ikke georeferert.',
+      ugeoreferert: { målestokk, norm: normFraFil(målestokk, kart.indeks?.isom2000 ?? false) },
     }
   }
   const rektangel = omrissFraUtstrekning(kart.bounds, kart.crs)

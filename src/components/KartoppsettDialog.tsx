@@ -22,7 +22,8 @@ import {
   slettMittOppsett,
 } from '../lib/kartoppsettBibliotek'
 import { objektfarge } from '../lib/layoutverktoy'
-import { tekstbredde } from '../lib/trykk/tekstbredde'
+import { tekstoppsett } from '../lib/tekstoppsett'
+import { skriftSvg } from '../lib/trykk/skrifter'
 import { lastNedFil } from '../lib/eksport'
 import { parsePpen } from '../lib/ppen'
 import type { EventData, Kartobjekt } from '../lib/types'
@@ -342,7 +343,7 @@ function eksempel(tekst: string): string {
     .replace(/\$\(CutLength(?::[^()]*)?\)/g, '3,8')
     .replace(/\$\(CourseClimb\)/g, '180')
     .replace(/\$\(PrintScale\)/g, '1:10 000')
-    .replace(/\$\(EventTitle\)/g, 'Arrangement')
+    .replace(/\$\(EventTitle\)/g, 'Klubbmesterskap')
     .replace(/\$\(EventDate\)/g, '12. september 2026')
     .replace(/\$\(ClassList\)/g, 'H21, D21')
     .replace(/\$\(MapInfo\)/g, 'Kartnavn · Utgitt 2019, revidert 2024 · Ekvidistanse 5 m · Karteier: Klubben')
@@ -350,6 +351,8 @@ function eksempel(tekst: string): string {
       /\$\(MapBlock\)/g,
       'Kartnavn\nMålestokk 1:10 000 · Ekvidistanse 5 m\nUtgitt 2019 av Klubben, revidert 2024',
     )
+    .replace(/\$\(MapScale\)/g, '1:10 000 · Ekv. 5 m')
+    .replace(/\$\(MapFooter\)/g, 'Utgitt 2019 av Klubben, revidert 2024')
     .replace(/\$\(MapName\)/g, 'Kartnavn')
     .replace(/\$\(MapPublished\)/g, '2019')
     .replace(/\$\(MapRevised\)/g, '2024')
@@ -443,35 +446,44 @@ function Forhåndsvisning({ oppsett, ramme }: { oppsett: Kartoppsett; ramme: Ark
           case 'tekst': {
             if (!boks) return null
             const linjer = eksempel(o.tekst ?? '').split('\n')
-            const størrelse = o.skrift?.høyde ? o.skrift.høyde / 0.72 : boks.h / linjer.length / 1.2
-            const tekst = (
-              <text
-                key={i}
-                x={boks.x}
-                y={boks.y + størrelse * 0.9}
-                fontSize={størrelse}
-                fill={farge}
-                fontWeight={o.skrift?.fet ? 'bold' : 'normal'}
-                fontFamily="Helvetica, Arial, sans-serif"
-              >
-                {linjer[0]}
-              </text>
-            )
-            if (!o.hvitBunn || !linjer[0]) return tekst
-            const vidde = tekstbredde(linjer[0], Boolean(o.skrift?.fet)) * størrelse
+            const oppsett = tekstoppsett(o, { bredde: boks.w, høyde: boks.h }, 1, linjer)
+            const { størrelse } = oppsett
+            const synlige = oppsett.linjer.filter((l) => l.bredde > 0)
+            const venstre = Math.min(...synlige.map((l) => l.x))
             return (
               <g key={i}>
-                <rect
-                  x={boks.x - 0.8}
-                  y={boks.y + størrelse * 0.05 - 0.8}
-                  width={vidde + 1.6}
-                  height={størrelse * 1.05 + 1.6}
-                  fill="#fff"
-                />
-                {tekst}
+                {o.hvitBunn && synlige.length > 0 && (
+                  <rect
+                    x={boks.x + venstre - 0.8}
+                    y={boks.y + oppsett.grunnlinje - størrelse * 0.8 - 0.8}
+                    width={Math.max(...synlige.map((l) => l.x + l.bredde)) - venstre + 1.6}
+                    height={størrelse * ((linjer.length - 1) * 1.2 + 1.05) + 1.6}
+                    fill="#fff"
+                  />
+                )}
+                {oppsett.linjer.map((l, j) => {
+                  const plass = { x: boks.x + l.x, y: boks.y + oppsett.grunnlinje + j * oppsett.linjeavstand }
+                  const d = skriftSvg(l.tekst, o.skrift, { ...plass, størrelse })
+                  return d !== null ? (
+                    <path key={j} d={d} fill={farge} />
+                  ) : (
+                    <text
+                      key={j}
+                      {...plass}
+                      fontSize={størrelse}
+                      fill={farge}
+                      fontWeight={o.skrift?.fet ? 'bold' : 'normal'}
+                      fontFamily="Helvetica, Arial, sans-serif"
+                    >
+                      {l.tekst}
+                    </text>
+                  )
+                })}
               </g>
             )
           }
+          case 'flate':
+            return <polygon key={i} points={p.map((q) => `${q.x},${q.y}`).join(' ')} fill={farge} />
           case 'beskrivelse': {
             if (!a) return null
             const rute = o.rute ?? 6

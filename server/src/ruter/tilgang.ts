@@ -280,6 +280,33 @@ export function tilgangsruter(k: Rutekontekst) {
     send(res, 200, oversikt(admin.id))
   })
 
+  /**
+   * Eieren sletter arrangementet fra serveren: som når en administrator gjør
+   * det, legges det i papirkurven, der en administrator kan gjenopprette det
+   * i `PAPIRKURV_DAGER`. Bare for en bruker: med det felles passordet er alle
+   * eiere, og ingen administrator kan hente det tilbake.
+   */
+  lukket('DELETE', '/api/events/:kode', ({ req, res, params }) => {
+    const { hvem } = spørrer(req)
+    if (hvem.slag !== 'bruker') {
+      throw new HttpFeil(
+        403,
+        'Med det felles passordet kan et arrangement ikke slettes fra serveren.',
+        'ikke-bruker',
+      )
+    }
+    const id = krevId(params.kode)
+    const tittel = adgang.brukere.arrangementstittel(id)
+    if (tittel === null || !store.leggIPapirkurven(id, hvem.bruker.navn)) {
+      throw new HttpFeil(404, 'Fant ikke arrangementet.', 'ukjent-arrangement')
+    }
+    console.info(
+      `[server] ${hvem.bruker.navn} (${hvem.bruker.id}) slettet arrangementet «${tittel}» (${id}) fra serveren`,
+    )
+    oppsett.varsleArrangement?.('slettet', id)
+    send(res, 200, { slettet: true })
+  })
+
   /** Tar arrangementet ut av papirkurven, slik det var. */
   lukket('POST', '/api/arrangementer/:id/gjenopprett', ({ req, res, params }) => {
     const admin = administrator(req)

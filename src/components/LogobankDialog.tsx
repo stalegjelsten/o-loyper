@@ -11,9 +11,8 @@ import {
   type Logo,
 } from '../lib/logobank'
 import type { Kartobjekt } from '../lib/types'
-import { GODKJENNINGSMERKER, merkeforhold, merkeSvg } from '../lib/godkjenningsmerke'
+import { merkeMedÅr } from '../lib/godkjenningsmerke'
 import type { Kartinfo } from '../lib/kartinfo'
-import { svgData } from '../lib/svgVektor'
 import { useKlubbprofil } from '../lib/klubbprofil'
 import { useKlubbensLogoer, settKlubbensLogoer } from '../lib/klubbensLogoer'
 import {
@@ -163,16 +162,16 @@ export function LogobankDialog({
   }, [])
 
   const år = kartinfo?.godkjentÅr?.trim() ?? ''
-  const merker: Logo[] = GODKJENNINGSMERKER.map((m) => ({
-    id: `godkjenning-${m.id}`,
-    navn: `Godkjent av ${m.navn}`,
-    format: 'svg',
-    data: svgData(merkeSvg(m, år)),
-    forhold: merkeforhold(m),
-    godkjenningsmerke: m.id,
-  }))
-
   const profil = useKlubbprofil()
+  const merker: Logo[] = (profil?.godkjenningsmerker ?? []).map((m, i) => ({
+    id: `godkjenning-${i}`,
+    navn: `Godkjent av ${m.navn}`,
+    format: m.format,
+    data: m.data,
+    forhold: m.forhold,
+    godkjenningsmerke: m.navn,
+    ...(m.farge ? { farge: m.farge } : {}),
+  }))
   const innebygde = innebygdeLogoer(profil)
   const iBanken = new Set((bank ?? []).map((l) => l.data))
   const iKlubben = new Set(klubb.logoer.map((l) => l.data))
@@ -203,7 +202,10 @@ export function LogobankDialog({
   const rute = (logo: Logo, ekstra?: ReactNode) => (
     <li key={logo.id} className="logobank-rute">
       <button className="logobank-bilde" onClick={() => onVelg(logo)} title={`Legg ut ${logo.navn}`}>
-        <img src={dataUrl(logo)} alt="" />
+        <img
+          src={dataUrl(logo.godkjenningsmerke ? { ...logo, data: merkeMedÅr(logo.data, år) } : logo)}
+          alt=""
+        />
         <span className="logobank-navn">{logo.navn}</span>
       </button>
       {ekstra}
@@ -445,7 +447,12 @@ export function LogobankDialog({
           )}
 
           <h3>Godkjenningsmerke</h3>
-          {kartinfo?.godkjent ? (
+          {merker.length === 0 ? (
+            <p className="hjelp">
+              Klubbprofilen har ingen godkjenningsmerker. En administrator legger inn merket til kretsen
+              under «Innlogging» → «Klubbprofilen …».
+            </p>
+          ) : kartinfo?.godkjent ? (
             <>
               <ul className="logobank-liste">{merker.map((logo) => rute(logo))}</ul>
               <p className="hjelp">

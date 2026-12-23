@@ -3,13 +3,22 @@ import {
   ENGANGSBILDE_MAKS_SIDE,
   engangssti,
   erLøypeId,
+  harKartfil,
+  lesEgetKart,
   lesEngangsløyper,
+  lesEngangsspor,
+  lesKlokkeavvik,
+  lesStemplinger,
   lesTilbake,
+  MAKS_BESTILLING_BYTE,
+  MAKS_EGET_KART_BYTE,
   MAKS_ENGANGSBILDE_BYTE,
   MAKS_ENGANGSLØYPER,
+  MAKS_LØYPENAVN,
   MAKS_TITTEL,
+  type EgetKart,
 } from '../../../src/lib/engangsloype.ts'
-import { jpegMål } from '../../../src/lib/arkivkart.ts'
+import { erJpeg, jpegMål } from '../../../src/lib/arkivkart.ts'
 import { HttpFeil, lesJson, lesKropp, send } from '../http.ts'
 import type { Rutekontekst } from '../api.ts'
 
@@ -23,15 +32,31 @@ import type { Rutekontekst } from '../api.ts'
  * og så løypene, som viser til bildene. Kartarkivet henter dem med
  * `/api/tjeneste/engangsloyper/:id/bilder/:loype.jpg`.
  *
+ * En engangsløype på eget kart (`egetKart` i bestillingen) har kartfila fra
+ * kartarkivet (`PUT /api/tjeneste/engangsloyper/:id/kart`), og kan ha sporet
+ * og stemplingene til løperen. Personen henter dem med bestillingen og fila
+ * med `GET /api/engangsloyper/:id/kart`, og sender klokkeavviket med løypene.
+ *
  * Ingen rute har `:kode` i mønsteret, så sjekken av nivået i et arrangement
  * i `lukket` ikke slår inn. Det personen ikke skal se, finnes ikke (404), så
  * svaret ikke røper hvem som har bestilt hva.
  */
 export function engangsruter(k: Rutekontekst) {
-  const { lukket, krevTjenesten, kartarkivFor, eventorpersonen, kartarkiv, engangsløyper } = k
+  const { lukket, krevTjenesten, kartarkivFor, erBrukerIKlubben, eventorpersonen, kartarkiv, engangsløyper } = k
 
   const ukjent = () => new HttpFeil(404, 'Fant ikke engangsløypa.', 'ukjent-engangsloype')
   const ukjentBilde = () => new HttpFeil(404, 'Fant ikke bildet.', 'ukjent-bilde')
+  const ukjentKart = () => new HttpFeil(404, 'Fant ikke kartet.', 'ukjent-kart')
+
+  /** Om fila er det kartet sier: et PNG eller JPEG, eller en OCAD-fil (binær eller XML). */
+  const passer = (kart: EgetKart, fil: Buffer): boolean => {
+    if (kart.format === 'bilde') {
+      const png = fil.length > 8 && fil[0] === 0x89 && fil.subarray(1, 4).toString('latin1') === 'PNG'
+      return png || erJpeg(fil)
+    }
+    if (fil.length > 2 && fil[0] === 0xad && fil[1] === 0x0c) return true
+    return /^\uFEFF?\s*<\?xml/.test(fil.subarray(0, 64).toString('utf8'))
+  }
 
   // --- For kartarkivet utenfor appen (tjenestenøkkelen) -----------------------
 
@@ -39,11 +64,17 @@ export function engangsruter(k: Rutekontekst) {
    * Bestiller en engangsløype for et medlem: `{ kart, tittel, tilbake }`, der
    * `kart` er et kart medlemmet får fra `/api/tjeneste/eventor/:personId/kartarkiv`
    * og `tilbake` adressen appen sender personen til når løypene er sendt.
-   * Svarer med id-en og stien personen skal åpne her.
+   * `loypenavn` (valgfri) er navnet løypa appen lager, får: løypa eller
+   * klassen fra Eventor. Svarer med id-en og stien personen skal åpne her.
+   *
+   * På eget kart står `egetKart` (`EgetKart`) i stedet for `kart`, og kartfila
+   * lastes opp etterpå. Begge kan ha `spor` og `stemplinger` (og `auto`): sporet
+   * ligger under løypa, og stemplingene foreslår postene. Personen må være
+   * medlem og ha vært innom som bruker.
    */
   lukket('POST', '/api/tjeneste/eventor/:personId/engangsloyper', async ({ req, res, params }) => {
     krevTjenesten(req)
-    const kropp = (await lesJson<Record<string, unknown>>(req, 16 * 1024)) ?? {}
+    const kropp = (await lesJson<Record<string, unknown>>(req, MAKS_BESTILLING_BYTE)) ?? {}
     const tilbake = lesTilbake(kropp.tilbake)
     if (!tilbake) {
       throw new HttpFeil(400, 'Tilbakeadressen må være en hel http(s)-adresse.', 'ugyldig-tilbake')
@@ -53,20 +84,93 @@ export function engangsruter(k: Rutekontekst) {
     }
     const tittelRå = (kropp.tittel ?? '').trim()
     if (tittelRå.length > MAKS_TITTEL) throw new HttpFeil(400, 'Tittelen er for lang.', 'ugyldig-tittel')
+    if (kropp.loypenavn !== undefined && typeof kropp.loypenavn !== 'string') {
+      throw new HttpFeil(400, 'Ugyldig løypenavn.', 'ugyldig-loypenavn')
+    }
+    const løypenavn = (kropp.loypenavn ?? '').trim() || null
+    if (løypenavn && løypenavn.length > MAKS_LØYPENAVN) {
+      throw new HttpFeil(400, 'Løypenavnet er for langt.', 'ugyldig-loypenavn')
+    }
     const personId = params.personId ?? ''
+    const spor = kropp.spor === undefined ? null : lesEngangsspor(kropp.spor)
+    if (kropp.spor !== undefined && !spor) throw new HttpFeil(400, 'Sporet kan ikke leses.', 'ugyldig-spor')
+    const stemplinger = kropp.stemplinger === undefined ? null : lesStemplinger(kropp.stemplinger)
+    if (kropp.stemplinger !== undefined && (!stemplinger || !spor)) {
+      throw new HttpFeil(400, 'Stemplingene kan ikke leses.', 'ugyldige-stemplinger')
+    }
+    if (kropp.auto !== undefined && typeof kropp.auto !== 'boolean') {
+      throw new HttpFeil(400, 'Ugyldig auto.', 'ugyldig-auto')
+    }
+    // Auto legger postene på merkene, og det trenger stemplingene.
+    const auto = kropp.auto === true && stemplinger !== null
+    if (kropp.egetKart !== undefined) {
+      const egetKart = lesEgetKart(kropp.egetKart)
+      if (!egetKart) throw new HttpFeil(400, 'Kartet kan ikke brukes.', 'ugyldig-kart')
+      if (egetKart.format === 'mapant' && !spor) {
+        throw new HttpFeil(400, 'MapAnt-bakgrunnen lages rundt sporet, så sporet må være med.', 'mangler-spor')
+      }
+      if (!(await erBrukerIKlubben(personId))) throw new HttpFeil(404, 'Fant ikke personen.', 'ukjent-person')
+      const id = engangsløyper.opprettEget({
+        personId,
+        tittel: tittelRå || 'Engangsløype',
+        tilbake,
+        egetKart,
+        spor,
+        stemplinger,
+        løypenavn,
+        auto,
+      })
+      console.info('[server] kartarkivet bestilte en engangsløype på eget kart')
+      send(res, 201, { id, sti: engangssti(id) }, { 'cache-control': 'no-store' })
+      return
+    }
     const kart = typeof kropp.kart === 'string' ? kartarkiv.finn(kropp.kart) : null
     if (!kart?.klar || !(await kartarkivFor(personId))(kart)) {
       throw new HttpFeil(404, 'Fant ikke kartet.', 'ukjent-kart')
     }
-    const id = engangsløyper.opprett({ personId, kartId: kart.id, tittel: tittelRå || kart.navn, tilbake })
-    console.info(`[server] kartarkivet bestilte en engangsløype på «${kart.navn}»`)
+    const id = engangsløyper.opprett({
+      personId,
+      kartId: kart.id,
+      tittel: tittelRå || kart.navn,
+      tilbake,
+      løypenavn,
+      spor,
+      stemplinger,
+      auto,
+    })
+    console.info(`[server] kartarkivet bestilte en engangsløype på «${kart.navn}»${spor ? ' med spor' : ''}`)
     send(res, 201, { id, sti: engangssti(id) }, { 'cache-control': 'no-store' })
+  })
+
+  /**
+   * Kartfila til en engangsløype på eget kart, rå i kroppen: et PNG eller
+   * JPEG for et bilde, ellers en OCAD-fil. Erstatter den som var.
+   */
+  lukket('PUT', '/api/tjeneste/engangsloyper/:id/kart', async ({ req, res, params }) => {
+    krevTjenesten(req)
+    const e = engangsløyper.finn(params.id)
+    if (!e?.egetKart || !harKartfil(e.egetKart)) throw ukjent()
+    const oppgitt = Number(req.headers['content-length'])
+    if (Number.isFinite(oppgitt) && oppgitt > MAKS_EGET_KART_BYTE) {
+      throw new HttpFeil(413, 'Kartfila er for stor.', 'for-stort')
+    }
+    const fil = await lesKropp(req, MAKS_EGET_KART_BYTE)
+    if (!passer(e.egetKart, fil)) {
+      throw new HttpFeil(
+        415,
+        e.egetKart.format === 'bilde' ? 'Kartbildet må være et PNG eller JPEG.' : 'Kartet må være en OCAD-fil.',
+        'feil-kartfil',
+      )
+    }
+    engangsløyper.skrivKart(e.id, fil)
+    res.writeHead(204, { 'cache-control': 'no-store' }).end()
   })
 
   /**
    * Bestillingen, med løypene når personen har sendt dem (ellers en tom
    * liste). Hver løype har `bilde: { bredde, hoyde, hjorner }`, og bildet
-   * hentes fra `…/bilder/<løype>.jpg`.
+   * hentes fra `…/bilder/<løype>.jpg`. På eget kart står også
+   * `klokkeavvik`: det personen sendte med løypene, eller `null`.
    */
   lukket('GET', '/api/tjeneste/engangsloyper/:id', ({ req, res, params }) => {
     krevTjenesten(req)
@@ -75,7 +179,14 @@ export function engangsruter(k: Rutekontekst) {
     send(
       res,
       200,
-      { id: e.id, kart: e.kartId, tittel: e.tittel, sendt: e.sendt !== null, loyper: e.løyper ?? [] },
+      {
+        id: e.id,
+        kart: e.kartId,
+        tittel: e.tittel,
+        sendt: e.sendt !== null,
+        loyper: e.løyper ?? [],
+        ...(e.egetKart || e.stemplinger ? { klokkeavvik: e.klokkeavvik } : {}),
+      },
       { 'cache-control': 'no-store' },
       req,
     )
@@ -115,14 +226,46 @@ export function engangsruter(k: Rutekontekst) {
     return e
   }
 
+  /**
+   * Bestillingen. På eget kart står kartet (`egetKart`), om fila er lastet
+   * opp (`harKart`), og sporet og stemplingene når de finnes.
+   */
   lukket('GET', '/api/engangsloyper/:id', ({ req, res, params }) => {
     const e = egen(req, params.id)
     send(
       res,
       200,
-      { id: e.id, kart: e.kartId, tittel: e.tittel, tilbake: e.tilbake, sendt: e.sendt !== null },
+      {
+        id: e.id,
+        kart: e.kartId,
+        tittel: e.tittel,
+        tilbake: e.tilbake,
+        sendt: e.sendt !== null,
+        ...(e.løypenavn ? { loypenavn: e.løypenavn } : {}),
+        ...(e.egetKart
+          ? {
+              egetKart: e.egetKart,
+              harKart: !harKartfil(e.egetKart) || engangsløyper.harKart(e.id),
+            }
+          : {}),
+        ...(e.egetKart || e.spor ? { spor: e.spor, stemplinger: e.stemplinger, ...(e.auto ? { auto: true } : {}) } : {}),
+      },
       { 'cache-control': 'no-store' },
     )
+  })
+
+  /** Kartfila til en engangsløype på eget kart. Den ligger bare i minnet hos personen, som et låst kart. */
+  lukket('GET', '/api/engangsloyper/:id/kart', ({ req, res, params }) => {
+    const e = egen(req, params.id)
+    const fil = e.egetKart ? engangsløyper.kart(e.id) : null
+    if (!fil) throw ukjentKart()
+    res.writeHead(200, {
+      'content-type': e.egetKart?.format === 'bilde' && erJpeg(fil) ? 'image/jpeg' : e.egetKart?.format === 'bilde' ? 'image/png' : 'application/octet-stream',
+      'content-length': fil.length,
+      'cache-control': 'private, no-store',
+      'x-content-type-options': 'nosniff',
+    })
+    res.end(fil)
   })
 
   /**
@@ -157,7 +300,8 @@ export function engangsruter(k: Rutekontekst) {
   /**
    * Løypene, `{ loyper: [...] }` i samme form som kartarkivet henter dem.
    * Hver må ha et bilde lastet opp, med størrelsen bildet har. Erstatter det
-   * som var sendt; bildene av løyper som ikke er med lenger, slettes.
+   * som var sendt; bildene av løyper som ikke er med lenger, slettes. På eget
+   * kart kan `klokkeavvik` (sekunder) stå med.
    */
   lukket('PUT', '/api/engangsloyper/:id/loyper', async ({ req, res, params }) => {
     const e = egen(req, params.id)
@@ -171,7 +315,12 @@ export function engangsruter(k: Rutekontekst) {
         throw new HttpFeil(400, `Bildet av «${l.navn || l.id}» har en annen størrelse.`, 'feil-bildestorrelse')
       }
     }
-    engangsløyper.settLøyper(e.id, løyper)
+    const medAvvik = e.egetKart !== null || e.stemplinger !== null
+    const avvik = medAvvik && kropp?.klokkeavvik !== undefined ? lesKlokkeavvik(kropp.klokkeavvik) : null
+    if (medAvvik && kropp?.klokkeavvik !== undefined && kropp.klokkeavvik !== null && avvik === null) {
+      throw new HttpFeil(400, 'Ugyldig klokkeavvik.', 'ugyldig-klokkeavvik')
+    }
+    engangsløyper.settLøyper(e.id, løyper, avvik)
     res.writeHead(204, { 'cache-control': 'no-store' }).end()
   })
 }

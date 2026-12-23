@@ -7,7 +7,8 @@
  * sporene selv, og trenger bare kartet under. Serveren kan ikke tegne det —
  * den har verken georefereringen eller noe som tegner OCAD — så appen tegner
  * det når noen som kan føre for laget, har arrangementet åpent
- * (`useArkivkartSynk`), og laster det opp.
+ * (`useArkivkartSynk`), og laster det opp — bare når verten har gitt en annen
+ * tjeneste nøkkel hit (`TJENESTE_NOKKEL`).
  *
  * Bildet dekker postene med `ARKIVKART_MARG_M` rundt, rundet ut til et
  * rutenett på `ARKIVKART_RUTE_M`, så det ikke tegnes på nytt hver gang en post

@@ -51,7 +51,10 @@ export function trykketErTreningskart(t: Trykkvalg | undefined): boolean {
   return Boolean(t && (t.filter || t.maske || t.form))
 }
 
-/** Om det er tegnet en korridor i løypefila. */
+/**
+ * Om det er tegnet en korridor, eller et område med eget kartinnhold, i
+ * løypefila: da står verktøyene og valgene framme.
+ */
 export function harKorridor(event: { objekter?: Array<{ art: string }> }): boolean {
-  return (event.objekter ?? []).some((o) => o.art === 'korridor')
+  return (event.objekter ?? []).some((o) => o.art === 'korridor' || o.art === 'filterområde')
 }

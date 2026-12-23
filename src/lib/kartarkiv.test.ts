@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   annenKlubb,
+  egetKlubbnavn,
+  erEgenKlubb,
   nesteUnderTrykk,
   omrissAreal,
   arkivfelt,
@@ -182,8 +184,27 @@ describe('overlappende kart i oversiktskartet', () => {
 
 describe('annenKlubb', () => {
   it('gir karteieren bare for andre klubbers kart', () => {
-    expect(annenKlubb({ bruksavtale: false, kartinfo: { karteier: 'Egen OK' } })).toBeNull()
-    expect(annenKlubb({ bruksavtale: true, kartinfo: { karteier: ' IK Grane ' } })).toBe('IK Grane')
-    expect(annenKlubb({ bruksavtale: true, kartinfo: null })).toBe('Annen klubb')
+    expect(annenKlubb({ annenEier: false, kartinfo: { karteier: 'Egen OK' } })).toBeNull()
+    expect(annenKlubb({ annenEier: true, kartinfo: { karteier: ' IK Grane ' } })).toBe('IK Grane')
+    expect(annenKlubb({ annenEier: true, kartinfo: null })).toBe('Annen klubb')
+  })
+})
+
+describe('erEgenKlubb', () => {
+  const profil = { navn: 'Heimby Orienteringsklubb', kortnavn: 'HOK' }
+  it('kjenner igjen det fulle navnet, kortnavnet og «OK» for orienteringsklubb', () => {
+    expect(erEgenKlubb('Heimby Orienteringsklubb', profil)).toBe(true)
+    expect(erEgenKlubb(' heimby  ok ', profil)).toBe(true)
+    expect(erEgenKlubb('HOK', profil)).toBe(true)
+    expect(erEgenKlubb('IK Grane', profil)).toBe(false)
+  })
+  it('kan ikke si noe uten karteier eller profil', () => {
+    expect(erEgenKlubb('', profil)).toBeNull()
+    expect(erEgenKlubb('IK Grane', null)).toBeNull()
+  })
+  it('gir det fulle navnet, ellers kortnavnet', () => {
+    expect(egetKlubbnavn(profil)).toBe('Heimby Orienteringsklubb')
+    expect(egetKlubbnavn({ navn: null, kortnavn: 'HOK' })).toBe('HOK')
+    expect(egetKlubbnavn(null)).toBeNull()
   })
 })

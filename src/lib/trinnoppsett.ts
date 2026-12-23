@@ -65,3 +65,17 @@ export function sammeTrinnoppsett(
     a.kontrollAvAnnen.join() === b.kontrollAvAnnen.join()
   )
 }
+
+/** Trinnene en trening eller et nærløp bruker (se lib/lopstype.ts). */
+export const TRENINGSTRINN: ControlState[] = ['planlagt', 'utsatt', 'innhentet']
+
+/**
+ * Om trinnene er en trenings: bare satt ut og hentet inn. Startsida skiller
+ * treningene fra løpene med den (lib/startliste.ts), og serveren merker dem
+ * i `/api/mine-arrangementer`. Uten valg gjelder hele stigen, et løp.
+ */
+export function erTreningstrinn(steg: readonly ControlState[] | null | undefined): boolean {
+  if (!steg) return false
+  const aktive = STEG.filter((s) => FASTE_STEG.includes(s) || steg.includes(s))
+  return aktive.join() === TRENINGSTRINN.join()
+}

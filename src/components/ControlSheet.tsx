@@ -105,6 +105,8 @@ export interface ControlSheetProps {
   control: Control
   /** Arrangementet, så merking og avstand til mål kan stå i beskrivelsen. */
   event?: EventData
+  /** Klype-O: hva posten er med på, som «Heng ut 6 klyper (Lang)». */
+  klyper?: string[]
   /** Romindeks over OCAD-kartdetaljene, til forslag for postbeskrivelse. */
   kartindeks?: Kartindeks
   status: ControlStatus | undefined
@@ -193,6 +195,7 @@ export interface ControlSheetProps {
 export function ControlSheet({
   control,
   event,
+  klyper = [],
   kartindeks,
   status,
   sequenceNumber,
@@ -489,6 +492,11 @@ export function ControlSheet({
           <span className="panel-avstand">{avstandTekst(avstand)} unna</span>
         )}
       </p>
+      {klyper.map((tekst) => (
+        <p key={tekst} className="hjelp klypearbeid">
+          {tekst}
+        </p>
+      ))}
 
       {/* Taggene står framme for alle: meldepost og postvakt er noe den som
           kommer til posten, må vite før noe annet. Endres under «Mer». */}

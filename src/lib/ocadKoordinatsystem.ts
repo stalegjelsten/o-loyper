@@ -47,6 +47,8 @@ interface Streng {
   pos: number
   plass: number
   tekst: string
+  /** Hvor oppføringen i strengindeksen står, så strengen kan flyttes. */
+  oppføring: number
 }
 
 function finnSkalaparameter(bytes: Uint8Array): Streng | null {
@@ -72,7 +74,7 @@ function finnSkalaparameter(bytes: Uint8Array): Streng | null {
       let slutt = pos
       while (slutt < pos + plass && bytes[slutt] !== 0) slutt++
       const tekst = new TextDecoder().decode(bytes.subarray(pos, slutt))
-      return { pos, plass, tekst }
+      return { pos, plass, tekst, oppføring }
     }
     blokk = dv.getInt32(blokk, true)
   }
@@ -186,6 +188,80 @@ export function arvKoordinatsystem(ny: ArrayBuffer, gjeldende: MapCrs): ArrayBuf
   const ut = bytes.buffer as ArrayBuffer
   if (lesKoordinatsystem(ut)?.code !== gjeldende.code) {
     throw new Error('Klarte ikke å skrive koordinatsystemet inn i kartfila.')
+  }
+  return ut
+}
+
+/** Hvor georefereringen fra kartarkivet skal stå: origo, grivasjon og EPSG-kode. */
+export interface NyGeoreferering {
+  easting: number
+  northing: number
+  /** I grader, med OCADs fortegn, se `MapCrs.grivation`. */
+  grivation: number
+  code: number
+}
+
+/** Plassen OCAD setter av til en streng, rundet opp til et helt antall av dette. */
+const STRENGPLASS = 64
+
+/**
+ * Skriver georefereringen inn i skalaparameteret i en kopi av kartfila:
+ * origo (`x`, `y`), grivasjonen (`a`), koordinatsystemet (`i`) og at kartet
+ * har koordinater i terrenget (`r1`). Målestokken og resten av strengen
+ * står. Til et kart som georefereres for hånd i kartarkivet
+ * (`lib/kartarkivGeoref.ts`).
+ *
+ * Får strengen ikke plass der den står, legges den bakerst i fila, og
+ * oppføringen i strengindeksen peker dit; resten av fila røres ikke. Leses
+ * kopien ikke tilbake med det som var meningen, kastes en feil.
+ */
+export function skrivGeoreferering(fil: ArrayBuffer, ny: NyGeoreferering): ArrayBuffer {
+  const rutenett = rutenettFor(ny.code)
+  if (rutenett === null) {
+    throw new Error(`OCAD har ikke et nummer for koordinatsystemet EPSG:${ny.code}.`)
+  }
+  let bytes = new Uint8Array(fil.slice(0))
+  const streng = finnSkalaparameter(bytes)
+  if (!streng) throw new Error('Fant ikke målestokk og koordinatsystem i kartfila.')
+
+  const deler = streng.tekst.split('\t')
+  const sett = (kode: string, verdi: string) => {
+    const i = deler.findIndex((d, n) => n > 0 && d[0] === kode)
+    if (i > 0) deler[i] = kode + verdi
+    else deler.push(kode + verdi)
+  }
+  sett('r', '1')
+  sett('x', ny.easting.toFixed(4))
+  sett('y', ny.northing.toFixed(4))
+  sett('a', ny.grivation.toFixed(8))
+  sett('i', String(rutenett))
+  const kodet = new TextEncoder().encode(deler.join('\t'))
+
+  if (kodet.length + 1 <= streng.plass) {
+    bytes.fill(0, streng.pos, streng.pos + streng.plass)
+    bytes.set(kodet, streng.pos)
+  } else {
+    const plass = Math.ceil((kodet.length + 1) / STRENGPLASS) * STRENGPLASS
+    const pos = bytes.length
+    const større = new Uint8Array(pos + plass)
+    større.set(bytes)
+    større.set(kodet, pos)
+    const dv = new DataView(større.buffer)
+    dv.setInt32(streng.oppføring, pos, true)
+    dv.setInt32(streng.oppføring + 4, plass, true)
+    bytes = større
+  }
+
+  const ut = bytes.buffer as ArrayBuffer
+  const lest = lesKoordinatsystem(ut)
+  if (
+    !lest ||
+    lest.code !== ny.code ||
+    Math.abs(lest.easting - ny.easting) > 0.01 ||
+    Math.abs(lest.northing - ny.northing) > 0.01 ||
+    Math.abs(lest.grivation - ny.grivation) > 1e-6
+  ) {
+    throw new Error('Klarte ikke å skrive georefereringen inn i kartfila.')
   }
   return ut
 }

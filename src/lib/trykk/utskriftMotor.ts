@@ -6,6 +6,7 @@ import type { Kartsymbol } from './symboljustering'
 import type { Mørkekart } from '../kartmorke'
 import type { Kartkropp } from '../kartkropp'
 import type { Arkivhjørner } from '../arkivkart'
+import type { Affin } from '../worldfil'
 
 /** Meldingene til utskriftsarbeideren, se `utskrift.worker.ts`. */
 export type Forespørsel =
@@ -42,7 +43,7 @@ export type Forespørsel =
   | { t: 'overlegg'; id: number; maksSide: number }
   | { t: 'arkivkart'; id: number; georef: Georef; område: Boks | null; kvalitet: number }
   | { t: 'løypebilde'; id: number; side: Sidevalg | null; georef: Georef; maksPiksler: number }
-  | { t: 'bilde'; id: number; format: 'png' | 'jpeg'; dpi: number }
+  | { t: 'bilde'; id: number; format: 'png' | 'jpeg'; dpi: number; relieff?: Kartbilderelieff }
   | { t: 'arkbilder'; id: number; sider: Sidevalg[]; samleark?: Samleark; format: 'png' | 'jpeg'; dpi: number }
   | { t: 'farger'; id: number }
   | { t: 'symboler'; id: number }
@@ -103,6 +104,18 @@ export interface Kartbilde {
   høyde: number
   /** Om oppløsningen måtte settes ned for at bildet skulle få plass. */
   nedskalert: boolean
+  /** Det som ikke ble som bedt om, som høyderelieffet. */
+  advarsler?: string[]
+}
+
+/**
+ * Høyderelieff under hele kartet: arbeideren henter terrengmodellen selv når
+ * den vet hvor stort kartet er, se relieff.ts.
+ */
+export interface Kartbilderelieff {
+  styrke: number
+  epsg: number
+  affin: Affin
 }
 
 /**
@@ -221,6 +234,8 @@ export interface Utskriftsmotor {
    * rundt, eller hele kartet uten løypetrykk når `side` er `null`. JPEG i
    * `ENGANGSBILDE_PX_PER_MM`, tynnere når bildet ellers ville fått mer enn
    * `maksPiksler` piksler eller en side over `ENGANGSBILDE_MAKS_SIDE`.
+   * Har `side` et `papir`, tegnes hele arket i `ARKBILDE_DPI` (løypebildene,
+   * lib/loypebilder.ts), med hjørnene til arket.
    */
   løypebilde?(side: Sidevalg | null, georef: Georef, maksPiksler: number): Promise<Arkivkartbilde>
   /**
@@ -234,7 +249,7 @@ export interface Utskriftsmotor {
     samleark?: Samleark,
   ): Promise<{ bilder: Arkbilde[]; advarsler: string[][] }>
   /** Hele kartet, uten løypetrykk, som PNG eller JPEG i `dpi` på papiret. */
-  kartbilde?(format: 'png' | 'jpeg', dpi: number): Promise<Kartbilde>
+  kartbilde?(format: 'png' | 'jpeg', dpi: number, relieff?: Kartbilderelieff): Promise<Kartbilde>
   /** Fargetabellen i OCAD-kartet. Tom for et bildekart, som ikke har noen. */
   kartfarger?(): Promise<Kartfarge[]>
   /** Symbolene i OCAD-kartet, se symboljustering.ts. Tom for andre kart. */
@@ -359,8 +374,8 @@ export function workerMotor(
       if (s.t !== 'arkbilder' || !s.ok) throw new Error('Uventet svar.')
       return { bilder: s.bilder, advarsler: s.advarsler }
     },
-    async kartbilde(format, dpi) {
-      const s = await send((id) => ({ t: 'bilde', id, format, dpi }))
+    async kartbilde(format, dpi, relieff) {
+      const s = await send((id) => ({ t: 'bilde', id, format, dpi, ...(relieff ? { relieff } : {}) }))
       if (s.t !== 'bilde' || !s.ok) throw new Error('Uventet svar.')
       return s.bilde
     },

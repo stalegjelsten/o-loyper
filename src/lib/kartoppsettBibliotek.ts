@@ -16,6 +16,7 @@ import {
   type Oppsettobjekt,
 } from './kartoppsett'
 import type { Klubbprofil, Profilbilde } from './klubbprofil'
+import { skråbåndmaler } from './arkmalSkrabaand'
 import { hexTilFarge } from './layoutverktoy'
 
 /** Det malene trenger fra profilen, med det som gjelder uten. */
@@ -341,6 +342,7 @@ const kartbyttemal = (g: Profilgrunnlag): Kartoppsett => {
 export function standardoppsett(profil: Klubbprofil | null): Kartoppsett[] {
   const g = grunnlag(profil)
   return [
+    ...skråbåndmaler(profil),
     tittelfeltmal(g, 'A4', false),
     tittelfeltmal(g, 'A4', true),
     tittelfeltmal(g, 'A3', false),

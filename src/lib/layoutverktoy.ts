@@ -7,10 +7,11 @@
  * trykket dem uten noe eget format.
  */
 import type { Nordlinjefelt } from './nordlinjer'
-import { kartinfoBlokk, kartinfoMakroer, type Kartinfo } from './kartinfo'
+import { kartinfoBlokk, kartinfoMakroer, kartinfoFot, kartmålLinje, type Kartinfo } from './kartinfo'
 import { målestokkTekst } from './kartnorm'
 import { LAYOUTFARGER } from './kartsymboler'
 import { kuttlengdeTekst } from './kutting'
+import { løypedeler } from './loypedeler'
 import type { Boks, Course, EventData, Kartobjekt, KartobjektArt, Punkt } from './types'
 export type { Boks }
 
@@ -52,7 +53,7 @@ export function hexTilFarge(hex: string): string {
   return [del(r), del(g), del(b), k].map(rund).join(',')
 }
 
-function lesCmyk(farge: string): [number, number, number, number] | null {
+export function lesCmyk(farge: string): [number, number, number, number] | null {
   const tall = farge.split(',').map(Number)
   if (tall.length !== 4 || tall.some((v) => !Number.isFinite(v))) return null
   return tall.map((v) => Math.min(1, Math.max(0, v))) as [number, number, number, number]
@@ -303,8 +304,8 @@ export function objekterIRamme(
 
 /**
  * Laget et layoutobjekt tegnes i på arket. Trykket legges ut farge for farge
- * (se `tegnLøype`): hvite felt nederst, så lilla, egne farger, SVG-bilder,
- * svart og bilder, og postbeskrivelsen øverst. Hvilket lag som ligger over
+ * (se `tegnLøype`): hvite felt nederst, så lilla, fylte flater, egne farger,
+ * SVG-bilder, svart og bilder, og postbeskrivelsen øverst. Hvilket lag som ligger over
  * hvilket, er derfor gitt av fargen. Bare innenfor ett lag bestemmer
  * rekkefølgen objektene står i, hva som ligger foran.
  */
@@ -317,12 +318,14 @@ export interface Tegnelag {
 
 export function tegnelag(o: Pick<Kartobjekt, 'art' | 'farge' | 'bilde'>): Tegnelag {
   if (o.art === 'beskrivelse') return { nøkkel: 'beskrivelse', navn: 'Postbeskrivelse', rang: 60 }
+  if (o.art === 'filterområde') return { nøkkel: 'kartinnhold', navn: 'Kartinnhold i områder', rang: -10 }
   if (o.art === 'whiteout' || o.art === 'korridor') return { nøkkel: 'hvitt', navn: 'Hvite felt', rang: 0 }
   if (o.art === 'bilde') {
     return o.bilde?.format === 'svg'
       ? { nøkkel: 'svg', navn: 'Vektorbilder (SVG)', rang: 40 }
       : { nøkkel: 'svart', navn: 'Svart og bilder', rang: 50 }
   }
+  if (o.art === 'flate') return { nøkkel: 'flate', navn: 'Fylte flater', rang: 25 }
   if (o.farge === 'black') return { nøkkel: 'svart', navn: 'Svart og bilder', rang: 50 }
   if (o.farge === 'lower-purple') return { nøkkel: 'nedre-lilla', navn: 'Nedre lilla', rang: 10 }
   if (!o.farge || o.farge === 'purple' || !lesCmyk(o.farge)) return { nøkkel: 'lilla', navn: 'Lilla', rang: 20 }
@@ -728,6 +731,8 @@ export const TEKSTMAKROER: { makro: string; navn: string }[] = [
   { makro: '$(EventDate)', navn: 'Dato' },
   { makro: '$(MapInfo)', navn: 'Kartopplysninger (alt på én linje)' },
   { makro: '$(MapBlock)', navn: 'Kartopplysninger og målestokk (flere linjer)' },
+  { makro: '$(MapScale)', navn: 'Målestokk og ekvidistanse' },
+  { makro: '$(MapFooter)', navn: 'Kartopplysninger til en smal linje' },
   { makro: '$(MapName)', navn: 'Kartnavn' },
   { makro: '$(MapPublished)', navn: 'Utgitt år' },
   { makro: '$(MapRevised)', navn: 'Revidert år' },
@@ -781,9 +786,14 @@ export function erstattTekstmakroer(
   },
 ): string {
   const { event, løype, utskriftsmålestokk, del, antallDeler, variant, kartinfo, løpsdato } = kontekst
+  // Et drag i en intervalløype som skrives ut for seg, har sin egen lengde.
+  const delen =
+    løype && del !== undefined && del !== null && antallDeler && antallDeler > 1
+      ? løypedeler(event, løype)[del]
+      : undefined
   const delTekst =
     del !== undefined && del !== null && antallDeler && antallDeler > 1
-      ? `Del ${del + 1} av ${antallDeler}`
+      ? `${delen?.drag ? 'Drag' : 'Del'} ${del + 1} av ${antallDeler}`
       : ''
   const km = (m: number) => (m / 1000).toFixed(1).replace('.', ',')
   const verdier: Record<string, string> = {
@@ -793,11 +803,13 @@ export function erstattTekstmakroer(
     Variation: variant ?? '',
     CoursePart: delTekst,
     PrintScale: målestokkTekst(utskriftsmålestokk),
-    CourseLength: løype ? km(løype.lengthM) : '',
+    CourseLength: løype ? km(delen?.drag ? delen.lengdeM : løype.lengthM) : '',
     CourseClimb: løype?.climbM ? String(Math.round(løype.climbM)) : '',
     ClassList: løype?.klasser?.join(', ') ?? løype?.undertittel ?? '',
     ...kartinfoMakroer(kartinfo),
     MapBlock: kartinfoBlokk(kartinfo, målestokkTekst(utskriftsmålestokk)),
+    MapScale: kartmålLinje(kartinfo, målestokkTekst(utskriftsmålestokk)),
+    MapFooter: kartinfoFot(kartinfo, målestokkTekst(utskriftsmålestokk)),
   }
   return (
     tekst
@@ -879,7 +891,8 @@ export function kartfaste<
 >(objekter: T[], løypeId: string | null, valg: { dreid?: boolean } = {}): Set<string> {
   const ut = new Set<string>()
   // En korridor følger terrenget, i alle løypene den står i.
-  for (const o of objekter) if (o.art === 'korridor') ut.add(o.id)
+  // Det samme gjelder et område med eget kartinnhold.
+  for (const o of objekter) if (o.art === 'korridor' || o.art === 'filterområde') ut.add(o.id)
   if (!løypeId && !valg.dreid) return ut
   const bokser = new Map(objekter.filter((o) => o.punkter.length > 0).map((o) => [o.id, boks(o.punkter)]))
   for (const o of objekter) {

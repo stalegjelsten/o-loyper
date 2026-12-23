@@ -15,7 +15,8 @@ import {
   variantLøype,
   type Strukturledd,
 } from './gafling'
-import { delvisning } from './loypedeler'
+import { delvisning, dragILøypa, dragtekst } from './loypedeler'
+import { klypevisning, parIRekken } from './klypeo'
 import { beskrivPost, merkeradEtter, postrad, type Spesialrad } from './merking'
 import type { Beskrivelsesmodus, Control, Course, DescriptionBox, EventData } from './types'
 
@@ -148,7 +149,20 @@ export function beskrivelsesark(
         .sort((a, b) =>
           (a.code ?? '').localeCompare(b.code ?? '', 'nb', { numeric: true }),
         )
+  // Klype-O: ekstraposten står i raden under posten med klyper, uten nummer,
+  // som på kartet.
+  const klyper = visning
+    ? klypevisning(
+        løype,
+        event.controls,
+        oversikt
+          ? alleVarianterVisning(event, løypeInn!).strekkPar
+          : parIRekken(poster.map((c) => c.id)),
+      )
+    : null
   const kartbyttePerPlass = new Map((løype?.kartbytter ?? []).map((k) => [k.plass, k]))
+  const drag = løype ? dragILøypa(event, løype) : []
+  const startnavn = delInfo?.drag ? `Start på drag ${delInfo.del + 1}` : `Kartbytte (start del ${(delInfo?.del ?? 0) + 1})`
 
   const tekst = (
     x: number,
@@ -246,6 +260,28 @@ export function beskrivelsesark(
     }
   }
 
+  const klyperad = (post: Control): string[] => {
+    const deler: string[] = []
+    deler.push(tekst((modus === 'tekst' ? 1.75 : 1.5) * RUTE, post.code ?? '', 46, false))
+    if (modus !== 'tekst') {
+      KOLONNER.forEach((box, k) => {
+        const x = (k + 2) * RUTE
+        const entry = post.descriptions.find((d) => d.box === box)
+        const symbol = entry?.ref ? symbolSvg(box, entry.ref) : null
+        if (symbol) deler.push(`<g transform="translate(${x} 0)" color="#000">${symbol}</g>`)
+        else if (entry?.text) deler.push(tekst(x + RUTE / 2, kort(entry.text, 5), 30, false))
+      })
+      for (let k = 1; k < 8; k++) deler.push(loddrett(k * RUTE, k === 3 || k === 6))
+    } else deler.push(loddrett(RUTE, false), loddrett(2.5 * RUTE, true))
+    if (modus !== 'symboler') {
+      const fra = modus === 'tekst' ? 2.5 : 8
+      if (modus === 'begge') deler.push(loddrett(8 * RUTE, true))
+      const beskrivelse = `Med klype: ${beskrivPost(event, post)}`.replace(/: $/, '')
+      deler.push(tekst(fra * RUTE + 24, kort(beskrivelse, modus === 'tekst' ? 38 : 34), 34, false, 'start'))
+    }
+    return deler
+  }
+
   poster.forEach((post, i) => {
     // Kartutdeling før start har ikke en egen rad i postbeskrivelsen.
     if (post.kind === 'map-issue') return
@@ -336,7 +372,7 @@ export function beskrivelsesark(
           post.kind === 'start' || erSeparatBytteStart
             ? 'Start'
             : erKartbytteStart
-              ? `Kartbytte (start del ${(delInfo?.del ?? 0) + 1})`
+              ? startnavn
               : beskrivPost(event, post)
         const beskrivelse =
           p !== undefined && poengKol === 'H'
@@ -352,7 +388,7 @@ export function beskrivelsesark(
           post.kind === 'start' || erSeparatBytteStart
             ? 'Start'
             : erKartbytteStart
-              ? `Kartbytte (start del ${(delInfo?.del ?? 0) + 1})`
+              ? startnavn
               : beskrivPost(event, post)
         const beskrivelse =
           p !== undefined && poengKol === 'H'
@@ -370,16 +406,32 @@ export function beskrivelsesark(
       ? oversikt.sistIGrein.has(i) || i === poster.length - 1
       : (i + 1) % 3 === 0 || i === poster.length - 1
     // Kartbytte lagt på denne vanlige posten (i hel løype eller på siste post i Del 1).
-    const byttePåDenne = !erKartbytteStart ? kartbyttePerPlass.get(løypeIndeks) : undefined
+    // Et nytt drag på samme kart kan stå uten rad, eller med lengden på draget.
+    const bytte = !erKartbytteStart ? kartbyttePerPlass.get(løypeIndeks) : undefined
+    const byttePåDenne = bytte?.drag === 'ingen' ? undefined : bytte
     // Er løypa merket videre fra posten (innenfor denne delen), står det i en rad under.
     const merket =
       løype && i < poster.length - 1 ? merkeradEtter(event, løype, løypeIndeks) : null
-    rader.push({ deler, tykkUnder: tykkUnder && !merket && !byttePåDenne })
+    // Ekstraposten gjelder bare der løypa går videre fra posten i denne visningen.
+    const klype =
+      klyper && i < poster.length - 1 ? løype?.klyper?.find((k) => k.post === post.id) : undefined
+    const ekstra = klype && klyper!.poster.find((c) => c.id === klype.ekstra)
+    rader.push({ deler, tykkUnder: tykkUnder && !merket && !byttePåDenne && !ekstra })
     if (byttePåDenne) {
-      leggTilHelrad({ ref: '15.6', vending: Boolean(byttePåDenne.vending) }, tykkUnder && !merket)
+      const tykk = tykkUnder && !merket && !ekstra
+      if (byttePåDenne.drag === 'tekst') leggTilTekstlinje(dragtekst(drag, løypeIndeks), tykk)
+      else {
+        leggTilHelrad(
+          { ref: '15.6', vending: Boolean(byttePåDenne.vending), ...(byttePåDenne.drag ? { drag: true } : {}) },
+          tykk,
+        )
+      }
     }
     if (merket) {
-      leggTilHelrad(merket, tykkUnder)
+      leggTilHelrad(merket, tykkUnder && !ekstra)
+    }
+    if (ekstra) {
+      rader.push({ deler: klyperad(ekstra), tykkUnder })
     }
 
     for (const l of tekstlinjer) {
@@ -438,7 +490,7 @@ function spesialTekst(rad: Spesialrad): string {
     case '15.5':
       return `Merket løype${m} til kartbytte`
     case '15.6':
-      return rad.vending ? 'Snu kartet (kartvending)' : 'Kartbytte'
+      return rad.drag ? 'Nytt drag (samme kart)' : rad.vending ? 'Snu kartet (kartvending)' : 'Kartbytte'
     case '16.1':
       return `Merket løype${m} til mål`
     case '16.2':

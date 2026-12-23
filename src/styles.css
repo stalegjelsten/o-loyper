@@ -1034,6 +1034,52 @@ textarea {
   .handtak.bare-beroring {
     display: none;
   }
+
+  /*
+   * Mens et punkt dras, skjules pekeren og et trådkors står på punktet, som
+   * når en post dras (`.postring.drar-post`): det er korset man sikter med.
+   * Gjelder håndtakene (`.handtak.drar`) og punktene et strøk flytter
+   * (`sikte` i MapView, `.strøk-sikte`).
+   */
+  .handtak.drar .sikte {
+    display: block;
+  }
+
+  .handtak.drar .handtak-kryss,
+  .handtak.drar .handtak-knott {
+    opacity: 0;
+  }
+
+  .kart.drar-punkt,
+  .kart.drar-punkt * {
+    cursor: none !important;
+  }
+}
+
+.handtak .sikte,
+.strøk-sikte .sikte {
+  position: absolute;
+  left: -30px;
+  top: -30px;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.handtak .sikte {
+  display: none;
+}
+
+.strøk-sikte {
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+/* På berøringsskjerm dekker fingeren punktet, og da står korset i håndtaket. */
+@media not ((hover: hover) and (pointer: fine)) {
+  .strøk-sikte {
+    display: none;
+  }
 }
 
 .gps-punkt {
@@ -1220,6 +1266,44 @@ textarea {
 /* Stort, stødig målekort øverst i kartet for avstand og overflate.
    Fast plass til sifrene og tabular-nums gjør at kortet aldri hopper i bredde
    når musa flyttes over kartet. */
+/* Klokkeavviket i en engangsløype på eget kart (Klokkeavvik.tsx), nede til
+   venstre i kartet i Løyper. */
+.klokkeavvik-kort {
+  position: absolute;
+  left: 0.7rem;
+  bottom: 2.4rem;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.3rem;
+  background: var(--bg);
+  border: 1px solid var(--kant);
+  border-radius: 0.8rem;
+  padding: var(--rom-2) var(--rom-3);
+  box-shadow: var(--skygge);
+  font-size: 0.85rem;
+}
+.klokkeavvik-tittel {
+  font-weight: 600;
+}
+.klokkeavvik-knapper {
+  display: flex;
+  gap: 0.25rem;
+  align-items: center;
+}
+.klokkeavvik-knapper button {
+  min-width: 2.4rem;
+}
+.klokkeavvik-knapper input {
+  width: 5rem;
+  text-align: right;
+}
+.klokkeavvik-kvittering {
+  max-width: 16rem;
+  opacity: 0.8;
+}
+
 .måle-kort {
   position: absolute;
   left: 50%;
@@ -2286,26 +2370,23 @@ p.krav-oppgaver {
 
 /* --- Eksportpanelet ------------------------------------------------------- */
 
-/* Samme oppbygging som innstillingspanelet: overskriften og lukkeknappen står
-   stille, og det er lista av eksporter mellom dem som ruller. */
-.dialog.eksport {
-  display: flex;
+/* Eksportene står i sidepanelet i Eksport (Eksportpanel), i bolker som
+   legges sammen. Spalta er smal, så knappen står under teksten og valgene. */
+.eksportpanel .eksportvalg:not(.avkryssing) {
   flex-direction: column;
-  overflow: hidden;
+  align-items: stretch;
 }
 
-.eksportflate {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
+/* I en kolonne er grunnmålet en høyde, og en kort tekst fikk da luft under seg. */
+.eksportpanel .eksportvalg:not(.avkryssing) .eksportvalg-tekst {
+  flex-basis: auto;
 }
 
-.eksportflate h3 {
-  margin: var(--rom-4) 0 var(--rom-2);
-  font-size: 0.95rem;
+.eksportpanel .eksportvalg:not(.avkryssing) button {
+  align-self: flex-start;
 }
 
-.eksportflate h3:first-child {
+.eksportpanel > .feil {
   margin-top: 0;
 }
 
@@ -2382,16 +2463,6 @@ p.krav-oppgaver {
 .eksportvalg.avkryssing input {
   margin-top: 0.15rem;
   flex-shrink: 0;
-}
-
-/* Kantlinja er der for å si at det ligger mer over den. Uten den ser en
-   avkuttet rad ut som en feil framfor som noe man kan rulle til. */
-.dialog.eksport > .knapperad {
-  flex-shrink: 0;
-  border-top: 1px solid var(--kant);
-  /* Samme kant som dialogen, se .dialog.innstillinger .faner. */
-  margin: 0 calc(var(--flatekant) * -1);
-  padding: var(--rom-3) var(--flatekant) 0;
 }
 
 /* --- Postbeskrivelse som rutenett ---------------------------------------- */
@@ -3137,7 +3208,7 @@ p.krav-oppgaver {
 
 .dialog h2 {
   /* Like mye luft under tittelen som kanten rundt: med 8 px leste tittelen og
-     den første underoverskriften som én klump, se «Last ned filer». */
+     den første underoverskriften som én klump. */
   margin: 0 0 var(--rom-3);
   font-size: 1.1rem;
 }
@@ -5223,7 +5294,17 @@ button.liten.pa {
   line-height: 0;
 }
 
-.kartobjekt.gjennomtrykk {
+.kartobjekt.linjetekst {
+  /* Bare bokstavene tas imot: boksen rundt en buet tekst er mest kart. */
+  pointer-events: none;
+}
+
+.kartobjekt.linjetekst text {
+  pointer-events: auto;
+}
+
+.kartobjekt.gjennomtrykk,
+.kartobjekt.gjennomtrykk text {
   pointer-events: none;
 }
 
@@ -8417,6 +8498,223 @@ ol.velkomst-deler li::before {
   font-size: 0.9rem;
 }
 
+/* Gruppene i «Dine arrangementer»: denne uka, kommende, tidligere, kart. */
+.start-gruppe-tittel {
+  margin: var(--rom-2) 0 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--tekst);
+}
+
+/* Valget (Alle · Løp · Treninger · Kart) og søket over lista. */
+.start-verktoy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-2) var(--rom-3);
+}
+
+.start-filter {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+}
+
+.start-filter button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.75rem;
+  border-radius: 999px;
+  font-size: 0.86rem;
+}
+
+.start-filter button small {
+  font-size: 0.74rem;
+  color: var(--tekst-svak);
+}
+
+.start-filter button.valgt {
+  background: var(--lilla-mork);
+  border-color: var(--lilla-mork);
+  color: #fff;
+}
+
+.start-filter button.valgt small {
+  color: rgb(255 255 255 / 0.8);
+}
+
+.start-sok {
+  flex: 1 1 12rem;
+  max-width: 22rem;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--kant);
+  border-radius: 999px;
+  background: var(--bg-2);
+}
+
+.start-sok .lucide {
+  width: 1rem;
+  height: 1rem;
+  color: var(--tekst-svak);
+  flex: none;
+}
+
+.start-sok input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 0.4rem 0;
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.start-sok input:focus {
+  outline: none;
+}
+
+.start-sok:focus-within {
+  border-color: var(--lilla-mork);
+}
+
+/* En serie (lib/serie.ts): ett kort, og arrangementene under det over hele bredden. */
+.seriekort .lopskort-dato {
+  color: var(--lilla-mork);
+}
+
+.seriekort .seriepil {
+  transition: transform 0.15s ease;
+}
+
+.seriekort.apen .seriepil {
+  transform: rotate(90deg);
+}
+
+.seriekort.apen {
+  border-color: color-mix(in srgb, var(--lilla-mork) 55%, var(--kant));
+}
+
+.seriemedlemmer {
+  grid-column: 1 / -1;
+  padding: var(--rom-2) 0 var(--rom-2) var(--rom-3);
+  border-left: 3px solid color-mix(in srgb, var(--lilla-mork) 35%, transparent);
+}
+
+/* Treningsbiblioteket på startsida: én trening per kort, som foldes ut.
+   Se components/Treningsbibliotek.tsx. */
+.bibliotekliste {
+  display: grid;
+  gap: var(--rom-2);
+}
+
+.bibliotekkort {
+  background: var(--bg-2);
+  border: 1px solid var(--kant);
+  border-radius: 14px;
+}
+
+.bibliotekkort[open],
+.bibliotekkort:hover {
+  border-color: color-mix(in srgb, var(--lilla-mork) 55%, var(--kant));
+}
+
+.bibliotekkort > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-3);
+  padding: var(--rom-3) var(--rom-4);
+  cursor: pointer;
+  list-style: none;
+}
+
+.bibliotekkort > summary::-webkit-details-marker {
+  display: none;
+}
+
+.bibliotekkort-ikon {
+  flex: none;
+  color: var(--lilla-mork);
+}
+
+.bibliotekkort-innhold {
+  padding: 0 var(--rom-4) var(--rom-3);
+  display: grid;
+  gap: var(--rom-2);
+  justify-items: start;
+}
+
+.bibliotekkort-innhold > p {
+  margin: 0;
+}
+
+.bibliotekkort-beskrivelse {
+  white-space: pre-wrap;
+}
+
+.bibliotekkort-kode {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+  flex-wrap: wrap;
+}
+
+.bibliotekkort-kode strong {
+  font-size: 1.4rem;
+  letter-spacing: 0.2em;
+  font-variant-numeric: tabular-nums;
+}
+
+.bibliotekløyper {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--rom-2);
+  width: 100%;
+}
+
+.bibliotekløyper li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rom-3);
+  flex-wrap: wrap;
+}
+
+.bibliotekkort-innhold svg {
+  width: 1.1em;
+  height: 1.1em;
+  vertical-align: -0.15em;
+}
+
+.bibliotekkort-innhold a.knapp {
+  gap: var(--rom-2);
+}
+
+/* Tidligere arrangementer, ett år om gangen. */
+.start-ar > summary {
+  cursor: pointer;
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.3rem 0;
+  font-weight: 600;
+  color: var(--tekst-svak);
+}
+
+.start-ar > summary small {
+  font-weight: 400;
+  font-size: 0.8rem;
+}
+
+.start-ar[open] > summary {
+  margin-bottom: var(--rom-2);
+}
+
 .start-seksjon-hjelp {
   margin: calc(var(--rom-2) * -1) 0 0;
   font-size: 0.86rem;
@@ -8570,6 +8868,12 @@ ol.velkomst-deler li::before {
 .lopskort-merke.lokalt {
   background: var(--bg-3);
   color: var(--tekst-svak);
+}
+
+/* Et arrangement på serveren som ikke er hentet til enheten. */
+.lopskort-merke.fjernt {
+  background: color-mix(in srgb, var(--lilla-mork) 11%, transparent);
+  color: var(--lilla-mork);
 }
 
 .lopskort-status {
@@ -10369,6 +10673,40 @@ a.knapp {
   box-shadow: 0 0 0 2.5px #fff, 0 0 0 4.5px var(--farge), 0 1px 3px rgb(0 0 0 / 0.35);
 }
 
+/* Stemplingsmerkene i en engangsløype på eget kart (kartlagSpor.ts): en prikk
+   på sporet og en lapp med posten og tiden. Trykk går rett gjennom, så en
+   post kan legges oppå. */
+.stemplingsmerke {
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.minuttall {
+  pointer-events: none;
+  padding: 0 3px;
+  border-radius: 4px;
+  background: rgb(255 255 255 / 0.8);
+  color: #1a1a1a;
+  font: 600 10px/1.3 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+.stemplingsmerke-prikk {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #1565c0;
+  box-shadow: 0 0 0 2px #fff;
+}
+.stemplingsmerke-lapp {
+  padding: 0 4px;
+  border-radius: 5px;
+  background: color-mix(in srgb, #1565c0 85%, transparent);
+  color: #fff;
+  font: 600 11px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  white-space: nowrap;
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.8), 0 1px 2px rgb(0 0 0 / 0.25);
+}
+
 .avspilling-tabell-rull {
   max-height: 11rem;
   overflow: auto;
@@ -10909,6 +11247,18 @@ a.knapp {
   color: var(--tekst-svak);
 }
 
+/* «En annen klubb eier kartet» under karteieren, og avtalen innrykket under den. */
+.kartarkiv-eierskap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-2);
+  margin-bottom: var(--rom-3);
+}
+
+.kartarkiv-eierskap .kartarkiv-avtale {
+  margin-left: calc(22px + var(--rom-2));
+}
+
 .kartarkiv-brikke.avtale {
   background: rgb(230 140 0 / 0.18);
   border-color: transparent;
@@ -10988,8 +11338,9 @@ a.knapp {
 }
 
 .kartarkiv-bolk .veksler button {
+  flex: 1 1 auto;
   font-size: 0.9rem;
-  padding: var(--rom-1) var(--rom-3);
+  padding: var(--rom-1);
 }
 
 .kartarkiv-bolk .veksler button[aria-pressed='true'] {
@@ -12290,4 +12641,163 @@ a.knapp {
 .grunneiere-smaa > summary {
   cursor: pointer;
   padding: var(--rom-1) var(--rom-2);
+}
+
+/* Tsjekkisk stafett: postene i grunnløypa ruller for seg, så lengdene synes. */
+.tsjekkisk-hver {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.tsjekkisk-hver input {
+  width: 4.5em;
+}
+.tsjekkisk-poster {
+  max-height: 34vh;
+  overflow-y: auto;
+  margin-bottom: 8px;
+}
+.tsjekkiskdialog .tabellrom + .tabellrom,
+.tsjekkiskdialog .knapperad {
+  margin-top: 14px;
+}
+.tsjekkisk-veksling td {
+  font-weight: 600;
+}
+
+/* Løyper per ark, og dragene i en intervalløype: navnet over knappene, siden spalta er smal. */
+.arkdeling {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--rom-3);
+}
+.arkdeling + .knapperad {
+  margin-top: var(--rom-3);
+}
+.arkdeling .valgknapper {
+  flex-wrap: wrap;
+}
+.arkdeling .valgknapper-navn {
+  flex-basis: 100%;
+  margin-bottom: var(--rom-1);
+}
+.arkdeling .rutevalg {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 var(--rom-2);
+}
+.arkdeling .hjelp,
+.arkdeling .knapperad {
+  margin: 0;
+}
+.arkdeling .felt {
+  width: 100%;
+  margin: 0;
+}
+.arkdeling-eget > summary {
+  cursor: pointer;
+  padding: var(--rom-1) 0;
+}
+
+/* Fargen på løypetrykket (Løypefargevalg). */
+.loypefarge-rad {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+}
+
+.loypefarge-rad select {
+  flex: 1;
+  min-width: 0;
+}
+
+.loypefarge-prove {
+  flex: none;
+  width: 1.6rem;
+  height: 1.6rem;
+  border: 1px solid var(--kant);
+  border-radius: 50%;
+}
+
+.loypefarge-cmyk {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--rom-2);
+  margin-bottom: var(--rom-3);
+  font-size: 0.8rem;
+  color: var(--tekst-svak);
+}
+
+.loypefarge-cmyk input {
+  width: 100%;
+}
+
+/* Klubbprofilen (KlubbprofilDialog). */
+.klubbprofil-skjema {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.klubbprofil-etikett {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--tekst-svak);
+  margin-bottom: var(--rom-1);
+}
+
+.klubbprofil-farger,
+.klubbprofil-bilde,
+.klubbprofil-utskrift-hode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-2);
+}
+
+.klubbprofil-farger input[type='color'] {
+  width: 3rem;
+  height: 2.2rem;
+  padding: 2px;
+}
+
+.klubbprofil-bilde .klubbprofil-etikett {
+  flex: 1;
+  margin: 0;
+}
+
+.klubbprofil-bilde img {
+  width: 3rem;
+  height: 3rem;
+  object-fit: contain;
+  background: #fff;
+  border: 1px solid var(--kant);
+}
+
+.klubbprofil-utskrift {
+  border: 1px solid var(--kant);
+  border-radius: 8px;
+  padding: var(--rom-2);
+  margin-bottom: var(--rom-2);
+}
+
+.klubbprofil-utskrift-hode .lenkeknapp {
+  flex: 1;
+  text-align: left;
+}
+
+.klubbprofil-utskrift-skjema {
+  margin-top: var(--rom-3);
+}
+
+.klubbprofil-tall {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0 var(--rom-3);
 }

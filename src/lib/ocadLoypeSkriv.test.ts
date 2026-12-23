@@ -185,7 +185,7 @@ describe.skipIf(!existsSync(`${MAPPE}/00-grunnlag.ocd`))('skrivLøyperOcad9 med 
   })
 })
 
-const SG = 'Løypefil Sørlandsgaloppen mellomdistanse.ocd'
+const SG = 'testfil løypefil OCAD 2018.ocd'
 
 describe.skipIf(!existsSync(SG))('skrivLøyperOcad med en fil fra OCAD 2018', () => {
   const original = () => {

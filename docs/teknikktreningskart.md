@@ -35,6 +35,11 @@ flowchart LR
 > * Det felles filteret huskes bare i et lagret utskriftsoppsett (ikke i
 >   nettleseren mellom gangene), så et kurvekart ikke henger igjen til neste
 >   vanlige utskrift.
+> * **Områder med eget kartinnhold** ([filteromrade.ts](../src/lib/filteromrade.ts),
+>   verktøyet A i Utskrift): ulike deler av kartet kan ha hvert sitt filter —
+>   kurvekart i én del, uten stier i en annen, vanlig kart ellers. Kartet
+>   tegnes én gang per filter og klippes til hvert omriss; det øverste
+>   området gjelder der de overlapper.
 
 **Mål:** Med ett klikk velge klassiske forenklede kart uten å røre OCAD/OMAP-fila.
 

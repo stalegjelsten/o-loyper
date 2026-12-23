@@ -2,7 +2,7 @@
 
 Kartlagt ved å lage én endring om gangen i OCAD 9 og sammenligne filene med
 grunnfila (prøvefilene, som ikke er i repoet, er
-`00-grunnlag.ocd` og `1.ocd`–`42.ocd`, med `Kvaase 11.03.2026.ocd` som en ekte
+`00-grunnlag.ocd` og `1.ocd`–`42.ocd`, med `ekte.ocd` som en ekte
 løypefil). Målet er å kunne skrive alt løypeleggeren gjør tilbake i OCAD-format.
 
 **Lesing:** `parseOcadCourses` gjør strengene om til OCAD 12-formen

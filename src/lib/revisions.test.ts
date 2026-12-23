@@ -287,7 +287,7 @@ describe('filnavn ved nedlasting', () => {
     eventId: 'ev1',
     kind: 'kart',
     n,
-    fileName: 'Vestheiene_2009.ocd',
+    fileName: 'Heimby_2009.ocd',
     at: '2026-07-01T10:00:00.000Z',
     byteLength: 100,
   })

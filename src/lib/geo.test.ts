@@ -806,8 +806,8 @@ describe('gjeldendeGeoref', () => {
 })
 
 describe('kalibrering i UTM', () => {
-  // Tre hus pekt ut i flyfotoet til HOK Cola Cup 3, kilometer fra hverandre.
-  const colaCup3: CalibrationPoint[] = [
+  // Tre hus pekt ut i flyfotoet til et kart, kilometer fra hverandre.
+  const treHus: CalibrationPoint[] = [
     { x: -175.14057652372284, y: 187.67470773439854, lat: 58.1048426009323, lon: 7.935234111149384 },
     { x: -86.51046744784689, y: -131.9422054384835, lat: 58.0762508343891, lon: 7.951122082070469 },
     { x: 68.66980347190983, y: 146.65244089011102, lat: 58.10149357321731, lon: 7.976705468332284 },
@@ -823,7 +823,7 @@ describe('kalibrering i UTM', () => {
     // I lokale meter med ekvatorens grader ble avviket fire meter per punkt og
     // målestokken 1:9950 — ingen målestokk kunne rette opp at nord og øst var
     // forkortet ulikt.
-    const g = fitGeoref(colaCup3, 10000)
+    const g = fitGeoref(treHus, 10000)
     expect(g.epsg).toBe(32632)
     expect(g.rmseM).toBeLessThan(0.5)
     expect(georefScale(g)).toBeGreaterThan(9990)
@@ -834,7 +834,7 @@ describe('kalibrering i UTM', () => {
     // Slik den ble lagret før: uten sone, i lokale meter rundt første punkt.
     const gammel = {
       kind: 'kalibrering' as const,
-      points: colaCup3,
+      points: treHus,
       a: 9.948671964399873,
       b: 0.15457470341075222,
       tx: 1774.979424617595,
@@ -846,14 +846,14 @@ describe('kalibrering i UTM', () => {
     expect(ny.kind === 'kalibrering' && ny.rmseM).toBeLessThan(0.5)
     expect(gjeldendeGeoref(gammel, null, 10000)).toEqual(ny)
     // Den gamle leses fortsatt slik den var ment, om noen skulle trenge det.
-    const p = mmToWgs84(gammel, colaCup3[0]!.x, colaCup3[0]!.y)
-    expect(haversineM(p.lat, p.lon, colaCup3[0]!.lat, colaCup3[0]!.lon)).toBeLessThan(5)
+    const p = mmToWgs84(gammel, treHus[0]!.x, treHus[0]!.y)
+    expect(haversineM(p.lat, p.lon, treHus[0]!.lat, treHus[0]!.lon)).toBeLessThan(5)
   })
 
   it('tar med justeringen når en gammel kalibrering regnes om', () => {
     const gammelBasis = {
       kind: 'kalibrering' as const,
-      points: colaCup3.slice(0, 2),
+      points: treHus.slice(0, 2),
       a: 10,
       b: 0,
       tx: 0,
@@ -870,7 +870,7 @@ describe('kalibrering i UTM', () => {
   })
 
   it('lar en kalibrering i UTM være', () => {
-    const g = fitGeoref(colaCup3, 10000)
+    const g = fitGeoref(treHus, 10000)
     expect(oppgraderKalibrering(g, 10000)).toBe(g)
   })
 })

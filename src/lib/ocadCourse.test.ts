@@ -226,13 +226,13 @@ describe('poster og løyper', () => {
       fil({
         objects: objekter,
         parameterStrings: {
-          '1031': [ps('', [['e', 'Sørlandsgaloppen']])],
-          '8': [ps('vestheiene.ocd', [])],
+          '1031': [ps('', [['e', 'Heimby-løpet']])],
+          '8': [ps('heimby.ocd', [])],
         },
       }),
     )
-    expect(ev.title).toBe('Sørlandsgaloppen')
-    expect(ev.mapFile).toBe('vestheiene.ocd')
+    expect(ev.title).toBe('Heimby-løpet')
+    expect(ev.mapFile).toBe('heimby.ocd')
   })
 
   it('tar med alle bakgrunnskartene løypefila viser til', () => {
@@ -243,16 +243,16 @@ describe('poster og løyper', () => {
         objects: objekter,
         parameterStrings: {
           '8': [
-            ps('vestheiene.ocd', []),
-            ps('vestheiene sprint.ocd', []),
+            ps('heimby.ocd', []),
+            ps('heimby sprint.ocd', []),
             // Samme kart en gang til, som et eget utsnitt: ikke et nytt valg.
-            ps('vestheiene.ocd', []),
+            ps('heimby.ocd', []),
           ],
         },
       }),
     )
-    expect(ev.mapFiles).toEqual(['vestheiene.ocd', 'vestheiene sprint.ocd'])
-    expect(ev.mapFile).toBe('vestheiene.ocd')
+    expect(ev.mapFiles).toEqual(['heimby.ocd', 'heimby sprint.ocd'])
+    expect(ev.mapFile).toBe('heimby.ocd')
   })
 
   it('bruker et rimelig navn når fila ikke oppgir noe', () => {
@@ -522,7 +522,7 @@ describe('annet løypepåtrykk fra OCAD', () => {
   })
 })
 
-describe('den ekte løypefila fra Sørlandsgaloppen dag 2', () => {
+describe('den ekte løypefila fra OCAD 2018', () => {
   // Strengene i `dag2Ocad` er avskrift av fila, se src/test/dag2Ocad.ts.
   const ev = parseOcadCourses(dag2Ocad())
   const uten = (over: Partial<OcadFileLike>) => parseOcadCourses({ ...dag2Ocad(), ...over })
@@ -592,7 +592,7 @@ describe('den ekte løypefila fra Sørlandsgaloppen dag 2', () => {
 
   it('tar tittel, kart og utskriftsmålestokk fra fila', () => {
     expect(ev.title).toBe('Mellomdistanse 4. juli')
-    expect(ev.mapFiles).toEqual(['Hæstad Åmland Eidjord 2025 v012.ocd'])
+    expect(ev.mapFiles).toEqual(['Heimby 2025 v012.ocd'])
     expect(ev.printScale).toBe(6000)
   })
 })

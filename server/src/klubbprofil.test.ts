@@ -44,6 +44,7 @@ describe('klubbprofilen på serveren', () => {
         merke: 'merke.svg',
         nordpil: '../pil.jpg',
         logoer: [{ navn: 'Heimby-cupen', fil: 'cup.png' }, 'borte.png', 'tekst.txt'],
+        godkjenningsmerker: [{ navn: 'Heimby o-krets', fil: 'merke.svg', farge: '1,0,0,0' }, { navn: 'Punktbilde', fil: 'cup.png' }],
       }),
     )
     const { profil, feil } = lesProfilmappe(mappe)
@@ -55,8 +56,10 @@ describe('klubbprofilen på serveren', () => {
       // Bare filer i mappa: «../» faller bort.
       nordpil: { navn: 'pil.jpg', format: 'jpeg', forhold: 371 / 160 },
       logoer: [{ navn: 'Heimby-cupen', format: 'png', forhold: 1 }],
+      godkjenningsmerker: [{ navn: 'Heimby o-krets', format: 'svg', forhold: 2, farge: '1,0,0,0' }],
     })
-    expect(feil).toHaveLength(2)
+    expect(profil!.godkjenningsmerker).toHaveLength(1)
+    expect(feil).toHaveLength(3)
   })
 
   it('sier fra om en fil som ikke kan leses', () => {

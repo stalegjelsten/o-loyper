@@ -65,9 +65,18 @@ export default defineConfig({
         clientsClaim: true,
         // Ukjente adresser skal ikke besvares fra cache med app-skallet. Det
         // gjelder også sidene serveren lager selv (resultatsida til et
-        // klokkeløp og invitasjonslenka): uten dem her åpnet en nettleser som
-        // har appen, bare appen med det forrige løpet.
-        navigateFallbackDenylist: [/^\/api\//, /^\/lop(\/|$)/, /^\/invitasjon\//, /^\/personvern$/, /^\/kildekode/],
+        // klokkeløp, invitasjonslenka og godkjenningen av en KI-assistent på
+        // /mcp/autoriser): uten dem her åpnet en nettleser som har appen, bare
+        // appen med det forrige løpet.
+        navigateFallbackDenylist: [
+          /^\/api\//,
+          /^\/lop(\/|$)/,
+          /^\/invitasjon\//,
+          /^\/personvern$/,
+          /^\/kildekode/,
+          /^\/mcp(\/|$)/,
+          /^\/\.well-known\//,
+        ],
       },
       manifest: {
         // Appen bor på egen underdomene, så alt ligger i rota.

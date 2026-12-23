@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { standardoppsett } from './kartoppsettBibliotek'
-import { lesKlubbprofil } from './klubbprofil'
+import { lesKlubbprofil, lesNyKlubbprofil } from './klubbprofil'
 import { innebygdeLogoer } from './logobank'
 import { TESTPROFIL } from '../test/klubbprofil'
 
@@ -23,8 +23,19 @@ describe('klubbprofilen', () => {
       merke: null,
       nordpil: { navn: 'p.png', format: 'png', data: 'x', forhold: 2 },
       logoer: [],
+      godkjenningsmerker: [],
       utskrift: [],
     })
+  })
+
+  it('leser godkjenningsmerkene, bare som SVG med navn, og sier fra når ett faller ut', () => {
+    const merke = { navn: 'Heimby o-krets', format: 'svg', data: 'eA==', forhold: 1 }
+    const p = {
+      kortnavn: 'HOK',
+      godkjenningsmerker: [{ ...merke, farge: '1,0,0,0' }, { ...merke, farge: 'blå' }, { ...merke, format: 'png' }, { ...merke, navn: ' ' }],
+    }
+    expect(lesKlubbprofil(p)?.godkjenningsmerker).toEqual([{ ...merke, farge: '1,0,0,0' }, merke])
+    expect(() => lesNyKlubbprofil(p)).toThrow(/Godkjenningsmerkene/)
   })
 
   it('leser klubbens utskriftsinnstillinger, med høyst én standard', () => {
@@ -69,7 +80,7 @@ describe('klubbprofilen', () => {
   })
 
   it('gir arkmalene navnet, fargene og bildene', () => {
-    const maler = standardoppsett(TESTPROFIL)
+    const maler = standardoppsett(TESTPROFIL).filter((o) => !o.navn.includes('skråbånd'))
     expect(maler.slice(0, 6).map((o) => o.navn)).toEqual([
       'HOK A4 stående',
       'HOK A4 liggende',
@@ -84,7 +95,7 @@ describe('klubbprofilen', () => {
   })
 
   it('gir malene svart ramme og ingen bilder uten profil', () => {
-    const maler = standardoppsett(null)
+    const maler = standardoppsett(null).filter((o) => !o.navn.startsWith('Skråbånd'))
     expect(maler.slice(0, 6).map((o) => o.navn)).toEqual([
       'Ramme og tittelfelt A4 stående',
       'Ramme og tittelfelt A4 liggende',
@@ -103,13 +114,17 @@ describe('klubbprofilen', () => {
   })
 
   it('bruker den ene fargen i begge vinklene', () => {
-    const [mal] = standardoppsett({ ...TESTPROFIL, farger: ['#c52845'] })
+    const mal = standardoppsett({ ...TESTPROFIL, farger: ['#c52845'] }).find((o) => o.navn === 'HOK A4 stående')
     const linjer = mal!.objekter.filter((x) => x.art === 'linje')
     expect(new Set(linjer.map((x) => x.farge)).size).toBe(1)
   })
 
   it('legger bildene i logobanken', () => {
     expect(innebygdeLogoer(null)).toEqual([])
-    expect(innebygdeLogoer(TESTPROFIL).map((l) => l.navn)).toEqual(['HOK logo.svg', 'HOK nordpil.png'])
+    expect(innebygdeLogoer(TESTPROFIL).map((l) => l.navn)).toEqual([
+      'HOK logo.svg',
+      'HOK nordpil.png',
+      'Nordpil i klubbfargene',
+    ])
   })
 })

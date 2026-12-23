@@ -24,8 +24,7 @@ export function versjonsruter(k: Rutekontekst) {
     krevRett,
     løyperFor,
     kartarkiv,
-    erAdministrator,
-    harKartarkiv,
+    kartseer,
     harKartfiler,
   } = k
 
@@ -201,7 +200,7 @@ export function versjonsruter(k: Rutekontekst) {
         !revisjon.endringer &&
         sha256 !== null &&
         !!kart?.klar &&
-        serKart(kart, erAdministrator(req), harKartarkiv(req)) &&
+        serKart(kart, kartseer(req)) &&
         (await store.kartarkivfilSha256(kart.id)) === sha256
       if (lenkes) store.lenkTilKartarkiv(revisjon.id, kart.id)
       send(res, 200, { lenket: lenkes })

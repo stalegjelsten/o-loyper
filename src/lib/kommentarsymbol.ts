@@ -99,7 +99,28 @@ export function kommentarSvg(annotation: Annotation, valgt: boolean): string {
 }
 
 /**
+ * Trådkorset som vises på punktet mens det dras med mus, i stedet for
+ * pekeren: et kors med hull på midten, så det ikke dekker punktet man sikter
+ * på, og armer som når ut over ringen rundt, så de kan legges langs en sti
+ * eller et gjerde. Som korset i en post som dras (`post-sikte` i
+ * lib/postsymbol.ts). Skjermpiksler, med midten i (0, 0).
+ */
+export function sikteSvg(): string {
+  const hull = 5
+  const arm = 30
+  const d =
+    `M${-arm} 0H${-hull}M${hull} 0H${arm}` + `M0 ${-arm}V${-hull}M0 ${hull}V${arm}`
+  return (
+    `<svg class="sikte" width="${arm * 2}" height="${arm * 2}" viewBox="${-arm} ${-arm} ${arm * 2} ${arm * 2}" aria-hidden="true">` +
+    `<path d="${d}" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round"/>` +
+    `<path d="${d}" fill="none" stroke="var(--sikte-farge, #26262e)" stroke-width="1.5"/>` +
+    `</svg>`
+  )
+}
+
+/**
  * Innmaten i et håndtak: trådkorset på punktet, armen ned, og knotten å ta i.
+ * Med mus vises i stedet `sikteSvg` mens punktet dras (`.handtak.drar`).
  *
  * Bare knotten tar imot trykk; resten er til øyet. Målene ligger i stilarket,
  * der de kan leses sammen med resten av det som skal treffes med hanske.
@@ -112,6 +133,7 @@ export function handtakHtml(etikett?: string): string {
     .replace(/"/g, '&quot;')
   return (
     `<div class="handtak-kryss"></div>` +
+    sikteSvg() +
     `<div class="handtak-arm"></div>` +
     `<div class="handtak-knott">${trygg}</div>`
   )

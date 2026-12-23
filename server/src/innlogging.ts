@@ -103,10 +103,12 @@ ${SIDESTIL}</style>
   })()
 
   // Etter innloggingen: tilbake dit man kom fra, eller til en side på
-  // serveren oppgitt med \`?til=/lop…\` (resultatsidene og løpsarkivet).
+  // serveren oppgitt med \`?til=/lop…\` (resultatsidene og løpsarkivet) eller
+  // \`?til=/mcp/autoriser…\` (godkjenningen av en assistent, se mcp/server.ts).
   function videre() {
     var til = new URLSearchParams(location.search).get('til')
-    if (til && /^\\/lop(\\/[0-9]{6}(\\/kart)?)?(\\?[^\\r\\n]*)?$/.test(til)) location.href = til
+    if (til && (/^\\/lop(\\/[0-9]{6}(\\/kart)?)?(\\?[^\\r\\n]*)?$/.test(til) ||
+        /^\\/mcp\\/autoriser\\?[^\\r\\n]*$/.test(til))) location.href = til
     else location.reload()
   }
 

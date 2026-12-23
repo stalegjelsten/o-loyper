@@ -23,7 +23,16 @@ describe('lesKonfig', () => {
       arrangørsystem: false,
       personvernAnsvarlig: undefined,
       personvernKontakt: undefined,
+      mcp: false,
     })
+  })
+
+  it('MCP trenger en måte som gir brukere, og SERVER_URL', () => {
+    expect(() => lesKonfig({ APP_PASSORD: 'x', MCP: 'på' })).toThrow(/gir brukere/)
+    expect(() => lesKonfig({ INNLOGGING: 'lokal', MCP: 'på' })).toThrow(/SERVER_URL/)
+    expect(() => lesKonfig({ INNLOGGING: 'lokal', MCP: 'kanskje' })).toThrow(Konfigfeil)
+    const { konfig } = lesKonfig({ INNLOGGING: 'lokal', MCP: 'på', SERVER_URL: 'https://loyper.example.no' })
+    expect(konfig.mcp).toBe(true)
   })
 
   it('stanser uten passord når innloggingen er passord', () => {
@@ -94,12 +103,9 @@ describe('lesKonfig', () => {
     expect(lesKonfig({ APP_PASSORD: 'x', ARRANGORSYSTEM: 'Ja' }).konfig.arrangørsystem).toBe(true)
     expect(lesKonfig({ APP_PASSORD: 'x', ARRANGORSYSTEM: 'av' }).konfig.arrangørsystem).toBe(false)
     expect(() => lesKonfig({ APP_PASSORD: 'x', ARRANGORSYSTEM: 'kanskje' })).toThrow(/ARRANGORSYSTEM/)
-    const gammel = lesKonfig({ APP_PASSORD: 'x', KOK_ARRANGOR: 'på' })
-    expect(gammel.konfig.arrangørsystem).toBe(true)
-    expect(gammel.advarsler.join()).toMatch(/heter nå ARRANGORSYSTEM/)
   })
 
-  it('advarer når varslene til HOK er satt opp, men koblingen er av', () => {
+  it('advarer når varslene til arrangørsystemet er satt opp, men koblingen er av', () => {
     const miljø = { APP_PASSORD: 'x', VARSEL_URL: 'https://arrangor.example/ping', VARSEL_HEMMELIGHET: 's' }
     expect(lesKonfig(miljø).advarsler.join()).toMatch(/ARRANGORSYSTEM er av/)
     expect(lesKonfig({ ...miljø, ARRANGORSYSTEM: 'på' }).advarsler).toEqual([])

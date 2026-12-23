@@ -25,8 +25,10 @@ tegnerekkefølge,
 TEKSTMAKROER,
 type Boks
 } from '../lib/layoutverktoy'
+import { erHjørne, kurveIKartet, medKurve, medPunktslag, utenKurvepunkt } from '../lib/kurvemaske'
 import { bilderIArrangementet,leggILogobanken } from '../lib/logobank'
 import {
+byttObjekter,
 endreObjekt,
 flyttObjektILaget,
 settLøypeMålestokk,
@@ -41,6 +43,12 @@ Kartobjekt,
 Punkt
 } from '../lib/types'
 import { Foldbolk } from './Foldbolk'
+import { OMRÅDEVALG, områdevalgFor, rensSkjul } from '../lib/filteromrade'
+import { FILTERGRUPPER } from '../lib/trykk/kartfilter'
+import { LINJEJUSTER, STANDARD_LINJETEKSTHØYDE, type Linjejuster } from '../lib/linjetekst'
+import { layoutmålestokk } from '../lib/layoutPaArket'
+import { medToppfeltbredde, MINSTE_TOPPFELT, toppfeltbredde } from '../lib/toppfelt'
+import { INNEBYGDE_SKRIFTER } from '../lib/trykk/skrifter'
 import { BREDDER,objektnavn,strekFra,type Strekstil } from './loypeleggerHjelpere'
 
 
@@ -111,6 +119,56 @@ export function Kartformmål({
   )
 }
 
+/** Punktet som er valgt i en maske: mykt eller hjørne, og ta det bort. */
+export function Kurvepunktvalg({
+  objekt,
+  valgt,
+  onVelg,
+  onEndre,
+}: {
+  objekt: Kartobjekt
+  valgt: number | null
+  onVelg?: (i: number | null) => void
+  onEndre: (felt: Partial<Kartobjekt>) => void
+}) {
+  const kurve = kurveIKartet(objekt)
+  if (!kurve) return null
+  const punkt = valgt === null ? undefined : kurve[valgt]
+  if (valgt === null || !punkt) {
+    return <p className="hjelp">Trykk på et punkt i kurven for å gjøre det mykt eller til et hjørne, eller ta det bort.</p>
+  }
+  const lagre = (ny: typeof kurve) => {
+    const o = medKurve(objekt, ny)
+    onEndre({ punkter: o.punkter, kurve: o.kurve })
+  }
+  const uten = utenKurvepunkt(kurve, valgt)
+  return (
+    <>
+      <Valgknapper<'myk' | 'hjørne'>
+        navn="Punktet"
+        verdi={erHjørne(punkt) ? 'hjørne' : 'myk'}
+        valg={[
+          ['myk', 'Mykt'],
+          ['hjørne', 'Hjørne'],
+        ]}
+        onChange={(slag) => lagre(medPunktslag(kurve, valgt, slag))}
+      />
+      <button
+        type="button"
+        className="liten"
+        disabled={!uten}
+        onClick={() => {
+          if (!uten) return
+          lagre(uten)
+          onVelg?.(null)
+        }}
+      >
+        Ta bort punktet
+      </button>
+    </>
+  )
+}
+
 export function Objektpanel({
   objekt,
   løype,
@@ -126,6 +184,8 @@ export function Objektpanel({
   velgFlere,
   onVelgFlere,
   onFortsett,
+  kurvepunkt = null,
+  onKurvepunkt,
 }: {
   objekt: Kartobjekt
   løype: EventData['courses'][number] | null
@@ -145,6 +205,9 @@ export function Objektpanel({
   velgFlere: boolean
   onVelgFlere: () => void
   onFortsett?: (ende: 'start' | 'slutt') => void
+  /** Ankerpunktet som er valgt i en maske tegnet med kurver. */
+  kurvepunkt?: number | null
+  onKurvepunkt?: (i: number | null) => void
 }) {
   const endre = (felt: Partial<Kartobjekt>) => gjør(endreObjekt(utkast, objekt.id, felt))
   const harStrek = objekt.art === 'linje' || objekt.art === 'ramme' || objekt.art === 'ellipse'
@@ -222,6 +285,7 @@ export function Objektpanel({
               {[
                 ...new Set([
                   'Arial',
+                  ...INNEBYGDE_SKRIFTER,
                   'Helvetica',
                   'Times New Roman',
                   'Georgia',
@@ -281,7 +345,123 @@ export function Objektpanel({
               />
               Hvit bunn
             </label>
+            <label className="løypelegger-kryss">
+              <input
+                type="checkbox"
+                checked={objekt.krymp ?? false}
+                onChange={(e) => endre({ krymp: e.target.checked || undefined })}
+              />
+              Krymp til boksen
+            </label>
           </div>
+          <Valgknapper<Linjejuster>
+            navn="I boksen"
+            verdi={objekt.juster ?? 'start'}
+            valg={[
+              ['start', 'Venstre'],
+              ['midt', 'Midt'],
+              ['slutt', 'Høyre'],
+            ]}
+            onChange={(v) => endre({ juster: v === 'start' ? undefined : v })}
+          />
+        </>
+      )}
+
+      {objekt.art === 'linjetekst' && (
+        <>
+          <div className="felt">
+            <label htmlFor="objekttekst">Tekst</label>
+            <input
+              id="objekttekst"
+              key={`${objekt.id}:${objekt.tekst ?? ''}`}
+              type="text"
+              defaultValue={objekt.tekst ?? ''}
+              onBlur={(e) => {
+                if (e.target.value !== (objekt.tekst ?? '')) endre({ tekst: e.target.value })
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+              }}
+            />
+            <div className="knapperad" aria-label="Sett inn plassholder">
+              {TEKSTMAKROER.map((m) => (
+                <button
+                  key={m.makro}
+                  type="button"
+                  title={`Sett inn ${m.makro}`}
+                  onClick={() => endre({ tekst: objekt.tekst ? `${objekt.tekst} ${m.makro}` : m.makro })}
+                >
+                  <Plus aria-hidden="true" /> {m.navn}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="løypelegger-tall">
+            <div className="felt">
+              <label htmlFor="objektskrift">Skrifthøyde (mm)</label>
+              <Skrifthøyde
+                key={objekt.id}
+                høyde={objekt.skrift?.høyde}
+                tom={String(STANDARD_LINJETEKSTHØYDE)}
+                onChange={(høyde) => {
+                  const skrift = { navn: 'Arial', fet: false, kursiv: false, ...objekt.skrift }
+                  if (høyde) skrift.høyde = høyde
+                  else delete skrift.høyde
+                  endre({ skrift })
+                }}
+              />
+            </div>
+            <label className="løypelegger-kryss">
+              <input
+                type="checkbox"
+                checked={objekt.skrift?.fet ?? false}
+                onChange={(e) =>
+                  endre({ skrift: { navn: 'Arial', kursiv: false, ...objekt.skrift, fet: e.target.checked } })
+                }
+              />
+              Fet
+            </label>
+            <label className="løypelegger-kryss">
+              <input
+                type="checkbox"
+                checked={objekt.skrift?.kursiv ?? false}
+                onChange={(e) =>
+                  endre({ skrift: { navn: 'Arial', fet: false, ...objekt.skrift, kursiv: e.target.checked } })
+                }
+              />
+              Kursiv
+            </label>
+          </div>
+          <Valgknapper<Linjejuster>
+            navn="Langs linja"
+            verdi={objekt.juster ?? 'start'}
+            valg={LINJEJUSTER.map((j) => [j.verdi, j.navn])}
+            onChange={(v) => endre({ juster: v === 'start' ? undefined : v })}
+          />
+          <label className="løypelegger-kryss">
+            <input
+              type="checkbox"
+              checked={!objekt.kantet}
+              onChange={(e) => endre({ kantet: e.target.checked ? undefined : true })}
+            />
+            Myk kurve gjennom punktene
+          </label>
+          <Fargevelger farge={objekt.farge ?? 'purple'} onChange={(farge) => endre({ farge })} />
+          {onFortsett && (
+            <div className="knapperad">
+              <button type="button" onClick={() => onFortsett('start')}>
+                Fortsett fra starten
+              </button>
+              <button type="button" onClick={() => onFortsett('slutt')}>
+                Fortsett fra slutten
+              </button>
+            </div>
+          )}
+          <p className="hjelp">
+            Dra i knottene for å forme linja. Teksten leses alltid fra venstre,
+            så den står aldri på hodet. Purple Pen viser den rett, i boksen
+            rundt den.
+          </p>
         </>
       )}
 
@@ -308,7 +488,7 @@ export function Objektpanel({
         />
       )}
 
-      {objekt.art === 'tekst' && (
+      {(objekt.art === 'tekst' || objekt.art === 'flate') && (
         <Fargevelger farge={objekt.farge ?? 'purple'} onChange={(farge) => endre({ farge })} />
       )}
 
@@ -334,10 +514,13 @@ export function Objektpanel({
           verdi={objekt.kartform ? 'størrelse' : 'punkter'}
           valg={[
             ['størrelse', 'Størrelsen'],
-            ['punkter', 'Punktene'],
+            ['punkter', objekt.kurve ? 'Kurven' : 'Punktene'],
           ]}
           onChange={(v) => endre({ kartform: v === 'størrelse' ? true : undefined })}
         />
+      )}
+      {objekt.kurve && !objekt.kartform && (
+        <Kurvepunktvalg objekt={objekt} valgt={kurvepunkt} onVelg={onKurvepunkt} onEndre={endre} />
       )}
       {hull && objekt.kartform && <Kartformmål objekt={objekt} tilKartMm={tilKartMm} onEndre={endre} />}
       {objekt.art === 'whiteout' && (
@@ -351,6 +534,7 @@ export function Objektpanel({
         </label>
       )}
 
+      {objekt.art === 'filterområde' && <Filterområdevalg objekt={objekt} endre={endre} />}
       {objekt.art === 'korridor' && (
         <Korridorvalg
           objekt={objekt}
@@ -371,7 +555,7 @@ export function Objektpanel({
       )}
 
       {objekt.art === 'bilde' && <p className="hjelp">{objekt.tekst}</p>}
-      {objekt.art === 'bilde' && objekt.bilde && (
+      {objekt.art === 'bilde' && objekt.bilde && !objekt.godkjenningsmerke && (
         <TilLogobanken objekt={objekt} />
       )}
       {objekt.art === 'beskrivelse' && (
@@ -664,9 +848,12 @@ export function Retningsvalg({ verdi, onChange }: { verdi: number; onChange: (v:
 export function Skrifthøyde({
   høyde,
   onChange,
+  tom = 'fyller boksen',
 }: {
   høyde: number | undefined
   onChange: (høyde: number | undefined) => void
+  /** Det som står i feltet uten høyde. */
+  tom?: string
 }) {
   const [tekst, setTekst] = useState(høyde == null ? '' : String(høyde))
   const sist = useRef(høyde)
@@ -681,7 +868,7 @@ export function Skrifthøyde({
       min={1}
       step={0.5}
       value={tekst}
-      placeholder="fyller boksen"
+      placeholder={tom}
       onChange={(e) => {
         setTekst(e.target.value)
         const ny = Number(e.target.value) || undefined
@@ -743,6 +930,53 @@ export function Flervalgpanel({
 /** Meter som «3,8 km», eller «850 m» under en kilometer. */
 
 /** Sidepanelet i Layout-modusen: arket, kartsenteret og layoutobjektene på arket. */
+/**
+ * Bredden på det fargede feltet øverst til høyre i en arkmal med skråbånd.
+ * Båndene, nordpila og teksten følger med. Vises bare når arket har feltet.
+ */
+export function Toppfeltvalg({
+  objekter,
+  utkast,
+  standardSkala,
+  gjør,
+}: {
+  objekter: Kartobjekt[]
+  utkast: Løypeutkast
+  standardSkala: number
+  gjør: (u: Løypeutkast) => void
+}) {
+  // Objektene slik de er lagret, ikke slik de er lagt om til arket som vises.
+  const ider = new Set(objekter.map((o) => o.id))
+  const lagret = (utkast.event.objekter ?? []).filter((o) => o.toppfelt && ider.has(o.id))
+  const arkMm = (o: Kartobjekt) => layoutmålestokk(o, utkast.event, standardSkala) / utkast.event.mapScale
+  const bredde = toppfeltbredde(lagret, arkMm)
+  const [dras, setDras] = useState<number | null>(null)
+  if (bredde === null) return null
+  const største = Math.round((lagret.find((o) => o.ark)?.ark?.bredde ?? 210) * 0.55)
+  const lagre = () => {
+    if (dras !== null && dras !== bredde) gjør(byttObjekter(utkast, medToppfeltbredde(lagret, dras, arkMm)))
+    setDras(null)
+  }
+  return (
+    <div className="felt">
+      <label htmlFor="toppfelt-bredde">Bredde på feltet øverst til høyre: {Math.round(dras ?? bredde)} mm</label>
+      <input
+        id="toppfelt-bredde"
+        type="range"
+        min={MINSTE_TOPPFELT}
+        max={Math.max(største, Math.ceil(bredde))}
+        step={1}
+        value={dras ?? bredde}
+        onChange={(e) => setDras(Number(e.target.value))}
+        onPointerUp={lagre}
+        onKeyUp={lagre}
+        onBlur={lagre}
+      />
+      <p className="hjelp">Skråbåndene, nordpila og teksten følger med.</p>
+    </div>
+  )
+}
+
 export function Layoutpanel({
   løype,
   standardSkala,
@@ -901,6 +1135,8 @@ export function Layoutpanel({
         </p>
       )}
 
+      <Toppfeltvalg objekter={objekter} utkast={utkast} standardSkala={standardSkala} gjør={gjør} />
+
       <Foldbolk nøkkel="utskrift.objekter" tittel="Objekter på arket" antall={objekter.length}>
         {objekter.length === 0 ? (
           <p className="hjelp">
@@ -911,7 +1147,7 @@ export function Layoutpanel({
           <>
             <p className="hjelp">
               Øverst ligger øverst på arket. Fargen bestemmer laget: hvite felt nederst,
-              så lilla, egne farger, SVG-bilder, svart og bilder, og postbeskrivelsen
+              så lilla, fylte flater, egne farger, SVG-bilder, svart og bilder, og postbeskrivelsen
               øverst. Innenfor et lag flytter du med pilene hva som ligger foran.
             </p>
             {tegnerekkefølge(objekter).map(({ lag, objekter: iLaget }) => {
@@ -927,7 +1163,9 @@ export function Layoutpanel({
                         : o.art === 'bilde'
                           ? (o.tekst || 'Bilde')
                           : o.art === 'whiteout' && nøkkelhull(o.punkter)
-                            ? o.kartform
+                            ? o.kurve
+                              ? 'Maske (alt utenfor)'
+                              : o.kartform
                               ? 'Kartform (alt utenfor)'
                               : 'Nøkkelhull (alt utenfor)'
                             : løypeplassering(o.løyper)
@@ -1133,6 +1371,62 @@ export function Fargevelger({
           onChange={(e) => onChange(hexTilFarge(e.target.value))}
         />
       </label>
+    </div>
+  )
+}
+
+/**
+ * Kartinnholdet i et område med eget kartinnhold (`lib/filteromrade.ts`):
+ * et ferdig kart, eller symbolgruppene ett og ett.
+ */
+function Filterområdevalg({
+  objekt,
+  endre,
+}: {
+  objekt: Kartobjekt
+  endre: (endring: Partial<Kartobjekt>) => void
+}) {
+  const skjul = rensSkjul(objekt.filter?.skjul)
+  const valgt = områdevalgFor(skjul)
+  const hjelp = OMRÅDEVALG.find((f) => f.id === valgt)?.hjelp
+  return (
+    <div className="filterområdevalg" data-omvisning="filterområde-valg">
+      <p className="hjelp">
+        Inne i området tegnes kartet med dette innholdet; utenfor gjelder kartinnholdet for hele
+        kartet. Der områder overlapper, gjelder det som ligger øverst.
+      </p>
+      <div className="brikker" role="group" aria-label="Kartinnhold i området">
+        {OMRÅDEVALG.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            aria-pressed={valgt === f.id}
+            onClick={() => endre({ filter: { skjul: f.skjul } })}
+          >
+            {f.navn}
+          </button>
+        ))}
+      </div>
+      {hjelp && <p className="hjelp">{hjelp}</p>}
+      <span className="glider-navn">Med i området</span>
+      <div className="avkryssliste">
+        {FILTERGRUPPER.map((g) => (
+          <label key={g.gruppe} className="avkryss">
+            <input
+              type="checkbox"
+              checked={!skjul.includes(g.gruppe)}
+              onChange={(e) =>
+                endre({
+                  filter: {
+                    skjul: rensSkjul(e.target.checked ? skjul.filter((s) => s !== g.gruppe) : [...skjul, g.gruppe]),
+                  },
+                })
+              }
+            />
+            <span>{g.navn}</span>
+          </label>
+        ))}
+      </div>
     </div>
   )
 }

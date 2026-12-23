@@ -235,6 +235,16 @@ export function medKartformen(p: Punkt, form: Kartform | undefined, midt: Punkt)
 }
 
 /**
+ * Det omvendte av `medKartformen`: punktet i kartet som havner på `p` på
+ * arket, så noe som pekes ut på et dreid eller speilvendt ark (et klipp i
+ * nordlinjene), kan lagres i kartets millimeter.
+ */
+export function fraKartformen(p: Punkt, form: Kartform | undefined, midt: Punkt): Punkt {
+  const q = form?.grader ? dreidPunkt(p, -(form.grader * Math.PI) / 180, midt) : p
+  return form?.speilet ? { x: 2 * midt.x - q.x, y: q.y } : q
+}
+
+/**
  * Hjørnene på arket slik det ligger i kartet når kartet er speilvendt og
  * dreid på arket: arket er dreid like langt den andre veien.
  */
@@ -275,4 +285,19 @@ export function graderLangsLøypa(punkter: readonly Punkt[], liggende: boolean):
   if (grader > 90) grader -= 180
   if (grader <= -90) grader += 180
   return (grader + 360) % 360
+}
+
+/** Hvor langt fra vannrett tekst i kartet kan stå og likevel regnes som vannrett, i radianer. */
+const VANNRETT_SLINGRING = Math.PI / 180
+
+/**
+ * Vinkelen en tekst i kartet tegnes med når kartet dreies for misvisningen:
+ * tekst som står vannrett i kartfila, dreies `tekstdreining` (radianer mot
+ * klokka) motsatt av kartet, så den står vannrett på arket. Tekst på skrå
+ * (navn langs en bekk, en vei) følger terrenget og dreies med kartet.
+ */
+export function tekstvinkel(vinkel: number, tekstdreining: number): number {
+  if (!tekstdreining) return vinkel
+  const rest = Math.abs(Math.atan2(Math.sin(vinkel), Math.cos(vinkel)))
+  return rest <= VANNRETT_SLINGRING ? vinkel + tekstdreining : vinkel
 }

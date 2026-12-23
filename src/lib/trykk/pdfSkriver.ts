@@ -280,6 +280,9 @@ export function sidedeler(
     if (!lag || lag.length === 0) continue
     const [c, m, y, s] = farge.cmyk
     const cmyk = `${tall(c)} ${tall(m)} ${tall(y)} ${tall(s)}`
+    // Gråtoner, hvitt og svart er trykkfarger uansett.
+    const somRgb = farge.skjermfarge && (c > 0 || m > 0 || y > 0)
+    const rgb = [c, m, y].map((v) => tall((1 - v) * (1 - s))).join(' ')
     if (farge.blandes) {
       const gruppe = [`${GJÆRINGSGRENSE} M\n`, `${cmyk} k ${cmyk} K\n`]
       skrivLag(lag, gruppe, bilder)
@@ -288,7 +291,7 @@ export function sidedeler(
       ut.push(`q /Bland gs /G${(fra?.gruppe ?? 0) + grupper.length} Do Q\n`)
       grupper.push(gruppe)
     } else {
-      ut.push(`${cmyk} k ${cmyk} K\n`)
+      ut.push(somRgb ? `${rgb} rg ${rgb} RG\n` : `${cmyk} k ${cmyk} K\n`)
       skrivLag(lag, ut, bilder)
     }
   }

@@ -28,6 +28,8 @@ export interface Personvernoppsett {
    * person har tilgang til (`ruter/arkivkart.ts`).
    */
   tjenestenøkkel?: boolean
+  /** Har verten slått på MCP for KI-assistenter (`MCP`)? Se `mcp/server.ts`. */
+  mcp?: boolean
 }
 
 const avsnitt = (tekst: string) => `<p>${tekst}</p>`
@@ -65,7 +67,7 @@ export function personvernside(o: Personvernoppsett): string {
   }
   if (o.måter.includes('eventor') || o.måter.includes('lokal')) {
     innlogging.push(
-      'På brukeren din lagres også rollen din på tjenesten (bruker eller administrator) og om du har tilgang til kartarkivet. Administratorene ser lista over brukerne med navn, rolle og når hver sist logget inn, og hvilke arrangementer som ligger på serveren og hvem som har tilgang til dem — ikke løypene. Ber en administrator om tilgang til et arrangement, lagres forespørselen med navnet og meldingen til eierne har svart. Et arrangement en administrator sletter, ligger i en papirkurv i 30 dager, med navnet på den som slettet det, før det slettes for godt med alt som hører til.',
+      'På brukeren din lagres også rollen din på tjenesten (bruker eller administrator) og om du har tilgang til kartarkivet. Administratorene ser lista over brukerne med navn, rolle og når hver sist logget inn, og hvilke arrangementer som ligger på serveren og hvem som har tilgang til dem — ikke løypene. Legger en administrator et privat kart i kartarkivet («Bare meg»), lagres hvilken bruker det hører til, så lenge kartet ligger der. Gir en administrator et kart i kartarkivet til enkelte brukere, lagres det hvem som har fått det og når, til kartet tas fra dem eller ut av arkivet; det ser bare administratorene som kan endre kartet. Ber en administrator om tilgang til et arrangement, lagres forespørselen med navnet og meldingen til eierne har svart. Et arrangement en administrator eller eieren sletter fra serveren, ligger i en papirkurv i 30 dager, med navnet på den som slettet det, før det slettes for godt med alt som hører til.',
     )
   }
   if (o.måter.includes('passkey')) {
@@ -76,7 +78,7 @@ export function personvernside(o: Personvernoppsett): string {
   }
 
   const andre: string[] = [
-    'Bakgrunnskartene: velger du et kart fra Kartverket, OpenStreetMap, Esri (flyfoto) eller MapAnt, henter nettleseren kartflisene rett derfra. Den som leverer flisene, ser da IP-adressen din.',
+    'Bakgrunnskartene: velger du et kart fra Kartverket, OpenStreetMap, Esri (flyfoto) eller MapAnt, henter nettleseren kartflisene rett derfra. Den som leverer flisene, ser da IP-adressen din. Det samme gjelder terrengmodellen fra Kartverket, som nettleseren henter for kartet når du velger høyderelieff i filene til Livelox.',
     'Garmin: klokkeappen sender og henter alt gjennom Garmin Connect på telefonen din.',
     'Kartverket, Miljødirektoratet og Forsvarsbygg: eiendommene i et kart i kartarkivet hentes av serveren fra Matrikkelen, med de statlig sikra friluftslivsområdene og Forsvarets skyte- og øvingsfelt. De får bare omrisset av kartet, ikke noe om deg. «Se eiendom» ved en eiendom åpner Kartverkets egen side.',
   ]
@@ -93,7 +95,13 @@ export function personvernside(o: Personvernoppsett): string {
 
   if (o.tjenestenøkkel) {
     andre.push(
-      'Andre tjenester hos verten, som et kartarkiv: med nøkkelen verten har gitt dem, kan de hente et klokkeløp med løypene, navnet og klubben til løperne, tidene ved postene og GPS-sporene, også fra et løp som ikke er offentlig. Med person-ID-en din i Eventor kan de også få lista over arrangementene du har tilgang til her, med kartet og løypene, så du kan bruke dem der. Er du medlem i klubben, kan de også få kartene i kartarkivet som er lagt ut, og be om en engangsløype for deg: da lagres person-ID-en din, kartet, løypene du sender og bildene av dem, her til tjenesten har hentet dem, og høyst et døgn. Det som er hentet, ligger der etter reglene til den tjenesten, og slettes ikke når det slettes her.',
+      'Andre tjenester hos verten, som et kartarkiv: med nøkkelen verten har gitt dem, kan de hente et klokkeløp med løypene, navnet og klubben til løperne, tidene ved postene og GPS-sporene, også fra et løp som ikke er offentlig. Med person-ID-en din i Eventor kan de også få lista over arrangementene du har tilgang til her, med kartet og løypene, så du kan bruke dem der. Er du fortsatt medlem i klubben, kan de også få lista over kartene du har tilgang til i kartarkivet her (navn, beskrivelse, målestokk og omriss, ikke kartfilene), og be om en engangsløype for deg på et av dem: da lagres person-ID-en din, hvilket kart det er, navnet du ga løypa og adressen du sendes tilbake til. Når du sender løypene, lagres de og bildene appen tegner av kartet med hver løype, her til tjenesten har hentet dem og slettet dem, og høyst et døgn. På enheten din ligger løypene til de er sendt eller forkastet; er døgnet gått, slettes de der neste gang appen åpnes. Det som er hentet, ligger der etter reglene til den tjenesten, og slettes ikke når det slettes her. Ber tjenesten om en engangsløype på et kart du har selv, kan den sende med kartfila, GPS-sporet ditt og tidene du stemplet ved postene; de lagres her på samme måte, og slettes med bestillingen, høyst etter et døgn. På enheten din ligger sporet og tidene med løypene til de er sendt eller forkastet.',
+    )
+  }
+
+  if (o.mcp) {
+    andre.push(
+      'KI-assistenter: kobler du en assistent (som Claude) til brukeren din, lagres navnet assistenten oppga, om den kan skrive, når du koblet den til og når den sist ble brukt, og nøklene den får (bare som hasher). Assistenten ser bare det du selv har tilgang til, og det den henter — arrangementene, løypene, poststatusen med navnene på dem som har ført den, kommentarene og kartarkivet — sendes til den som leverer assistenten, etter reglene der. Kommentarer den skriver, står i ditt navn. Koblingen varer til du kobler den fra under «Innlogging» i appen, bytter passord, eller den står ubrukt i 90 dager.',
     )
   }
 
@@ -129,6 +137,7 @@ export function personvernside(o: Personvernoppsett): string {
       'Navnet, klubben og Eventor-ID-en du har skrevet i klokkeinnstillingene (alle er valgfrie), tidene ved postene og GPS-sporet fra løpet. Et spor kan også lastes opp på resultatsida, av deg eller av noen i klubben for deg.',
       'Et løp er privat med mindre arrangøren gjør det offentlig: da ser bare de som er logget inn, resultatene og sporene. Et offentlig løp står i løpsarkivet, og resultatene og sporene kan ses av alle med koden.',
       'Velger du «Privat» på klokka når løypa velges, sendes verken tidene eller sporet hit.',
+      'Et løp i treningsbiblioteket er bare for dem som er logget inn: de ser treningen på startsida, og resultatene og sporene i den, så lenge den ligger der eller til sluttdatoen arrangøren har satt.',
       `Sporene slettes etter ${o.sporLevetidDager} dager. Resultatlista blir liggende med løpet.`,
     ])}
     <h3>Ellers</h3>

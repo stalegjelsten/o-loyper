@@ -31,14 +31,14 @@ function fil(sti: string): ArrayBuffer {
 const kart = (b: ArrayBuffer) =>
   (lesParameterstrenger(b) ?? []).filter((s) => s.type === 8).map((s) => s.tekst)
 
-const SG = 'Løypefil Sørlandsgaloppen mellomdistanse.ocd'
+const SG = 'testfil løypefil OCAD 2018.ocd'
 describe.skipIf(!existsSync(SG))('medKartfil i en løypefil fra OCAD 2018', () => {
   it('bytter stien til kartet appen bruker, og lar det andre stå', () => {
-    const ut = medKartfil(fil(SG), 'SG bakgrunnskart v03.ocd', 'Hæstad_Åmland_Eidjord_2025_v010.ocd')
-    expect(kart(ut)).toEqual([
-      'Hæstad_Åmland_Eidjord_2025_v011.ocd\ts0\tr1',
-      'SG bakgrunnskart v03.ocd\ts0\tr1',
-    ])
+    const før = kart(fil(SG))
+    const [sti, ...resten] = før.at(-1)!.split('\t')
+    const navn = sti!.split(/[\\/]/).at(-1)!
+    const ut = medKartfil(fil(SG), 'Nytt bakgrunnskart v03.ocd', navn)
+    expect(kart(ut)).toEqual([...før.slice(0, -1), ['Nytt bakgrunnskart v03.ocd', ...resten].join('\t')])
   })
 })
 
@@ -46,8 +46,8 @@ describe.skipIf(!existsSync(SG))('medKartfil i en løypefil fra OCAD 2018', () =
 const OCAD9 = `${process.env.OCAD_PROVEFILER ?? '.'}/00-grunnlag.ocd`
 describe.skipIf(!existsSync(OCAD9))('medKartfil i en løypefil fra OCAD 9', () => {
   it('bytter den eneste stien, med æøå i Windows-1252', () => {
-    const ut = medKartfil(fil(OCAD9), 'Kvåse bakgrunnskart v01.ocd')
-    expect(kart(ut)).toEqual(['Kvåse bakgrunnskart v01.ocd\ts1\tr1'])
+    const ut = medKartfil(fil(OCAD9), 'Nordås bakgrunnskart v01.ocd')
+    expect(kart(ut)).toEqual(['Nordås bakgrunnskart v01.ocd\ts1\tr1'])
   })
 })
 

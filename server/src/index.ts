@@ -3,6 +3,8 @@ import { createReadStream, readFileSync, statSync } from 'node:fs'
 import { basename, extname, join, normalize } from 'node:path'
 import { createGzip } from 'node:zlib'
 import { byggRuter } from './api.ts'
+import { Mcplager } from './mcp/lager.ts'
+import { lagMcp } from './mcp/server.ts'
 import { Adgang } from './adgang.ts'
 import { lesCookie, Portvakt } from './auth.ts'
 import { Brukerlager } from './brukere.ts'
@@ -186,8 +188,12 @@ const arrangørløp = lagArrangørløpoppslag(brikkeoppsett)
 /** Sponsorene til arrangementet, fra arrangørsystemet. Se `sponsorer.ts`. */
 const sponsorer = lagSponsorhenter(brikkeoppsett)
 
+/** Koblingene til KI-assistenter, når verten har `MCP=på`, se `mcp/server.ts`. */
+const mcplager = konfig.mcp ? new Mcplager(store.db) : undefined
+
 const ruter = byggRuter(store, portvakt, {
   adgang,
+  mcp: mcplager,
   passkey,
   gjester,
   medlemmer,
@@ -205,6 +211,7 @@ const ruter = byggRuter(store, portvakt, {
     sporLevetidDager: konfig.sporLevetidDager,
     eventorApi: konfig.eventorApi !== undefined,
     tjenestenøkkel: konfig.tjenestenøkkel !== undefined,
+    mcp: konfig.mcp,
   },
   kildekode: konfig.kildekode,
   løpsspor: new Løpssporlager(store.db, { levetidDager: konfig.sporLevetidDager }),
@@ -220,6 +227,16 @@ const ruter = byggRuter(store, portvakt, {
     : undefined,
   serverApp: (req, res) => serverKlient(req, res),
 })
+
+/**
+ * MCP-endepunktet og innloggingen for assistentene. Ligger foran ruteren:
+ * assistenten har ingen kapsel, og spør fra en annen maskin.
+ */
+const mcp =
+  mcplager && SERVER_URL
+    ? lagMcp({ ruter, adgang, lager: mcplager, serverUrl: SERVER_URL, appnavn: APPNAVN })
+    : undefined
+if (mcp) console.log(`[server] MCP for KI-assistenter på ${SERVER_URL}/mcp`)
 
 const KOMPRIMERBARE = new Set([
   '.html',
@@ -249,6 +266,7 @@ const MIME: Record<string, string> = {
 const server = createServer((req, res) => {
   settSikkerhetshoder(res)
   void (async () => {
+    if (mcp && (await mcp(req, res))) return
     if (await ruter.håndter(req, res)) return
     // Et api-kall ingen rute tok, skal ikke besvares med app-skallet: en app
     // som venter JSON ville fått 200 og HTML, og strandet på en melding om

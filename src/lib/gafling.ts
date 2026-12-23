@@ -315,10 +315,16 @@ export function punktEtterPost(
   return ledd ? { slag: 'etter', ledd } : null
 }
 
-/** Alle unike post-id-er i løypa, inkludert poster på alle gaflingsgreiner. */
+/** Alle unike post-id-er i løypa, inkludert greinene i gaflingene og ekstrapostene i klype-O. */
 export function allePostIderILøype(løype: Course): string[] {
-  if (!løype.ledd?.length) return løype.controlIds
-  return [...new Set([...løype.controlIds, ...løype.ledd.map((l) => l.postId)])]
+  if (!løype.ledd?.length && !løype.klyper?.length) return løype.controlIds
+  return [
+    ...new Set([
+      ...løype.controlIds,
+      ...(løype.ledd ?? []).map((l) => l.postId),
+      ...(løype.klyper ?? []).map((k) => k.ekstra),
+    ]),
+  ]
 }
 
 /** Løypelengde i meter for en gitt sekvens av post-id-er (uavhengig av DOM). */
@@ -518,7 +524,7 @@ export function alleVarianter(event: EventData, løype: Course): Variant[] {
       const plass = controlIds.length
       controlIds.push(n.postId)
       if (n.kartbytte) {
-        kartbytter.push({ plass, ...(n.vending ? { vending: true } : {}) })
+        kartbytter.push({ plass, ...byttefelt(n) })
       }
     }
     return {
@@ -648,6 +654,12 @@ function nesteLeddId(ledd: Løypeledd[]): string {
   return String(maks + 1)
 }
 
+/** Det som sier hva slags kartbytte det er: en vending, eller et nytt drag på samme kart. */
+const byttefelt = (b: Pick<KartbyttePåPost, 'vending' | 'drag'>): Pick<KartbyttePåPost, 'vending' | 'drag'> => ({
+  ...(b.vending ? { vending: true } : {}),
+  ...(b.drag ? { drag: b.drag } : {}),
+})
+
 /** Gjør en lineær løype om til en graf av `Løypeledd`. */
 function tilGraf(løype: Course): { førsteLedd: string; ledd: Løypeledd[] } {
   if (løype.førsteLedd && løype.ledd?.length) {
@@ -666,7 +678,7 @@ function tilGraf(løype: Course): { førsteLedd: string; ledd: Løypeledd[] } {
       id: String(i + 1),
       postId,
       ...(i < løype.controlIds.length - 1 ? { neste: String(i + 2) } : {}),
-      ...(bytte ? { kartbytte: true, ...(bytte.vending ? { vending: true } : {}) } : {}),
+      ...(bytte ? { kartbytte: true, ...byttefelt(bytte) } : {}),
     }
   })
   return { førsteLedd: ledd[0]?.id ?? '', ledd }
@@ -707,7 +719,7 @@ function normaliserGraf(løype: Course, førsteLedd: string, alleLedd: Løypeled
     const plass = controlIds.length
     controlIds.push(node.postId)
     if (node.kartbytte) {
-      kartbytter.push({ plass, ...(node.vending ? { vending: true } : {}) })
+      kartbytter.push({ plass, ...byttefelt(node) })
     }
     peker = node.neste
   }

@@ -208,7 +208,7 @@ describe.skipIf(!existsSync(`${MAPPE}/00-grunnlag.ocd`))('prøvefilene fra OCAD 
   })
 
   it('den ekte løypefila', async () => {
-    const event = await les('Kvaase 11.03.2026.ocd')
+    const event = await les('ekte.ocd')
     expect(event.courses).toHaveLength(1)
     expect(event.courses[0]!.controlIds.length).toBe(20)
     expect(event.controls.find((c) => c.code === '38')!.descriptions.length).toBe(2)

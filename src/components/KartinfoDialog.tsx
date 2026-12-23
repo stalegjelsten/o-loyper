@@ -223,8 +223,9 @@ export function KartinfoDialog({
               </p>
               <p className="hjelp">
                 I egne oppsett: <code>$(MapInfo)</code> for alt på én linje,{' '}
-                <code>$(MapBlock)</code> for det samme med målestokken over flere linjer, eller{' '}
-                <code>$(MapName)</code>, <code>$(MapPublished)</code>, <code>$(MapRevised)</code>,{' '}
+                <code>$(MapBlock)</code> for det samme med målestokken over flere linjer,{' '}
+                <code>$(MapFooter)</code> for en smal linje nederst, <code>$(MapScale)</code> for
+                målestokk og ekvidistanse, eller <code>$(MapName)</code>, <code>$(MapPublished)</code>, <code>$(MapRevised)</code>,{' '}
                 <code>$(MapContourInterval)</code> og <code>$(MapOwner)</code> hver for seg.{' '}
                 <code>$(MapCredits)</code> gir linjene om hvem som har laget kartet, også når de
                 ikke er krysset av for arket, og <code>$(MapApproved)</code> «Godkjent av … år».

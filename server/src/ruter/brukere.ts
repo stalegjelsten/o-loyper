@@ -20,6 +20,7 @@ export function brukerruter(k: Rutekontekst) {
     oppsett,
     administrator,
     medLokale,
+    kartarkiv,
   } = k
 
   // --- Lokale brukere og invitasjoner --------------------------------------
@@ -213,6 +214,7 @@ export function brukerruter(k: Rutekontekst) {
     const brukere = lokale()
     administrator(req)
     await medLokale(() => brukere.fjern(params.id))
+    kartarkiv.taAlleFra(params.id)
     send(res, 200, brukerliste())
   })
 }

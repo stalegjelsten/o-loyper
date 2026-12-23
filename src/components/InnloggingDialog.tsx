@@ -1,14 +1,19 @@
 import { useEffect, useState } from 'react'
+import { appnavn } from '../lib/appnavn'
+import type { McpKobling } from '../lib/mcp'
 import { erAvbrutt, foreslåNavn, harNøkkelFraFør, støtterPasskey } from '../lib/passkey'
 import { ArrangementerDialog } from './ArrangementerDialog'
 import { BrukereDialog } from './BrukereDialog'
 import { Dialog } from './Dialog'
 import { KartarkivDialog } from './KartarkivDialog'
+import { KlubbprofilDialog } from './KlubbprofilDialog'
 import { PersonvernDialog } from './PersonvernDialog'
 import {
   byttPassord,
   fjernPassnøkkel,
+  hentMcpKoblinger,
   hentPassnøkler,
+  koblFraMcp,
   hentØkt,
   leggTilPassnøkkel,
   loggUt,
@@ -49,7 +54,11 @@ export function InnloggingDialog({ config, navn, onClose }: InnloggingDialogProp
   const [brukere, setBrukere] = useState(false)
   const [arrangementer, setArrangementer] = useState(false)
   const [kartarkiv, setKartarkiv] = useState(false)
+  const [klubbprofil, setKlubbprofil] = useState(false)
   const [personvern, setPersonvern] = useState(false)
+  /** Assistentene koblet til gjennom MCP; `null` til de er hentet, eller når MCP er av. */
+  const [koblinger, setKoblinger] = useState<McpKobling[] | null>(null)
+  const [kopiert, setKopiert] = useState(false)
   const [nyttNavn, setNyttNavn] = useState(() => foreslåNavn())
   const [feil, setFeil] = useState<string | null>(null)
   const [jobber, setJobber] = useState(false)
@@ -60,9 +69,11 @@ export function InnloggingDialog({ config, navn, onClose }: InnloggingDialogProp
       try {
         const økt = await hentØkt(config)
         const svar = økt?.passkey ? await hentPassnøkler(config) : false
+        const assistenter = økt?.mcp && økt.bruker ? await hentMcpKoblinger(config) : null
         if (!avbrutt) {
           setØkt(økt)
           setNøkler(svar)
+          setKoblinger(assistenter)
         }
       } catch (err) {
         if (!avbrutt) {
@@ -99,6 +110,18 @@ export function InnloggingDialog({ config, navn, onClose }: InnloggingDialogProp
     gjør(async () => {
       await fjernPassnøkkel(config, nøkkel.id)
       setNøkler((før) => (før || []).filter((n) => n.id !== nøkkel.id))
+    })
+
+  const koblFra = (kobling: McpKobling) =>
+    gjør(async () => {
+      await koblFraMcp(config, kobling.id)
+      setKoblinger((før) => (før ?? []).filter((k) => k.id !== kobling.id))
+    })
+
+  const kopierAdresse = (adresse: string) =>
+    gjør(async () => {
+      await navigator.clipboard.writeText(adresse)
+      setKopiert(true)
     })
 
   const ut = () =>
@@ -139,6 +162,10 @@ export function InnloggingDialog({ config, navn, onClose }: InnloggingDialogProp
 
   if (personvern) {
     return <PersonvernDialog config={config} onClose={() => setPersonvern(false)} />
+  }
+
+  if (klubbprofil) {
+    return <KlubbprofilDialog config={config} onClose={() => setKlubbprofil(false)} />
   }
 
   if (kartarkiv) {
@@ -242,6 +269,48 @@ export function InnloggingDialog({ config, navn, onClose }: InnloggingDialogProp
           </>
         )}
 
+        {økt?.mcp && økt.bruker && (
+          <>
+            <h3>KI-assistenter</h3>
+            <p className="hjelp">
+              En assistent som Claude kan bruke {appnavn()} for deg: legg til adressen under som
+              en egen kobling (MCP) i assistenten, og godta den når du blir spurt. Den ser bare
+              arrangementene du er med i, og får aldri gjøre mer enn du får i hvert av dem.
+            </p>
+            <div className="felt">
+              <label htmlFor="mcp-adresse">Adressen til assistenten</label>
+              <input id="mcp-adresse" type="text" readOnly value={økt.mcp.adresse} />
+              <div className="knapperad" style={{ marginTop: 'var(--rom-1)' }}>
+                <button disabled={jobber} onClick={() => void kopierAdresse(økt.mcp!.adresse)}>
+                  {kopiert ? 'Kopiert' : 'Kopier adressen'}
+                </button>
+              </div>
+            </div>
+            {koblinger && koblinger.length > 0 && (
+              <ul className="tilgangsliste">
+                {koblinger.map((kobling) => (
+                  <li key={kobling.id}>
+                    <span>
+                      {kobling.klientnavn}
+                      <small className="passnøkkeltid">
+                        {kobling.skrive ? 'Leser og skriver kommentarer' : 'Bare lese'} ·{' '}
+                        {brukt(kobling)}
+                      </small>
+                    </span>
+                    <button
+                      disabled={jobber}
+                      aria-label={`Koble fra ${kobling.klientnavn}`}
+                      onClick={() => void koblFra(kobling)}
+                    >
+                      Koble fra
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+
         {erAdmin(økt?.bruker) && økt?.bruker && (
           <>
             <h3>Brukere</h3>
@@ -280,6 +349,19 @@ export function InnloggingDialog({ config, navn, onClose }: InnloggingDialogProp
             </p>
             <div className="knapperad">
               <button onClick={() => setKartarkiv(true)}>Kartarkivet …</button>
+            </div>
+          </>
+        )}
+
+        {erAdmin(økt?.bruker) && (
+          <>
+            <h3>Klubbprofil</h3>
+            <p className="hjelp">
+              Klubbens navn, farger og merke på arkene, og utskriftsinnstillingene til trening og
+              nærløp.
+            </p>
+            <div className="knapperad">
+              <button onClick={() => setKlubbprofil(true)}>Klubbprofilen …</button>
             </div>
           </>
         )}
@@ -344,7 +426,7 @@ export function InnloggingDialog({ config, navn, onClose }: InnloggingDialogProp
   )
 }
 
-function brukt(nøkkel: Passnøkkel): string {
+function brukt(nøkkel: Pick<Passnøkkel, 'sistBrukt' | 'opprettet'>): string {
   const dato = (tid: number) =>
     new Date(tid).toLocaleDateString('nb-NO', { day: 'numeric', month: 'short', year: 'numeric' })
   return nøkkel.sistBrukt

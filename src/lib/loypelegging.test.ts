@@ -77,6 +77,7 @@ import { ringbuer } from './postsymbol'
 import { beskrivelsesark } from './beskrivelsesark'
 import { byggUtkastPpen } from './utkast'
 import type { EventData } from './types'
+import { kurvefelt, kurveIKartet } from './kurvemaske'
 import { hvittUtenfor, nøkkelhull } from './layoutverktoy'
 
 /** En fil slik Purple Pen skriver den, med ting appen ikke tolker. */
@@ -902,6 +903,58 @@ describe('layout på kartet', () => {
     expect(skrivLøyperPpen(text, uten.event).text).not.toContain('layout-map-shape')
   })
 
+  it('tar vare på godkjenningsmerket med trykkfargen', () => {
+    const { utkast: u, id } = leggTilObjekt(start(), {
+      art: 'bilde',
+      punkter: [{ x: 0, y: 20 }, { x: 12, y: 4 }],
+      tekst: 'Godkjent av Heimby o-krets',
+      bilde: { format: 'svg', data: 'PHN2Zy8+' },
+      godkjenningsmerke: 'Heimby o-krets',
+      farge: '1,0,0,0',
+    })
+    const { event } = skrivLøyperPpen(FIL, u.event)
+    expect(event.objekter!.find((o) => o.id === id)).toMatchObject({
+      godkjenningsmerke: 'Heimby o-krets',
+      farge: '1,0,0,0',
+      bilde: { data: 'PHN2Zy8+' },
+    })
+  })
+
+  it('tar vare på kurven i en maske', () => {
+    const maske = kurvefelt(
+      [{ x: 10, y: 10, myk: true }, { x: 40, y: 10, hx: 5, hy: 8 }, { x: 25, y: 40 }],
+      () => ({ minX: -50, minY: -50, maxX: 100, maxY: 100 }),
+    )
+    const { utkast: u, id } = leggTilObjekt(start(), { art: 'whiteout', ...maske })
+    const { text, event } = skrivLøyperPpen(FIL, u.event)
+    const lest = event.objekter!.find((o) => o.id === id)!
+    const kurve = kurveIKartet(lest)!
+    expect(kurve[0]!.myk).toBe(true)
+    expect(kurve[1]!.x).toBeCloseTo(40, 3)
+    expect(kurve[1]!.hy).toBeCloseTo(8, 3)
+    const uten = endreObjekt(u, id, (o) => ({ ...o, kurve: undefined }))
+    expect(skrivLøyperPpen(text, uten.event).text).not.toContain('layout-map-curve')
+  })
+
+  it('lagrer en fylt flate som en linje som dekker den, og krympet tekst med plassen i boksen', () => {
+    const punkter = [{ x: 4, y: 18 }, { x: 14, y: 18 }, { x: 10, y: 0 }, { x: 0, y: 0 }]
+    const flate = leggTilObjekt(start(), { art: 'flate', punkter, farge: '0,0.8,0.65,0.23', toppfelt: [0, 3] })
+    const tekst = leggTilObjekt(flate.utkast, {
+      art: 'tekst',
+      punkter: [{ x: 0, y: 10 }, { x: 40, y: 0 }],
+      tekst: '$(EventTitle)',
+      skrift: { navn: 'Noto Sans SemiCondensed', fet: true, høyde: 5 },
+      krymp: true,
+      juster: 'slutt',
+    })
+    const { text, event } = skrivLøyperPpen(FIL, tekst.utkast.event)
+    expect(text).toMatch(/<special-object [^>]*kind="line"[^>]*layout-fill="/)
+    const lest = event.objekter!.find((o) => o.id === flate.id)!
+    expect(lest).toMatchObject({ art: 'flate', punkter, farge: '0,0.8,0.65,0.23', toppfelt: [0, 3] })
+    expect(lest.linje).toBeUndefined()
+    expect(event.objekter!.find((o) => o.id === tekst.id)).toMatchObject({ krymp: true, juster: 'slutt', tekst: '$(EventTitle)' })
+  })
+
   it('lagrer en korridor som en linje med breddene, så Purple Pen kan åpne fila', () => {
     const punkter = [
       { x: 0, y: 0 },
@@ -947,6 +1000,65 @@ describe('layout på kartet', () => {
     const somLinje = skrivLøyperPpen(FIL, linje.utkast.event)
     expect(somLinje.text).not.toContain('layout-corridor')
     expect(somLinje.event.objekter!.find((o) => o.id === linje.id)!.art).toBe('linje')
+  })
+
+  it('lagrer tekst langs linje som en tekst i boksen, med linja i et attributt', () => {
+    const punkter = [
+      { x: 0, y: 0 },
+      { x: 40, y: 10 },
+      { x: 80, y: 0 },
+    ]
+    const { utkast: u, id } = leggTilObjekt(start(), {
+      art: 'linjetekst',
+      punkter,
+      tekst: 'Langs bekken',
+      farge: 'black',
+      skrift: { navn: 'Arial', fet: true, kursiv: false, høyde: 3 },
+      juster: 'midt',
+    })
+    const { text, event } = skrivLøyperPpen(FIL, u.event)
+    expect(text).toMatch(/<special-object [^>]*kind="text"[^>]*layout-text-path="0,0;40,10;80,0"/)
+    expect(text).toContain('layout-text-align="midt"')
+    expect(text).toContain('<text>Langs bekken</text>')
+    const lest = event.objekter!.find((o) => o.id === id)!
+    expect(lest).toMatchObject({
+      art: 'linjetekst',
+      punkter,
+      tekst: 'Langs bekken',
+      farge: 'black',
+      juster: 'midt',
+      skrift: { fet: true, høyde: 3 },
+    })
+    const kantet = skrivLøyperPpen(text, endreObjekt(u, id, { kantet: true, juster: undefined }).event)
+    expect(kantet.text).toContain('layout-text-path-straight="true"')
+    expect(kantet.text).not.toContain('layout-text-align')
+    expect(kantet.event.objekter!.find((o) => o.id === id)).toMatchObject({ art: 'linjetekst', kantet: true })
+  })
+
+  it('lagrer et område med eget kartinnhold som en lukket, hvit linje', () => {
+    const punkter = [
+      { x: 0, y: 0 },
+      { x: 50, y: 0 },
+      { x: 50, y: 30 },
+    ]
+    const { utkast: u, id } = leggTilObjekt(start(), {
+      art: 'filterområde',
+      punkter,
+      filter: { skjul: ['stier', 'vegetasjon'] },
+    })
+    const { text, event } = skrivLøyperPpen(FIL, u.event)
+    expect(text).toMatch(/<special-object [^>]*kind="line"[^>]*layout-map-filter="vegetasjon,stier"/)
+    // Hvit hårstrek, så Purple Pen ikke tegner noe som synes.
+    expect(text).toContain('color="0,0,0,0"')
+    const lest = event.objekter!.find((o) => o.id === id)!
+    // Omrisset er lukket i fila, men ikke i appen.
+    expect(lest).toMatchObject({ art: 'filterområde', punkter, filter: { skjul: ['vegetasjon', 'stier'] } })
+    expect(lest.linje).toBeUndefined()
+    expect(lest.farge).toBeUndefined()
+    // Et normalt kart inni er et tomt utvalg, ikke en vanlig linje.
+    const normalt = skrivLøyperPpen(text, endreObjekt(u, id, { filter: { skjul: [] } }).event)
+    expect(normalt.text).toContain('layout-map-filter=""')
+    expect(normalt.event.objekter!.find((o) => o.id === id)).toMatchObject({ art: 'filterområde', filter: { skjul: [] } })
   })
 
   it('tar vare på midten av arket layouten er lagt ut på', () => {

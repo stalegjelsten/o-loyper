@@ -6,34 +6,50 @@ import {
   engangsløyper,
   erLøypeId,
   heleKartet,
+  mapantUtsnitt,
   MAKS_ENGANGSBILDE_BYTE,
 } from './engangsloype'
 import { mmToWgs84 } from './geo'
+import { bildestørrelse, plasserMedHjørner, plasserMedWorldfil, rasterDpi, rasterformat } from './rasterkart'
 import type { Paatrykk } from './kartnorm'
 import { omapFormat } from './omapLes'
 import { parsePpen } from './ppen'
 import { fileNameSafe } from './revisions'
-import { type Engangsbestilling, sendEngangsbilde, sendEngangsløyper, type ServerConfig } from './server'
+import { type Engangsbestilling, hentEngangskart, sendEngangsbilde, sendEngangsløyper, type ServerConfig } from './server'
 import type { Engangsvalg } from './trykk/engangsbilder'
 import type { Sidevalg } from './trykk/loypePdf'
 import type { Arkivkartbilde, Utskriftsmotor } from './trykk/utskriftMotor'
-import type { EventData, Georef } from './types'
+import type { EventData, Georef, Rasterplassering } from './types'
 import { byggUtkastPpen } from './utkast'
+
+/** Navnet på løypa et engangsarrangement lages med, når kartarkivet ikke har gitt noe. */
+export const ENGANGSLØYPE_NAVN = 'Løype 1'
 
 /**
  * Arrangementet på enheten for en engangsløype (`lib/engangsloype.ts`): kartet
- * fra kartarkivet (låst, `MapRevision.låst`), en tom løypefil, dagens dato og
- * tittelen kartarkivet ga, og bare Løyper (`moduler`). Det deles aldri.
+ * fra kartarkivet (låst, `MapRevision.låst`), en løypefil med én tom løype
+ * (`loypenavn` fra kartarkivet, ellers `ENGANGSLØYPE_NAVN`), dagens dato og tittelen kartarkivet ga, og bare
+ * Løyper (`moduler`). Løypeleggeren åpnes med den løypa valgt, så postene
+ * havner i løypa med en gang. Det deles aldri.
  */
 export function lagEngangsarrangement(
   bestilling: Engangsbestilling,
   kartfil: ArrayBuffer,
   by: string | undefined,
+  /** Når kartet er et bilde: plasseringen, og filnavnet med etternavnet. */
+  bilde?: { raster: Rasterplassering; filnavn: string },
 ): Promise<db.StoredEvent> {
   const tittel = bestilling.tittel.trim() || 'Engangsløype'
   const navn = fileNameSafe(tittel) || 'engangsloype'
-  const kartnavn = `${navn}.${omapFormat(kartfil) === 'xml' ? 'omap' : 'ocd'}`
-  const tekst = byggUtkastPpen(tittel, { courses: [] }, undefined, kartnavn)
+  const kartnavn = bilde?.filnavn ?? `${navn}.${omapFormat(kartfil) === 'xml' ? 'omap' : 'ocd'}`
+  const tekst = byggUtkastPpen(
+    tittel,
+    { courses: [{ name: bestilling.loypenavn?.trim() || ENGANGSLØYPE_NAVN, classes: [] }] },
+    undefined,
+    kartnavn,
+    bilde ? { målestokk: bilde.raster.ramme.scale, dpi: rasterDpi(bilde.raster) } : undefined,
+  )
+  const { spor, stemplinger } = bestilling
   return db.createEvent({
     title: tittel,
     // I dag, i lokal tid.
@@ -43,11 +59,54 @@ export function lagEngangsarrangement(
     courseBuffer: new TextEncoder().encode(tekst).buffer as ArrayBuffer,
     mapFileName: kartnavn,
     mapBuffer: kartfil,
+    ...(bilde ? { raster: bilde.raster } : {}),
     by,
     moduler: ['løyper'],
-    arkivkart: bestilling.kart,
-    engangsløype: { id: bestilling.id, tilbake: bestilling.tilbake, laget: new Date().toISOString() },
+    ...(bestilling.kart ? { arkivkart: bestilling.kart } : {}),
+    engangsløype: {
+      id: bestilling.id,
+      tilbake: bestilling.tilbake,
+      laget: new Date().toISOString(),
+      ...(spor ? { spor } : {}),
+      ...(spor && stemplinger ? { stemplinger, klokkeavvik: stemplinger.klokkeavvik } : {}),
+      ...(spor && stemplinger && bestilling.auto ? { auto: true } : {}),
+    },
   })
+}
+
+/**
+ * Kartet til en engangsløype på eget kart (`Engangsbestilling.egetKart`):
+ * fila fra kartarkivet utenfor (et bilde, som plasseres med hjørnene og
+ * målestokken, eller en OCAD-fil), eller MapAnt-flisene rundt sporet. Gir
+ * fila og, for et bilde, plasseringen. `framdrift` får hvor langt
+ * flisene har kommet.
+ */
+export async function hentEgetKart(
+  server: ServerConfig,
+  bestilling: Engangsbestilling,
+  framdrift?: (tekst: string) => void,
+): Promise<{ kartfil: ArrayBuffer; bilde?: { raster: Rasterplassering; filnavn: string } }> {
+  const k = bestilling.egetKart
+  if (!k) throw new Error('Bestillingen har ikke noe eget kart.')
+  const navn = fileNameSafe(bestilling.tittel.trim()) || 'engangsloype'
+  if (k.format === 'mapant') {
+    const utsnitt = mapantUtsnitt(bestilling.spor ?? [])
+    if (!utsnitt) throw new Error('MapAnt-bakgrunnen lages rundt sporet, og sporet mangler.')
+    const { lagBakgrunnsbilde } = await import('./bakgrunnsbilde')
+    const b = await lagBakgrunnsbilde(utsnitt, 'mapant', `${navn}.png`, (ferdig, totalt) =>
+      framdrift?.(`Henter MapAnt (${ferdig} av ${totalt} fliser) …`),
+    )
+    const raster = plasserMedWorldfil(b.world, { bredde: b.bredde, høyde: b.høyde }, k.malestokk, b.epsg)
+    return { kartfil: b.buffer, bilde: { raster: { ...raster, kilde: b.kilde }, filnavn: b.navn } }
+  }
+  if (!bestilling.harKart) throw new Error('Kartarkivet har ikke sendt kartfila ennå. Prøv igjen fra kartarkivet.')
+  const kartfil = await hentEngangskart(server, bestilling.id)
+  if (k.format === 'ocad') return { kartfil }
+  const format = rasterformat(kartfil)
+  if (!format) throw new Error('Kartbildet fra kartarkivet er ikke et PNG eller JPEG.')
+  const størrelse = await bildestørrelse(kartfil, format)
+  const raster = plasserMedHjørner(k.hjorner, størrelse, k.malestokk)
+  return { kartfil, bilde: { raster, filnavn: `${navn}.${format === 'image/png' ? 'png' : 'jpg'}` } }
 }
 
 /**
@@ -100,6 +159,8 @@ export async function sendEngangsløypene(o: {
   valg?: Engangsvalg
   motor: Utskriftsmotor
   framdrift: (tekst: string) => void
+  /** Klokkeavviket løperen endte på, på eget kart med stemplinger. */
+  klokkeavvik?: number
 }): Promise<void> {
   // Utskriftsvalgene og layouten hører til utskriften, som lastes når den trengs.
   const { engangsside } = await import('./trykk/engangsbilder')
@@ -121,5 +182,5 @@ export async function sendEngangsløypene(o: {
     ut.push({ ...løype, bilde: { bredde: mål.bredde, hoyde: mål.hoyde, hjorner: bilde.hjørner } })
   }
   o.framdrift('Sender løypene …')
-  await sendEngangsløyper(o.server, o.id, ut)
+  await sendEngangsløyper(o.server, o.id, ut, o.klokkeavvik)
 }

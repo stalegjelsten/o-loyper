@@ -102,15 +102,24 @@ En endring i `.env` trenger bare `docker compose up -d`, ikke en ny bygging.
 ### Klubbprofilen
 
 Arkmalene med ramme og tittelfelt får klubbens kortnavn, farger, merke og
-nordpil fra en klubbprofil: en mappe med `klubbprofil.json` og bildene (se
+nordpil fra klubbprofilen, som også har kretsens godkjenningsmerke og klubbens utskriftsinnstillinger til
+trening og nærløp. Den settes enklest i appen: «Innlogging» → «Klubbprofilen
+…» for en administrator, eller «Klubbprofil» nederst på startsida med det
+felles passordet.
+
+Profilen kan også legges på serveren: en mappe med `klubbprofil.json` og bildene (se
 `KLUBBPROFIL` i `.env.eksempel`). Den ligger i datavolumet og legges inn slik:
 
 ```sh
 docker compose cp klubbprofil o-loyper:/data/
 ```
 
-Bildene står også i logobanken i Utskrift. Uten profil er ramma svart og
+En profil lagret i appen går foran mappa. Bildene står også i logobanken i Utskrift. Uten profil er ramma svart og
 tittelfeltet uten bilder.
+
+Malene med «skråbånd» har en topp med skrå bånd i de to klubbfargene, og en
+nordpil appen tegner i dem. Teksten er i Noto Sans, som følger med appen
+(SIL Open Font License, `src/lib/trykk/skrifter/OFL.txt`).
 
 Sponsorene og andre logoer klubben vil ha for hånden, legges enklest inn i
 appen: «Klubbens logoer» i logobanken (bildeverktøyet i Utskrift), for en

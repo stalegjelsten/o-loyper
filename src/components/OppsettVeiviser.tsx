@@ -98,6 +98,8 @@ export function klubbutskriftTekst(k: Klubbutskrift): string {
   if (k.modus === 'utskrift') deler.push('ringer og nummer i normens millimeter uansett målestokk')
   else if (k.modus === 'kart') deler.push('ringer og nummer som i kartets egen målestokk')
   if (k.strek !== null || k.perGruppe) deler.push('tynnere streker i noen symbolgrupper')
+  if (k.lilla === 'blandet') deler.push('løypetrykket blandet med kartet')
+  if (k.løypefarge) deler.push('egen farge på løypetrykket')
   if (k.isom2030Norge) deler.push('stup og skrenter etter Norges forslag til ISOM 2030')
   if (deler.length === 0) return 'Som normen.'
   const tekst = deler.join(', ')

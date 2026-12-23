@@ -3,6 +3,7 @@ import {
   ENGANGSBILDE_MAKS_PIKSLER,
   ENGANGSBILDE_MAKS_SIDE,
   ENGANGSLØYPE_LEVETID_MS,
+  arkbildeskala,
   engangsbildestørrelse,
   engangsområde,
   engangsIdFraSti,
@@ -105,5 +106,18 @@ describe('engangsløyper', () => {
     expect(engangsløypeUtløpt({ laget: new Date(nå - 1000).toISOString() }, nå)).toBe(false)
     expect(engangsløypeUtløpt({ laget: new Date(nå - ENGANGSLØYPE_LEVETID_MS - 1).toISOString() }, nå)).toBe(true)
     expect(engangsløypeUtløpt({ laget: 'tull' }, nå)).toBe(true)
+  })
+})
+
+describe('arkbildeskala', () => {
+  it('tegner et A4- og et A3-ark i 300 dpi', () => {
+    expect(arkbildeskala(210, 297)! * 25.4).toBeCloseTo(300)
+    expect(arkbildeskala(297, 420, 18_000_000)! * 25.4).toBeCloseTo(300)
+  })
+
+  it('går ned når bildet ellers får for mange piksler', () => {
+    const s = arkbildeskala(297, 420, 6_000_000)!
+    expect(297 * s * 420 * s).toBeCloseTo(6_000_000, -1)
+    expect(arkbildeskala(0, 297)).toBeNull()
   })
 })

@@ -13,12 +13,12 @@
  */
 import { aktiveSteg, STEG } from './status'
 import { STRENG_STANDARD } from './streng'
+import { TRENINGSTRINN } from './trinnoppsett'
 import type { ControlState } from './types'
 
-export type Løpstype = 'konkurranse' | 'trening'
+export { TRENINGSTRINN }
 
-/** Trinnene en trening eller et nærløp bruker. */
-export const TRENINGSTRINN: ControlState[] = ['planlagt', 'utsatt', 'innhentet']
+export type Løpstype = 'konkurranse' | 'trening'
 
 interface Trinnvalg {
   steg?: ControlState[]

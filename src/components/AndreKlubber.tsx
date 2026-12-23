@@ -4,7 +4,7 @@ import type { Arkivkart } from '../lib/kartarkiv'
 
 /**
  * Kartarkivet viser bare klubbens egne kart til vanlig. Kart som eies av en
- * annen klubb (`Arkivkart.bruksavtale`), kommer fram med knappen «Andre
+ * annen klubb (`Arkivkart.annenEier`, med eller uten bruksavtale), kommer fram med knappen «Andre
  * klubbers kart» (`AndreKlubberBryter`). Valget huskes på enheten, og
  * gjelder kartarkivet, velgeren og bolken på startsida samlet.
  */
@@ -41,15 +41,15 @@ export function useAndreKlubber(): [boolean, (vis: boolean) => void] {
 }
 
 /** Kartene som vises: alle, eller bare klubbens egne. */
-export function medAndreKlubber<T extends Pick<Arkivkart, 'bruksavtale'>>(
+export function medAndreKlubber<T extends Pick<Arkivkart, 'annenEier'>>(
   kart: T[],
   vis: boolean,
 ): T[] {
-  return vis ? kart : kart.filter((k) => !k.bruksavtale)
+  return vis ? kart : kart.filter((k) => !k.annenEier)
 }
 
 export interface AndreKlubberBryterProps {
-  kart: Pick<Arkivkart, 'bruksavtale'>[]
+  kart: Pick<Arkivkart, 'annenEier'>[]
   vis: boolean
   onEndre: (vis: boolean) => void
 }
@@ -59,7 +59,7 @@ export interface AndreKlubberBryterProps {
  * dem. Står bare når det finnes noen.
  */
 export function AndreKlubberBryter({ kart, vis, onEndre }: AndreKlubberBryterProps) {
-  const andre = kart.filter((k) => k.bruksavtale).length
+  const andre = kart.filter((k) => k.annenEier).length
   if (andre === 0) return null
   return (
     <button

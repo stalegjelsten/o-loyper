@@ -108,20 +108,16 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   vi.stubGlobal('localStorage', minnelager())
   // Bolkene er sammenlagt til de åpnes; testene arbeider med dem åpne.
-  for (const bolk of ['samle', 'plassering', 'trykk']) localStorage.setItem(`loypelegging.foldet.utskrift.${bolk}`, '1')
+  for (const bolk of ['plassering', 'trykk']) localStorage.setItem(`loypelegging.foldet.utskrift.${bolk}`, '1')
 })
 
 describe('Utskriftsmodus', () => {
-  it('legger løyper per ark, plassering og trykk sammen, med valget i overskriften', async () => {
-    for (const bolk of ['samle', 'plassering', 'trykk']) localStorage.removeItem(`loypelegging.foldet.utskrift.${bolk}`)
+  it('viser valget av løyper per ark, og legger plassering og trykk sammen', async () => {
+    for (const bolk of ['plassering', 'trykk']) localStorage.removeItem(`loypelegging.foldet.utskrift.${bolk}`)
     vis()
-    const samle = screen.getByRole('button', { name: /Løyper per ark/ })
-    expect(samle).toHaveAttribute('aria-expanded', 'false')
-    expect(samle).toHaveTextContent('Én løype')
-    expect(screen.queryByLabelText('På hvert ark')).not.toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Én løype' })).toBeChecked()
+    expect(screen.queryByRole('radiogroup', { name: 'Ruter på arket' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^Trykk/ })).toHaveAttribute('aria-expanded', 'false')
-    await userEvent.click(samle)
-    expect(screen.getByLabelText('På hvert ark')).toBeInTheDocument()
   })
 
   it('viser avstanden mellom nordlinjene og sier fra når den er tettere enn normen', async () => {
@@ -1084,10 +1080,10 @@ describe('Utskriftsmodus', () => {
     localStorage.removeItem('loypelegging.samleark')
     const { motor } = vis()
     await userEvent.click(screen.getByLabelText('Ta med C'))
-    await userEvent.selectOptions(screen.getByLabelText('På hvert ark'), 'a4-2')
+    await userEvent.click(screen.getByRole('radio', { name: 'Flere, i ruter' }))
     // Arkvalget for løypa viker for feltet.
     expect(screen.queryByLabelText('Ark')).not.toBeInTheDocument()
-    expect(screen.getByText(/^Feltet blir 149 × 210 mm/)).toBeInTheDocument()
+    expect(screen.getByText(/^Ruta blir 149 × 210 mm/)).toBeInTheDocument()
     expect(screen.getByText(/2 løyper på 1 ark/)).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: 'Lag PDF (2)' }))
@@ -1099,10 +1095,39 @@ describe('Utskriftsmodus', () => {
     expect(lastNedFil.mock.calls[0]![1]).toBe('Høstløp 2 løyper.pdf')
 
     // Liggende felt snur arket.
-    await userEvent.selectOptions(screen.getByLabelText('Feltene'), 'liggende')
+    await userEvent.click(within(screen.getByRole('radiogroup', { name: 'Rutene står' })).getByRole('radio', { name: 'Liggende' }))
     await userEvent.click(screen.getByRole('button', { name: 'Lag PDF (2)' }))
     await waitFor(() => expect(motor.lagPdf).toHaveBeenCalledTimes(2))
     expect(motor.lagPdf.mock.calls[1]![2]).toEqual({ bredde: 210, høyde: 297, kolonner: 1, rader: 2 })
+    localStorage.removeItem('loypelegging.samleark')
+  })
+
+  it('skriver ut en intervalløype hel, eller med hvert drag i sin rute', async () => {
+    localStorage.removeItem('loypelegging.samleark')
+    const event: EventData = {
+      ...EVENT,
+      controls: [...EVENT.controls, post('b', 'normal', 40, 50)],
+      courses: [
+        { id: '1', name: 'A lang', controlIds: ['s', 'a', 'b', 'm'], lengthM: 2000, kartbytter: [{ plass: 1, drag: 'kartbytte' }, { plass: 2, drag: 'kartbytte' }] },
+      ],
+    }
+    const { motor } = vis({ event })
+    expect(screen.getByLabelText('Ta med A lang')).toBeChecked()
+    expect(screen.queryByLabelText('Ta med A lang – Drag 2')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Hvert drag for seg' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Flere, i ruter' }))
+    await userEvent.click(screen.getByRole('radio', { name: '4 ruter' }))
+    expect(screen.getByLabelText('Ta med A lang')).not.toBeChecked()
+    await userEvent.click(screen.getByRole('button', { name: 'Lag PDF (3)' }))
+    await waitFor(() => expect(motor.lagPdf).toHaveBeenCalledTimes(1))
+    const [sider, , ark] = motor.lagPdf.mock.calls[0]!
+    expect(ark).toMatchObject({ kolonner: 2, rader: 2 })
+    expect(sider.map((s: { del?: number }) => s.del)).toEqual([0, 1, 2])
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Alle dragene på ett kart' }))
+    expect(screen.getByLabelText('Ta med A lang')).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Lag PDF' })).toBeInTheDocument()
     localStorage.removeItem('loypelegging.samleark')
   })
 
@@ -1111,12 +1136,13 @@ describe('Utskriftsmodus', () => {
     const onHusk = vi.fn()
     vis({ onHusk })
     await userEvent.click(screen.getByLabelText('Ta med C'))
-    await userEvent.selectOptions(screen.getByLabelText('På hvert ark'), 'a4-2')
+    await userEvent.click(screen.getByRole('radio', { name: 'Flere, i ruter' }))
     await userEvent.selectOptions(screen.getByLabelText('Målestokk'), '7500')
     expect(onHusk.mock.lastCall![0]['1'].felt).toEqual({ bredde: 148.5, høyde: 210 })
 
     // Med eget ark står løypa på arket sitt, og feltet huskes ikke lenger.
-    const eget = within(screen.getByRole('group', { name: 'Eget ark' }))
+    await userEvent.click(screen.getByText('Gi noen av løypene et eget ark'))
+    const eget = within(screen.getByText('Gi noen av løypene et eget ark').closest('details')!)
     await userEvent.click(eget.getByLabelText('A lang'))
     expect(onHusk.mock.lastCall![0]['1']).toMatchObject({ egetArk: true })
     expect(onHusk.mock.lastCall![0]['1'].felt).toBeUndefined()
@@ -1124,7 +1150,7 @@ describe('Utskriftsmodus', () => {
     // Uten felles ark heller ikke.
     await userEvent.click(eget.getByLabelText('A lang'))
     expect(onHusk.mock.lastCall![0]['1'].felt).toEqual({ bredde: 148.5, høyde: 210 })
-    await userEvent.selectOptions(screen.getByLabelText('På hvert ark'), '')
+    await userEvent.click(screen.getByRole('radio', { name: 'Én løype' }))
     await waitFor(() => expect(onHusk.mock.lastCall![0]['1'].felt).toBeUndefined())
     localStorage.removeItem('loypelegging.samleark')
   })
@@ -1139,7 +1165,7 @@ describe('Utskriftsmodus', () => {
     }))
     vis({}, motor)
     await userEvent.click(screen.getByLabelText('Ta med C'))
-    await userEvent.selectOptions(screen.getByLabelText('På hvert ark'), 'a4-2')
+    await userEvent.click(screen.getByRole('radio', { name: 'Flere, i ruter' }))
     await waitFor(() => expect(motor.forhåndsvisArk).toHaveBeenCalled())
     const [sider, ark] = motor.forhåndsvisArk.mock.calls.at(-1)!
     expect(ark).toEqual({ bredde: 297, høyde: 210, kolonner: 2, rader: 1 })
@@ -1172,13 +1198,13 @@ describe('Utskriftsmodus', () => {
     localStorage.removeItem('loypelegging.samleark')
     const { motor } = vis()
     await userEvent.click(screen.getByLabelText('Ta med C'))
-    await userEvent.selectOptions(screen.getByLabelText('På hvert ark'), 'a4-2')
+    await userEvent.click(screen.getByRole('radio', { name: 'Flere, i ruter' }))
     // 100 × 60 mm i kartet blir 200 mm bredt i 1:5 000: for bredt for A5.
     await userEvent.selectOptions(screen.getByLabelText('Målestokk'), '5000')
-    expect(screen.getByText(/^Feltet blir/)).toHaveTextContent('det er plass til')
+    expect(screen.getByText(/^Ruta blir/)).toHaveTextContent('det er plass til')
     await userEvent.click(screen.getByRole('button', { name: /^Bruk 1:7.500 — den største som får plass$/ }))
     expect(screen.getByLabelText('Målestokk')).toHaveValue('7500')
-    expect(screen.getByText(/^Feltet blir/)).toHaveTextContent('Løypa får plass.')
+    expect(screen.getByText(/^Ruta blir/)).toHaveTextContent('Løypa får plass.')
 
     await userEvent.click(screen.getByRole('button', { name: 'Lag PDF (2)' }))
     await waitFor(() => expect(motor.lagPdf).toHaveBeenCalledTimes(1))

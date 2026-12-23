@@ -45,7 +45,7 @@ const NØKKEL = 'K7QM2-ZBXR9-TFNP3-AWC4D'
 /** En løypefil som viser til bakgrunnskartene `kart`. */
 function løypefil(kart: string[]): EventData {
   return {
-    title: 'Sørlandsgaloppen',
+    title: 'Heimby-løpet',
     mapFile: kart[0] ?? '',
     mapFiles: kart,
     mapScale: 10000,
@@ -350,6 +350,88 @@ describe('nytt arrangement uten løypefil', () => {
 })
 
 describe('arbeidsbordet for tilbakevendende brukere', () => {
+  it('viser arrangementene på serveren i den samme lista, og henter dem ved trykk', () => {
+    oppsett({
+      innlogget: true,
+      existing: [lagretLøp({ eventDate: '2027-06-15' })],
+      påServeren: [
+        {
+          id: 'fjernt',
+          shareCode: NØKKEL,
+          title: 'Nattcup',
+          eventDate: '2027-06-20',
+          updatedAt: '2027-01-01T00:00:00.000Z',
+          nivå: 'felt',
+          delt: true,
+          trening: true,
+        },
+      ],
+    })
+    expect(screen.queryByRole('heading', { name: 'På serveren' })).not.toBeInTheDocument()
+    const kommende = screen.getByRole('heading', { name: 'Kommende' })
+      .nextElementSibling as HTMLElement
+    const titler = within(kommende)
+      .getAllByRole('button')
+      .map((b) => b.textContent ?? '')
+    expect(titler[0]).toMatch(/Sommercup 4/)
+    expect(titler.some((t) => /Nattcup/.test(t) && /trening/.test(t))).toBe(true)
+  })
+
+  it('siler på løp og treninger, og søker i navnet', async () => {
+    oppsett({
+      existing: [
+        lagretLøp({ id: 'a', title: 'Sommercup 4', eventDate: '2027-06-15' }),
+        lagretLøp({ id: 'b', title: 'Tirsdagstrening', eventDate: '2027-06-16', steg: ['planlagt', 'utsatt', 'innhentet'] }),
+        lagretLøp({ id: 'c', title: 'Kurvetrening', eventDate: '2027-06-23', steg: ['planlagt', 'utsatt', 'innhentet'] }),
+        lagretLøp({ id: 'd', title: 'KM sprint', eventDate: '2025-09-01' }),
+        lagretLøp({ id: 'e', title: 'Kolsås', eventDate: '', kartprosjekt: true }),
+      ],
+    })
+    await userEvent.click(screen.getByRole('button', { name: /^Treninger/ }))
+    expect(screen.getByText('Tirsdagstrening')).toBeInTheDocument()
+    expect(screen.getByText('Kurvetrening')).toBeInTheDocument()
+    expect(screen.queryByText('Sommercup 4')).not.toBeInTheDocument()
+    expect(screen.queryByText('Kolsås')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: /^Alle/ }))
+    await userEvent.type(screen.getByLabelText('Søk i arrangementene'), 'sprint 2025')
+    expect(screen.getByText('KM sprint')).toBeInTheDocument()
+    expect(screen.queryByText('Tirsdagstrening')).not.toBeInTheDocument()
+
+    await userEvent.clear(screen.getByLabelText('Søk i arrangementene'))
+    await userEvent.type(screen.getByLabelText('Søk i arrangementene'), 'finnes ikke')
+    expect(screen.getByText('Ingen arrangementer passer «finnes ikke».')).toBeInTheDocument()
+  })
+
+  it('samler en serie til ett kort, som legger arrangementene ut når det trykkes på', async () => {
+    const props = oppsett({
+      existing: [
+        lagretLøp({ id: 'a', title: 'Tirsdag 1', eventDate: '2027-03-02', serie: 'Tirsdagstreninger' }),
+        lagretLøp({ id: 'b', title: 'Tirsdag 2', eventDate: '2027-03-09', serie: 'Tirsdagstreninger' }),
+        lagretLøp({ id: 'c', title: 'Sommercup 4', eventDate: '2027-06-15' }),
+      ],
+    })
+    const serie = screen.getByRole('button', { name: /^Tirsdagstreninger/ })
+    expect(serie).toHaveAttribute('aria-expanded', 'false')
+    expect(serie).toHaveTextContent('2 arrangementer')
+    expect(screen.queryByText('Tirsdag 1')).not.toBeInTheDocument()
+
+    await userEvent.click(serie)
+    const gruppe = screen.getByRole('group', { name: 'Tirsdagstreninger' })
+    await userEvent.click(within(gruppe).getByRole('button', { name: /^Tirsdag 2/ }))
+    expect(props.onOpen).toHaveBeenCalledWith('b')
+  })
+
+  it('deler mange tidligere løp per år, med det nyeste åpent', () => {
+    const år = (n: number, y: number) =>
+      lagretLøp({ id: `${y}-${n}`, title: `Løp ${y}-${n}`, eventDate: `${y}-0${n}-01` })
+    oppsett({ existing: [år(1, 2024), år(2, 2024), år(3, 2024), år(4, 2024), år(1, 2025), år(2, 2025), år(3, 2025)] })
+    const årene = document.querySelectorAll('details.start-ar')
+    expect([...årene].map((d) => d.querySelector('summary')?.textContent)).toEqual(['20253', '20244'])
+    expect((årene[0] as HTMLDetailsElement).open).toBe(true)
+    expect((årene[1] as HTMLDetailsElement).open).toBe(false)
+  })
+
   it('deler opp i kommende og tidligere løp, og åpner ved klikk', async () => {
     const props = oppsett({
       existing: [
@@ -359,8 +441,10 @@ describe('arbeidsbordet for tilbakevendende brukere', () => {
       innlogget: true,
     })
 
-    expect(screen.getByRole('heading', { name: 'Kommende løp' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Tidligere løp' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Kommende' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Tidligere' })).toBeInTheDocument()
+    // Med få arrangementer står verken valget eller søket.
+    expect(screen.queryByLabelText('Søk i arrangementene')).not.toBeInTheDocument()
     expect(screen.getByText('På serveren')).toBeInTheDocument()
     expect(screen.getByText('Bare her')).toBeInTheDocument()
 
@@ -428,7 +512,7 @@ describe('arbeidsbordet for tilbakevendende brukere', () => {
     expect(oppdaterStatuser).toHaveBeenCalledTimes(1)
   })
 
-  it('viser statuslinja på kortene under «På serveren»', () => {
+  it('viser statuslinja på kortene fra serveren', () => {
     oppsett({
       innlogget: true,
       påServeren: [
@@ -591,9 +675,11 @@ describe('kart uten løp', () => {
         lagretLøp({ id: 'k', title: 'Kolsås', eventDate: '', kartprosjekt: true, updatedAt: '2026-12-01' }),
       ],
     })
-    const kart = screen.getByRole('region', { name: 'Kart uten løp' })
-    expect(within(kart).getByText('Kolsås')).toBeInTheDocument()
-    expect(within(kart).queryByText('Sommercup 4')).not.toBeInTheDocument()
+    const kart = screen.getByRole('heading', { name: 'Kart uten løp' })
+    // Kortet etter overskriften er kartet, ikke løpet.
+    const kort = kart.nextElementSibling as HTMLElement
+    expect(within(kort).getByText('Kolsås')).toBeInTheDocument()
+    expect(within(kort).queryByText('Sommercup 4')).not.toBeInTheDocument()
   })
 })
 
