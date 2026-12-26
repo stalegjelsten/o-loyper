@@ -1,3 +1,4 @@
+using Toybox.Application;
 using Toybox.Graphics;
 using Toybox.Lang;
 using Toybox.Math;
@@ -247,7 +248,11 @@ function visVei() as Void {
 // klokkens eget kart.
 (:loper :hel)
 function visLopKart() as Void {
-    if (harFlisKart(true)) {
+    // Uten kart på klokka og uten telefon er klokkens eget kart bedre enn et
+    // hvitt o-kart.
+    var synk = (Application.getApp() as KlokkeApp).getSynk();
+    var ks = kartstatus();
+    if (harFlisKart(true) && (synk.harTelefon() || (ks != null && ks > 0) || !(WatchUi has :MapView))) {
         visFlisKart(true, WatchUi.SLIDE_UP);
     } else if (WatchUi has :MapView) {
         var kart = new LopKartView();

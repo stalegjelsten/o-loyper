@@ -78,7 +78,7 @@ export function personvernside(o: Personvernoppsett): string {
   }
 
   const andre: string[] = [
-    'Bakgrunnskartene: velger du et kart fra Kartverket, OpenStreetMap, Esri (flyfoto) eller MapAnt, henter nettleseren kartflisene rett derfra. Den som leverer flisene, ser da IP-adressen din. Det samme gjelder terrengmodellen fra Kartverket, som nettleseren henter for kartet når du velger høyderelieff i filene til Livelox.',
+    'Bakgrunnskartene: velger du et kart fra Kartverket, OpenStreetMap, Esri (flyfoto) eller MapAnt, henter nettleseren kartflisene rett derfra. Den som leverer flisene, ser da IP-adressen din og adressen til tjenesten (domenet, ikke hvilken side du er på). Det samme gjelder terrengmodellen fra Kartverket, som nettleseren henter for kartet når du velger høyderelieff i filene til Livelox.',
     'Garmin: klokkeappen sender og henter alt gjennom Garmin Connect på telefonen din.',
     'Kartverket, Miljødirektoratet og Forsvarsbygg: eiendommene i et kart i kartarkivet hentes av serveren fra Matrikkelen, med de statlig sikra friluftslivsområdene og Forsvarets skyte- og øvingsfelt. De får bare omrisset av kartet, ikke noe om deg. «Se eiendom» ved en eiendom åpner Kartverkets egen side.',
   ]
@@ -135,7 +135,7 @@ export function personvernside(o: Personvernoppsett): string {
     <h3>Løp med klokka</h3>
     ${liste([
       'Navnet, klubben og Eventor-ID-en du har skrevet i klokkeinnstillingene (alle er valgfrie), tidene ved postene og GPS-sporet fra løpet. Et spor kan også lastes opp på resultatsida, av deg eller av noen i klubben for deg.',
-      'Et løp er privat med mindre arrangøren gjør det offentlig: da ser bare de som er logget inn, resultatene og sporene. Et offentlig løp står i løpsarkivet, og resultatene og sporene kan ses av alle med koden.',
+      'Et løp er privat med mindre arrangøren gjør det offentlig: da ser bare de som er logget inn, resultatene og sporene. I et offentlig løp kan alle med koden se resultatene, og sporene fra tidspunktet arrangøren har satt. Fra da står løpet også i løpsarkivet for alle.',
       'Velger du «Privat» på klokka når løypa velges, sendes verken tidene eller sporet hit.',
       'Et løp i treningsbiblioteket er bare for dem som er logget inn: de ser treningen på startsida, og resultatene og sporene i den, så lenge den ligger der eller til sluttdatoen arrangøren har satt.',
       `Sporene slettes etter ${o.sporLevetidDager} dager. Resultatlista blir liggende med løpet.`,

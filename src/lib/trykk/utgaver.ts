@@ -25,6 +25,7 @@
  */
 import { rensLøypefarge } from '../loypefarge'
 import type { Paatrykk } from '../kartnorm'
+import { dragnavn } from '../loypedeler'
 import type { EventData } from '../types'
 import { rensKartform } from './dreining'
 import { rensKartfilter } from './kartfilter'
@@ -164,9 +165,75 @@ export function utenUtgave(alle: Utskriftsutgaver, n: string): Utskriftsutgaver 
   return { ...alle, utgaver: igjen.length > 0 ? { ...andre, [basis]: igjen } : andre }
 }
 
-/** Navnene på utgavene som finnes, i den rekkefølgen de først står. */
+/** Navnene på utgavene som finnes, i den rekkefølgen de først står. Sidene dragene er fordelt på, er ikke med. */
 export function utgavenavn(alle: Utskriftsutgaver): string[] {
-  return [...new Set(Object.values(alle.utgaver).flatMap((l) => l.map((u) => u.navn)))]
+  return [
+    ...new Set(
+      Object.values(alle.utgaver).flatMap((l) => l.flatMap((u) => (sideAvUtgave(u.id) === null ? [u.navn] : []))),
+    ),
+  ]
+}
+
+// --- Dragene i en intervalløype, fordelt på sider ----------------------------------
+
+/** Så mange sider kan dragene i en løype fordeles på. */
+export const MAKS_DRAGSIDER = 6
+const SIDE_ID = /^uside([1-9])$/
+
+/** Id-en til utgaven som er side `side` (fra 1) når dragene er fordelt på flere ark. */
+export const dragsideId = (side: number) => `uside${side}`
+
+/** Hvilken side en utgave er, eller `null` når den er en vanlig utgave. */
+export function sideAvUtgave(id: string): number | null {
+  const m = SIDE_ID.exec(id)
+  return m ? Number(m[1]) : null
+}
+
+/**
+ * Siden hvert drag i løypa står på, fra 1, og 0 for dem som ikke er med.
+ * `null` når dragene ikke er fordelt.
+ */
+export function dragfordeling(alle: Utskriftsutgaver, basis: string, antall: number): number[] | null {
+  const sider = (alle.utgaver[basis] ?? []).filter((u) => sideAvUtgave(u.id) !== null)
+  if (sider.length === 0) return null
+  return Array.from({ length: antall }, (_, d) => {
+    const u = sider.find((s) => Array.isArray(s.valg.del) && s.valg.del.includes(d))
+    return u ? sideAvUtgave(u.id)! : 0
+  })
+}
+
+/** Dragene delt på to sider, med like mange på hver så langt det går. */
+export const halvtOmHalvt = (antall: number): number[] =>
+  Array.from({ length: antall }, (_, d) => (d < Math.ceil(antall / 2) ? 1 : 2))
+
+/**
+ * Fordeler dragene i løypa på sider: én utgave for hver side som har noen
+ * drag. En side som finnes fra før, beholder arket sitt; en ny får det
+ * `lagValg` gir.
+ */
+export function medDragfordeling(
+  alle: Utskriftsutgaver,
+  basis: string,
+  fordeling: readonly number[],
+  lagValg: () => Utskriftsvalg,
+): Utskriftsutgaver {
+  const fra = alle.utgaver[basis] ?? []
+  const sider: Utgave[] = []
+  for (let side = 1; side <= MAKS_DRAGSIDER; side++) {
+    const del = fordeling.flatMap((s, d) => (s === side ? [d] : []))
+    if (del.length === 0) continue
+    const id = dragsideId(side)
+    const gammel = fra.find((u) => u.id === id)
+    sider.push({
+      ...gammel,
+      id,
+      navn: `Side ${side} · ${dragnavn(del).toLowerCase()}`,
+      valg: { ...lagringsvalg(gammel?.valg ?? lagValg()), del },
+    })
+  }
+  const neste = [...sider, ...fra.filter((u) => sideAvUtgave(u.id) === null)]
+  const { [basis]: _, ...andre } = alle.utgaver
+  return { ...alle, utgaver: neste.length > 0 ? { ...andre, [basis]: neste } : andre }
 }
 
 // --- Innstillinger ---------------------------------------------------------------

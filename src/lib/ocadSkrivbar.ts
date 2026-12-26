@@ -73,6 +73,9 @@ function resten(l: Course): Record<string, unknown> {
     id: _id,
     name: _name,
     controlIds: _c,
+    // Sier bare hvilke valg som står framme, og trenger ikke plass i fila.
+    løypetype: _type,
+    medKartbytte: _bytte,
     lengthM: _l,
     climbM: _cl,
     nummerplass: _n,

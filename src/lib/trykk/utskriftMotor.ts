@@ -6,6 +6,7 @@ import type { Kartsymbol } from './symboljustering'
 import type { Mørkekart } from '../kartmorke'
 import type { Kartkropp } from '../kartkropp'
 import type { Arkivhjørner } from '../arkivkart'
+import { vedArbeiderfeil } from '../nyversjon'
 import type { Affin } from '../worldfil'
 
 /** Meldingene til utskriftsarbeideren, se `utskrift.worker.ts`. */
@@ -292,6 +293,7 @@ export function workerMotor(
     venter.clear()
   }
   worker.onerror = (ev) => {
+    vedArbeiderfeil(ev)
     stoppAlle(new Error(ev.message || 'Utskriften stoppet.'))
   }
   worker.onmessageerror = () => {

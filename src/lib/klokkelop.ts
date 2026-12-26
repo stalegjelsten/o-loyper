@@ -314,7 +314,9 @@ export function stemplingsposter(løype: Pick<Løpsløype, 'poster'>): Løpspost
 /**
  * Hvor løperen står. I en poengløype (`løype` med `poeng`) mangler ingen
  * poster: resultatet er godkjent når målet er stemplet (eller løypa ikke
- * har mål) og løperen ikke kom mer enn `grense` minutter for sent.
+ * har mål) og løperen ikke kom mer enn `grense` minutter for sent. I en
+ * vanlig løype må postene også være tatt i rekkefølgen løypa har
+ * (`iRekkefølge`): «Fri rekkefølge» på klokka gir ingen plass.
  */
 export function resultatstatus(r: Løpsresultat, løype?: Pick<Løpsløype, 'poster' | 'poeng'> | null): Resultatstatus {
   if (!r.ferdig) return 'underveis'
@@ -322,7 +324,49 @@ export function resultatstatus(r: Løpsresultat, løype?: Pick<Løpsløype, 'pos
     const p = poengFor(r, løype)
     return p.tid === null || p.forSent ? 'mangler' : 'ok'
   }
-  return r.tider.every((t) => t !== null) ? 'ok' : 'mangler'
+  return r.tider.every((t) => t !== null) && iRekkefølge(r) ? 'ok' : 'mangler'
+}
+
+/**
+ * Om postene ble tatt i rekkefølgen løypa har. Løperen kan slå på «Fri
+ * rekkefølge» på klokka midt i løpet, og tidene er da ikke stigende.
+ * Brikketidene fra Eventor er alt godkjent der.
+ */
+export function iRekkefølge(r: Pick<Løpsresultat, 'tider' | 'kilde'>): boolean {
+  if (r.kilde === 'eventor') return true
+  let sist = 0
+  for (const t of r.tider) {
+    if (t === null) continue
+    if (t < sist) return false
+    sist = t
+  }
+  return true
+}
+
+/**
+ * Tidene ved hver post, med `null` der posten ble tatt utenom rekkefølgen
+ * (en post før den i løypa ble tatt etter, eller en etter ble tatt før): der
+ * kan ikke tiden sammenlignes med de andres.
+ */
+export function tiderIRekkefølge(r: Pick<Løpsresultat, 'tider' | 'kilde'>): (number | null)[] {
+  if (iRekkefølge(r)) return r.tider
+  return r.tider.map((t, i) =>
+    t !== null && r.tider.every((u, j) => u === null || (j < i ? u <= t : u >= t)) ? t : null,
+  )
+}
+
+/**
+ * Tiden på hvert strekk i løypa: fra posten før til posten, `null` når en av
+ * dem mangler, eller når løperen ikke gikk rett fra den ene til den andre.
+ */
+export function strekkILøypa(r: Pick<Løpsresultat, 'tider' | 'kilde'>): (number | null)[] {
+  const fri = !iRekkefølge(r)
+  return r.tider.map((t, i) => {
+    const fra = i === 0 ? 0 : r.tider[i - 1]
+    if (t === null || fra === null || (fri && t < fra)) return null
+    if (fri && r.tider.some((u, j) => j !== i && j !== i - 1 && u !== null && u > fra && u < t)) return null
+    return t - fra
+  })
 }
 
 /** Tiden i mål, eller ved siste post når løypa ikke har mål. `null` uten. */
@@ -341,15 +385,19 @@ export function tidTekst(sekunder: number): string {
   return t > 0 ? `${t}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`
 }
 
-/** Strekktidene: tiden fra forrige stemplede post (eller start) til hver post. */
+/**
+ * Strekktidene: tiden til hver post fra den løperen stemplet før den (eller
+ * start), i rekkefølgen postene ble tatt.
+ */
 export function strekktider(r: Løpsresultat): (number | null)[] {
+  const ut: (number | null)[] = r.tider.map(() => null)
   let forrige = 0
-  return r.tider.map((t) => {
-    if (t === null) return null
-    const strekk = t - forrige
+  for (const i of besøksrekkefølge(r)) {
+    const t = r.tider[i] as number
+    ut[i] = t - forrige
     forrige = t
-    return strekk
-  })
+  }
+  return ut
 }
 
 /**
@@ -410,6 +458,7 @@ export interface Sammenlignet {
  * Strekktabellen for én løype: løperne i resultatrekkefølge, og for hvert
  * strekk tiden, plassen og hvor langt bak den beste strekktiden. Et strekk
  * etter en post som mangler, har ingen tid: det ville vært to strekk i ett.
+ * Det samme gjelder strekk løperen ikke tok i rekkefølge (`strekkILøypa`).
  */
 export function sammenlign(
   resultater: Løpsresultat[],
@@ -417,14 +466,7 @@ export function sammenlign(
 ): Sammenlignet[] {
   if (løype && erPoengløp(løype)) return sammenlignPoeng(resultater, løype)
   const liste = resultatliste(resultater)
-  const strekkAv = liste.map((r) => {
-    let forrige: number | null = 0
-    return r.tider.map((t) => {
-      const strekk = t !== null && forrige !== null ? t - forrige : null
-      forrige = t
-      return strekk
-    })
-  })
+  const strekkAv = liste.map(strekkILøypa)
   const antall = Math.max(0, ...liste.map((r) => r.tider.length))
   const beste: (number | null)[] = []
   const sortert: number[][] = []

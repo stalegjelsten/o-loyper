@@ -8,15 +8,17 @@ GripVertical,
 Pencil,
 Plus,
 RotateCw,
+SlidersHorizontal,
 Trash2,
 X
 } from 'lucide-react'
-import { useCallback,useMemo,useRef,useState,type ReactNode } from 'react'
+import { memo,useCallback,useEffect,useId,useMemo,useRef,useState,type ReactNode } from 'react'
 import { KIND_LABEL } from '../lib/control'
 import {
 effektivNummereringsstil,
 erPoengløype,
 førsteNummer,
+nummerIListe,
 NUMMERERINGSSTIL_VALG,
 poengForPost,
 poengsum,
@@ -33,6 +35,8 @@ sisteLeddIGrein,
 sløyferRundtPost,
 variantantall,
 variantLøype,
+dragradFor,
+kanFlyttes,
 type Innsettingspunkt,
 type Strukturledd
 } from '../lib/gafling'
@@ -40,6 +44,7 @@ import { foreslaBeskrivelse,type Kartindeks } from '../lib/kartgjenkjenning'
 import { erUtdatert, grunnløypeFor } from '../lib/tsjekkisk'
 import { klyperI, klypeomveiM, MAKS_KLYPER } from '../lib/klypeo'
 import { legOppslag } from '../lib/legs'
+import { harDrag, harKartbytte, hvorforIkkeVanlig, løypetypeFor, løypevalgFor, LØYPETYPER, type Løypetypevalg } from '../lib/loypetype'
 import { målestokkTekst,VANLIGE_MALESTOKKER } from '../lib/kartnorm'
 import {
 kartMmTilMeter,
@@ -58,7 +63,9 @@ import {
 objektfarge
 } from '../lib/layoutverktoy'
 import {
-harKartvending,
+draglengde,
+dragoversikt,
+dragposter,
 løypedeler,
 midtpunktPåStrekk
 } from '../lib/loypedeler'
@@ -70,6 +77,7 @@ erOmråde,
 fjernFraLøype,
 fjernFraVariant,
 fjernGafling,
+flyttLeddTil,
 flyttILøype,
 flyttTilPlass,
 gjentaplasser,
@@ -85,6 +93,8 @@ settBeskrivelse,
 settDelValg,
 settInnILøype,
 settKartbyttePåPost,
+settLøypetype,
+settMedKartbytte,
 settKartutdelingPlass,
 settKartutdelingPåStrekk,
 settKlasser,
@@ -124,6 +134,7 @@ import type {
 Beskrivelsesmodus,
 Control,
 EventData,
+KartbyttePåPost,
 Kartobjekt,
 Kartsymbol
 } from '../lib/types'
@@ -284,6 +295,10 @@ export function Postpanel({
   const kanDiamant = Boolean(
     løype && plass >= 0 && !erPoengløype(løype) && kanLageDiamant(utkast.event, løype, plass, variant),
   )
+  /** Det som hører til typen løypa er; resten av valgene står ikke framme. */
+  const vis = løype ? løypevalgFor(løype) : null
+  /** De sjeldne grepene på posten, bak «Flere valg». */
+  const [flere, setFlere] = useState(false)
   const [bytter, setBytter] = useState(false)
   const [byttTil, setByttTil] = useState('')
   const [slettEtterBytte, setSlettEtterBytte] = useState(false)
@@ -296,6 +311,10 @@ export function Postpanel({
         : [],
     [utkast.event.controls, post.id, post.kind],
   )
+
+  const nummeretFlyttet = Boolean(løype?.nummerplass?.[post.id])
+  const kanGjentas = plasser.length > 0 && !gjentar
+  const kanByttes = post.kind === 'normal' && antallLøyper > 0 && andrePoster.length > 0 && !bytter
 
   return (
     <div className="panel løypelegger-panel">
@@ -440,8 +459,8 @@ export function Postpanel({
             hurtigtaster={hurtigtaster ? 'skift' : undefined}
             onChange={(rad) => gjør(settBeskrivelse(utkast, post.id, rad))}
           />
-          {løype && plass > 0 && plass < løype.controlIds.length - 1 && (() => {
-            const nåBytte = løype.kartbytter?.find((k) => k.plass === plass)
+          {løype && aktivLøype && (vis?.drag || vis?.kartbytte) && plass > 0 && plass < aktivLøype.controlIds.length - 1 && (() => {
+            const nåBytte = aktivLøype.kartbytter?.find((k) => k.plass === plass)
             const verdi = !nåBytte
               ? 'ingen'
               : nåBytte.drag
@@ -450,25 +469,35 @@ export function Postpanel({
                   ? 'vending'
                   : 'bytte'
             // Dragene i løypa står likt i postbeskrivelsen.
-            const rad = løype.kartbytter?.find((k) => k.drag)?.drag ?? 'kartbytte'
+            const rad = dragradFor(løype)
             return (
               <>
                 <Valgknapper
-                  navn="Her begynner"
+                  navn="Ved posten"
                   verdi={verdi}
                   valg={[
-                    ['ingen', 'Ingenting'],
-                    ['drag', 'Nytt drag'],
-                    ['bytte', 'Kartbytte'],
-                    ['vending', 'Kartvending ↻'],
+                    ['ingen', 'Rett videre'],
+                    ...(vis.drag ? ([['drag', 'Nytt drag']] as ['drag', string][]) : []),
+                    ...(vis.kartbytte
+                      ? ([
+                          ['bytte', 'Kartbytte'],
+                          ['vending', 'Kartvending ↻'],
+                        ] as ['bytte' | 'vending', string][])
+                      : []),
                   ]}
                   onChange={(v) =>
                     gjør(
-                      settKartbyttePåPost(utkast, løype.id, plass, {
-                        aktiv: v !== 'ingen',
-                        vending: v === 'vending',
-                        ...(v === 'drag' ? { drag: rad } : {}),
-                      }),
+                      settKartbyttePåPost(
+                        utkast,
+                        løype.id,
+                        plass,
+                        {
+                          aktiv: v !== 'ingen',
+                          vending: v === 'vending',
+                          ...(v === 'drag' ? { drag: rad } : {}),
+                        },
+                        variant,
+                      ),
                     )
                   }
                 />
@@ -565,7 +594,7 @@ export function Postpanel({
         </div>
       )}
 
-      {løype && (post.kind === 'normal' || post.kind === 'start') && plass >= 0 && plass < (aktivLøype?.controlIds.length ?? 0) - 1 && (
+      {løype && (vis?.gafling || sløyfeforslag) && (post.kind === 'normal' || post.kind === 'start') && plass >= 0 && plass < (aktivLøype?.controlIds.length ?? 0) - 1 && (
         <div className="felt">
           {splitLedd?.gafling ? (
             <>
@@ -622,7 +651,7 @@ export function Postpanel({
             </>
           ) : (
             <>
-              <label>Gafling / sommerfugl fra denne posten</label>
+              {vis?.gafling && <label>Del løypa herfra</label>}
               {sløyfeforslag && (
                 <div className="sløyfeforslag">
                   <p className="hjelp">
@@ -654,47 +683,49 @@ export function Postpanel({
                   </div>
                 </div>
               )}
-              <div className="knapperad">
-                <button
-                  onClick={() => {
-                    const neste = lagGafling(utkast, løype.id, plass, 'gafling', 2, variant)
-                    gjør(neste)
-                    const nyLøype = neste.event.courses.find((c) => c.id === løype.id)
-                    const nyVar = nyLøype ? alleVarianter(neste.event, nyLøype) : []
-                    if (nyVar.length >= 2) onVelgVariant(nyVar[1]!.kode)
-                  }}
-                  title="Del løypa i to parallelle greiner som samles på neste post"
-                >
-                  + Gafling (2 greiner)
-                </button>
-                {post.kind === 'normal' && (
+              {vis?.gafling && (
+                <div className="knapperad">
                   <button
                     onClick={() => {
-                      const neste = lagGafling(utkast, løype.id, plass, 'sløyfe', 2, variant)
+                      const neste = lagGafling(utkast, løype.id, plass, 'gafling', 2, variant)
                       gjør(neste)
                       const nyLøype = neste.event.courses.find((c) => c.id === løype.id)
                       const nyVar = nyLøype ? alleVarianter(neste.event, nyLøype) : []
-                      if (nyVar.length >= 1) onVelgVariant(nyVar[0]!.kode)
+                      if (nyVar.length >= 2) onVelgVariant(nyVar[1]!.kode)
                     }}
-                    title="Legg to sløyfer (sommerfugl) som starter og slutter på denne posten"
+                    title="Del løypa i to parallelle greiner som samles på neste post"
                   >
-                    + Sommerfugl (2 sløyfer)
+                    + Gafling
                   </button>
-                )}
-                {kanDiamant && !diamant && (
-                  <button
-                    onClick={() => {
-                      setDiamantFor(post.id)
-                      setDiamantX('')
-                      setDiamantY('')
-                    }}
-                    title="To varianter med de samme strekkene: fra denne posten til neste og tilbake, via to poster du velger"
-                  >
-                    + Diamant
-                  </button>
-                )}
-              </div>
-              {kanDiamant && diamant && (() => {
+                  {post.kind === 'normal' && (
+                    <button
+                      onClick={() => {
+                        const neste = lagGafling(utkast, løype.id, plass, 'sløyfe', 2, variant)
+                        gjør(neste)
+                        const nyLøype = neste.event.courses.find((c) => c.id === løype.id)
+                        const nyVar = nyLøype ? alleVarianter(neste.event, nyLøype) : []
+                        if (nyVar.length >= 1) onVelgVariant(nyVar[0]!.kode)
+                      }}
+                      title="Legg to sløyfer (sommerfugl) som starter og slutter på denne posten"
+                    >
+                      + Sommerfugl
+                    </button>
+                  )}
+                  {kanDiamant && !diamant && (
+                    <button
+                      onClick={() => {
+                        setDiamantFor(post.id)
+                        setDiamantX('')
+                        setDiamantY('')
+                      }}
+                      title="To varianter med de samme strekkene: fra denne posten til neste og tilbake, via to poster du velger"
+                    >
+                      + Diamant
+                    </button>
+                  )}
+                </div>
+              )}
+              {vis?.gafling && kanDiamant && diamant && (() => {
                 const kodeFor = (id: string | undefined) =>
                   utkast.event.controls.find((c) => c.id === id)?.code ?? '?'
                 const a = post.code ?? '?'
@@ -762,7 +793,7 @@ export function Postpanel({
           )}
         </div>
       )}
-      {løype && kanHaKlyper(utkast.event, løype, post.id) && (
+      {løype && vis?.klyper && kanHaKlyper(utkast.event, løype, post.id) && (
         <div className="felt klypefelt">
           <label>Klype-O</label>
           {klype ? (
@@ -845,26 +876,16 @@ export function Postpanel({
           </div>
         </div>
       )}
-      {løype && (post.kind === 'normal' || post.kind === 'start') && !erPoengløype(løype) && ekstraFor.length === 0 && (
-        plass < 0 ? (
-          <p className="hjelp">
-            {post.kind === 'start' ? 'Starten' : 'Posten'} er ikke med i{' '}
-            {erGaflet && variant ? `${løype.name} ${variant}` : løype.name}. Trykk på den med «
-            {post.kind === 'start' ? 'Sett start' : 'Sett post'}» for å ta den med, så kan du gafle fra
-            den.
-          </p>
-        ) : plass === (aktivLøype?.controlIds.length ?? 0) - 1 ? (
+      {vis?.gafling &&
+        (post.kind === 'normal' || post.kind === 'start') &&
+        ekstraFor.length === 0 &&
+        plass >= 0 &&
+        plass === (aktivLøype?.controlIds.length ?? 0) - 1 && (
           <p className="hjelp">
             En gafling går fra denne posten og møtes igjen på neste post i løypa. Sett ut neste post
             først, så kommer valget her.
           </p>
-        ) : null
-      )}
-      {!løype && (post.kind === 'normal' || post.kind === 'start') && (
-        <p className="hjelp">
-          Velg en løype øverst for å gafle løypa eller lage en sommerfugl eller diamant fra denne posten.
-        </p>
-      )}
+        )}
 
       <div className="knapperad løypelegger-postknapper">
         {løype && plass >= 0 && (
@@ -880,33 +901,12 @@ export function Postpanel({
             Ta ut av {erGaflet && variant ? `${løype.name} ${variant}` : løype.name}
           </button>
         )}
-        {løype?.nummerplass?.[post.id] && (
-          <button
-            onClick={() => gjør(settNummerplass(utkast, løype.id, post.id, null))}
-            title="Nummeret flyttes tilbake dit det finner plass selv"
-          >
-            Nummeret tilbake
-          </button>
-        )}
         {løype && plass < 0 && ekstraFor.length === 0 && (
           <button
             className="primar"
             onClick={() => gjør(settInnILøype(utkast, løype.id, post.id))}
           >
             Ta med i {løype.name}
-          </button>
-        )}
-        {plasser.length > 0 && !gjentar && (
-          <button
-            onClick={() => setGjentar(true)}
-            title="Sett posten inn i løypa en gang til, på en plass du velger"
-          >
-            Ta med en gang til …
-          </button>
-        )}
-        {post.kind === 'normal' && antallLøyper > 0 && andrePoster.length > 0 && !bytter && (
-          <button onClick={() => setBytter(true)} title="Bytt ut denne posten med en annen i alle løyper">
-            Bytt ut …
           </button>
         )}
         <button
@@ -919,7 +919,46 @@ export function Postpanel({
         >
           Slett posten
         </button>
+        {(nummeretFlyttet || kanGjentas || kanByttes) && (
+          <button aria-expanded={flere} onClick={() => setFlere((f) => !f)}>
+            Flere valg {flere ? '▴' : '▾'}
+          </button>
+        )}
       </div>
+      {flere && (nummeretFlyttet || kanGjentas || kanByttes) && (
+        <div className="knapperad løypelegger-postknapper">
+          {løype && nummeretFlyttet && (
+            <button
+              onClick={() => gjør(settNummerplass(utkast, løype.id, post.id, null))}
+              title="Nummeret flyttes tilbake dit det finner plass selv"
+            >
+              Nummeret tilbake
+            </button>
+          )}
+          {kanGjentas && (
+            <button
+              onClick={() => {
+                setGjentar(true)
+                setFlere(false)
+              }}
+              title="Sett posten inn i løypa en gang til, på en plass du velger"
+            >
+              Ta med en gang til …
+            </button>
+          )}
+          {kanByttes && (
+            <button
+              onClick={() => {
+                setBytter(true)
+                setFlere(false)
+              }}
+              title="Bytt ut denne posten med en annen i alle løyper"
+            >
+              Bytt ut …
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -1620,6 +1659,23 @@ export function antallPoster(event: EventData, ider: string[]): number {
   return ider.filter((id) => vanlige.has(id)).length
 }
 
+/** Det som skjer ved en post i postlista: et nytt drag, et kartbytte eller en kartvending. */
+function Byttelapp({ bytte }: { bytte: Pick<KartbyttePåPost, 'drag' | 'vending'> }) {
+  return (
+    <span className="postrad-merkelapp">
+      {bytte.drag ? (
+        'Nytt drag'
+      ) : bytte.vending ? (
+        <>
+          Kartvending <RotateCw className="i-tekst" aria-hidden="true" />
+        </>
+      ) : (
+        'Kartbytte'
+      )}
+    </span>
+  )
+}
+
 /**
  * Postlista for en gaflet løype, som et tre nedover: stammen er postene alle
  * variantene løper, og en gafling eller sommerfugl deler seg i greiner som
@@ -1634,6 +1690,7 @@ export function antallPoster(event: EventData, ider: string[]): number {
 export function Strukturliste({
   løype,
   aktiv,
+  numre,
   valgtId,
   utkast,
   gjør,
@@ -1646,6 +1703,8 @@ export function Strukturliste({
   løype: EventData['courses'][number]
   /** Varianten som er valgt øverst; greinene den ikke løper, er tonet ned. */
   aktiv: ReturnType<typeof alleVarianter>[number] | null
+  /** Postnumrene som på kartet: flere når posten har ulikt nummer i variantene. */
+  numre: ReadonlyMap<string, readonly number[]>
   valgtId: string | null
   utkast: Løypeutkast
   gjør: (u: Løypeutkast) => void
@@ -1665,23 +1724,46 @@ export function Strukturliste({
     return c?.kind === 'start' ? 'Start' : c?.kind === 'finish' ? 'Mål' : (c?.code ?? '?')
   }
   const aktiveLedd = useMemo(() => new Set(aktiv?.leddIder ?? []), [aktiv])
+  /** Leddet som dras, og plassen det havner på når det slippes. */
+  const [drar, setDrar] = useState<string | null>(null)
+  const [slipp, setSlipp] = useState<Innsettingspunkt | null>(null)
+  const slippDrag = () => {
+    setDrar(null)
+    setSlipp(null)
+  }
+  /** Plassen nærmest pekeren, så man ikke må treffe den smale plassen mellom radene. */
+  const nærmestePlass = (rot: HTMLElement, y: number): Innsettingspunkt | null => {
+    let best: Innsettingspunkt | null = null
+    let avstand = Infinity
+    for (const el of rot.querySelectorAll<HTMLElement>('.treplass[data-ledd]')) {
+      const r = el.getBoundingClientRect()
+      const d = Math.abs(y - (r.top + r.bottom) / 2)
+      if (d >= avstand) continue
+      avstand = d
+      best = { slag: el.dataset.slag as Innsettingspunkt['slag'], ledd: el.dataset.ledd! }
+    }
+    return best
+  }
 
   /** En plass mellom radene. `fast` er teksten som alltid står der (sist i en grein, en tom grein). */
   const plass = (p: Innsettingspunkt, hvor: string, fast?: string) => {
-    const her = sammePunkt(punkt, p)
+    const her = sammePunkt(punkt, p) && drar === null
+    const slippes = drar !== null && sammePunkt(slipp, p)
     return (
       <button
         key={`p-${p.slag}-${p.ledd}`}
         type="button"
-        className={`treplass${her ? ' her' : ''}${her && setter ? ' setter' : ''}${fast ? ' fast' : ''}`}
+        data-slag={p.slag}
+        data-ledd={p.ledd}
+        className={`treplass${her ? ' her' : ''}${her && setter ? ' setter' : ''}${slippes ? ' her setter' : ''}${fast ? ' fast' : ''}`}
         onClick={() => onSettInnHer(p)}
         title={her ? `Neste post du setter ut, kommer ${hvor}` : `Sett ut neste post ${hvor}`}
       >
         <span className="treplass-merke" aria-hidden="true">
-          {her ? <ArrowRight /> : <Plus />}
+          {her || slippes ? <ArrowRight /> : <Plus />}
         </span>
         <span className="treplass-tekst">
-          {her ? 'Neste post kommer her' : (fast ?? 'Sett inn post her')}
+          {slippes ? `Slipp ${kode(perLedd.get(drar!)?.postId)} her` : her ? 'Neste post kommer her' : (fast ?? 'Sett inn post her')}
         </span>
       </button>
     )
@@ -1692,6 +1774,7 @@ export function Strukturliste({
     if (!c) return null
     const vanlig = c.kind === 'normal'
     const node = perLedd.get(ledd.leddId)
+    const flyttbar = kanFlyttes(utkast.event, løype, ledd.leddId)
     const navn = vanlig ? `post ${c.code ?? ''}` : KIND_LABEL[c.kind].toLowerCase()
     const SpesialIkon =
       c.kind === 'start'
@@ -1706,14 +1789,32 @@ export function Strukturliste({
                 ? IkonKryssing
                 : null
     return (
-      <div key={`r-${ledd.leddId}`} className={`postrad${vanlig ? '' : ' spesial'}`} aria-current={c.id === valgtId}>
+      <div
+        key={`r-${ledd.leddId}`}
+        className={`postrad${vanlig ? '' : ' spesial'}${drar === ledd.leddId ? ' dras' : ''}`}
+        data-ledd={ledd.leddId}
+        aria-current={c.id === valgtId}
+        draggable={flyttbar}
+        onDragStart={(e) => {
+          if (!flyttbar) return
+          setDrar(ledd.leddId)
+          e.dataTransfer.effectAllowed = 'move'
+          e.dataTransfer.setData('text/plain', ledd.leddId)
+        }}
+        onDragEnd={slippDrag}
+      >
         <button className="postrad-knapp" onClick={() => onVelg(c.id, ledd.leddId)}>
-          <span className={`postrad-merke${vanlig ? '' : ' spesial'}`} aria-hidden="true">
-            {SpesialIkon ? <SpesialIkon aria-hidden="true" /> : '·'}
+          <span
+            className={`postrad-merke${vanlig ? '' : ' spesial'}`}
+            aria-hidden="true"
+            title={(numre.get(c.id)?.length ?? 0) > 2 ? `Nummer ${numre.get(c.id)!.join('/')} i variantene` : undefined}
+          >
+            {SpesialIkon ? <SpesialIkon aria-hidden="true" /> : nummerIListe(numre.get(c.id)) || '·'}
           </span>
           <span className="postrad-info">
             <span className="postrad-tittel">
               <strong>{vanlig ? (c.code ?? 'uten kode') : KIND_LABEL[c.kind]}</strong>
+              {node?.kartbytte && <Byttelapp bytte={node} />}
             </span>
             {c.kind !== 'start' && (
               <span className="postrad-besk">{beskrivPost(utkast.event, c) || 'Uten beskrivelse'}</span>
@@ -1722,6 +1823,15 @@ export function Strukturliste({
         </button>
         {node && !node.gafling && (
           <div className="postrad-hoyre">
+            {flyttbar && (
+              <span
+                className="postrad-grep"
+                aria-hidden="true"
+                title="Dra for å flytte posten: fram og tilbake, eller inn i en grein"
+              >
+                <GripVertical />
+              </span>
+            )}
             <div className="postrad-handlinger">
               {(vanlig || c.kind === 'start') && node.neste && (
                 <button
@@ -1836,19 +1946,159 @@ export function Strukturliste({
   }
 
   return (
-    <div className="postliste struktur" data-omvisning="gaffeltre">
+    <div
+      className={`postliste struktur${drar ? ' drar' : ''}`}
+      data-omvisning="gaffeltre"
+      onDragOver={(e) => {
+        if (drar === null) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'move'
+        const p = nærmestePlass(e.currentTarget, e.clientY)
+        if (!sammePunkt(p, slipp)) setSlipp(p)
+      }}
+      onDrop={(e) => {
+        if (drar === null) return
+        e.preventDefault()
+        const p = nærmestePlass(e.currentTarget, e.clientY)
+        if (p) gjør(flyttLeddTil(utkast, løype.id, drar, p))
+        slippDrag()
+      }}
+    >
       {tegn(struktur, null)}
     </div>
   )
 }
 
-/** Løypas navn, klasser og stigning, og postene i rekkefølge. */
+/**
+ * Delene av løypa som knapper på rad i hodet over postlista: dragene i en
+ * intervalløype, eller delene mellom kartbyttene. Et trykk viser bare den
+ * delen i kartet, og et trykk til hele løypa igjen.
+ */
+function Delrad({
+  navn,
+  beskrivelse,
+  deler,
+  valgt,
+  onVelg,
+  knapp,
+}: {
+  /** «Drag» eller «Del», foran nummeret. */
+  navn: string
+  beskrivelse: string
+  /** Lengden er i km, uten enheten: den står én gang, bak den siste. */
+  deler: { lengde: string; mer?: string; ikon?: ReactNode }[]
+  valgt: number | null
+  /** Uten: delene kan ikke vises hver for seg. */
+  onVelg?: (del: number | null) => void
+  /** Står sist på raden. */
+  knapp?: ReactNode
+}) {
+  return (
+    <div className="delrad">
+      <span className="delrad-navn" aria-hidden="true">
+        {navn}
+      </span>
+      <ol aria-label={beskrivelse}>
+        {deler.map((d, i) => {
+          const hele = [`${navn} ${i + 1}: ${d.lengde} km`, d.mer].filter(Boolean).join(', ')
+          const innhold = (
+            <>
+              <strong>{i + 1}</strong>
+              <span className="delrad-lengde">{d.lengde}</span>
+              {d.ikon}
+            </>
+          )
+          return (
+            <li key={i}>
+              {onVelg ? (
+                <button
+                  type="button"
+                  aria-pressed={valgt === i}
+                  aria-label={hele}
+                  title={`${hele}. ${valgt === i ? 'Trykk for å vise hele løypa igjen' : `Trykk for å vise bare ${navn.toLowerCase()} ${i + 1} i kartet`}`}
+                  onClick={() => onVelg(valgt === i ? null : i)}
+                >
+                  {innhold}
+                </button>
+              ) : (
+                <div title={hele}>{innhold}</div>
+              )}
+            </li>
+          )
+        })}
+      </ol>
+      <span className="delrad-navn" aria-hidden="true">
+        km
+      </span>
+      {knapp}
+    </div>
+  )
+}
+
+/**
+ * Dragene i en intervalløype med lengden på hvert, så de kan gjøres passe
+ * lange mens løypa legges. Vises alle variantene i en gaflet løype, står
+ * spennet mellom dem. Et trykk på et drag viser bare det i kartet.
+ */
+export function Dragliste({
+  løype,
+  variant,
+  event,
+  del,
+  knapp,
+}: {
+  løype: EventData['courses'][number]
+  variant: string | null
+  event: EventData
+  /** Draget som vises, eller `null` når dragene ikke kan vises hver for seg. */
+  del: { valgt: number | null; onVelg: (del: number | null) => void } | null
+  /** «Intervaller …», sist på raden; alene når løypa ikke har drag ennå. */
+  knapp?: ReactNode
+}) {
+  const drag = useMemo(() => dragoversikt(event, løype, variant), [event, løype, variant])
+  if (drag.length === 0) return <>{knapp}</>
+  const kode = (id: string) => {
+    const c = event.controls.find((k) => k.id === id)
+    return c?.kind === 'start' ? 'Start' : c?.kind === 'finish' ? 'Mål' : (c?.code ?? '?')
+  }
+  return (
+    <Delrad
+      navn="Drag"
+      beskrivelse="Lengden på dragene"
+      deler={drag.map((d) => ({
+        lengde: draglengde(d).replace(/ km$/, ''),
+        mer: `${d.fra.map(kode).join('/')} – ${d.til.map(kode).join('/')}, ${dragposter(d)} ${d.poster.maks === 1 ? 'post' : 'poster'}`,
+      }))}
+      valgt={del?.valgt ?? null}
+      onVelg={del?.onVelg}
+      knapp={knapp}
+    />
+  )
+}
+
+/**
+ * Variantene i en nedtrekksliste. Lista kan ha flere hundre, og løypeleggeren
+ * tegnes på nytt for hver bevegelse med musa: valgene står til variantene endres.
+ */
+export const Variantvalg = memo(function Variantvalg({ varianter }: { varianter: ReturnType<typeof alleVarianter> }) {
+  return varianter.map((v) => (
+    <option key={v.kode} value={v.kode}>
+      Variant {v.kode} ({(v.lengdeM / 1000).toFixed(2)} km)
+    </option>
+  ))
+})
+
+/**
+ * Postene i løypa, med et hode som står fast over dem: navnet, lengden,
+ * visningen og dragene. Det som settes sjelden — type, klasser, stigning,
+ * nummerering, målestokk og taket på varianter — ligger bak «Innstillinger»,
+ * så lista begynner øverst i spalta. En tom løype åpner med dem framme.
+ */
 export function Løypeskjema({
   løype,
   variant,
   varianter,
   onVelgVariant,
-  onStafett,
   onTsjekkisk,
   onIntervaller,
   onVelgLøype,
@@ -1863,6 +2113,7 @@ export function Løypeskjema({
   utkast,
   gjør,
   onVelg,
+  numre,
   innsettingspunkt,
   setter,
   onLeggIGrein,
@@ -1874,7 +2125,6 @@ export function Løypeskjema({
   variant: string | null
   varianter: ReturnType<typeof alleVarianter>
   onVelgVariant: (v: string | null) => void
-  onStafett: () => void
   /** Åpner tsjekkisk stafett med løypa som grunnløype. */
   onTsjekkisk: () => void
   /** Åpner dialogen der løypa deles i drag på det samme kartet. */
@@ -1892,6 +2142,8 @@ export function Løypeskjema({
   gjør: (u: Løypeutkast) => void
   /** `leddId` følger med fra treet i en gaflet løype: raden er en bestemt plass. */
   onVelg: (id: string, leddId?: string) => void
+  /** Postnumrene slik de står på kartet nå, for treet i en gaflet løype. */
+  numre: ReadonlyMap<string, readonly number[]>
   /** Der neste post går inn i en gaflet løype, og om et verktøy som setter poster, er valgt. */
   innsettingspunkt: Innsettingspunkt | null
   setter: boolean
@@ -1914,6 +2166,10 @@ export function Løypeskjema({
   const erGaflet = varianter.length > 0
   const antall = useMemo(() => variantantall(løype), [løype])
   const erPoeng = erPoengløype(løype)
+  const type = løypetypeFor(løype)
+  const vis = løypevalgFor(løype)
+  const ikkeVanlig = hvorforIkkeVanlig(løype)
+  const typehjelp = LØYPETYPER.find((t) => t.verdi === type)?.hjelp
   const grunnløype = grunnløypeFor(utkast.event, løype.id)
   const tsjekkiskUtdatert = useMemo(
     () => Boolean(løype.tsjekkisk) && erUtdatert(utkast, løype.id),
@@ -1930,6 +2186,28 @@ export function Løypeskjema({
     const i = utkast.event.courses.findIndex((c) => c.id === løype.id)
     return planMotLøypene(plan, utkast.event.courses).rader.find((r) => r.fil === i) ?? null
   }, [plan, utkast.event.courses, løype.id])
+  /** Løypa står ikke i klasseplanen, eller har andre klasser der: merkes på «Innstillinger». */
+  const planavvik = planrad === null || planrad?.status === 'ulik'
+  /** Dragene kan vises hver for seg. Med alle variantene i en gaflet løype kan de ikke det. */
+  const delerErDrag = deler.length > 1 && Boolean(deler[0]!.drag)
+  const medDrag = harDrag(løype)
+  const antallVanlige = poster.filter((c) => c.kind === 'normal').length
+  /** Uten vanlige poster. En ny løype får starten og målet i arrangementet med en gang. */
+  const tom = antallVanlige === 0
+  const [visInnstillinger, setVisInnstillinger] = useState(tom)
+  const innstillingerId = useId()
+  const innstillinger = useRef<HTMLDivElement>(null)
+  const varTom = useRef(tom)
+  useEffect(() => {
+    // Den første posten er satt: nå er det lista som trenger plassen. Et felt
+    // som skrives i, forlates først, så det som står der, blir lagret.
+    if (varTom.current && !tom) {
+      const felt = document.activeElement
+      if (felt instanceof HTMLElement && innstillinger.current?.contains(felt)) felt.blur()
+      setVisInnstillinger(false)
+    }
+    varTom.current = tom
+  }, [tom])
   const kartbyttePerPlass = new Map(
     (aktivVariantInfo?.kartbytter ?? løype.kartbytter ?? []).map((k) => [k.plass, k]),
   )
@@ -1944,379 +2222,405 @@ export function Løypeskjema({
   let nr = førsteNummer(løype) - 1
   return (
     <>
-      <div className="felt">
-        <label htmlFor="løypenavn">Navn</label>
-        <input
-          id="løypenavn"
-          // Verdien i nøkkelen lar feltet følge angre, som i postpanelet.
-          key={løype.name}
-          type="text"
-          autoComplete="off"
-          defaultValue={løype.name}
-          aria-invalid={navnefeil}
-          aria-describedby={navnefeil ? 'løypenavn-feil' : undefined}
-          onChange={(e) => setNavnefeil(navnetErTatt(e.target.value))}
-          onBlur={(e) => {
-            if (e.target.value.trim() && e.target.value.trim() !== løype.name) {
-              gjør(endreLøype(utkast, løype.id, { name: e.target.value }))
+      <div className="løypehode">
+        <div className="løypehode-linje">
+          <h2 className="løypehode-navn" title={løype.name}>
+            {løype.name}
+          </h2>
+          <button
+            type="button"
+            className="liten løypehode-innstillinger"
+            aria-expanded={visInnstillinger}
+            aria-controls={innstillingerId}
+            data-omvisning="løypeinnstillinger"
+            title={
+              planavvik
+                ? 'Klassene stemmer ikke med klasseplanen fra arrangørsystemet. Navn, løypetype, klasser, stigning, nummerering og målestokk'
+                : 'Navn, løypetype, klasser, stigning, nummerering og målestokk'
             }
-          }}
-        />
-        {navnefeil && (
-          <p className="hjelp" id="løypenavn-feil">
-            En annen løype heter det samme. Tidtaking og eksport kjenner løypene
-            på navnet, så gi dem hvert sitt.
-          </p>
-        )}
-      </div>
-      <div className="felt">
-        <label htmlFor="løypeklasser">Klasser</label>
-        <input
-          id="løypeklasser"
-          key={løype.undertittel ?? ''}
-          type="text"
-          autoComplete="off"
-          placeholder="H 17-20, D 21"
-          defaultValue={løype.undertittel ?? ''}
-          onBlur={(e) => {
-            if (e.target.value.trim() !== (løype.undertittel ?? '')) {
-              gjør(endreLøype(utkast, løype.id, { undertittel: e.target.value }))
-            }
-          }}
-        />
-        {/* Klasseplanen fra arrangørsystemet, når arrangementet er koblet dit. */}
-        {planrad === null && (
-          <p className="hjelp">
-            Løypa står ikke i klasseplanen fra arrangørsystemet.{' '}
-            <button type="button" className="lenkeknapp" onClick={onKlasser}>
-              Se planen
+            onClick={() => setVisInnstillinger(!visInnstillinger)}
+          >
+            <SlidersHorizontal aria-hidden="true" />
+            Innstillinger
+            {planavvik && !visInnstillinger && <span className="løypehode-prikk" role="img" aria-label="Stemmer ikke med klasseplanen" />}
+          </button>
+        </div>
+        <div className="løypehode-linje">
+          <span className="løypehode-tall">
+            {[
+              erPoeng
+                ? totalPoeng > 0
+                  ? `${totalPoeng} poeng`
+                  : 'Poengløype'
+                : `${((aktivVariantInfo?.lengdeM ?? løype.lengthM) / 1000).toFixed(2).replace('.', ',')} km`,
+              `${antallVanlige} ${antallVanlige === 1 ? 'post' : 'poster'}`,
+              ...(erGaflet ? [variant ? `variant ${variant}` : `${varianter.length} varianter`] : []),
+              ...(klyperI(løype).length > 0 ? [`${klyperI(løype).length} med klyper`] : []),
+            ].join(' · ')}
+          </span>
+          <div className="veksler" role="tablist" aria-label="Visning av løypa">
+            <button role="tab" aria-selected={visning === 'liste'} onClick={() => setVisning('liste')}>
+              Liste
             </button>
-          </p>
-        )}
-        {planrad?.status === 'stemmer' && (
-          <p className="hjelp">
-            <span aria-hidden="true">✓ </span>Stemmer med klasseplanen
-            {planrad.plan.name !== løype.name ? ` («${planrad.plan.name}»)` : ''}.
-          </p>
-        )}
-        {planrad?.status === 'ulik' && (
-          <p className="hjelp">
-            Klasseplanen har <strong>{planrad.plan.classes.join(', ') || 'ingen klasser'}</strong>
-            {planrad.plan.name !== løype.name ? ` på «${planrad.plan.name}»` : ''}.{' '}
-            <button
-              type="button"
-              className="liten"
-              onClick={() => gjør(settKlasser(utkast, løype.id, planrad.plan.classes))}
-            >
-              Bruk dem
+            <button role="tab" aria-selected={visning === 'ark'} onClick={() => setVisning('ark')}>
+              IOF-ark
             </button>
-          </p>
-        )}
-      </div>
-      <div className="løypelegger-tall">
-        <div className="felt">
-          <label htmlFor="løypestigning">Stigning (m)</label>
-          <input
-            id="løypestigning"
-            key={løype.climbM ?? 0}
-            type="number"
-            min={0}
-            step={5}
-            inputMode="numeric"
-            defaultValue={løype.climbM ?? ''}
-            onBlur={(e) => {
-              const m = Number(e.target.value) || 0
-              if (m !== (løype.climbM ?? 0)) {
-                gjør(endreLøype(utkast, løype.id, { climbM: m }))
-              }
-            }}
+          </div>
+        </div>
+        <Dragliste
+          løype={løype}
+          variant={variant}
+          event={utkast.event}
+          del={delerErDrag ? { valgt: del, onVelg: onVelgDel } : null}
+          knapp={
+            vis.drag && !erPoeng && !grunnløype ? (
+              <button
+                type="button"
+                className={`liten${medDrag ? ' delrad-endre' : ''}`}
+                onClick={onIntervaller}
+                disabled={poster.length <= 2}
+                aria-label={medDrag ? 'Intervaller …' : undefined}
+                title={
+                  poster.length <= 2
+                    ? 'Sett ut postene først'
+                    : medDrag
+                      ? 'Intervaller …: endre hvor dragene slutter og begynner'
+                      : 'Velg postene der et drag slutter og det neste begynner'
+                }
+                data-omvisning="intervaller"
+              >
+                {medDrag ? <Pencil aria-hidden="true" /> : 'Intervaller …'}
+              </button>
+            ) : undefined
+          }
+        />
+        {deler.length > 1 && !delerErDrag && (
+          <Delrad
+            navn="Del"
+            beskrivelse="Delene av løypa mellom kartbyttene"
+            deler={deler.map((d) => ({
+              lengde: (d.lengdeM / 1000).toFixed(2).replace('.', ','),
+              ...(d.slutterMedKartbytte?.vending
+                ? { mer: 'kartvending etterpå', ikon: <RotateCw className="i-tekst" aria-hidden="true" /> }
+                : {}),
+            }))}
+            valgt={del}
+            onVelg={onVelgDel}
           />
-        </div>
-        <p className="løypelegger-lengde">
-          <strong>
-            {erPoeng
-              ? totalPoeng > 0
-                ? `${totalPoeng} poeng`
-                : 'Poengløype'
-              : `${((aktivVariantInfo?.lengdeM ?? løype.lengthM) / 1000).toFixed(2)} km`}
-          </strong>
-          <small>
-            {poster.filter((c) => c.kind === 'normal').length} poster
-            {erGaflet ? ` · ${varianter.length} varianter` : ''}
-            {klyperI(løype).length > 0 ? ` · ${klyperI(løype).length} med klyper` : ''}
-          </small>
-        </p>
+        )}
       </div>
-      <div className="løypelegger-tall">
-        <div className="felt">
-          <label htmlFor="løypeart">Løypeart</label>
-          <select
-            id="løypeart"
-            value={løype.art ?? 'normal'}
+
+      {aktivDelInfo && !aktivDelInfo.drag && aktivDelInfo.del < deler.length - 1 && (
+        <label className="løypelegger-kryss">
+          <input
+            type="checkbox"
+            checked={aktivDelInfo.visMål}
             onChange={(e) =>
-              gjør(
-                endreLøype(utkast, løype.id, {
-                  art: e.target.value as 'normal' | 'poeng',
-                }),
-              )
+              gjør(settDelValg(utkast, løype.id, aktivDelInfo.del, { visMål: e.target.checked }))
             }
-          >
-            <option value="normal">Vanlig løype</option>
-            <option value="poeng">Poengløype (Score-O)</option>
-          </select>
-        </div>
-        <div className="felt">
-          <label htmlFor="løypenummerering">Nummerering på kart</label>
-          <select
-            id="løypenummerering"
-            value={stil}
-            onChange={(e) =>
-              gjør(
-                endreLøype(utkast, løype.id, {
-                  nummereringsstil: e.target.value as typeof stil,
-                }),
-              )
-            }
-          >
-            {NUMMERERINGSSTIL_VALG.filter((v) => erPoeng || !v.kunPoeng).map((v) => (
-              <option key={v.verdi} value={v.verdi}>
-                {v.navn} ({v.eksempel})
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-      {(viserSekvens || erPoeng) && (
-        <div className="løypelegger-tall">
-          {viserSekvens && (
+          />
+          Vis målpost på Del {aktivDelInfo.del + 1}
+        </label>
+      )}
+
+      <div id={innstillingerId} ref={innstillinger} className="løypeinnstillinger" hidden={!visInnstillinger}>
+        {visInnstillinger && (
+          <>
             <div className="felt">
-              <label htmlFor="løypeforstenr">Første postnummer</label>
+              <label htmlFor="løypenavn">Navn</label>
               <input
-                id="løypeforstenr"
-                key={løype.førstePostnummer ?? 1}
-                type="number"
-                min={1}
-                max={999}
-                inputMode="numeric"
-                defaultValue={førsteNummer(løype)}
+                id="løypenavn"
+                // Verdien i nøkkelen lar feltet følge angre, som i postpanelet.
+                key={løype.name}
+                type="text"
+                autoComplete="off"
+                defaultValue={løype.name}
+                aria-invalid={navnefeil}
+                aria-describedby={navnefeil ? 'løypenavn-feil' : undefined}
+                onChange={(e) => setNavnefeil(navnetErTatt(e.target.value))}
                 onBlur={(e) => {
-                  const n = Math.max(1, Math.floor(Number(e.target.value) || 1))
-                  if (n !== førsteNummer(løype)) {
-                    gjør(endreLøype(utkast, løype.id, { førstePostnummer: n }))
+                  if (e.target.value.trim() && e.target.value.trim() !== løype.name) {
+                    gjør(endreLøype(utkast, løype.id, { name: e.target.value }))
                   }
                 }}
               />
+              {navnefeil && (
+                <p className="hjelp" id="løypenavn-feil">
+                  En annen løype heter det samme. Tidtaking og eksport kjenner løypene
+                  på navnet, så gi dem hvert sitt.
+                </p>
+              )}
             </div>
-          )}
-          {erPoeng && (
-            <div className="felt">
-              <label htmlFor="løypepoengkolonne">Poengkolonne i ark</label>
+            <div className="felt" data-omvisning="løypetype">
+              <label htmlFor="løypetype">Løypetype</label>
               <select
-                id="løypepoengkolonne"
-                value={løype.poengkolonne ?? (viserSekvens ? 'H' : 'A')}
-                onChange={(e) =>
-                  gjør(
-                    endreLøype(utkast, løype.id, {
-                      poengkolonne: e.target.value as 'A' | 'B' | 'H',
-                    }),
-                  )
-                }
+                id="løypetype"
+                value={type}
+                onChange={(e) => gjør(settLøypetype(utkast, løype.id, e.target.value as Løypetypevalg))}
               >
-                <option value="A">Kolonne A (venstre)</option>
-                <option value="B">Kolonne B (kode)</option>
-                <option value="H">Kolonne H (høyre)</option>
+                {LØYPETYPER.map((t) => (
+                  <option key={t.verdi} value={t.verdi} disabled={t.verdi === 'vanlig' && ikkeVanlig !== null}>
+                    {t.navn}
+                  </option>
+                ))}
               </select>
+              {typehjelp && <p className="hjelp">{typehjelp}</p>}
+              {ikkeVanlig && (
+                <p className="hjelp">Løypa har {ikkeVanlig}. Ta det bort før du velger «Vanlig løype».</p>
+              )}
+              <label className="løypelegger-kryss">
+                <input
+                  type="checkbox"
+                  checked={vis.kartbytte}
+                  disabled={harKartbytte(løype)}
+                  onChange={(e) => gjør(settMedKartbytte(utkast, løype.id, e.target.checked))}
+                />
+                Kartbytte eller kartvending underveis
+              </label>
+              {vis.kartbytte && !harKartbytte(løype) && (
+                <p className="hjelp">Trykk på posten der kartet byttes, og velg «Kartbytte» i panelet.</p>
+              )}
             </div>
-          )}
-          {erPoeng && (
-            <div className="felt" data-omvisning="poeng-etter-kode">
-              <label htmlFor="poeng-etter-kode">Poeng etter koden</label>
-              <div className="knapperad">
-                <button
-                  id="poeng-etter-kode"
-                  type="button"
-                  title="Tierssifferet i koden gir poengene: 31–39 gir 3 poeng, 41–49 gir 4"
-                  onClick={() => gjør(settPoengEtterKode(utkast, løype.id, 1))}
-                >
-                  31 → 3 p
-                </button>
-                <button
-                  type="button"
-                  title="Tierssifferet i koden gir poengene i tiere: 31–39 gir 30 poeng, 41–49 gir 40"
-                  onClick={() => gjør(settPoengEtterKode(utkast, løype.id, 10))}
-                >
-                  31 → 30 p
-                </button>
-              </div>
-              <p className="hjelp">
-                Hver post kan også få egne poeng under «Poeng i …» når den er valgt. Makstid og trekk
-                for å komme for sent settes når løpet lages i «Løp med klokka».
-              </p>
-            </div>
-          )}
-        </div>
-      )}
-      <div className="løypelegger-tall">
-        <div className="felt">
-          <label htmlFor="løypemalestokk">Målestokk for denne løypa</label>
-          <select
-            id="løypemalestokk"
-            value={løype.utskrift?.målestokk ?? ''}
-            onChange={(e) => {
-              const v = Number(e.target.value)
-              gjør(settLøypeMålestokk(utkast, løype.id, v > 0 ? v : undefined))
-            }}
-          >
-            <option value="">Standard ({målestokkTekst(standardSkala)})</option>
-            {målestokker.map((s) => (
-              <option key={s} value={s}>
-                {målestokkTekst(s)}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="felt">
-          <label htmlFor="løypebeskrivelse">Postbeskrivelse</label>
-          <select
-            id="løypebeskrivelse"
-            value={løype.beskrivelsesmodus ?? 'symboler'}
-            onChange={(e) =>
-              gjør(
-                endreLøype(utkast, løype.id, {
-                  beskrivelsesmodus: e.target.value as Beskrivelsesmodus,
-                }),
-              )
-            }
-          >
-            <option value="symboler">IOF-symboler</option>
-            <option value="tekst">Tekst</option>
-            <option value="begge">Symboler og tekst</option>
-          </select>
-        </div>
-      </div>
-
-      {onGåTilLayout && (
-        <p className="hjelp">
-          Den stiplede rammen viser arket i valgt målestokk.{' '}
-          <button type="button" className="lenkeknapp" onClick={onGåTilLayout}>
-            Flytt arket og sett opp layout i Utskrift
-          </button>
-        </p>
-      )}
-
-      {erGaflet && (
-        <div className="felt">
-          <label>
-            Varianter ({varianter.length}
-            {antall.mulige > varianter.length ? ` av ${antall.mulige}${antall.flere ? '+' : ''}` : ''}
-            {løype.stafett?.lag ? ` · stafett ${løype.stafett.lag} lag` : ''})
-          </label>
-          {varianter.length <= 8 ? (
-            <div className="knapperad">
-              <button aria-pressed={variant === null} onClick={() => onVelgVariant(null)}>
-                Alle
-              </button>
-              {varianter.map((v) => (
-                <button
-                  key={v.kode}
-                  aria-pressed={variant === v.kode}
-                  onClick={() => onVelgVariant(v.kode)}
-                  title={`Variant ${v.kode}: ${(v.lengdeM / 1000).toFixed(2)} km`}
-                >
-                  {v.kode}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <select
-              value={variant ?? 'alle'}
-              onChange={(e) => onVelgVariant(e.target.value === 'alle' ? null : e.target.value)}
-            >
-              <option value="alle">Alle varianter ({varianter.length})</option>
-              {varianter.map((v) => (
-                <option key={v.kode} value={v.kode}>
-                  Variant {v.kode} ({(v.lengdeM / 1000).toFixed(2)} km)
-                </option>
-              ))}
-            </select>
-          )}
-          <div className="maksvarianter">
-            <label htmlFor="maks-varianter">Høyst antall varianter</label>
-            <input
-              id="maks-varianter"
-              key={løype.maksVarianter ?? 'alle'}
-              type="number"
-              min={1}
-              max={512}
-              inputMode="numeric"
-              placeholder="Alle"
-              defaultValue={løype.maksVarianter ?? ''}
-              onBlur={(e) => {
-                const n = Number(e.target.value)
-                const ny = n >= 1 ? Math.min(512, Math.floor(n)) : undefined
-                if (ny === løype.maksVarianter) return
-                gjør(settMaksVarianter(utkast, løype.id, ny))
-                // Varianten som var valgt, er kanskje ikke med lenger.
-                onVelgVariant(null)
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') e.currentTarget.blur()
-              }}
-            />
-          </div>
-          {antall.mulige > varianter.length && (
-            <p className="hjelp">
-              Løypa kan gi {antall.mulige}
-              {antall.flere ? ' eller flere' : ''} varianter; {varianter.length} brukes, valgt så
-              greinene kommer med like ofte. Utskriften, stafettfordelingen og eksporten bruker bare dem.
-            </p>
-          )}
-          <div className="knapperad">
-            <button onClick={onStafett}>Stafett &amp; fordeling …</button>
-          </div>
-          <p className="hjelp">
-            {variant === null
-              ? 'Kartet viser alle variantene. Velg én for å se bare den.'
-              : `Kartet viser variant ${variant}. Treet under viser alltid hele løypa.`}
-          </p>
-        </div>
-      )}
-
-      {deler.length > 1 && (
-        <div className="felt">
-          <label>
-            {deler[0]!.drag ? 'Drag' : 'Kartdeler'} ({deler.length}
-            {harKartvending(løype) ? <> · kartvending <RotateCw className="i-tekst" aria-hidden="true" /></> : ''})
-          </label>
-          <div className="knapperad">
-            <button aria-pressed={del === null} onClick={() => onVelgDel(null)}>
-              Alle
-            </button>
-            {deler.map((d) => (
-              <button
-                key={d.del}
-                aria-pressed={del === d.del}
-                onClick={() => onVelgDel(d.del)}
-                title={`${d.drag ? 'Drag' : 'Del'} ${d.del + 1}: ${(d.lengdeM / 1000).toFixed(2)} km`}
-              >
-                {d.drag ? 'Drag' : 'Del'} {d.del + 1}
-              </button>
-            ))}
-          </div>
-          {aktivDelInfo && !aktivDelInfo.drag && aktivDelInfo.del < deler.length - 1 && (
-            <label className="løypelegger-kryss">
+            <div className="felt">
+              <label htmlFor="løypeklasser">Klasser</label>
               <input
-                type="checkbox"
-                checked={aktivDelInfo.visMål}
-                onChange={(e) =>
-                  gjør(settDelValg(utkast, løype.id, aktivDelInfo.del, { visMål: e.target.checked }))
-                }
+                id="løypeklasser"
+                key={løype.undertittel ?? ''}
+                type="text"
+                autoComplete="off"
+                placeholder="H 17-20, D 21"
+                defaultValue={løype.undertittel ?? ''}
+                onBlur={(e) => {
+                  if (e.target.value.trim() !== (løype.undertittel ?? '')) {
+                    gjør(endreLøype(utkast, løype.id, { undertittel: e.target.value }))
+                  }
+                }}
               />
-              Vis målpost på Del {aktivDelInfo.del + 1}
-            </label>
-          )}
-        </div>
-      )}
+              {/* Klasseplanen fra arrangørsystemet, når arrangementet er koblet dit. */}
+              {planrad === null && (
+                <p className="hjelp">
+                  Løypa står ikke i klasseplanen fra arrangørsystemet.{' '}
+                  <button type="button" className="lenkeknapp" onClick={onKlasser}>
+                    Se planen
+                  </button>
+                </p>
+              )}
+              {planrad?.status === 'stemmer' && (
+                <p className="hjelp">
+                  <span aria-hidden="true">✓ </span>Stemmer med klasseplanen
+                  {planrad.plan.name !== løype.name ? ` («${planrad.plan.name}»)` : ''}.
+                </p>
+              )}
+              {planrad?.status === 'ulik' && (
+                <p className="hjelp">
+                  Klasseplanen har <strong>{planrad.plan.classes.join(', ') || 'ingen klasser'}</strong>
+                  {planrad.plan.name !== løype.name ? ` på «${planrad.plan.name}»` : ''}.{' '}
+                  <button
+                    type="button"
+                    className="liten"
+                    onClick={() => gjør(settKlasser(utkast, løype.id, planrad.plan.classes))}
+                  >
+                    Bruk dem
+                  </button>
+                </p>
+              )}
+            </div>
+            <div className="løypelegger-tall">
+              <div className="felt">
+                <label htmlFor="løypestigning">Stigning (m)</label>
+                <input
+                  id="løypestigning"
+                  key={løype.climbM ?? 0}
+                  type="number"
+                  min={0}
+                  step={5}
+                  inputMode="numeric"
+                  defaultValue={løype.climbM ?? ''}
+                  onBlur={(e) => {
+                    const m = Number(e.target.value) || 0
+                    if (m !== (løype.climbM ?? 0)) {
+                      gjør(endreLøype(utkast, løype.id, { climbM: m }))
+                    }
+                  }}
+                />
+              </div>
+              <div className="felt">
+                <label htmlFor="løypenummerering">Nummerering på kart</label>
+                <select
+                  id="løypenummerering"
+                  value={stil}
+                  onChange={(e) =>
+                    gjør(
+                      endreLøype(utkast, løype.id, {
+                        nummereringsstil: e.target.value as typeof stil,
+                      }),
+                    )
+                  }
+                >
+                  {NUMMERERINGSSTIL_VALG.filter((v) => erPoeng || !v.kunPoeng).map((v) => (
+                    <option key={v.verdi} value={v.verdi}>
+                      {v.navn} ({v.eksempel})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {viserSekvens && (
+                <div className="felt">
+                  <label htmlFor="løypeforstenr">Første postnummer</label>
+                  <input
+                    id="løypeforstenr"
+                    key={løype.førstePostnummer ?? 1}
+                    type="number"
+                    min={1}
+                    max={999}
+                    inputMode="numeric"
+                    defaultValue={førsteNummer(løype)}
+                    onBlur={(e) => {
+                      const n = Math.max(1, Math.floor(Number(e.target.value) || 1))
+                      if (n !== førsteNummer(løype)) {
+                        gjør(endreLøype(utkast, løype.id, { førstePostnummer: n }))
+                      }
+                    }}
+                  />
+                </div>
+              )}
+              {erPoeng && (
+                <div className="felt">
+                  <label htmlFor="løypepoengkolonne">Poengkolonne i ark</label>
+                  <select
+                    id="løypepoengkolonne"
+                    value={løype.poengkolonne ?? (viserSekvens ? 'H' : 'A')}
+                    onChange={(e) =>
+                      gjør(
+                        endreLøype(utkast, løype.id, {
+                          poengkolonne: e.target.value as 'A' | 'B' | 'H',
+                        }),
+                      )
+                    }
+                  >
+                    <option value="A">Kolonne A (venstre)</option>
+                    <option value="B">Kolonne B (kode)</option>
+                    <option value="H">Kolonne H (høyre)</option>
+                  </select>
+                </div>
+              )}
+              {erPoeng && (
+                <div className="felt" data-omvisning="poeng-etter-kode">
+                  <label htmlFor="poeng-etter-kode">Poeng etter koden</label>
+                  <div className="knapperad">
+                    <button
+                      id="poeng-etter-kode"
+                      type="button"
+                      title="Tierssifferet i koden gir poengene: 31–39 gir 3 poeng, 41–49 gir 4"
+                      onClick={() => gjør(settPoengEtterKode(utkast, løype.id, 1))}
+                    >
+                      31 → 3 p
+                    </button>
+                    <button
+                      type="button"
+                      title="Tierssifferet i koden gir poengene i tiere: 31–39 gir 30 poeng, 41–49 gir 40"
+                      onClick={() => gjør(settPoengEtterKode(utkast, løype.id, 10))}
+                    >
+                      31 → 30 p
+                    </button>
+                  </div>
+                  <p className="hjelp">
+                    Hver post kan også få egne poeng under «Poeng i …» når den er valgt. Makstid og trekk
+                    for å komme for sent settes når løpet lages i «Løp med klokka».
+                  </p>
+                </div>
+              )}
+            </div>
+            <div className="løypelegger-tall">
+              <div className="felt">
+                <label htmlFor="løypemalestokk">Målestokk for denne løypa</label>
+                <select
+                  id="løypemalestokk"
+                  value={løype.utskrift?.målestokk ?? ''}
+                  onChange={(e) => {
+                    const v = Number(e.target.value)
+                    gjør(settLøypeMålestokk(utkast, løype.id, v > 0 ? v : undefined))
+                  }}
+                >
+                  <option value="">Standard ({målestokkTekst(standardSkala)})</option>
+                  {målestokker.map((s) => (
+                    <option key={s} value={s}>
+                      {målestokkTekst(s)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="felt">
+                <label htmlFor="løypebeskrivelse">Postbeskrivelse</label>
+                <select
+                  id="løypebeskrivelse"
+                  value={løype.beskrivelsesmodus ?? 'symboler'}
+                  onChange={(e) =>
+                    gjør(
+                      endreLøype(utkast, løype.id, {
+                        beskrivelsesmodus: e.target.value as Beskrivelsesmodus,
+                      }),
+                    )
+                  }
+                >
+                  <option value="symboler">IOF-symboler</option>
+                  <option value="tekst">Tekst</option>
+                  <option value="begge">Symboler og tekst</option>
+                </select>
+              </div>
+            </div>
+
+            {onGåTilLayout && (
+              <p className="hjelp">
+                Den stiplede rammen viser arket i valgt målestokk.{' '}
+                <button type="button" className="lenkeknapp" onClick={onGåTilLayout}>
+                  Flytt arket og sett opp layout i Utskrift
+                </button>
+              </p>
+            )}
+            {erGaflet && (
+              <div className="felt">
+                <label>
+                  Varianter ({varianter.length}
+                  {antall.mulige > varianter.length ? ` av ${antall.mulige}${antall.flere ? '+' : ''}` : ''}
+                  {løype.stafett?.lag ? ` · stafett ${løype.stafett.lag} lag` : ''})
+                </label>
+                <div className="maksvarianter">
+                  <label htmlFor="maks-varianter">Høyst antall varianter</label>
+                  <input
+                    id="maks-varianter"
+                    key={løype.maksVarianter ?? 'alle'}
+                    type="number"
+                    min={1}
+                    max={512}
+                    inputMode="numeric"
+                    placeholder="Alle"
+                    defaultValue={løype.maksVarianter ?? ''}
+                    onBlur={(e) => {
+                      const n = Number(e.target.value)
+                      const ny = n >= 1 ? Math.min(512, Math.floor(n)) : undefined
+                      if (ny === løype.maksVarianter) return
+                      gjør(settMaksVarianter(utkast, løype.id, ny))
+                      // Varianten som var valgt, er kanskje ikke med lenger.
+                      onVelgVariant(null)
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') e.currentTarget.blur()
+                    }}
+                  />
+                </div>
+                {antall.mulige > varianter.length && (
+                  <p className="hjelp">
+                    Løypa kan gi {antall.mulige}
+                    {antall.flere ? ' eller flere' : ''} varianter; {varianter.length} brukes, valgt så
+                    greinene kommer med like ofte. Utskriften, stafettfordelingen og eksporten bruker bare dem.
+                  </p>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
 
       {grunnløype ? (
         <div className="felt">
@@ -2331,19 +2635,17 @@ export function Løypeskjema({
           </p>
         </div>
       ) : (
-        !erGaflet &&
-        !erPoeng &&
-        poster.length > 2 && (
+        vis.tsjekkisk && !erGaflet && (
           <div className="felt">
             <div className="knapperad">
-              <button onClick={onIntervaller} data-omvisning="intervaller">
-                Intervaller …
+              <button
+                onClick={onTsjekkisk}
+                disabled={poster.length <= 4}
+                title={poster.length <= 4 ? 'Sett ut postene først' : undefined}
+                data-omvisning="tsjekkisk"
+              >
+                Tsjekkisk stafett …
               </button>
-              {poster.length > 4 && (
-                <button onClick={onTsjekkisk} data-omvisning="tsjekkisk">
-                  Tsjekkisk stafett …
-                </button>
-              )}
             </div>
             {løype.tsjekkisk && (
               <p className="hjelp">
@@ -2355,60 +2657,6 @@ export function Løypeskjema({
           </div>
         )
       )}
-
-      {klyperI(løype).length > 0 && (
-        <>
-          <h2 className="gruppe-tittel">Klype-O</h2>
-          <ul className="greinliste">
-            {klyperI(løype).map((k) => {
-              const kode = (id: string) => utkast.event.controls.find((c) => c.id === id)?.code ?? '?'
-              return (
-                <li key={k.post}>
-                  <span className="greinliste-poster">
-                    Klyper på {kode(k.post)}
-                    {k.antall ? ` (${k.antall})` : ''}, ekstrapost {kode(k.ekstra)}
-                  </span>
-                  <button onClick={() => onVelg(k.post)}>Vis {kode(k.post)}</button>
-                  <button onClick={() => onVelg(k.ekstra)}>Vis {kode(k.ekstra)}</button>
-                </li>
-              )
-            })}
-          </ul>
-        </>
-      )}
-
-      <div className="løypelegger-fane">
-        <h2 className="gruppe-tittel">
-          {visning === 'ark' ? (
-            'Postbeskrivelse (IOF)'
-          ) : (
-            <>
-              Poster
-              {poster.length > 0 && (
-                <span className="postliste-antall">
-                  {poster.filter((c) => c.kind === 'normal').length}
-                </span>
-              )}
-            </>
-          )}
-        </h2>
-        <div className="veksler" role="tablist" aria-label="Visning av løypa">
-          <button
-            role="tab"
-            aria-selected={visning === 'liste'}
-            onClick={() => setVisning('liste')}
-          >
-            Liste
-          </button>
-          <button
-            role="tab"
-            aria-selected={visning === 'ark'}
-            onClick={() => setVisning('ark')}
-          >
-            IOF-ark
-          </button>
-        </div>
-      </div>
 
       {visning === 'ark' ? (
         <BeskrivelsesarkPanel
@@ -2432,6 +2680,7 @@ export function Løypeskjema({
             <Strukturliste
               løype={løype}
               aktiv={aktivVariantInfo ?? null}
+              numre={numre}
               valgtId={valgtId}
               utkast={utkast}
               gjør={gjør}
@@ -2535,19 +2784,7 @@ export function Løypeskjema({
                       <span className="postrad-info">
                         <span className="postrad-tittel">
                           <strong>{vanlig ? (c.code ?? 'uten kode') : KIND_LABEL[c.kind]}</strong>
-                          {bytte && (
-                            <span className="postrad-merkelapp">
-                              {bytte.drag ? (
-                                'Nytt drag'
-                              ) : bytte.vending ? (
-                                <>
-                                  Kartvending <RotateCw className="i-tekst" aria-hidden="true" />
-                                </>
-                              ) : (
-                                'Kartbytte'
-                              )}
-                            </span>
-                          )}
+                          {bytte && <Byttelapp bytte={bytte} />}
                         </span>
                         {c.kind !== 'start' && (
                           <span className="postrad-besk">
@@ -2584,7 +2821,7 @@ export function Løypeskjema({
                         </span>
                       )}
                       <div className="postrad-handlinger">
-                        {(vanlig || c.kind === 'start') && !erGaflet && !erPoeng && i < poster.length - 1 && (
+                        {vis.gafling && (vanlig || c.kind === 'start') && !erGaflet && i < poster.length - 1 && (
                           <button
                             onClick={() => {
                               gjør(lagGafling(utkast, løype.id, i, 'gafling', 2))
@@ -2639,6 +2876,27 @@ export function Løypeskjema({
               })}
             </div>
           )}
+        </>
+      )}
+
+      {klyperI(løype).length > 0 && (
+        <>
+          <h2 className="gruppe-tittel">Klype-O</h2>
+          <ul className="greinliste">
+            {klyperI(løype).map((k) => {
+              const kode = (id: string) => utkast.event.controls.find((c) => c.id === id)?.code ?? '?'
+              return (
+                <li key={k.post}>
+                  <span className="greinliste-poster">
+                    Klyper på {kode(k.post)}
+                    {k.antall ? ` (${k.antall})` : ''}, ekstrapost {kode(k.ekstra)}
+                  </span>
+                  <button onClick={() => onVelg(k.post)}>Vis {kode(k.post)}</button>
+                  <button onClick={() => onVelg(k.ekstra)}>Vis {kode(k.ekstra)}</button>
+                </li>
+              )
+            })}
+          </ul>
         </>
       )}
 

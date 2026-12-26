@@ -111,3 +111,13 @@ export function postEtikettPåKart(
       return pTekst || kode
   }
 }
+
+/**
+ * Nummeret på en rad i postlista: «6», eller «6/7» når posten har ulikt nummer
+ * i variantene av en gaflet løype, som på kartet. Med flere enn to vises det
+ * laveste og det høyeste («3–7»), siden raden bare har plass til så mye.
+ */
+export function nummerIListe(numre: readonly number[] | undefined): string {
+  if (!numre || numre.length === 0) return ''
+  return numre.length <= 2 ? numre.join('/') : `${numre[0]}–${numre.at(-1)}`
+}

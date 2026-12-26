@@ -110,6 +110,14 @@ describe('strekkanalysen', () => {
     const s = spor('Kari', 600_000, 20, [-600, 2, 6, 10])
     expect(iStrekk([s], { løype: 'A', i: 0 })).toEqual([])
   })
+
+  it('tar ikke med et strekk der løperen tok andre poster imellom', () => {
+    // Start, 31, 32 og mål, men 32 før 31.
+    const s = spor('Kari', 0, 10, [0, 6, 2, 8])
+    expect(iStrekk([s], { løype: 'A', i: 0 })).toEqual([])
+    expect(iStrekk([s], { løype: 'A', i: 1 })).toEqual([])
+    expect(iStrekk([s], { løype: 'A', i: 2 })).toEqual([])
+  })
 })
 
 describe('farge etter fart', () => {

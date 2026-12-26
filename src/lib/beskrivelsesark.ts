@@ -1,7 +1,6 @@
 import {
   effektivNummereringsstil,
   erPoengløype,
-  førsteNummer,
   poengForPost,
   poengsum,
   stilBrukerSekvens,
@@ -15,10 +14,10 @@ import {
   variantLøype,
   type Strukturledd,
 } from './gafling'
-import { delvisning, dragILøypa, dragtekst } from './loypedeler'
-import { klypevisning, parIRekken } from './klypeo'
+import { delvisning, dragILøypa, dragnavn, dragtekst, parIVisningen } from './loypedeler'
+import { klypevisning } from './klypeo'
 import { beskrivPost, merkeradEtter, postrad, type Spesialrad } from './merking'
-import type { Beskrivelsesmodus, Control, Course, DescriptionBox, EventData } from './types'
+import type { Beskrivelsesmodus, Control, Course, DescriptionBox, EventData, KartbyttePåPost, Delvalg } from './types'
 
 /**
  * Postbeskrivelsen som ark: rutenettet løperen har på kartet, med én rad per
@@ -55,6 +54,8 @@ const km = (m: number) => (m / 1000).toFixed(1).replace('.', ',')
 function gaflingsoversikt(event: EventData, løype: Course) {
   const visning = alleVarianterVisning(event, løype)
   const ider: string[] = []
+  const kartbytter: KartbyttePåPost[] = []
+  const perLedd = new Map((løype.ledd ?? []).map((l) => [l.id, l]))
   const greinFør = new Map<number, { tekst: string; farge?: string }[]>()
   const sistIGrein = new Set<number>()
   const linje = (tekst: string, farge?: string) => {
@@ -66,6 +67,9 @@ function gaflingsoversikt(event: EventData, løype: Course) {
   const gå = (ledd: Strukturledd[]) => {
     ledd.forEach((l, plass) => {
       if (l.slag === 'post') {
+        // Kartbyttene deler løypa ulikt i variantene, men et nytt drag er bare en rad.
+        const drag = perLedd.get(l.leddId)?.drag
+        if (drag) kartbytter.push({ plass: ider.length, drag })
         ider.push(l.postId)
         return
       }
@@ -93,7 +97,7 @@ function gaflingsoversikt(event: EventData, løype: Course) {
     controlIds: ider,
     førsteLedd: undefined,
     ledd: undefined,
-    kartbytter: undefined,
+    kartbytter,
   }
   return { løype: flat, numre: visning.sekvens, lengde: visning.lengdeSpenn, greinFør, sistIGrein }
 }
@@ -125,7 +129,7 @@ export function beskrivelsesark(
   event: EventData,
   løypeInn: Course | null,
   spalter = 1,
-  valg?: { modus?: Beskrivelsesmodus; del?: number | null; variant?: string | null },
+  valg?: { modus?: Beskrivelsesmodus; del?: Delvalg | null; variant?: string | null },
 ): Beskrivelsesark {
   // En gaflet løype uten valgt variant: oversikten over alle gaflingene.
   const oversikt = løypeInn && !valg?.variant && harGafling(løypeInn) ? gaflingsoversikt(event, løypeInn) : null
@@ -141,7 +145,8 @@ export function beskrivelsesark(
 
   const visning = løype ? delvisning(event, løype, valg?.del) : null
   const delInfo = visning?.delInfo ?? null
-  const fraIndeks = delInfo?.fraIndeks ?? 0
+  // Noen av dragene i en intervalløype, som på den ene siden av et tosidig ark.
+  const dragvalg = visning?.dragvalg ?? null
   const poster: Control[] = visning
     ? visning.poster
     : [...event.controls]
@@ -157,12 +162,16 @@ export function beskrivelsesark(
         event.controls,
         oversikt
           ? alleVarianterVisning(event, løypeInn!).strekkPar
-          : parIRekken(poster.map((c) => c.id)),
+          : parIVisningen(poster, visning.hopp).map(([fra, til]) => ({ fromId: fra.id, toId: til.id })),
       )
     : null
   const kartbyttePerPlass = new Map((løype?.kartbytter ?? []).map((k) => [k.plass, k]))
-  const drag = løype ? dragILøypa(event, løype) : []
-  const startnavn = delInfo?.drag ? `Start på drag ${delInfo.del + 1}` : `Kartbytte (start del ${(delInfo?.del ?? 0) + 1})`
+  // Dragene er ikke like lange i alle greinene, så oversikten viser ingen lengde.
+  const drag = løype && !oversikt ? dragILøypa(event, løype) : []
+  const startnavnFor = (løypeIndeks: number) => {
+    const drag = dragvalg?.find((d) => d.fraIndeks === løypeIndeks) ?? (delInfo?.drag ? delInfo : null)
+    return drag ? `Start på drag ${drag.del + 1}` : `Kartbytte (start del ${(delInfo?.del ?? 0) + 1})`
+  }
 
   const tekst = (
     x: number,
@@ -204,8 +213,14 @@ export function beskrivelsesark(
   const løypeTittel =
     løype && delInfo && visning && visning.antallDeler > 1
       ? `${navn} (${delInfo.del + 1}/${visning.antallDeler})`
-      : navn
-  const visLengdeM = delInfo && visning && visning.antallDeler > 1 ? delInfo.lengdeM : løype?.lengthM ?? 0
+      : dragvalg
+        ? `${navn} (${dragnavn(dragvalg.map((d) => d.del)).replace('Drag ', '')}/${dragvalg[0]!.antall})`
+        : navn
+  const visLengdeM = dragvalg
+    ? dragvalg.reduce((sum, d) => sum + d.lengdeM, 0)
+    : delInfo && visning && visning.antallDeler > 1
+      ? delInfo.lengdeM
+      : (løype?.lengthM ?? 0)
   const midtMeta = erPoeng
     ? sumPoeng > 0
       ? `${sumPoeng} p`
@@ -239,7 +254,6 @@ export function beskrivelsesark(
   }
 
   // --- Én rad per post ---
-  let nr = delInfo ? delInfo.førstePostnummer - 1 : førsteNummer(løype) - 1
   const leggTilHelrad = (spesial: Spesialrad, tykkUnder: boolean) => {
     if (modus === 'tekst') {
       rader.push({
@@ -286,9 +300,14 @@ export function beskrivelsesark(
     // Kartutdeling før start har ikke en egen rad i postbeskrivelsen.
     if (post.kind === 'map-issue') return
 
-    const løypeIndeks = fraIndeks + i
+    const løypeIndeks = visning?.plasser[i] ?? i
+    const nr = visning?.numre[i] ?? 0
+    // Det siste før et drag som ikke er med på dette arket.
+    const sistFørHopp = Boolean(visning?.hopp.has(i + 1))
+    const slutter = i === poster.length - 1 || sistFørHopp
     for (const l of oversikt?.greinFør.get(i) ?? []) leggTilTekstlinje(l.tekst, false, l.farge)
-    const erKartbytteStart = i === 0 && Boolean(delInfo?.starterPåKartbyttePost)
+    const erKartbytteStart = i === 0 ? Boolean(visning?.kartbytteStartId) : Boolean(visning?.hopp.has(i))
+    const startnavn = erKartbytteStart ? startnavnFor(løypeIndeks) : ''
     const erSeparatBytteStart = i === 0 && post.kind === 'map-exchange'
 
     for (const l of tekstlinjer) {
@@ -323,7 +342,6 @@ export function beskrivelsesark(
           deler.push(tekst(modus === 'tekst' ? 1.75 * RUTE : 1.5 * RUTE, post.code, 46, false))
         }
       } else if (post.kind === 'normal') {
-        nr++
         const p = erPoeng ? poengForPost(løype, post.id) : undefined
         const kolA =
           poengKol === 'A'
@@ -407,14 +425,15 @@ export function beskrivelsesark(
       : (i + 1) % 3 === 0 || i === poster.length - 1
     // Kartbytte lagt på denne vanlige posten (i hel løype eller på siste post i Del 1).
     // Et nytt drag på samme kart kan stå uten rad, eller med lengden på draget.
-    const bytte = !erKartbytteStart ? kartbyttePerPlass.get(løypeIndeks) : undefined
+    // Går løypa ikke videre på dette arket, er det ikke noe nytt drag her.
+    const bytte = !erKartbytteStart && !(dragvalg && slutter) ? kartbyttePerPlass.get(løypeIndeks) : undefined
     const byttePåDenne = bytte?.drag === 'ingen' ? undefined : bytte
     // Er løypa merket videre fra posten (innenfor denne delen), står det i en rad under.
     const merket =
-      løype && i < poster.length - 1 ? merkeradEtter(event, løype, løypeIndeks) : null
+      løype && !slutter ? merkeradEtter(event, løype, løypeIndeks) : null
     // Ekstraposten gjelder bare der løypa går videre fra posten i denne visningen.
     const klype =
-      klyper && i < poster.length - 1 ? løype?.klyper?.find((k) => k.post === post.id) : undefined
+      klyper && !slutter ? løype?.klyper?.find((k) => k.post === post.id) : undefined
     const ekstra = klype && klyper!.poster.find((c) => c.id === klype.ekstra)
     rader.push({ deler, tykkUnder: tykkUnder && !merket && !byttePåDenne && !ekstra })
     if (byttePåDenne) {

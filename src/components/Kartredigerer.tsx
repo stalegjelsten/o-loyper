@@ -1,10 +1,10 @@
 import type { Feature } from 'geojson'
 import {
 ArrowLeftRight,
+ChevronDown,
 ChevronsLeft,
 ClipboardPen,
 Copy,
-Ellipsis,
 Footprints,
 Keyboard,
 Layers,
@@ -107,7 +107,12 @@ import { kanRedigeres,ocadVersjon } from '../lib/ocadVersjon'
 import { omapFormat } from '../lib/omapLes'
 import { rettMotNaboer } from '../lib/rettLinje'
 import type { Kartutsnitt } from '../lib/sistevisning'
-import { useBredSkjerm } from '../lib/skjerm'
+import { luftRundt,useKartUnderLinjene } from '../lib/helskjerm'
+import { useBredSkjerm,useMediaQuery } from '../lib/skjerm'
+import { ArkHank,Portal } from './Ark'
+import { type Verktøyvalg,Verktøyark,Verktøyskinne } from './Verktoyark'
+import { Kartvenstre,Kortfliser,Kortlagring,Områdekort,useUlagretPrikk } from './Omradekort'
+import { somFliser } from './VerktoyMeny'
 import { Hurtigtaster } from './Hurtigtaster'
 import './Kartredigerer.css'
 import { type Drag,type Dreiing,type Kontekstmeny,type Props,type Verktøy,BAKGRUNNSVALG,BAKGRUNN_JUSTERING,BUEVALG,DREIESTEG,HURTIGTASTER,INGEN_KOMMENTARER,INGEN_SYMBOLER,KARTDEKKEVNE,MAC,MAKS_PANELBREDDE,MAKS_PUNKTHÅNDTAK,MERKEKILDE,MIN_PANELBREDDE,MOD,PANELBREDDE,RETTINGSMODUS,RETTMODUSVALG,SIDESPALTE_SAMMEN,SNAPPVALG,Symbolikon,Symbolvelger,TOM,TREFF_PX,TYPENAVN,TYPE_BESTEMT,Tips,UTKASTKILDE,VERKTØY,VIS_HJELP,VIS_KOMMENTARER,husk,lagMarkørbilde,lestBakgrunn,lestBakgrunnJustering,lestBuevalg,lestKartdekkevne,lestPanelbredde,lestRettModus,lestRettingsmodus,lestSnapp,lestVisHjelp,lestVisKommentarer,utenFokus } from './KartredigererHjelpere'
@@ -130,7 +135,8 @@ export { lestBakgrunnJustering,lestRettModus,lestSnapp,lestVisKommentarer } from
 export default memo(function Kartredigerer({
   hode,
   fot,
-  meny,
+  kort,
+  menyrader,
   opptatt = false,
   kartRevId,
   hentKart,
@@ -149,6 +155,12 @@ export default memo(function Kartredigerer({
   onByttStatus,
 }: Props) {
   const bredSkjerm = useBredSkjerm()
+  /** Med mus kan man panorere med mellomrom og avslutte med høyreklikk; uten sier meldingene noe annet. */
+  const harMus = useMediaQuery('(hover: hover) and (pointer: fine)')
+  /** På en telefon: arket med verktøyene eller symbolene. */
+  const [ark, setArk] = useState<'verktøy' | 'symboler' | null>(null)
+  const appRef = useRef<HTMLDivElement>(null)
+  useKartUnderLinjene(appRef, !bredSkjerm)
   const [red, setRed] = useState<Kartredigering | null>(null)
   const [feil, setFeil] = useState<string | null>(null)
 
@@ -290,25 +302,6 @@ export default memo(function Kartredigerer({
     null,
   )
   const bakgrunnKnappRef = useRef<HTMLButtonElement>(null)
-  /**
-   * På telefon står visningsvalgene (spor, kommentarer, kartretting,
-   * bakgrunn) bak «Mer», så raden får plass. Hvor ruta står på skjermen.
-   */
-  const [merÅpen, setMerÅpen] = useState<{ right: number; top: number } | null>(null)
-  const merKnappRef = useRef<HTMLButtonElement>(null)
-  const merRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!merÅpen) return
-    const utenfor = (e: PointerEvent) => {
-      const mål = e.target as Node
-      if (merRef.current?.contains(mål) || merKnappRef.current?.contains(mål)) return
-      // Bakgrunnspanelet åpnes fra ruta, og skal ikke lukke den.
-      if ((mål as Element).closest?.('.kartred-bakgrunn-panel')) return
-      setMerÅpen(null)
-    }
-    document.addEventListener('pointerdown', utenfor)
-    return () => document.removeEventListener('pointerdown', utenfor)
-  }, [merÅpen])
   const endreBakgrunnJustering = useCallback((del: Partial<BakgrunnJustering>) => {
     setBakgrunnJustering((forrige) => {
       const neste = { ...forrige, ...del }
@@ -1877,7 +1870,7 @@ export default memo(function Kartredigerer({
           mmToSynth(kropp.maxX, kropp.maxY, red.mapData.crs),
         ] as [[number, number], [number, number]])
       : red.mapData.bounds
-    kart.fitBounds(ramme, { padding: 24, duration: 220, bearing: kart.getBearing() })
+    kart.fitBounds(ramme, { padding: luftRundt(kart.getContainer()), duration: 220, bearing: kart.getBearing() })
   }, [kart, red, kropp])
 
   const zoomTil = useCallback((objekter: Kartobjekt[]) => {
@@ -1888,7 +1881,7 @@ export default memo(function Kartredigerer({
     const marg = b.minX === b.maxX && b.minY === b.maxY ? 150 : 60
     const sw = mmToSynth((b.minX - marg) / 100, (b.minY - marg) / 100, red.mapData.crs)
     const ne = mmToSynth((b.maxX + marg) / 100, (b.maxY + marg) / 100, red.mapData.crs)
-    kart.fitBounds([sw, ne], { padding: 72, maxZoom: 19, duration: 220, bearing: kart.getBearing() })
+    kart.fitBounds([sw, ne], { padding: luftRundt(kart.getContainer(), 72), maxZoom: 19, duration: 220, bearing: kart.getBearing() })
   }, [kart, red])
   const zoomTilValgt = useCallback(() => zoomTil(valgteObjekter), [zoomTil, valgteObjekter])
 
@@ -2026,7 +2019,7 @@ export default memo(function Kartredigerer({
   }
 
   const forkast = () => {
-    if (!window.confirm('Forkaste alle endringene i kartet som ikke er lagret som versjon?')) return
+    if (!window.confirm('Forkaste alt du har endret i kartet siden siste versjon? Det kan ikke angres.')) return
     avbrytVentendeLagring()
     setHistorikk(nyHistorikk(TOMT_UTKAST))
     onUtkast(null)
@@ -2037,6 +2030,7 @@ export default memo(function Kartredigerer({
   }
 
   const endringer = antallEndringer(utkast)
+  useUlagretPrikk(kort, endringer > 0)
   const kanFormes =
     valgtObjekt?.type === LINJEOBJEKT || valgtObjekt?.type === FLATEOBJEKT
 
@@ -2288,6 +2282,14 @@ export default memo(function Kartredigerer({
     },
     [settAktivtSymbol, verktøy, velgVerktøy],
   )
+  /** Symbolarket på en telefon lukkes når symbolet er valgt, så kartet er framme igjen. */
+  const velgSymbolFraArket = useCallback(
+    (s: Kartsymbol) => {
+      velgSymbolFraListe(s)
+      setArk(null)
+    },
+    [velgSymbolFraListe],
+  )
   const lagreUtsnitt = useCallback((u: Kartutsnitt) => {
     utsnitt.current = u
   }, [])
@@ -2321,13 +2323,18 @@ export default memo(function Kartredigerer({
         ? ' 90°-modus: sett retningen på første side (Shift låser til 45°/90°).'
         : ' 90°-modus aktiv: hvert neste stykke låses i 90°.'
       : ''
+  const avslutt = harMus
+    ? 'Høyreklikk, Enter eller dobbelttrykk for å avslutte.'
+    : // «Ferdig» står ved siden av teksten når det er nok punkter.
+      ''
+  const panorer = harMus ? 'Hold Mellomrom for å panorere.' : 'Flytt kartet med to fingre.'
   const hjelp =
     verktøy === 'tegn' && symbol
       ? symbol.type === PUNKTOBJEKT
         ? `Trykk i kartet for å sette ${symbol.navn.toLowerCase() || 'symbolet'}.`
         : tegnes.length === 0
           ? `Trykk i kartet for å begynne på ${symbol.navn.toLowerCase() || 'objektet'}.${modushjelp}`
-          : `Trykk for neste punkt.${modushjelp} Høyreklikk, Enter eller dobbelttrykk for å avslutte.`
+          : `Trykk for neste punkt.${modushjelp} ${avslutt}`
       : verktøy === 'tegn'
         ? 'Velg et symbol i lista.'
         : verktøy === 'nyttpunkt'
@@ -2335,13 +2342,13 @@ export default memo(function Kartredigerer({
           : verktøy === 'hull'
             ? tegnes.length === 0
               ? `Trykk inne i flata der hullet skal begynne.${modushjelp}`
-              : `Trykk for neste punkt i hullet.${modushjelp} Høyreklikk, Enter eller dobbelttrykk for å avslutte.`
+              : `Trykk for neste punkt i hullet.${modushjelp} ${avslutt}`
           : verktøy === 'velg' && flere
             ? 'Trykk på objekter for å legge dem til eller ta dem ut. Dra en ramme for å velge alt inni den.'
           : verktøy === 'flytt'
             ? valgte.length > 1
-              ? 'Dra i et av de valgte for å flytte alle. Hold Mellomrom for å panorere.'
-              : 'Dra i et objekt for å flytte det, også inne i en flate. Hold Mellomrom for å panorere.'
+              ? `Dra i et av de valgte for å flytte alle. ${panorer}`
+              : `Dra i et objekt for å flytte det, også inne i en flate. ${panorer}`
           : verktøy === 'roter'
             ? dreiing
               ? `Dreid ${Math.abs(dreiing.grader).toLocaleString('nb-NO')}° ${dreiing.grader > 0 ? 'mot' : 'med'} klokka. Hold Shift for hele 15°.`
@@ -2352,7 +2359,7 @@ export default memo(function Kartredigerer({
             ? 'Dra i et punkt for å flytte bare det. Trykk på et objekt for å se punktene i det.'
             : verktøy === 'klipp'
               ? klippFra
-                ? 'Trykk på kanten der klippet skal ende. Høyreklikk eller Esc avbryter.'
+                ? `Trykk på kanten der klippet skal ende.${harMus ? ' Høyreklikk eller Esc avbryter.' : ''}`
                 : 'Trykk på en linje for å dele den der. I en flate: trykk på kanten der klippet skal begynne.'
               : verktøy === 'bytt'
                 ? symbol
@@ -2363,7 +2370,9 @@ export default memo(function Kartredigerer({
                   : verktøy === 'slåsammen'
                     ? 'Trykk på linja som skal hektes på den valgte.'
                     : verktøy === 'velg' && visHjelp && valgte.length === 0
-                      ? 'Trykk på det som skal rettes. Hold Mellomrom og dra for å panorere.'
+                      ? harMus
+                        ? 'Trykk på det som skal rettes. Hold Mellomrom og dra for å panorere.'
+                        : 'Trykk på det som skal rettes, eller velg «Tegn».'
                       : null
   const melding = varsel ?? hjelp
 
@@ -2419,21 +2428,49 @@ export default memo(function Kartredigerer({
     liveMål = 'O-kart skjult (W)'
   }
 
+  /** Om et verktøy i paletten er i bruk, eller bryteren er på. */
+  const erPå = (id: (typeof VERKTØY)[number]['id']): boolean =>
+    id === 'velg'
+      ? verktøy === 'velg' && !flere
+      : id === 'flere'
+        ? verktøy === 'velg' && flere
+        : id === 'buer'
+          ? buer
+          : id === 'rett'
+            ? rettModus
+            : id === 'snapp'
+              ? snapp
+              : verktøy === id
+  const brukVerktøy = (id: (typeof VERKTØY)[number]['id']) => {
+    if (id === 'velg') {
+      velgVerktøy('velg')
+      setFlere(false)
+    } else if (id === 'flere') vekslFlere()
+    else if (id === 'buer') vekslBuer()
+    else if (id === 'rett') vekslRettModus()
+    else if (id === 'snapp') vekslSnapp()
+    else velgVerktøy(id as Verktøy)
+  }
+  /** Et verktøy slik skinna og arket på en telefon viser det. */
+  const somValg = (id: (typeof VERKTØY)[number]['id']): Verktøyvalg => {
+    const v = VERKTØY.find((q) => q.id === id)!
+    return {
+      id,
+      navn: v.navn,
+      ikon: v.ikon,
+      valgt: erPå(id),
+      onVelg: () => {
+        // Uten et symbol er det ingenting å tegne med; et trykk til bytter det.
+        if ((id === 'tegn' || id === 'bytt') && (!symbol || verktøy === id)) setArk('symboler')
+        brukVerktøy(id)
+      },
+    }
+  }
+
   const verktøyknapper = VERKTØY.map((v) => {
     // 90°-modus og Buer hører til strektegningen, og vises i paletten mens en strek tegnes.
     if ((v.id === 'buer' || v.id === 'rett') && !tegnerStrek) return null
-    const på =
-      v.id === 'velg'
-        ? verktøy === 'velg' && !flere
-        : v.id === 'flere'
-          ? verktøy === 'velg' && flere
-          : v.id === 'buer'
-            ? buer
-            : v.id === 'rett'
-              ? rettModus
-              : v.id === 'snapp'
-                ? snapp
-                : verktøy === v.id
+    const på = erPå(v.id)
     const valgtSymbolnavn =
       symbol && (v.id === 'tegn' || (v.id === 'bytt' && verktøy === 'bytt'))
         ? `${symbol.nummer} ${symbol.navn}`
@@ -2445,22 +2482,7 @@ export default memo(function Kartredigerer({
         className={
           v.id === 'tegn' || v.id === 'snapp' ? 'kartred-gruppestart' : undefined
         }
-        onClick={
-          v.id === 'velg'
-            ? () => {
-                velgVerktøy('velg')
-                setFlere(false)
-              }
-            : v.id === 'flere'
-              ? vekslFlere
-              : v.id === 'buer'
-                ? vekslBuer
-                : v.id === 'rett'
-                  ? vekslRettModus
-                  : v.id === 'snapp'
-                    ? vekslSnapp
-                    : () => velgVerktøy(v.id as Verktøy)
-        }
+        onClick={() => brukVerktøy(v.id)}
         aria-pressed={på}
         aria-label={valgtSymbolnavn ? `${v.navn}: ${valgtSymbolnavn}` : v.navn}
         aria-description={v.hjelp}
@@ -2606,8 +2628,9 @@ export default memo(function Kartredigerer({
     </section>
   )
 
-  const panel = (
-    <div className="kartred-panel">
+  /** Det som gjelder det som er valgt, rettingen og kommentarene; symbolene står for seg. */
+  const seksjoner = (
+    <>
       {rettingspanel}
       {valgteObjekter.length > 1 && (
         <section className="kartred-valgt" aria-label="Valgte objekter">
@@ -2889,18 +2912,42 @@ export default memo(function Kartredigerer({
           )}
         </section>
       )}
-      <Symbolvelger
-        symboler={red?.symboler ?? INGEN_SYMBOLER}
-        ikoner={ikoner}
-        verktøy={verktøy}
-        valgtSymbol={symbol}
-        sistBrukte={sistBrukte}
-        bredSkjerm={bredSkjerm}
-        søkefelt={søkefelt}
-        onVelg={velgSymbolFraListe}
-      />
+    </>
+  )
+  const symbolvelger = (
+    <Symbolvelger
+      symboler={red?.symboler ?? INGEN_SYMBOLER}
+      ikoner={ikoner}
+      verktøy={verktøy}
+      valgtSymbol={symbol}
+      sistBrukte={sistBrukte}
+      bredSkjerm={bredSkjerm}
+      søkefelt={søkefelt}
+      onVelg={velgSymbolFraArket}
+    />
+  )
+  const panel = (
+    <div className="kartred-panel">
+      {seksjoner}
+      {symbolvelger}
     </div>
   )
+  /**
+   * På en telefon ligger panelet over kartet, og bare når det har noe å vise:
+   * symbolene, som før tok to femdeler av skjermen hele tiden, åpnes når det
+   * skal tegnes.
+   */
+  const harSeksjoner =
+    rettingsmodus ||
+    // Det som nettopp er tegnet, er valgt, men panelet ville dekket kartet mens
+    // man tegner videre. «Velg» tar det fram.
+    (valgteObjekter.length > 0 && verktøy !== 'tegn') ||
+    (visKommentarer && kartkommentarer.length > 0)
+  const lukkSeksjoner = () => {
+    if (valgteObjekter.length > 0) setValgte([])
+    else if (visKommentarer && kartkommentarer.length > 0) vekslKommentarer()
+    else if (rettingsmodus) vekslRettingsmodus()
+  }
 
   /** Det som styrer hva som vises under og over tegningen: i raden, eller bak «Mer» på telefon. */
   const visningsvalg = (
@@ -2912,6 +2959,7 @@ export default memo(function Kartredigerer({
           aria-label={spor.length > 0 ? `Spor, ${spor.length} vises` : 'Spor'}
         >
           <Footprints aria-hidden="true" />
+          {!bredSkjerm && <span>Spor</span>}
           {spor.length > 0 && <span className="kartred-antall">{spor.length}</span>}
           <Tips navn="Spor">
             Vis loggsporene fra utsettingen eller opplastede spor under tegningen.
@@ -2926,6 +2974,7 @@ export default memo(function Kartredigerer({
           }
         >
           <MessageSquareText aria-hidden="true" />
+          {!bredSkjerm && <span>Kommentarer</span>}
           {åpneKommentarer > 0 && <span className="kartred-antall">{åpneKommentarer}</span>}
           <Tips navn="Kartkommentarer">
             Vis kommentarene og notatene som er merket «Gjelder kartet», over tegningen. De løste
@@ -2944,6 +2993,7 @@ export default memo(function Kartredigerer({
           aria-keyshortcuts="C"
         >
           <ClipboardPen aria-hidden="true" />
+          {!bredSkjerm && <span>Kartretting</span>}
           {rettingsmodus && venter.length > 0 && (
             <span className="kartred-antall">{venter.length}</span>
           )}
@@ -3016,7 +3066,8 @@ export default memo(function Kartredigerer({
               const r = bakgrunnKnappRef.current?.getBoundingClientRect()
               setVisBakgrunnPanel({
                 left: r ? Math.max(8, Math.min(r.left, window.innerWidth - 296)) : 16,
-                top: r ? r.bottom + 6 : 96,
+                // På en telefon trykkes knappen i et ark nederst; panelet står øverst, over kartet.
+                top: !bredSkjerm ? 104 : r ? r.bottom + 6 : 96,
               })
             }}
           >
@@ -3030,10 +3081,13 @@ export default memo(function Kartredigerer({
   )
 
   return (
-    <div className="app løypelegger kartredigerer">
+    <div
+      className={`app løypelegger kartredigerer${bredSkjerm ? '' : ' mobil mobilkart'}`}
+      ref={appRef}
+    >
       {hode}
+      {bredSkjerm && (
       <div className="toppbar verktøyrad kartred-rad" role="toolbar" aria-label="Kartredigering">
-        {meny}
         <button
           onMouseDown={utenFokus}
           onClick={angre}
@@ -3055,27 +3109,9 @@ export default memo(function Kartredigerer({
           <Tips navn="Gjør om" tast={`${MOD}⇧Z`} />
         </button>
         <span className="kartred-skille" aria-hidden="true" />
-        {bredSkjerm ? (
-          visningsvalg
-        ) : (
-          <button
-            ref={merKnappRef}
-            onMouseDown={utenFokus}
-            aria-expanded={Boolean(merÅpen)}
-            aria-label={åpneKommentarer > 0 ? `Mer: spor, kommentarer (${åpneKommentarer}) og bakgrunn` : 'Mer: spor, kommentarer og bakgrunn'}
-            onClick={() => {
-              if (merÅpen) return setMerÅpen(null)
-              const r = merKnappRef.current?.getBoundingClientRect()
-              setMerÅpen({ right: r ? Math.max(8, window.innerWidth - r.right) : 8, top: r ? r.bottom + 6 : 96 })
-            }}
-          >
-            <Ellipsis aria-hidden="true" />
-            {åpneKommentarer > 0 && <span className="kartred-antall">{åpneKommentarer}</span>}
-          </button>
-        )}
+        {visningsvalg}
         <span className="kartred-fyll" />
-        {bredSkjerm && (
-          <button
+        <button
             onMouseDown={utenFokus}
             onClick={() => setVisTaster(true)}
             aria-label="Hurtigtaster og hjelp"
@@ -3085,7 +3121,6 @@ export default memo(function Kartredigerer({
             <Keyboard aria-hidden="true" />
             <Tips navn="Hurtigtaster og hjelp" tast="?" />
           </button>
-        )}
         {endringer > 0 && (
           <button onClick={forkast} title="Forkast alle endringene som ikke er lagret som versjon">
             Forkast
@@ -3105,12 +3140,9 @@ export default memo(function Kartredigerer({
             ? 'Lagrer …'
             : endringer === 0
               ? 'Lag kartversjon'
-              : bredSkjerm
-                ? `Lag kartversjon (${endringer} ${endringer === 1 ? 'endring' : 'endringer'})`
-                : `Lag kartversjon (${endringer})`}
+              : `Lag kartversjon (${endringer} ${endringer === 1 ? 'endring' : 'endringer'})`}
         </button>
-        {bredSkjerm && (
-          <button
+        <button
             onMouseDown={utenFokus}
             onClick={() => leggSidespalteSammen(!sidespalteSammen)}
             aria-pressed={!sidespalteSammen}
@@ -3124,29 +3156,11 @@ export default memo(function Kartredigerer({
             )}
             <Tips navn={sidespalteSammen ? 'Vis sidepanelet' : 'Skjul sidepanelet'} tast={`${MOD}B`} />
           </button>
-        )}
-        {/* På telefon står verktøyene på en linje for seg under resten. */}
-        {!bredSkjerm && (
-          <>
-            <span className="kartred-linjeskift" aria-hidden="true" />
-            {verktøyknapper}
-          </>
-        )}
       </div>
-      {!bredSkjerm && merÅpen && (
-        <div
-          ref={merRef}
-          className="kartred-mer"
-          role="group"
-          aria-label="Visning"
-          style={{ right: merÅpen.right, top: merÅpen.top }}
-        >
-          {visningsvalg}
-        </div>
       )}
       {feil && <p className="varsel kartred-feil">{feil}</p>}
       <div
-        className={`innhold${bredSkjerm ? ' delt' : ' kartred-stablet'}${bredSkjerm && sidespalteSammen ? ' sidespalte-sammen' : ''}`}
+        className={`innhold${bredSkjerm ? ' delt' : ''}${bredSkjerm && sidespalteSammen ? ' sidespalte-sammen' : ''}`}
         style={
           bredSkjerm && !sidespalteSammen && panelBredde
             ? ({ '--sidespalte-bredde': `min(${panelBredde}px, 40vw)` } as CSSProperties)
@@ -3201,6 +3215,31 @@ export default memo(function Kartredigerer({
                 {verktøyknapper}
               </div>
             )}
+            {!bredSkjerm && historikk.før.length > 0 && <Kartvenstre onAngre={angre} />}
+            {!bredSkjerm && (
+              <Verktøyskinne
+                faste={[somValg('velg'), somValg('tegn')]}
+                aktivt={
+                  verktøy === 'tegn' || (verktøy === 'velg' && !flere)
+                    ? null
+                    : verktøy === 'velg'
+                      ? somValg('flere')
+                      : VERKTØY.some((v) => v.id === verktøy)
+                        ? somValg(verktøy as (typeof VERKTØY)[number]['id'])
+                        : null
+                }
+                onÅpne={() => setArk('verktøy')}
+              />
+            )}
+            {!bredSkjerm && harSeksjoner && !åpenKommentar && (
+              <div className="panel kartred-bunnpanel">
+                <ArkHank onClose={lukkSeksjoner} />
+                <button className="panel-lukk" onClick={lukkSeksjoner} aria-label="Lukk">
+                  <X aria-hidden="true" />
+                </button>
+                {seksjoner}
+              </div>
+            )}
             {åpenKommentar && (
               <section className="kartred-kommentarkort" aria-label="Kartkommentar">
                 <button
@@ -3242,7 +3281,23 @@ export default memo(function Kartredigerer({
             )}
             {melding && (
               <div className="kart-melding">
-                {!varsel && verktøynavn && <b>{verktøynavn}: </b>}
+                {/* På en telefon står symbolet det tegnes med her, og byttes med et trykk. */}
+                {!bredSkjerm && symbol && (verktøy === 'tegn' || verktøy === 'bytt') && (
+                  <button
+                    className="kartred-symbolvalg"
+                    onClick={() => setArk('symboler')}
+                    aria-label={`Symbol: ${symbol.nummer} ${symbol.navn}. Bytt symbol`}
+                  >
+                    <Symbolikon s={symbol} url={ikoner.get(symbol.sym)} />
+                    <span>
+                      {symbol.nummer} {symbol.navn}
+                    </span>
+                    <ChevronDown aria-hidden="true" />
+                  </button>
+                )}
+                {!varsel && verktøynavn && (bredSkjerm || !symbol || verktøy !== 'tegn') && (
+                  <b>{verktøynavn}: </b>
+                )}
                 {melding}
                 {tegner &&
                   tegnes.length >= (verktøy === 'hull' || symbol?.type === FLATEOBJEKT ? 3 : 2) && (
@@ -3385,10 +3440,67 @@ export default memo(function Kartredigerer({
               </aside>
             </>
           )
-        ) : (
-          panel
-        )}
+        ) : null}
       </div>
+      {!bredSkjerm && ark === 'verktøy' && (
+        <Verktøyark
+          onLukk={() => setArk(null)}
+          bolker={[
+            { tittel: 'Velg og endre', verktøy: (['velg', 'flere', 'flytt', 'roter', 'punkt'] as const).map(somValg) },
+            { tittel: 'Tegn', verktøy: (['tegn', 'klipp', 'bytt', 'plukk'] as const).map(somValg) },
+            { tittel: 'Slik tegnes det', verktøy: (['buer', 'rett', 'snapp'] as const).map(somValg) },
+          ]}
+        />
+      )}
+      {!bredSkjerm && ark === 'symboler' && (
+        <Portal>
+          <div className="overlegg lett" onClick={() => setArk(null)}>
+            <div
+              className="dialog symbolark"
+              role="dialog"
+              aria-label="Velg symbol"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <ArkHank onClose={() => setArk(null)} />
+              {symbolvelger}
+            </div>
+          </div>
+        </Portal>
+      )}
+      {!bredSkjerm && kort?.åpent && (
+        <Områdekort tittel="Kart" onLukk={kort.onLukk}>
+          {endringer > 0 && (
+            <Kortlagring
+              lagre={lagrer ? 'Lagrer …' : `Lag kartversjon (${endringer})`}
+              av={lagrer || !red}
+              onLagre={beOmVersjon}
+              onForkast={forkast}
+              onLukk={kort.onLukk}
+            />
+          )}
+          {/* Et trykk på en av knappene viser noe i kartet, så kortet går bort.
+              Bakgrunnskartet velges i en nedtrekksliste, og kortet står. */}
+          <div
+            className="kartred-mer"
+            role="group"
+            aria-label="Vis i kartet"
+            onClick={(e) => {
+              if ((e.target as Element).closest('button')) kort.onLukk()
+            }}
+          >
+            {visningsvalg}
+          </div>
+          <Kortfliser
+            fliser={[
+              ...(historikk.etter.length > 0
+                ? [{ id: 'gjør-om', navn: 'Gjør om', ikon: Redo2, onClick: gjørOm }]
+                : []),
+              ...somFliser(menyrader ?? []),
+            ]}
+            onLukk={kort.onLukk}
+          />
+        </Områdekort>
+      )}
       {visBakgrunnPanel && georef && bakgrunn && (
         <section
           className="kartred-bakgrunn-panel"

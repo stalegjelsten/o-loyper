@@ -1,81 +1,85 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { BORTE_MS, taIBrukNyVersjon, tjenerINettleseren } from '../lib/oppdatering'
 
 /**
- * Holder appen oppdatert, og lar brukeren tvinge fram en sjekk.
- *
- * En service worker serverer det bygget den har cachet til den selv oppdager
- * noe nytt. På mobil er det svært tungvint å tømme den cachen manuelt — og
- * det ville dessuten slettet arrangementene, som ligger i samme lagring.
- * Derfor kontrollerer appen dette selv.
- *
- * En ny versjon tas i bruk av seg selv (`registerType: 'autoUpdate'` og
- * `skipWaiting` i vite.config.ts): den nye service workeren tar over med en
- * gang, og sida lastes på nytt. Det er derfor ingen «Ny versjon er klar» å
- * trykke på her — utkastene er lagret for hvert grep, så en ny innlasting
- * koster ingenting, mens en enhet som ble stående på en gammel versjon, ga
- * feil som var vonde å finne.
+ * Holder appen oppdatert mens den er åpen. Når en ny versjon tas i bruk, og
+ * hvorfor den ikke gjør det midt i arbeidet, står i lib/oppdatering.ts.
  */
 
 /** Hvor ofte appen ser etter ny versjon når den er i bruk. */
 const SJEKK_INTERVALL_MS = 60_000
-
-let registrering: ServiceWorkerRegistration | null = null
-
-/** Ber nettleseren se etter en ny versjon nå. Returnerer false uten SW. */
-export async function seEtterOppdatering(): Promise<boolean> {
-  if (!registrering) return false
-  await registrering.update()
-  return true
-}
 
 /** Appen er avspillingen fra «Se sporene» (`/lop/<kode>/kart`, `lopKartKode` i App). */
 function gjestIAvspillingen(): boolean {
   return /^\/lop\/[^/]+\/kart\/?$/.test(location.pathname)
 }
 
+/** Det som står på skjermen før appen starter: ingenting, til det drøyer eller en ny versjon hentes. */
+export function Oppstart({ henter = false }: { henter?: boolean }) {
+  return (
+    <div className={henter ? 'oppstart' : 'oppstart venter'} role="status">
+      <div className="laster">
+        <div className="snurr" />
+        {henter && <p>Henter ny versjon …</p>}
+      </div>
+    </div>
+  )
+}
+
 export function UpdatePrompt() {
   const [offlineKlar, setOfflineKlar] = useState(false)
-  const timer = useRef<number | null>(null)
+  const [henter, setHenter] = useState(false)
 
   useEffect(() => {
+    const tjener = tjenerINettleseren()
+    if (!tjener) return
     let avbrutt = false
+    let registrering: ServiceWorkerRegistration | null = null
 
-    void import('virtual:pwa-register')
-      .then(({ registerSW }) => {
+    // Uten dekning avviser nettleseren oppslaget. Det er den vanlige
+    // tilstanden i skogen, ikke en feil å melde.
+    const hentIBakgrunnen = () => void registrering?.update().catch(() => {})
+
+    const førsteGang = !tjener.controller
+    tjener
+      .register('/sw.js', { scope: '/' })
+      .then((reg) => {
         if (avbrutt) return
-        registerSW({
-          immediate: true,
-          onOfflineReady: () => setOfflineKlar(true),
-          onRegisteredSW: (_url, reg) => {
-            if (avbrutt) return
-            registrering = reg ?? null
-            // Se etter ny versjon med jevne mellomrom, og hver gang appen
-            // hentes fram igjen — det er da man typisk har fått vite at det
-            // finnes en ny versjon.
-            if (reg) {
-              if (timer.current !== null) window.clearInterval(timer.current)
-              timer.current = window.setInterval(() => {
-                // Uten dekning avviser nettleseren oppslaget. Det er den
-                // vanlige tilstanden i skogen, ikke en feil å melde.
-                reg.update().catch(() => {})
-              }, SJEKK_INTERVALL_MS)
-            }
-          },
+        registrering = reg
+        const første = førsteGang ? reg.installing : null
+        første?.addEventListener('statechange', () => {
+          if (første.state === 'activated' && !avbrutt) setOfflineKlar(true)
         })
       })
-      .catch((err) => console.warn('[pwa] offline-modus utilgjengelig:', err))
+      // Typisk et selvsignert sertifikat under testing.
+      .catch((feil) => console.warn('[pwa] offline-modus utilgjengelig:', feil))
 
-    const vedSynlig = () => {
-      if (document.visibilityState === 'visible') {
-        registrering?.update().catch(() => {})
+    const ur = window.setInterval(hentIBakgrunnen, SJEKK_INTERVALL_MS)
+
+    let skjult: number | null = document.visibilityState === 'hidden' ? Date.now() : null
+    const vedSynlighet = () => {
+      if (document.visibilityState === 'hidden') {
+        skjult = Date.now()
+        return
       }
+      const borte = skjult === null ? 0 : Date.now() - skjult
+      skjult = null
+      if (borte < BORTE_MS) {
+        hentIBakgrunnen()
+        return
+      }
+      void taIBrukNyVersjon(tjener, { henter: () => setHenter(true) })
+        .catch(() => false)
+        .then((lastes) => {
+          if (!lastes && !avbrutt) setHenter(false)
+        })
     }
-    document.addEventListener('visibilitychange', vedSynlig)
+    document.addEventListener('visibilitychange', vedSynlighet)
 
     return () => {
       avbrutt = true
-      document.removeEventListener('visibilitychange', vedSynlig)
-      if (timer.current !== null) clearInterval(timer.current)
+      document.removeEventListener('visibilitychange', vedSynlighet)
+      clearInterval(ur)
     }
   }, [])
 
@@ -84,6 +88,14 @@ export function UpdatePrompt() {
     const t = setTimeout(() => setOfflineKlar(false), 4000)
     return () => clearTimeout(t)
   }, [offlineKlar])
+
+  if (henter) {
+    return (
+      <div className="oppdatering" role="status">
+        <span>Henter ny versjon …</span>
+      </div>
+    )
+  }
 
   // Gjesten i avspillingen fra «Se sporene» har ingenting å gjøre uten
   // dekning, og meldingen kom over løperlista.

@@ -65,6 +65,32 @@ class Synk {
         harKodeforsokVente = false;
     }
 
+    const INGEN_TELEFON = "Ingen telefon tilkoblet.";
+    const INGEN_DEKNING = "Ingen mobildekning.";
+    const TIDSAVBRUDD = "Tidsavbrudd mot telefon.";
+
+    // Da sporet eller tidene i et klokkeløp sist kom fram (getTimer).
+    (:loper)
+    var framme as Lang.Number or Null = null;
+    // Sporet sendes hvert femtende sekund underveis; to uteblitte er greit.
+    (:loper)
+    const SPORES_MS = 60000;
+
+    // Om feilen bare er at telefonen eller nettet er borte. Det er det
+    // vanlige i et klokkeløp, og vises da som et ikon (LopView.mc).
+    (:loper)
+    function uteAvKontakt() as Lang.Boolean {
+        var f = feil;
+        return f != null && (f.equals(INGEN_TELEFON) || f.equals(INGEN_DEKNING) || f.equals(TIDSAVBRUDD));
+    }
+
+    // Om løpet følges direkte: sporet kommer fram mens du løper.
+    (:loper)
+    function sporesNaa() as Lang.Boolean {
+        var t = framme;
+        return t != null && Lop.iGang() && !Lop.privat && harTelefon() && System.getTimer() - t < SPORES_MS;
+    }
+
     function initialize() {
         haddeTelefon = harTelefon();
     }
@@ -95,7 +121,7 @@ class Synk {
             opptatt = false;
             sendt = 0;
             kallId++;
-            feil = "Tidsavbrudd mot telefon.";
+            feil = TIDSAVBRUDD;
         }
     }
 
@@ -117,7 +143,7 @@ class Synk {
             return;
         }
         if (!naaHar) {
-            feil = "Ingen telefon tilkoblet.";
+            feil = INGEN_TELEFON;
             WatchUi.requestUpdate();
             return;
         }
@@ -145,7 +171,7 @@ class Synk {
             return;
         }
         if (!harTelefon()) {
-            feil = "Ingen telefon tilkoblet.";
+            feil = INGEN_TELEFON;
             WatchUi.requestUpdate();
             return;
         }
@@ -262,7 +288,7 @@ class Synk {
             return;
         }
         if (!harTelefon()) {
-            feil = "Ingen telefon tilkoblet.";
+            feil = INGEN_TELEFON;
             WatchUi.requestUpdate();
             return;
         }
@@ -505,6 +531,10 @@ class Synk {
         return Modell.hentLopernavn();
     }
 
+    // Da klokka sist spurte om løpet hadde fått o-kart.
+    (:loper)
+    var kartSpurt as Lang.Number or Null = null;
+
     // Det løpet trenger nå: løypene, postene i den valgte, eller å sende tidene.
     (:loper)
     function kjorLop() as Void {
@@ -517,7 +547,16 @@ class Synk {
             adresse = serverUrl() + "/api/klokke/lop";
         } else if (Lop.loype >= 0 && Lop.poster == null) {
             adresse = serverUrl() + "/api/klokke/lop/" + Lop.loype.toString();
+        } else if (savnerKart()) {
+            // Løpet har ikke noe o-kart ennå: telefonen til verten tegner det
+            // kanskje nå. Spør igjen, men ikke oftere enn synken ellers går.
+            var ks = kartSpurt;
+            if (ks == null || System.getTimer() - ks > BASE_INTERVALL_MS - SLINGRING_MS) {
+                kartSpurt = System.getTimer();
+                adresse = serverUrl() + "/api/klokke/lop";
+            }
         }
+        fyllKart();
         if (adresse != null) {
             markerStart();
             Communications.makeWebRequest(
@@ -619,6 +658,9 @@ class Synk {
             // biten skal ikke stå og sperre for de neste.
             Lopsspor.fjern();
             markerOk();
+            if (svarkode == 200) {
+                framme = System.getTimer();
+            }
             if (Lopsspor.venter() > 0) {
                 sendSpor();
             } else {
@@ -739,6 +781,7 @@ class Synk {
         }
         if (svarkode == 200) {
             markerOk();
+            framme = System.getTimer();
             if (data instanceof Lang.Dictionary) {
                 Lop.settPlass(data);
             }
@@ -817,12 +860,12 @@ class Synk {
                 return "For mange poster for klokka.";
             }
             if (svarkode == Communications.NETWORK_REQUEST_TIMED_OUT) {
-                return "Ingen mobildekning.";
+                return INGEN_DEKNING;
             }
             if (svarkode == Communications.BLE_CONNECTION_UNAVAILABLE
                 || svarkode == Communications.BLE_HOST_TIMEOUT
                 || svarkode == Communications.BLE_QUEUE_FULL) {
-                return "Ingen telefon tilkoblet.";
+                return INGEN_TELEFON;
             }
             if (svarkode == Communications.INVALID_HTTP_BODY_IN_NETWORK_RESPONSE) {
                 return "Ugyldig svar fra server.";

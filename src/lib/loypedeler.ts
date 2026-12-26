@@ -18,10 +18,11 @@
  * løypeleggeren og PDF-utskriften deler.
  */
 import { førsteNummer } from './etikett'
+import { alleVarianter } from './gafling'
 import { courseLength } from './ppen'
 import { legNøkkel, legOppslag, punktLangs, banelengde, strekkbiter } from './legs'
 import type { Strekkstykke } from './postnummer'
-import type { Control, Course, EventData, Leg, Punkt, Utskrift } from './types'
+import type { Control, Course, Delvalg, EventData, Leg, Punkt, Utskrift } from './types'
 
 export interface Løypedel {
   /** 0-indeksert delnummer (0 = Del 1, 1 = Del 2, …). */
@@ -57,6 +58,15 @@ export interface Løypedel {
 export interface Delvisning {
   /** Postene som tegnes med strekk mellom seg i denne visningen. */
   poster: Control[]
+  /** Plassen hver av `poster` har i `course.controlIds`. */
+  plasser: number[]
+  /** Nummeret løperen er kommet til ved hver av `poster`, regnet over hele løypa. */
+  numre: number[]
+  /**
+   * Plassene i `poster` der et drag som ikke er med, er hoppet over: det går
+   * ikke noe strekk inn til posten (`parIVisningen`).
+   */
+  hopp: ReadonlySet<number>
   /**
    * Målpost som skal vises på kartet uten strekk (når `part-options show-finish`
    * er slått på for en tidligere del av løypa).
@@ -70,13 +80,15 @@ export interface Delvisning {
    */
   kartbytteStartId: string | null
   /**
-   * Postene der et nytt drag begynner på det samme kartet, med plassene i
-   * `poster` de gjør det på: trekant i ringen, mot neste post. En post som er
-   * start- og stopp-post flere ganger, har flere plasser.
+   * Postene der et nytt drag begynner på det samme kartet, med posten hvert av
+   * dragene går mot: trekant i ringen i den retningen. En post som er start- og
+   * stopp-post flere ganger, har flere.
    */
-  dragstarter: ReadonlyMap<string, number[]>
+  dragstarter: ReadonlyMap<string, string[]>
   /** Delen som vises, eller `null` når hele løypa vises samlet. */
   delInfo: Løypedel | null
+  /** Dragene som vises, når det er noen av dem og ikke hele løypa. */
+  dragvalg: Løypedel[] | null
   /** Totalt antall deler i løypa. */
   antallDeler: number
 }
@@ -179,49 +191,96 @@ export function harKartvending(løype: Course | null): boolean {
   return Boolean(løype?.kartbytter?.some((k) => k.vending))
 }
 
+/** Om noe som er satt til bestemte deler av løypa (`deler`), er med når `del` vises. */
+export function delErMed(deler: readonly number[] | undefined, del: Delvalg | null | undefined): boolean {
+  if (!deler || deler.length === 0 || del === undefined || del === null) return true
+  return typeof del === 'number' ? deler.includes(del) : del.some((d) => deler.includes(d))
+}
+
+/**
+ * Dragene som er valgt når `del` er en liste, i rekkefølge, eller `null` når
+ * hele løypa vises: løypa har ikke drag, ingen av dem finnes, eller alle er med.
+ */
+export function valgteDrag(
+  event: EventData,
+  løype: Course,
+  del: Delvalg | null | undefined,
+): Løypedel[] | null {
+  if (del === undefined || del === null || typeof del === 'number') return null
+  const deler = løypedeler(event, løype)
+  if (!deler[0]?.drag) return null
+  const med = deler.filter((d) => del.includes(d.del))
+  return med.length > 0 && med.length < deler.length ? med : null
+}
+
+/** «Drag 1–2», eller «Drag 1, 3» når de ikke følger hverandre. `drag` er fra 0. */
+export function dragnavn(drag: readonly number[]): string {
+  const sortert = [...new Set(drag)].sort((a, b) => a - b)
+  const biter: [number, number][] = []
+  for (const d of sortert) {
+    const siste = biter.at(-1)
+    if (siste && d === siste[1] + 1) siste[1] = d
+    else biter.push([d, d])
+  }
+  return `Drag ${biter.map(([a, b]) => (a === b ? `${a + 1}` : `${a + 1}–${b + 1}`)).join(', ')}`
+}
+
 /**
  * Bygger alt som trengs for å vise eller tegne en løype (eller én bestemt del
- * av den): postlista, postnumrene, eventuell kartbytte-start og ekstra mål.
+ * av den, eller noen av dragene i en intervalløype): postlista, postnumrene,
+ * eventuell kartbytte-start og ekstra mål.
  */
 export function delvisning(
   event: EventData,
   løype: Course,
-  del: number | null | undefined,
+  del: Delvalg | null | undefined,
 ): Delvisning {
   const perId = new Map(event.controls.map((c) => [c.id, c]))
   const deler = løypedeler(event, løype)
-  const gyldigDel =
-    del !== undefined && del !== null && del >= 0 && del < deler.length ? deler[del]! : null
+  const dragvalg = valgteDrag(event, løype, del)
+  const gyldigDel = typeof del === 'number' && del >= 0 && del < deler.length ? deler[del]! : null
 
-  const ider = gyldigDel ? gyldigDel.controlIds : løype.controlIds
+  const ider = løype.controlIds
+  // Bitene av løypa som vises. Drag som følger hverandre, henger sammen.
+  const biter: { fra: number; til: number; påPost: boolean }[] = []
+  for (const d of dragvalg ?? (gyldigDel ? [gyldigDel] : [])) {
+    const forrige = biter.at(-1)
+    if (forrige && forrige.til === d.fraIndeks) forrige.til = d.tilIndeks
+    else biter.push({ fra: d.fraIndeks, til: d.tilIndeks, påPost: d.starterPåKartbyttePost })
+  }
+  if (biter.length === 0) biter.push({ fra: 0, til: ider.length - 1, påPost: false })
+
+  // Nummeret hver plass har i hele løypa.
+  let løpende = førsteNummer(løype) - 1
+  const numre = ider.map((id) => (perId.get(id)?.kind === 'normal' ? ++løpende : løpende))
+
   const poster: Control[] = []
-  const dragstarter = new Map<string, number[]>()
-  const dragplasser = new Set((løype.kartbytter ?? []).filter((k) => k.drag).map((k) => k.plass))
-  ider.forEach((id, i) => {
-    const post = perId.get(id)
-    if (!post) return
-    // Den første posten i en del har trekanten fra før, og fra den siste går ingen videre.
-    if (i > 0 && i < ider.length - 1 && dragplasser.has((gyldigDel?.fraIndeks ?? 0) + i)) {
-      dragstarter.set(id, [...(dragstarter.get(id) ?? []), poster.length])
-    }
-    poster.push(post)
-  })
-
+  const plasser: number[] = []
+  const hopp = new Set<number>()
   const sekvens = new Map<string, number[]>()
-  let nr = gyldigDel ? gyldigDel.førstePostnummer - 1 : førsteNummer(løype) - 1
-  const hoppOverFørste = Boolean(gyldigDel?.starterPåKartbyttePost)
-
-  poster.forEach((post, i) => {
-    if (i === 0 && hoppOverFørste) return
-    if (post.kind !== 'normal') return
-    nr++
-    const liste = sekvens.get(post.id)
-    if (liste) liste.push(nr)
-    else sekvens.set(post.id, [nr])
+  const dragstarter = new Map<string, string[]>()
+  const dragplasser = new Set((løype.kartbytter ?? []).filter((k) => k.drag).map((k) => k.plass))
+  let kartbytteStartId: string | null = null
+  biter.forEach((bit, b) => {
+    for (let i = bit.fra; i <= bit.til; i++) {
+      const post = perId.get(ider[i]!)
+      if (!post) continue
+      const først = i === bit.fra
+      // Posten biten begynner på, hører til draget før: den har trekant, men ikke nummer.
+      const startpost = først && bit.påPost
+      if (først && b > 0) hopp.add(poster.length)
+      if (startpost && b === 0) kartbytteStartId = post.id
+      // Den første posten i en del har trekanten fra før, og fra den siste går ingen videre.
+      if (i < bit.til && ((!først && dragplasser.has(i)) || (startpost && b > 0))) {
+        dragstarter.set(post.id, [...(dragstarter.get(post.id) ?? []), ider[i + 1]!])
+      }
+      if (post.kind === 'normal' && !startpost) {
+        sekvens.set(post.id, [...(sekvens.get(post.id) ?? []), numre[i]!])
+      }
+      poster.push(post)
+      plasser.push(i)
+    }
   })
-
-  const kartbytteStartId =
-    gyldigDel?.starterPåKartbyttePost && poster[0] ? poster[0].id : null
 
   // Vis målposten uten strekk dersom delvalg ber om det og målet ikke allerede er i delen.
   let ekstraMål: Control | undefined
@@ -232,13 +291,25 @@ export function delvisning(
 
   return {
     poster,
+    plasser,
+    numre: plasser.map((i) => numre[i]!),
+    hopp,
     ...(ekstraMål ? { ekstraMål } : {}),
     sekvens,
     kartbytteStartId,
     dragstarter,
     delInfo: gyldigDel,
+    dragvalg,
     antallDeler: deler.length,
   }
+}
+
+/** Postene to og to der løypa går mellom dem: ikke over et drag som ikke er med. */
+export function parIVisningen(
+  poster: readonly Control[],
+  hopp?: ReadonlySet<number>,
+): (readonly [Control, Control])[] {
+  return poster.slice(1).flatMap((til, i) => (hopp?.has(i + 1) ? [] : [[poster[i]!, til] as const]))
 }
 
 /**
@@ -249,12 +320,12 @@ export function delvisning(
 export function utskriftForDel(
   event: EventData,
   løypeId: string | null,
-  del?: number | null,
+  del?: Delvalg | null,
 ): Utskrift | undefined {
   if (løypeId === null) return event.utskrift
   const løype = event.courses.find((c) => c.id === løypeId)
   if (!løype) return undefined
-  if (del !== undefined && del !== null && løype.delUtskrift?.[del]) {
+  if (typeof del === 'number' && løype.delUtskrift?.[del]) {
     const d = løype.delUtskrift[del]!
     return {
       ...d,
@@ -339,7 +410,16 @@ export function retningUtFraPost(
 ): number | null {
   const post = poster[indeks]
   const neste = poster[indeks + 1]
-  if (!post || !neste) return null
+  return post && neste ? retningMot(post, neste, legs, posisjon) : null
+}
+
+/** Retningen strekket fra `post` til `neste` går ut i, i grader. */
+function retningMot(
+  post: Control,
+  neste: Control,
+  legs: Map<string, Leg>,
+  posisjon: (c: Control) => Punkt = (c) => ({ x: c.x, y: c.y }),
+): number | null {
   const p = posisjon(post)
   const leg = legs.get(legNøkkel(post.id, neste.id))
   const mot = leg?.bends[0] ?? posisjon(neste)
@@ -360,22 +440,27 @@ export function starttrekanter(
 ): number[] {
   return trekantretninger(
     poster,
-    poster.flatMap((c, i) => (c.id === postId ? [i] : [])),
+    postId,
+    poster.flatMap((c, i) => (c.id === postId && poster[i + 1] ? [poster[i + 1]!.id] : [])),
     legs,
     posisjon,
   )
 }
 
-/** Retningene videre fra plassene i `poster`; de som gir samme trekant, regnes som én. */
+/** Retningene fra posten mot hver av postene `mot`; de som gir samme trekant, regnes som én. */
 export function trekantretninger(
   poster: Control[],
-  plasser: readonly number[],
+  postId: string,
+  mot: readonly string[],
   legs: Map<string, Leg>,
   posisjon?: (c: Control) => Punkt,
 ): number[] {
+  if (mot.length === 0) return []
+  const post = poster.find((c) => c.id === postId)
   const ut: number[] = []
-  plasser.forEach((i) => {
-    const v = retningUtFraPost(poster, i, legs, posisjon)
+  mot.forEach((id) => {
+    const neste = poster.find((c) => c.id === id)
+    const v = post && neste ? retningMot(post, neste, legs, posisjon) : null
     // Trekanten ser lik ut for hver tredel av en omdreining.
     if (v !== null && !ut.some((u) => Math.abs((((v - u) % 120) + 180) % 120 - 60) < 5)) ut.push(v)
   })
@@ -440,6 +525,61 @@ export function dragILøypa(event: EventData, løype: Course): Drag[] {
     }
   })
 }
+
+/** Et drag i alle variantene av en løype: postene det går mellom, og fra det minste til det største. */
+export interface Dragspenn {
+  /** Post-id-ene draget begynner og slutter på; flere når variantene er ulike. */
+  fra: string[]
+  til: string[]
+  poster: { min: number; maks: number }
+  lengdeM: { min: number; maks: number }
+}
+
+/**
+ * Dragene i løypa, slått sammen over variantene når den er gaflet: drag 1 i
+ * alle, så drag 2. Med `variantKode` bare dragene i den varianten.
+ */
+export function dragoversikt(event: EventData, løype: Course, variantKode?: string | null): Dragspenn[] {
+  const varianter = alleVarianter(event, løype).filter((v) => !variantKode || v.kode === variantKode)
+  const løyper: Course[] =
+    varianter.length > 0
+      ? varianter.map((v) => ({ ...løype, controlIds: v.controlIds, kartbytter: v.kartbytter }))
+      : [løype]
+  const ut: Dragspenn[] = []
+  for (const l of løyper) {
+    dragILøypa(event, l).forEach((d, i) => {
+      const fra = l.controlIds[d.fra]!
+      const til = l.controlIds[d.til]!
+      const s = ut[i]
+      if (!s) {
+        ut[i] = {
+          fra: [fra],
+          til: [til],
+          poster: { min: d.poster, maks: d.poster },
+          lengdeM: { min: d.lengdeM, maks: d.lengdeM },
+        }
+        return
+      }
+      if (!s.fra.includes(fra)) s.fra.push(fra)
+      if (!s.til.includes(til)) s.til.push(til)
+      s.poster = { min: Math.min(s.poster.min, d.poster), maks: Math.max(s.poster.maks, d.poster) }
+      s.lengdeM = { min: Math.min(s.lengdeM.min, d.lengdeM), maks: Math.max(s.lengdeM.maks, d.lengdeM) }
+    })
+  }
+  return ut
+}
+
+/** «2», eller «2–3» når variantene er ulike. */
+const spenntekst = (min: string, maks: string) => (min === maks ? min : `${min}–${maks}`)
+
+/** Lengden på et drag til skjermen: «0,45 km», eller «1,12–1,30 km» når variantene er ulike. */
+export function draglengde(d: Dragspenn): string {
+  const km = (m: number) => (m / 1000).toFixed(2).replace('.', ',')
+  return `${spenntekst(km(d.lengdeM.min), km(d.lengdeM.maks))} km`
+}
+
+/** Antall poster i et drag: «3», eller «2–3». */
+export const dragposter = (d: Dragspenn): string => spenntekst(String(d.poster.min), String(d.poster.maks))
 
 /** Raden under en start- og stopp-post når den står med tekst: «Drag 2 · 1,2 km». */
 export function dragtekst(drag: readonly Drag[], plass: number): string {

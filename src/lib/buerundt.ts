@@ -44,19 +44,35 @@ function sekvenser(event: EventData): string[][] {
 const harRing = (c: Control) => c.kind === 'normal' || c.kind === 'start' || c.kind === 'finish'
 const sammeSted = (a: Punkt, b: Punkt) => Math.hypot(a.x - b.x, a.y - b.y) < 0.01
 
-/** Strekk og post som går i samme løype: nøkkel → [fra, til, post]. */
+/**
+ * Strekk og post som går i samme løype: nøkkel → [fra, til, post].
+ *
+ * En gaflet løype kan ha flere hundre varianter med de samme strekkene, så
+ * hvert strekk husker hvilke poster det alt er satt sammen med (én bit per
+ * post), og bare de nye tas for hver variant.
+ */
 function kandidater(event: EventData): Map<string, [string, string, string]> {
   const perId = new Map(event.controls.map((c) => [c.id, c]))
+  const bit = new Map(event.controls.map((c, i) => [c.id, 1n << BigInt(i)]))
+  const tatt = new Map<string, bigint>()
   const ut = new Map<string, [string, string, string]>()
   for (const sek of sekvenser(event)) {
     const poster = [...new Set(sek)].map((id) => perId.get(id)).filter((c): c is Control => Boolean(c && harRing(c)))
+    let alle = 0n
+    for (const p of poster) alle |= bit.get(p.id)!
     for (let i = 1; i < sek.length; i++) {
+      const nøkkel = legNøkkel(sek[i - 1]!, sek[i]!)
+      const før = tatt.get(nøkkel) ?? 0n
+      const nye = alle & ~før
+      if (nye === 0n) continue
+      tatt.set(nøkkel, før | alle)
       const fra = perId.get(sek[i - 1]!)
       const til = perId.get(sek[i]!)
       if (!fra || !til || fra.id === til.id) continue
       for (const p of poster) {
+        if ((nye & bit.get(p.id)!) === 0n) continue
         if (p.id === fra.id || p.id === til.id || sammeSted(p, fra) || sammeSted(p, til)) continue
-        ut.set(`${fra.id}\0${til.id}\0${p.id}`, [fra.id, til.id, p.id])
+        ut.set(`${nøkkel}\0${p.id}`, [fra.id, til.id, p.id])
       }
     }
   }
@@ -114,13 +130,24 @@ function klippKryssinger(
   const perId = new Map(etter.event.controls.map((c) => [c.id, c]))
   const klipp: { fraId: string; tilId: string; d: number; halv: number }[] = []
 
+  // To strekk som går i mange varianter, holdes opp mot hverandre én gang.
+  const sammenlignet = new Set<string>()
   for (const sek of sekvenser(etter.event)) {
-    const strekk = sek.slice(1).map((til, i) => [sek[i]!, til] as const)
+    const strekk = sek.slice(1).map((til, i) => {
+      const nøkkel = legNøkkel(sek[i]!, til)
+      return { fra: sek[i]!, til, nøkkel, ny: endret.has(nøkkel) }
+    })
+    if (!strekk.some((s) => s.ny)) continue
     for (let i = 0; i < strekk.length; i++) {
       for (let j = i + 2; j < strekk.length; j++) {
-        const [a0, a1] = strekk[i]!
-        const [b0, b1] = strekk[j]!
-        if (!endret.has(legNøkkel(a0, a1)) && !endret.has(legNøkkel(b0, b1))) continue
+        const a = strekk[i]!
+        const b = strekk[j]!
+        if (!a.ny && !b.ny) continue
+        const par = `${a.nøkkel}\0${b.nøkkel}`
+        if (sammenlignet.has(par)) continue
+        sammenlignet.add(par)
+        const { fra: a0, til: a1 } = a
+        const { fra: b0, til: b1 } = b
         if (a0 === a1 || b0 === b1) continue
         const gamle = kryss(strekkbane(før.event, a0, a1), strekkbane(før.event, b0, b1))
         const tidlig = strekkbane(etter.event, a0, a1)

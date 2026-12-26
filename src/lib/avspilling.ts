@@ -434,7 +434,10 @@ function strekktid(s: Avspillingsspor, strekk: Strekkvalg, par: [string, string]
   }
   const fra = p.tider[i]
   const til = p.tider[i + 1]
-  return fra === null || til === null || til === undefined || fra === undefined || til <= fra ? null : [fra, til]
+  if (fra === null || til === null || til === undefined || fra === undefined || til <= fra) return null
+  // Tok løperen andre poster imellom (fri rekkefølge), er det ikke strekket.
+  if (p.tider.some((t) => t !== null && t > fra && t < til)) return null
+  return [fra, til]
 }
 
 /** Postene i strekket, fra et spor i løypa som kjenner dem (`poster`). */

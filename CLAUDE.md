@@ -18,6 +18,12 @@ legger `.github/workflows/bilde.yml` ut bildet for arm64 og x86 på ghcr.io
 når `BILDE` er satt i `.env`. Klokka (`klokke/`) bygges med `klokke/bygg.sh`, som
 trenger Connect IQ SDK, og er ikke med i CI.
 
+Filene i bygget får nye navn hver gang, så en app som sto åpen under en
+utrulling, kan be om en kodefil som er borte. `lib/nyversjon.ts` laster den da
+på nytt, én gang per versjon, og serveren svarer 404 for ukjente filer under
+`assets/`. Når en ny versjon ellers tas i bruk, står under «Ny versjon av appen». En ny del som lastes ved behov, skal gå gjennom `lazyNamed` (eller
+`medNyVersjon`), og `onerror` på en ny arbeider skal kalle `vedArbeiderfeil`.
+
 Hvor koden pushes og hvordan en tjeneste rulles ut, hører til den som kjører
 den, og står i `CLAUDE.local.md` (utenfor git) hos den som har en.
 
@@ -63,6 +69,16 @@ tilgangene en tjeneste setter — hører ikke til modulen. Interne navn brukerne
 IndexedDB-basen `controlcheck`, cookiene `loypelegging_*` og nøklene i
 localStorage — står som de er, siden et bytte ville kostet hver enhet
 utkastene eller innloggingen.
+
+## Ny versjon av appen
+
+En ny versjon tas i bruk ved å laste sida på nytt, og det skjer bare før appen
+åpner noe (`klarTilStart` i `lib/oppdatering.ts`, kalt fra `main.tsx`), når den
+hentes fram etter en lang pause (`UpdatePrompt`), eller når brukeren ber om det.
+En omlasting mens appen er i gang, leser kartet to ganger og gir to spørsmål om
+posisjonen på iPhone. Service workeren venter derfor (`skipWaiting: false` i
+`vite.config.ts`) til appen sender `SKIP_WAITING`. Noe som leser kartet eller
+spør om posisjonen, skal ikke starte før `klarTilStart` har svart.
 
 ## Lisens
 
@@ -599,7 +615,8 @@ etter en bekreftelse (`ForlatDialog`). Nettleserens tilbake og tilbake-sveipet
 på telefon viser den samme dialogen: en vakt i historikken fanger `popstate`
 (`useTilbakevakt` i `lib/tilbakevakt.ts`). Ingen annen modus skal låne den plassen
 eller det tegnet — det som ligger over appen (som den fullskjerms utskriften),
-lukkes med et kryss til høyre. Backspace og Delete utenfor skrivefelt når aldri
+lukkes med et kryss til høyre. På telefon er det ingen toppbar, og veien ut er
+«Bytt arrangement» under «Mer». Backspace og Delete utenfor skrivefelt når aldri
 nettleseren (som ellers kan gå tilbake en side), se `erSkrivbart` i App.
 
 Kart, Løyper, Utskrift og Poster er fire måter å arbeide i kartet på, og **fanen
@@ -607,15 +624,14 @@ er modusen**: Kart åpner kartredigereren, Løyper og Utskrift åpner hver sin m
 av den samme løypeleggeren (`modus: 'løyper' | 'layout'`), og Poster er
 utsettingen. På bred skjerm står de fire som en veksler i toppbaren, med
 Eksport som en egen knapp ved siden av — det er veien ut av appen, ikke en
-femte kartmodus. På telefon står alle fem som en fast linje nederst.
+femte kartmodus. På telefon står de som en linje nederst, se «Telefon» under.
 
 Bare Kart har en meny for området (kartfil og kartversjoner, kalibrering,
 kartopplysninger, arbeidsområde, endringer til karttegneren …). På bred skjerm
 ligger den i fanen selv: den valgte fanen har en pil, og et trykk til på den lar
 fanen vokse nedover til et panel i samme farge med radene (`fanemeny` og
-`områdefane` i App, `.fanemeny` i styles.css). På telefon, der fanene står
-nederst, ligger radene bak menytegnet først i redigererens verktøyrad
-(`menyknapp`). Løyper og Utskrift har ingen meny: det som hører til dem, står i
+`områdefane` i App, `.fanemeny` i styles.css). På telefon har alle områdene et slikt kort,
+se «Telefon» under. Løyper og Utskrift har ingen meny: det som hører til dem, står i
 redigereren — «Versjoner» (med versjonsmerket) og «Rapporter» i verktøyraden i
 Løyper, «Kartpåtrykk» og en lenke til «Kartopplysninger» i sidepanelet i
 Utskrift (`menyverktoy` siler dem bort). Målestokklinja nederst i kartet er sin
@@ -625,6 +641,50 @@ egen bryter: et trykk skjuler den, og et lite tegn tar den fram igjen
 selv. Kan redigereren ikke åpnes (bildekart, løypefil som mangler), viser
 området hele lista som en oversikt i stedet (slik at utskrift og kartpåtrykk
 fortsatt virker i Utskrift).
+
+**Telefon** (under 900 px, `useBredSkjerm`; målet er en iPhone 13 mini,
+375 × 812). **Kartet har hele skjermen, og det er én linje: områdene nederst.**
+Det er ingen toppbar og ingen verktøyrad. Høyst fire områder står fast
+(`fordelOmråder` i `lib/mobilnavigasjon.ts`), og «Mer» har resten (Spor og
+Eksport) og alt som gjelder arrangementet. **Fanen man står i, er også menyen**:
+den har en pil, og et trykk til åpner et kort rett over den (`Områdekort` i
+`components/Omradekort.tsx`), som fanemenyen på bred skjerm. Linja kan også
+dras i (`Fanelinje`): fingeren glir langs den og velger fanen den slippes på,
+og opp fra en fane (eller å holde på den) åpner kortet. Det er bare snarveier:
+alt skal nås med trykk. Området byttes først når fingeren slippes. Et sveip fra siden brukes ikke: der ligger tilbake-sveipet og
+panoreringen av kartet. Poster og «Mer» tegnes i App; Kart, Løyper og Utskrift
+tegner sitt eget kort (`kort` fra App), siden de vet hva som er valgt. Hvor
+noe nytt skal på telefon:
+
+- **I kartet** står bare det man gjør igjen og igjen: høyst tre–fire knapper
+  nederst til høyre (`.kart-knapper`, `Verktøyskinne`), og til venstre
+  «Angre» når det er noe å angre og navnet på løypa når én vises
+  (`Kartvenstre`). Alle verktøyene står med navn i `Verktøyark`, bak den siste
+  knappen; et verktøy med langt navn får `kort`.
+- **I kortet** står visningen (kart, liste, forhåndsvisning), løypevelgeren og
+  flisene (`Kortfliser`) for resten. «Lagre» står øverst når det er noe å lagre, med
+  «Forkast» ved siden av (`Kortlagring`).
+  En rad i `kartverktoy`, `feltverktoy` eller `arrangementsverktoy` blir en flis
+  av seg selv (`somFliser`); `sjeldne` i Loypelegger likeså.
+- **Paneler** (posten, det valgte objektet) er ark nederst i kartet, høyst halve
+  kartflata i redigererne. Lange valg står lukket til de åpnes, som «Valg» under
+  forhåndsvisningen (`panelUnder`).
+- En beskjed over kartet skal være kort og kunne lukkes. Ikke nevn taster eller
+  høyreklikk uten mus (`harMus` i Kartredigerer).
+
+**Kartet går helt ut til kanten**, også bak klokka og adressefeltet
+(`lib/helskjerm.ts`). `.innhold` er ruta mellom klokka og fanene, og alt i kartet
+står i den; bare `.kart` strekkes ut over den (`useKartUnderLinjene` måler).
+Noe som regner med størrelsen på kartet, må derfor spørre `dekketAvLinjene`
+(`luftRundt` gir margene til `fitBounds`). Fra hjemskjermen gjør
+`black-translucent` i index.html at appen går bak klokka, som da er hvit og får
+mørk bunn av `body::before`. Det gjelder bare den som la appen på hjemskjermen
+etter at det kom: iOS leser det når ikonet lages, så en eldre installasjon
+begynner under klokka og blir ved med det. Høyden på `html.hjemskjerm` må passe
+begge, og noe som endrer den, skal prøves med begge. I Safari tegnes bare vanlig sideinnhold bak
+feltene, så `useHelskjerm` gjør siden litt høyere enn skjermen og ruller den
+ned (`html.helskjerm`, samme grep som i kartarkivet). Skriftstørrelsen i felt er
+16 px på telefon: med mindre zoomer Safari inn og blir stående.
 
 **OCAD-løypefiler** åpnes i løypeleggeren og blir værende OCAD så lenge det
 går (`lib/ocadKonvertering.ts`). Løypeskriveren (`skrivLøyperOcad` i
@@ -690,9 +750,15 @@ og da er løypeskriveren eneste vei inn i fila.
 
 På bred skjerm står redigererne i live når man går til et annet område
 (`.modus.skjult`), så angre-historikken overlever. En telefon slipper dem når man
-forlater dem (men beholder løypeleggeren i live mellom Løyper og Utskrift), for
-ikke å holde flere utgaver av kartet i minnet; utkastet er lagret for hvert
-grep. Beskjæring (arbeidsområde) og kalibrering gjøres i hovedkartet, som kommer
+forlater dem (men beholder løypeleggeren i live mellom Løyper og Utskrift);
+utkastet er lagret for hvert grep. **Kartet selv er ett på telefon**, og flyttes
+mellom Poster, Spor, Løyper og Utskrift (`DeltMapView` i
+`components/DeltKart.tsx`), så et bytte ikke leser og tegner det på nytt.
+Fanene må da ha den samme innlesingen (`mapData`): når løypeleggeren har lest
+hele kartet, tar hovedkartet over den (`deltHele` i App). Det en fane setter
+rett på MapLibre-kartet, må den rydde opp i selv, siden kartet lever videre, og
+et lag bare den ene bruker, skjules med `visLag`. Kartredigereren har sitt eget
+kart, og da kastes det delte (`hold`). På bred skjerm har hver sitt. Beskjæring (arbeidsområde) og kalibrering gjøres i hovedkartet, som kommer
 fram over kartredigereren så lenge de varer.
 
 Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
@@ -706,7 +772,13 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   har ingen «Lukk»: man går ut ved å bytte område. «Forkast utkastet» åpner den
   på nytt fra versjonen som gjelder.
 - **Løyper** handler bare om selve løypene: poster, rekkefølge, knekk/bue/merking,
-  klipp i ring/strekk, flytting av postnummer (med musa dras tallet rett i
+  klipp i ring/strekk, **løypetype** (`lib/loypetype.ts`, «Løypetype» i
+  løypeskjemaet, `Course.løypetype` og `medKartbytte`: gafling, drag, klyper,
+  tsjekkisk stafett og kartbytte står bare framme i skjemaet, postpanelet og
+  paletten når løypa er satt opp med det, eller alt har det (`løypevalgFor`);
+  noe nytt som hører til én slags løype, skal bak det samme valget, og sjeldne
+  grep på en post bak «Flere valg» i `Postpanel`),
+  flytting av postnummer (med musa dras tallet rett i
   kartet, også i Utskrift, når posten er valgt — som i Purple Pen, så et drag
   ved en post som ikke er valgt, panorerer kartet; `nummerhåndtak` i
   Loypelegger og MapView), og en valgt post dras med musa hvor som helst inne i ringen,
@@ -736,11 +808,23 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   verktøyraden (`NivaguideDialog`, `lib/loypeniva.ts`) er nivåene N1–A fra
   Norges Orienteringsforbund i kortform, med egne ord og lenke til
   orientering.no; den åpner på nivået `nivåFra` leser av klasseplanen,
-  løypenavnet eller klassene, og «Klasser» lenker dit. **Gafling** (`lib/gafling.ts`:
+  løypenavnet eller klassene, og «Klasser» lenker dit. **Postlista skal stå i ro og ha plassen**
+  på bred skjerm: panelet for posten (og påtrykket) står under lista i
+  sidespalta, aldri over, så radene ikke flytter seg når noe velges, og lista
+  ruller bare når raden eller plassen som er valgt, ikke synes (`rullTilValgt`,
+  kalt ett sted i Loypelegger). Kartet står like stille: `valgtIRo` i MapView
+  flytter det bare til en post utenfor kartflata eller bak panelet. Over
+  postene står bare hodet (`.løypehode` i `Løypeskjema`: navn, lengde, Liste |
+  IOF-ark og dragene eller kartdelene, `Delrad`), som er festet øverst. Alt
+  som settes sjelden, ligger bak «Innstillinger» der, framme bare i en løype
+  uten poster. Noe nytt for løypa hører til bak den knappen, ikke mellom
+  hodet og lista. Merket «Neste post kommer her» er ikke høyere enn plassen
+  det står på. **Gafling** (`lib/gafling.ts`:
   gafling, sommerfugl og diamant, i Purple Pens grafmodell `Course.ledd`) vises
   i postlista som et tre nedover (`Strukturliste`, `løypestruktur`): stammen er
   postene alle løper, greinene står innrykket under posten de går fra, hver i
-  sin farge, til de møtes. En løype der en post står flere ganger på rad med poster
+  sin farge, til de møtes. Raden har nummeret fra kartet (`nummerIListe`: «6/7»
+  når variantene har ulikt). En løype der en post står flere ganger på rad med poster
   imellom (36–37–52–36–53–54–36), er en sommerfugl lagt ut som én variant:
   panelet for posten foreslår «Lag sommerfugl av sløyfene»
   (`sløyferRundtPost`, `sommerfuglAvSløyfer` i `lib/gafling.ts`). **Plassen neste post får, er ett
@@ -753,7 +837,8 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   ut i treet (`utpekt`), ellers etter posten som er valgt (`punktEtterPost`),
   ellers foran målet og felles for variantene (`standardpunkt`) — aldri
   stille inn i en grein. Noe nytt som setter en post inn i en gaflet løype,
-  skal gå gjennom punktet (`settInnVedInnsettingspunkt`). Løypa kan ha et tak
+  skal gå gjennom punktet (`settInnVedInnsettingspunkt`). En post dras i treet
+  til en av de samme plassene (`flyttLedd`), bortsett fra den en gafling går fra. Løypa kan ha et tak
   på antall varianter (`Course.maksVarianter`, `layout-max-variations` på
   `<name>` i .ppen, «Høyst antall varianter» i løypeskjemaet):
   `alleVarianter` gir da et utvalg der greinene kommer med like ofte
@@ -803,7 +888,22 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   over delene, må derfor spørre `deler[0]?.drag` før den deler noe opp. I
   .ppen står det i `layout-interval` på `<course-control>`, uten
   `map-exchange`, så Purple Pen har én hel løype. I Utskrift velges «Alle
-  dragene på ett kart» eller «Hvert drag for seg» (`velgDragoppsett`).
+  dragene på ett kart», «Hvert drag for seg» eller «Dragene fordelt på sider»
+  (`velgDragoppsett`). Sidene er utgaver med faste id-er (`dragsideId`,
+  `medDragfordeling` i `utgaver.ts`, valgt i `Dragsider`) der `valg.del` er
+  en liste av drag. `del` er derfor et `Delvalg`: ett tall eller en liste. Det
+  som går over strekkene i en visning, skal bruke `parIVisningen` med
+  `Delvisning.hopp`, siden drag som ikke er med, er hoppet over, og
+  `delErMed` for layout og påtrykk som hører til bestemte deler.
+  **En intervalløype kan også være gaflet**: dragene (og kartbyttene) står da
+  på leddene i grafen (`Løypeledd.kartbytte`/`drag`), aldri bare i
+  `Course.kartbytter`, som er den første varianten. De settes med
+  `settByttePåLedd` og `settDragsteder` i `lib/gafling.ts`, og stedene
+  (`dragsteder`) er ledd, ikke plasser. Posten en gafling går fra, har ett
+  ledd per grein, og alle skal ha det samme; noe nytt som lager et slikt
+  ledd, må ta det med (`byttePåLedd`). Midten i en sommerfugl gir et nytt drag
+  hver gang. `dragoversikt` slår dragene sammen over variantene, og
+  `Dragliste` viser lengden på hvert i løypeskjemaet mens løypa legges.
   **Tsjekkisk stafett** («Tsjekkisk stafett …» i
   løypeskjemaet, `TsjekkiskDialog`, `lib/tsjekkisk.ts`) lager løypene til to
   løpere av én **grunnløype** (`Course.tsjekkisk`, `TsjekkiskOppsett`) der noen
@@ -939,7 +1039,7 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   `Utskriftsoppsett` i koden er utsnittet og arket valgene gir, ikke noe
   brukeren lagrer.
 - **Alle gaflingene på ett kart** (`lib/gaflingsoversikt.ts`): en gaflet
-  løype har raden «… – alle gaflinger» først blant variantene i løypelista i
+  løype har raden «… – alle gaflinger» nederst under løypa i løypelista i
   Utskrift (nøkkelen til løypa uten variant, `erOversikt` i Utskriftsmodus).
   Den er til løypeleggeren og kontrolløren, så den krysses aldri av uten at
   brukeren ber om det («Alle løyper» og startvalget tar bare variantene),
@@ -966,6 +1066,18 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   strekkets farge (`strekkpil` i `lib/gaflingsoversikt.ts`, armen
   `PILARM_ANDEL` av postringen), på arket og i kartet (der `strekkPar` er
   gitt MapView, også i Løyper).
+  **Variantene velges samlet, ikke rad for rad** (`Gaflingsgruppe`,
+  `lib/gaflingsvalg.ts`): en gaflet løype er én rad i løypelista, åpen når den
+  vises, med alle/ingen, et jevnt utvalg (`jevntUtvalg`), greinene som kan slås
+  av og på (`greinsteder`, `medGrein`; det som er på, leses av variantene som
+  er valgt, og har ingen egen tilstand), og et rutenett med kodene. Det hver
+  variant kan skrives ut med — delene, dragene for seg, sidene og utgavene — er
+  «Kart av hver variant», felles for variantene (`grupper` i Utskriftsmodus,
+  `Variantkartslag`). En variant som krysses av, får de samme kartene som de
+  andre har (`settVarianter`). Et nytt kart per variant hører til der, aldri
+  som en rad per variant. Hvilke som er valgt, huskes på enheten per
+  arrangement (`lib/variantvalg.ts`), siden Utskrift lukkes når man går til
+  Løyper; alle variantene er utgangspunktet og huskes ikke.
   **`Course.controlIds` er bare den første varianten av en gaflet løype.**
   Alt i løypeleggeren som leter etter et strekk — saksa, «Foreslå klipp»,
   knekk, bue, merking — går over `vistePar` (alle strekkene når alle
@@ -973,6 +1085,19 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   (`nærmesteStrekk` med `par` og `bane`), og måler langs `vistBane`, som er
   buen når oversikten har lagt strekket i en. Noe nytt som går over strekkene
   i en løype, skal bruke dem, ikke `løype.controlIds`.
+  **En gaflet løype kan ha 512 varianter**, og ganget med dragene tusenvis av
+  nøkler i Utskrift. Variantene huskes derfor per graf (`variantminne` i
+  `lib/gafling.ts`): `alleVarianter` gir den samme lista hver gang, som
+  aldri skal endres på stedet, og én variant slås opp med `finnVariant`
+  eller `variantLøype`, aldri med et søk i lista. I Utskriftsmodus regnes
+  valgene, arket, forslaget og navnet for en nøkkel først når noen spør
+  (`valgFor`, `oppsettFor`, `navnPå`), og på nytt bare når den er endret. Noe
+  nytt der skal ikke lete gjennom `basisnøkler` for hver nøkkel (bruk
+  `dragPerLøype` og `basissett`), og det som gjøres per variant, skal
+  gjøres én gang per strekk når det gjelder strekkene (`kandidater` i
+  `lib/buerundt.ts`). Mens noe dras i kartet, står postnumrene der de sto i
+  forhold til posten, og legges på nytt når det slippes (`nummerplasser` i
+  Loypelegger).
   Postbeskrivelsen for en gaflet løype uten valgt variant er oversikten
   (`gaflingsoversikt` i `lib/beskrivelsesark.ts`): postene i rekkefølgen
   `løypestruktur` har dem, lagt på rekke som en vanlig løype så mål og
@@ -1072,8 +1197,8 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   Andre veien plasseres et kartbilde som velges eller slippes på startsida
   sammen med world-fila (og .prj) med samme navn, av dem, uten at noe pekes
   ut i flyfoto (`plasserMedWorldfil` i `lib/rasterkart.ts`, `lesWorldfil` og
-  `epsgFraPrj` i `lib/worldfil.ts`); uten .prj velges UTM-sonen i ImportView. På telefon er forhåndsvisningen en egen fane, «Forhåndsvisning»,
-  ved siden av Kart og Layout (`panelUnder`). Løypa følger hverandre begge veier
+  `epsgFraPrj` i `lib/worldfil.ts`); uten .prj velges UTM-sonen i ImportView. På telefon er forhåndsvisningen en egen visning,
+  valgt i kortet over fanen eller med øyet i kartet, med valgene bak «Valg» (`panelUnder`). Løypa følger hverandre begge veier
   (`onVelgLøype`), og et ark som dras i forhåndsvisningen, lagres rett i
   løypefila (kan angres), så den stiplede rammen og forhåndsvisningen står
   likt. Linja over forhåndsvisningen har tre verktøy: «Panorer» (hånda
@@ -1222,7 +1347,7 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   Markeringer fra klokka av typen sti, vegetasjon og kartfeil får selv
   `kategori: 'kart'` (`erKartfeil` i `lib/klokkemerke.ts`).
   Verktøyene er ikoner: på bred skjerm i en palett langs venstre kant av
-  kartet (som i løypeleggeren), på telefon i verktøyraden. Hvert verktøy står
+  kartet (som i løypeleggeren), på telefon i `Verktøyark`. Hvert verktøy står
   i `VERKTØY` med navn, hurtigtast og en setning, som vises i verktøytipset
   (`Tips`) og i meldingen i kartet. Et nytt verktøy skal inn der og i
   `HURTIGTASTER`, som «?» viser (`Hurtigtaster.tsx`, felles med
@@ -1244,7 +1369,11 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   (`Klokkekart.fv`), serveren tar dem imot i porsjoner og tar dem bare i bruk
   når settet er helt (`klokkeflissett`), og klokka henter dem der du er, også
   med løpsnøkkelen i et klokkeløp (`/api/klokke/lop/flis/…`, `k` i
-  løpsoversikten). **Klokkene med 128 kB til en app** (fēnix 5 og 6 uten
+  løpsoversikten). I et klokkeløp lagrer klokka flisene langs løypa før start
+  (`klokke/source/Kartlager.mc`), så kartet virker uten telefon, og der har også
+  klokkene som ikke kan dreie et bilde, det. Flisene tegnes av enheten som har
+  koblet en klokke eller åpnet «Løp med klokka» med et løp der hjelp er på
+  (`StoredEvent.klokke` og `klokkeløpskart`). **Klokkene med 128 kB til en app** (fēnix 5 og 6 uten
   Pro, Forerunner 55, 245, 645 og 935, Instinct E og 3 Solar …) har ikke
   plass til hele appen, og får to små i stedet, lagt over med kabel og ikke
   med i butikkpakka: «O-løyper arrangør» (`klokke/arrangor.jungle`, uten alt
@@ -1283,7 +1412,13 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   tider. «Pip ved poster» i løpemenyen (`Modell.pipPost`,
   `pip` i innstillingene på klokka) gjør stemplingen av poster og mål stille
   (`dirrPost`, `dirrMaal`), for den som stempler med brikke og bare sporer
-  løpet. «Vis vei» og
+  løpet. **Fri rekkefølge** (`Lop.fri`, «Fri rekkefølge» i løpemenyen) lar
+  løperen ta postene som hen vil midt i en vanlig løype; tidene i resultatet er
+  da ikke stigende, og `iRekkefølge` i `lib/klokkelop.ts` avgjør at det ikke
+  får plass. Noe nytt som går over strekkene i et resultat, skal bruke
+  `strekkILøypa` og `tiderIRekkefølge`, ikke trekke tidene fra hverandre selv.
+  Uten telefon er det normale i et løp: tilstanden vises med ikonet øverst på
+  løpeskjermen, aldri som en feiltekst. «Vis vei» og
   kartet i løpemenyen (`LopHjelp.mc`, verten kan slå dem av,
   `Klokkeløp.hjelp`) merker strekket med † (`Løpsresultat.hjelp`), og et
   strekk med hjelp teller ikke for beste strekk. Løypene lagres som et
@@ -1465,7 +1600,9 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   `passeringer` gir avspillingen brikketidene og navnet fra Eventor
   (`Passeringer.kilde`, `Passeringer.navn`, som lista over løpsspor bruker).
     **Løpsarkivet** `/lop` (`løpsarkiv` i `lopsside.ts`, `Klokkeløplager.alle`)
-  viser alle løpene på serveren, åpent. Per løp velger verten i
+  viser alle løpene på serveren for den som er logget inn. Andre ser bare de
+  offentlige der kartet og sporene er åpne (`kanSes`), siden koden i lenka gir
+  postene. Per løp velger verten i
   `KlokkelopDialog` om resultatene og sporene er offentlige
   (`Klokkeløp.offentlig`, `erOffentlig`; ellers bare for innloggede, også
   med gjestelenka) og hvem som kan laste opp spor (`Klokkeløp.opplasting`:
@@ -1811,7 +1948,8 @@ arrangementet enn løypebildene.
 på startsida og i hvert område. Den åpner `HjelpDialog` med området brukeren
 står i: først «Dette kan du gjøre her» for skjermbildet (`SKJERMHJELP`: hva
 man vil få til, og hvor man trykker), med knapper til veiledningene for
-området, så alle veiledningene. Hjelpen finnes også i menyen bak tittelen.
+området, så alle veiledningene. Hjelpen finnes også i menyen bak tittelen. På
+telefon, i et arrangement, er den flisa «Hjelp» under «Mer»; startsida har «?».
 Hver veiledning er en rekke steg, og et steg med `mål` (en CSS-velger, helst
 `data-omvisning="…"`) kan vises som en omvisning som lyser opp det steget
 handler om. Startsida (`ImportView`, `Velkomst`) spør først hvilke moduler den nye

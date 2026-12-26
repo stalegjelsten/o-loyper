@@ -228,11 +228,11 @@ def bygg_jungle(enheter: list[dict], liten: dict | None = None) -> str:
             "# Kartbildene lages med `new Graphics.BufferedBitmap` på API 3 og med",
             "# `Graphics.createBufferedBitmap` fra API 4, der den gamle konstruktøren er",
             "# borte (se Kartbilder.mc). Typesjekken godtar ikke begge i samme bygg, så",
-            "# hver klokke får én av dem. O-kartet i fliser (`fliser`, Fliskart.mc) følger",
-            "# med den nye. `ikkeLoper` og `ikkeArrangor` er erstatningene de små appene",
+            "# hver klokke får én av dem. `ikkeFliser` er for de små appene, som ikke har",
+            "# o-kartet i fliser (Fliskart.mc). `ikkeLoper` og `ikkeArrangor` er erstatningene de små appene",
             "# har for det de mangler (arrangor.jungle, loper.jungle), og er aldri med",
             "# her. Vedlikeholdes automatisk av `./bygg.sh enheter`.",
-            f"base.excludeAnnotations = bitmapNy;fliser;{FULL_UTELAT}",
+            f"base.excludeAnnotations = bitmapNy;ikkeFliser;{FULL_UTELAT}",
         ]
         for eid in api4:
             linjer.append(f"{eid}.excludeAnnotations = bitmapGammel;ikkeFliser;{FULL_UTELAT}")

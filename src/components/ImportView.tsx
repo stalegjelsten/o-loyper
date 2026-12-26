@@ -27,7 +27,6 @@ import {
 } from 'lucide-react'
 import { readCourseFile } from '../lib/courseFile'
 import { parsePpen } from '../lib/ppen'
-import { seEtterOppdatering } from './UpdatePrompt'
 import { ArkHank, Portal } from './Ark'
 import type { StoredEvent } from '../lib/db'
 import { NIVÅNAVN, type MittArrangement } from '../lib/tilgang'
@@ -93,6 +92,7 @@ import {
 } from '../lib/worldfil'
 import { haversineM } from '../lib/geo'
 import { GAMMEL_OMAP_FEIL, omapFormat } from '../lib/omapLes'
+import { seEtterOppdatering } from '../lib/oppdatering'
 import { VANLIGE_MALESTOKKER, målestokkTekst } from '../lib/kartnorm'
 import type { Kartvisning } from '../lib/bakgrunnskart'
 import { erLøypefil, filtype, useFilslipp, type Slipp } from '../lib/filslipp'
@@ -771,9 +771,9 @@ export function ImportView({
    */
   const sjekkOppdatering = async () => {
     setSjekkTekst('Ser etter …')
-    let harServiceWorker: boolean
+    let svar: Awaited<ReturnType<typeof seEtterOppdatering>>
     try {
-      harServiceWorker = await seEtterOppdatering()
+      svar = await seEtterOppdatering(() => setSjekkTekst('Henter ny versjon …'))
     } catch {
       // Oppslaget avvises uten dekning, og knappen ble da stående på «Ser
       // etter …» til sida ble lastet på nytt.
@@ -781,14 +781,15 @@ export function ImportView({
       setTimeout(() => setSjekkTekst('Se etter ny versjon'), 5000)
       return
     }
-    if (!harServiceWorker) {
+    if (svar === 'uten') {
       // Uten service worker holder en vanlig omlasting.
       location.reload()
       return
     }
-    // Finnes det noe nytt, tar det over og laster sida på nytt av seg selv.
-    setTimeout(() => setSjekkTekst('Ingen ny versjon'), 1500)
-    setTimeout(() => setSjekkTekst('Se etter ny versjon'), 5000)
+    // Finnes det noe nytt, har det tatt over, og sida lastes på nytt nå.
+    if (svar === 'ny') return
+    setSjekkTekst('Ingen ny versjon')
+    setTimeout(() => setSjekkTekst('Se etter ny versjon'), 3500)
   }
 
   const kartfiler = kartfileneI(course?.event)

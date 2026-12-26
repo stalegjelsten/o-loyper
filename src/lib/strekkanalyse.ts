@@ -6,7 +6,7 @@
  *
  * Ren, uten React: serveren bruker den (`lopsside.ts`).
  */
-import type { Sammenlignet } from './klokkelop.ts'
+import { tiderIRekkefølge, type Sammenlignet } from './klokkelop.ts'
 
 /** Én løper i analysen, i samme rekkefølge som strekktabellen. */
 export interface Strekkrad {
@@ -86,12 +86,13 @@ export function strekkanalyse(tabell: Sammenlignet[], lengde = 0): Strekkanalyse
       bomSum: bom.reduce<number>((a, b) => a + (b ?? 0), 0),
       normal,
       plassUnderveis: [],
-      bakIdeal: s.resultat.tider.map((t, i) => (t !== null && ideal[i] != null ? t - (ideal[i] as number) : null)),
+      bakIdeal: tiderIRekkefølge(s.resultat).map((t, i) => (t !== null && ideal[i] != null ? t - (ideal[i] as number) : null)),
       perKm: s.tid !== null && lengde > 0 ? s.tid / (lengde / 1000) : null,
     }
   })
+  const vedPost = rader.map((r) => tiderIRekkefølge(r.s.resultat))
   for (let i = 0; i < antall; i++) {
-    const tider = rader.map((r) => r.s.resultat.tider[i] ?? null)
+    const tider = vedPost.map((t) => t[i] ?? null)
     rader.forEach((r, n) => {
       const t = tider[n]
       r.plassUnderveis[i] = t === null ? null : 1 + tider.filter((u) => u !== null && u < t).length

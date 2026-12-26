@@ -3,6 +3,8 @@ import { beskrivelsesark } from './beskrivelsesark'
 import {
   alleVarianter,
   alleVarianterVisning,
+  finnVariant,
+  kanFlyttes,
   greinBokstaver,
   greinfarger,
   harGafling,
@@ -24,6 +26,7 @@ import {
   fjernFraVariant,
   gjentaplasser,
   fjernGafling,
+  flyttLeddTil,
   lagDiamant,
   lagGafling,
   lagSommerfuglAvSløyfer,
@@ -40,6 +43,9 @@ import {
   slettPost,
   startUtkast,
   taMedIgjen,
+  nyLøype,
+  settInnILøype,
+  settKartbyttePåPost,
 } from './loypelegging'
 import { parsePpen, skrivLøyperPpen, usedControls } from './ppen'
 import { tegnLøype } from './trykk/loypeTegner'
@@ -667,5 +673,138 @@ describe('stafettfordeling, postbeskrivelse, tegning og IOF XML 3.0', () => {
     // Også når løypa alt er gjort om til varianten, som i utskriften
     const fraVariant = beskrivelsesark(u.event, variantLøype(u.event, løype, 'B'), 1, { variant: 'B' })
     expect(fraVariant.svg).not.toContain('H21 B')
+  })
+})
+
+const TOM_FIL = `<?xml version="1.0" encoding="utf-8"?>
+<course-scribe-event>
+  <event id="1">
+    <title>Tom</title>
+    <map kind="OCAD" scale="10000">kart.ocd</map>
+    <all-controls print-scale="10000" description-kind="symbols" />
+  </event>
+</course-scribe-event>`
+
+describe('flytting av poster i en gaflet løype', () => {
+  /** Start, 1–4 og mål, gaflet fra 2 til 3 med én post (a, b) i hver grein. */
+  function gaflet() {
+    let u = startUtkast(parsePpen(TOM_FIL))
+    const l = nyLøype(u, 'Lang')
+    u = l.utkast
+    for (let i = 0; i <= 5; i++) {
+      const r = leggTilPost(u, i === 0 ? 'start' : i === 5 ? 'finish' : 'normal', { x: i * 20, y: 0 })
+      u = settInnILøype(r.utkast, l.id, r.id)
+    }
+    u = lagGafling(u, l.id, 2, 'gafling', 2)
+    for (const i of [0, 1]) {
+      const ledd = u.event.courses[0]!.ledd!.find((x) => x.gafling)!.gafling!.greiner[i]!
+      const r = leggTilPost(u, 'normal', { x: 50, y: i === 0 ? 20 : -20 })
+      u = settInnVedInnsettingspunkt(r.utkast, l.id, { slag: 'etter', ledd }, r.id).utkast
+    }
+    return { u, id: l.id }
+  }
+  type Utkast = ReturnType<typeof gaflet>['u']
+  const kode = (u: Utkast, id: string) => {
+    const c = u.event.controls.find((k) => k.id === id)!
+    return c.kind === 'start' ? 'S' : c.kind === 'finish' ? 'M' : String(Number(c.code) - 30)
+  }
+  const veier = (u: Utkast) =>
+    alleVarianter(u.event, u.event.courses[0]!).map((v) => v.controlIds.map((id) => kode(u, id)).join(' '))
+  const ledd = (u: Utkast, k: string) => u.event.courses[0]!.ledd!.find((l) => kode(u, l.postId) === k)!
+  const greiner = (u: Utkast) => ledd(u, '2').gafling!.greiner
+
+  it('går fram og tilbake, inn i en grein, over i en annen og ut igjen', () => {
+    const { u, id } = gaflet()
+    expect(veier(u)).toEqual(['S 1 2 5 3 4 M', 'S 1 2 6 3 4 M'])
+    // Post 4 foran post 1, og tilbake.
+    const fram = flyttLeddTil(u, id, ledd(u, '4').id, { slag: 'etter', ledd: ledd(u, 'S').id })
+    expect(veier(fram)).toEqual(['S 4 1 2 5 3 M', 'S 4 1 2 6 3 M'])
+    const tilbake = flyttLeddTil(fram, id, ledd(fram, '4').id, { slag: 'etter', ledd: ledd(fram, '3').id })
+    expect(veier(tilbake)).toEqual(veier(u))
+    // Inn i grein B, foran posten der, og så over i grein A, etter posten der.
+    const b = flyttLeddTil(u, id, ledd(u, '4').id, { slag: 'etter', ledd: greiner(u)[1]! })
+    expect(veier(b)).toEqual(['S 1 2 5 3 M', 'S 1 2 4 6 3 M'])
+    const a = flyttLeddTil(b, id, ledd(b, '4').id, { slag: 'etter', ledd: ledd(b, '5').id })
+    expect(veier(a)).toEqual(['S 1 2 5 4 3 M', 'S 1 2 6 3 M'])
+    // Ut igjen, etter gaflingen: da møtes greinene på den.
+    const ut = flyttLeddTil(a, id, ledd(a, '4').id, { slag: 'etterGafling', ledd: ledd(a, '2').id })
+    expect(veier(ut)).toEqual(['S 1 2 5 4 3 M', 'S 1 2 6 4 3 M'])
+  })
+
+  it('flytter posten greinene møtes på, inn i en grein, så neste post blir møteposten', () => {
+    const { u, id } = gaflet()
+    const ny = flyttLeddTil(u, id, ledd(u, '3').id, { slag: 'etter', ledd: ledd(u, '5').id })
+    expect(veier(ny)).toEqual(['S 1 2 5 3 4 M', 'S 1 2 6 4 M'])
+    expect(skrivLøyperPpen(TOM_FIL, ny.event).text).toContain('variation="fork"')
+  })
+
+  it('kan tømme en grein, og tar med draget på posten', () => {
+    const start = gaflet()
+    const { id } = start
+    const u = settKartbyttePåPost(start.u, id, 5, { aktiv: true, drag: 'tekst' }, 'A')
+    const tom = flyttLeddTil(u, id, ledd(u, '6').id, { slag: 'etter', ledd: ledd(u, 'S').id })
+    expect(veier(tom)).toEqual(['S 6 1 2 5 3 4 M', 'S 6 1 2 3 4 M'])
+    const med = flyttLeddTil(u, id, ledd(u, '4').id, { slag: 'etter', ledd: ledd(u, 'S').id })
+    expect(ledd(med, '4').drag).toBe('tekst')
+    expect(alleVarianter(med.event, med.event.courses[0]!).map((v) => v.kartbytter)).toEqual([
+      [{ plass: 1, drag: 'tekst' }],
+      [{ plass: 1, drag: 'tekst' }],
+    ])
+  })
+
+  it('er ikke et steg å angre når posten alt står der, eller ikke kan flyttes', () => {
+    const { u, id } = gaflet()
+    const l = u.event.courses[0]!
+    expect(flyttLeddTil(u, id, ledd(u, '4').id, { slag: 'etter', ledd: ledd(u, '4').id })).toBe(u)
+    expect(flyttLeddTil(u, id, ledd(u, '4').id, { slag: 'etter', ledd: ledd(u, '3').id })).toBe(u)
+    expect(flyttLeddTil(u, id, ledd(u, '3').id, { slag: 'etterGafling', ledd: ledd(u, '2').id })).toBe(u)
+    for (const k of ['S', 'M', '2']) {
+      expect(kanFlyttes(u.event, l, ledd(u, k).id)).toBe(false)
+      expect(flyttLeddTil(u, id, ledd(u, k).id, { slag: 'etter', ledd: ledd(u, '1').id })).toBe(u)
+    }
+  })
+})
+
+describe('mange varianter', () => {
+  /** Seks gaflinger på rad med tre greiner: 729 varianter, og `MAKS_VARIANTER` av dem brukes. */
+  function mange() {
+    let u = startUtkast(parsePpen(TOM_FIL))
+    const l = nyLøype(u, 'Lang')
+    u = l.utkast
+    for (let i = 0; i <= 14; i++) {
+      const r = leggTilPost(u, i === 0 ? 'start' : i === 14 ? 'finish' : 'normal', { x: i * 20, y: 0 })
+      u = settInnILøype(r.utkast, l.id, r.id)
+    }
+    for (let g = 0; g < 6; g++) u = lagGafling(u, l.id, 1 + g * 2, 'gafling', 3, alleVarianter(u.event, u.event.courses[0]!)[0]?.kode)
+    return { event: u.event, løype: u.event.courses[0]! }
+  }
+
+  it('variantene regnes ut én gang, og hver variant er den samme løypa', () => {
+    const { event, løype } = mange()
+    const alle = alleVarianter(event, løype)
+    expect(alle).toHaveLength(512)
+    expect(variantantall(løype).mulige).toBe(729)
+    expect(alleVarianter(event, løype)).toBe(alle)
+    // En annen endring i arrangementet, eller et nytt navn på løypa, rører dem ikke.
+    expect(alleVarianter({ ...event, title: 'Ny' }, { ...løype, name: 'Kort' })).toBe(alle)
+    const siste = alle.at(-1)!
+    expect(finnVariant(event, løype, siste.kode)).toBe(siste)
+    expect(finnVariant(event, løype, 'finnes ikke')).toBeNull()
+    expect(variantLøype(event, løype, siste.kode)).toBe(variantLøype(event, løype, siste.kode))
+    expect(variantLøype(event, { ...løype, name: 'Kort' }, siste.kode).name).toBe(`Kort ${siste.kode}`)
+  })
+
+  it('regnes på nytt når en post flyttes, et strekk knekkes eller taket endres', () => {
+    const { event, løype } = mange()
+    const før = alleVarianter(event, løype)[0]!
+    const [fra, til] = før.controlIds
+    const flyttet = { ...event, controls: event.controls.map((c) => (c.id === fra ? { ...c, x: c.x - 100 } : c)) }
+    expect(alleVarianter(flyttet, løype)[0]!.lengdeM).toBe(før.lengdeM + 1000)
+    const knekt = { ...event, legs: [{ fromId: fra!, toId: til!, bends: [{ x: 10, y: 50 }], merking: 'ingen' as const }] }
+    expect(alleVarianter(knekt, løype)[0]!.lengdeM).toBeGreaterThan(før.lengdeM)
+    expect(variantLøype(knekt, løype, før.kode).lengthM).toBeGreaterThan(før.lengdeM)
+    expect(alleVarianter(event, { ...løype, maksVarianter: 9 })).toHaveLength(9)
+    // Det som gjaldt først, gjelder fortsatt.
+    expect(alleVarianter(event, løype)[0]!.lengdeM).toBe(før.lengdeM)
   })
 })

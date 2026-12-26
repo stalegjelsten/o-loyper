@@ -193,7 +193,10 @@ resultatene, og Eventor-ID-en knytter sporet til brikketidene fra Eventor
    **START**.
 3. Klokka stempler den neste posten når GPS-en er innenfor radiusen verten
    valgte, i rekkefølgen løypa har — med to korte dirr og en lyd. Svak GPS
-   stempler ikke. Skjermen viser tiden, posten den venter på (nummer og kode)
+   stempler ikke. Øverst står et lite telefonikon: med en strek over når
+   telefonen ikke er tilkoblet, og grønt med bølger når sporet kommer fram
+   underveis (`Synk.sporesNaa`). At telefonen er borte, er ingen feil i et løp,
+   og står ikke som tekst (`Synk.uteAvKontakt`). Skjermen viser tiden, posten den venter på (nummer og kode)
    og nederst distansen fra start (km) og pulsen; ingen pil og ingen
    avstand til posten: det er orientering. Strekktidene står i mål.
    Etter en stempling viser klokka hvor posten står i løypa, med avstand og
@@ -208,16 +211,32 @@ resultatene, og Eventor-ID-en knytter sporet til brikketidene fra Eventor
    tidtakingen i løypa går uansett, som i orientering ellers. Menyen (langt
    trykk på OPP) har også **Hopp over**, **Gi opp**, **Navnet ditt** og
    **Avslutt appen** — BACK avslutter ikke midt i løpet.
+   **Fri rekkefølge** i menyen (`Lop.fri`, `Lop.settFri`) avbryter rekkefølgen:
+   klokka stempler den posten du er ved, som i en poengløype (`sjekkFritt`), og
+   skjermen viser hvor mange som er tatt og hvilken som er nærmest. **Følg
+   rekkefølgen** går videre fra den siste som ble stemplet. En post som står
+   flere ganger i løypa, stemples én gang per besøk. Er postene tatt i en annen
+   rekkefølge enn løypas, får resultatet ingen plass (`iRekkefølge` i
+   `src/lib/klokkelop.ts`), og bare strekk løpt rett fra post til post i løypa
+   sammenlignes.
    **Hjelp:** lar verten det (avkrysningen «Løperne kan få hjelp på klokka»,
    på som standard), har menyen **Vis vei** (pil og avstand) og **Kart**
-   (o-kartet med løypa på klokkene som kan dreie et bilde, når
-   arrangementet har kartfliser; ellers klokkens eget kart, på klokker med
-   kart). De ligger ikke blant skjermene OPP/NED blar i, så et
+   (o-kartet med løypa, når arrangementet har kartfliser, med kursen opp på
+   klokkene som kan dreie et bilde og kartets opp på de andre; ellers
+   klokkens eget kart, på klokker med kart). De ligger ikke blant skjermene OPP/NED blar i, så et
    feiltrykk ikke gir hjelp. Strekket du er på når en av dem åpnes, og
    strekk du stempler mens den står åpen, merkes med † i resultatene, og
    teller ikke når beste strekk regnes ut (`Lop.hjelpVises`,
    `source/LopHjelp.mc`). Før start viser de vei til starttrekanten, uten
    merke.
+   **Kartet uten telefon:** når løypa er valgt, henter klokka flisene langs
+   løypa, og så resten av området rundt, og legger dem i Storage
+   (`Kartlager.mc`). Løpeskjermen viser «Kart 40 %», «Kartet er klart» eller
+   «Uten o-kart» før start (`kartstatus`). En flis er rundt 13 kB og en løype på
+   4 km har rundt 45; simulatoren gir 10 MB. Blir det fullt, kastes fliser til
+   fordel for sporet og løpet (`slippKart`). Mangler løpet kart, spør klokka igjen
+   hvert halve minutt fram til start (`savnerKart`). Kartet slettes når løpet
+   glemmes. De små appene for klokkene med 128 kB har det ikke.
 5. **Tida stopper i mål**, når du kommer dit. Målet stempler også om poster
    mangler (som feilstempling med brikke), men først etter at du har stemplet
    minst én ordinær post og vært et stykke unna målet, så oppvarming gjennom
@@ -351,8 +370,15 @@ ferdig, og posten klokka viser vei til i rødt; i et klokkeløp løypa
 med starttrekant, strekk og mål. START bytter mellom kursen opp og kartets
 opp. «Kartbilde» av i menyen gir Garmins kart igjen.
 
-Flisene hentes over telefonen, som bildene: uten telefon står det kartet som
-alt er hentet, og resten er hvitt.
+I postutsettingen hentes flisene over telefonen, som bildene: uten telefon står
+det kartet som alt er hentet, og resten er hvitt. I et klokkeløp er flisene
+langs løypa lagret på klokka før start (`source/Kartlager.mc`, se «Løpe en
+løype»), og der har også klokkene som ikke kan dreie et bilde, kartet: uten
+dreining og forstørring, med så mange fliser i minnet som det er plass til.
+
+Telefonen tegner flisene når en klokke er koblet til arrangementet, eller når
+«Løp med klokka» har vist et åpent løp der løperne kan få hjelp
+(`StoredEvent.klokkeløpskart`). Dialogen sier når de er lastet opp.
 
 ### Kartskjermen
 
@@ -461,13 +487,16 @@ feilsøkingsinformasjon, som ellers tar over 5 kB av minnet på klokka.
 ## Kjente begrensninger
 
 - **O-kart på klokka.** Klokker som ikke kan dreie et bilde (fēnix 6 og
-  eldre, Forerunner 245, 935, 945), bruker klokkens innebygde topokart. Vil
-  du ha selve o-kartet under postmarkørene der, må det legges i
+  eldre, Forerunner 245, 935, 945), bruker klokkens innebygde topokart i
+  postutsettingen (i et klokkeløp har de o-kartet, bortsett fra klokkene med
+  128 kB). Vil du ha selve o-kartet under postmarkørene der, må det legges i
   `GARMIN/CustomMaps/` som en georeferert `.kmz`-fil. Garmin har ingen API for
   å sende kart til klokka.
-- **Kartflisene uten telefon.** Klokka henter flisene over Bluetooth mens den
-  har telefonen, og holder bare de siste 24. Et helt løp uten telefon har
-  derfor bare kartet rundt der klokka var sist den hadde kontakt.
+- **Kartflisene uten telefon.** I postutsettingen henter klokka flisene over
+  Bluetooth mens den har telefonen, og holder bare de siste 24. I et klokkeløp
+  lagres de før start, men bare når telefonen er med til det står «Kartet er
+  klart». Hvor mye en ekte klokke har plass til, er ikke prøvd; simulatoren
+  gir 10 MB.
 - **Garmin LiveTrack** kan ikke startes fra en Connect IQ-app, og posisjonene
   der når ikke løypeleggingen. Delingen med klubben går derfor gjennom serveren,
   som med telefonene.

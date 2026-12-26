@@ -60,11 +60,15 @@ export const HJELPEOMRÅDER: { id: Hjelpeområde; navn: string }[] = [
 
 /** Velgerne omvisningene peker på. Samlet her så de er lette å holde ved like. */
 const MÅL = {
-  tilbake: '[data-omvisning="tilbake"]',
-  arrangement: '[data-omvisning="arrangement"]',
-  deling: '[data-omvisning="deling"]',
+  // På en telefon ligger det som gjelder arrangementet, og områdene det ikke er
+  // plass til, bak «Mer» nederst. Den finnes ikke på bred skjerm.
+  tilbake: '[data-omvisning="tilbake"], [data-omvisning="mer"]',
+  arrangement: '[data-omvisning="arrangement"], [data-omvisning="mer"]',
+  deling: '[data-omvisning="deling"], [data-omvisning="mer"]',
+  mer: '[data-omvisning="mer"]',
+  åpenFane: '.faner.områder [aria-current="true"]',
   områder: '[data-omvisning="områder"]',
-  fane: (id: string) => `[data-omvisning="område-${id}"]`,
+  fane: (id: string) => `[data-omvisning="område-${id}"], [data-omvisning="mer"]`,
   verktøy: '[role="toolbar"][aria-label="Verktøy"]',
   løypevelger: 'select[aria-label="Løype"]',
   verktøyrad: '.verktøyrad',
@@ -191,26 +195,58 @@ export const VEILEDNINGER: Veiledning[] = [
       {
         tittel: 'Tilbake til arrangementene',
         tekst:
-          '«‹» øverst til venstre tar deg alltid tilbake til lista over arrangementer, etter at du har bekreftet det. Arbeidet ditt er lagret.',
+          '«‹» øverst til venstre tar deg alltid tilbake til lista over arrangementer, etter at du har bekreftet det. Arbeidet ditt er lagret. På telefon er det «Bytt arrangement» under «Mer» nederst.',
         mål: MÅL.tilbake,
       },
       {
         tittel: 'Arrangementet',
         tekst:
-          'Trykk på navnet på løpet for navn og dato, modulene, deling, hvem du er, og for å bytte arrangement. Her finner du også denne hjelpen.',
+          'Trykk på navnet på løpet (på telefon: «Mer» nederst) for navn og dato, modulene, deling, hvem du er, og for å bytte arrangement. Her finner du også denne hjelpen.',
         mål: MÅL.arrangement,
       },
       {
         tittel: 'Del med klubben',
         tekst:
-          'Delingen står alltid framme. Før arrangementet er delt, står det «Del». Etterpå viser tegnet om alt er sendt, eller om endringer venter på dekning.',
+          'Delingen står alltid framme. Før arrangementet er delt, står det «Del». Etterpå viser tegnet om alt er sendt, eller om endringer venter på dekning. På telefon ligger «Del med klubben» under «Mer», som får en gul prikk når noe venter.',
         mål: MÅL.deling,
       },
       {
         tittel: 'Fire måter å jobbe i kartet på',
         tekst:
-          'Kart, Løyper, Utskrift og Poster er fire arbeidsområder i det samme kartet. Fanen du står i, bestemmer hvilke verktøy du har. Eksport står for seg, fordi det er veien ut av appen.\n\nPå telefon står områdene som en linje nederst på skjermen.',
+          'Kart, Løyper, Utskrift og Poster er fire arbeidsområder i det samme kartet. Fanen du står i, bestemmer hvilke verktøy du har. Eksport står for seg, fordi det er veien ut av appen.\n\nPå telefon står områdene som en linje nederst på skjermen, og Spor og Eksport ligger under «Mer».',
         mål: MÅL.områder,
+      },
+    ],
+  },
+  {
+    id: 'telefon',
+    tittel: 'Appen på telefonen',
+    område: 'arrangement',
+    ingress: 'Kartet har hele skjermen. Alt annet ligger bak linja nederst.',
+    steg: [
+      {
+        tittel: 'Fanen du står i, er også menyen',
+        tekst:
+          'Trykk en gang til på fanen du står i. Da kommer et kort opp over den med det som hører til området: kart eller liste, hvilken løype du ser, og verktøy som versjoner, rapporter og spor. Er det noe å lagre, står det øverst i kortet, med «Forkast» ved siden av, og fanen har en gul prikk.\n\nDu kan også dra: la fingeren gli langs linja og slipp på området du vil til, eller dra opp fra en fane for å få kortet dens med en gang. Å holde på en fane gjør det samme.',
+        mål: MÅL.åpenFane,
+      },
+      {
+        tittel: 'Mer',
+        tekst:
+          '«Mer» har Spor og Eksport, og alt som gjelder arrangementet: navn og dato, moduler, deling, hvem du er, denne hjelpen og «Bytt arrangement».',
+        mål: MÅL.mer,
+      },
+      {
+        tittel: 'I kartet',
+        tekst:
+          'Nederst til høyre står det du bruker mest. I Poster: lista med postene, kommentar og posisjonen din. I Kart, Løyper og Utskrift: velg, og den siste knappen har alle verktøyene med navn. «Angre» kommer fram til venstre når det er noe å angre, og viser kartet bare én løype, står navnet på den der; trykk på det for å bytte.',
+        mål: '.kart-knapper',
+      },
+      {
+        tittel: 'Tilbake til kartet',
+        tekst:
+          'Fra lista, løypeskjemaet og forhåndsvisningen tar knappen «Kart» nederst til høyre deg tilbake. Paneler lukkes med krysset, eller ved å dra dem ned.',
+        mål: '.kartpille',
       },
     ],
   },
@@ -223,7 +259,7 @@ export const VEILEDNINGER: Veiledning[] = [
       {
         tittel: 'Del',
         tekst:
-          'Trykk «Del» i toppbaren. Arrangementet lastes opp, og du får en nøkkel og en lenke du kan sende til klubben.',
+          'Trykk «Del» i toppbaren (på telefon: «Mer» → «Del med klubben»). Arrangementet lastes opp, og du får en nøkkel og en lenke du kan sende til klubben.',
         mål: MÅL.deling,
       },
       {
@@ -244,7 +280,7 @@ export const VEILEDNINGER: Veiledning[] = [
       {
         tittel: 'Hvem som er inne',
         tekst:
-          'Er andre inne i det samme arrangementet, står et tegn med tallet på dem ved navnet på løpet i toppbaren. Trykk på det for å se hvem, hvor de er i appen, og om de har noe som ikke er kommet fram til deg: ulagrede endringer i kartet eller løypene (et utkast som ikke er lagret som versjon), eller endringer som ikke er sendt fordi de mangler dekning. Tegnet er gult når noen har det. En som har gått fra noe ulagret, står der som «ikke inne» med når hen sist ble sett. Holder noen på i kartet eller løypene mens du er i det samme området, står en beskjed over kartet: lager dere hver deres versjon, kommer ikke den enes endringer med i den andres.',
+          'Er andre inne i det samme arrangementet, står et tegn med tallet på dem ved navnet på løpet i toppbaren (på telefon: øverst i «Mer»). Trykk på det for å se hvem, hvor de er i appen, og om de har noe som ikke er kommet fram til deg: ulagrede endringer i kartet eller løypene (et utkast som ikke er lagret som versjon), eller endringer som ikke er sendt fordi de mangler dekning. Tegnet er gult når noen har det. En som har gått fra noe ulagret, står der som «ikke inne» med når hen sist ble sett. Holder noen på i kartet eller løypene mens du er i det samme området, står en beskjed over kartet: lager dere hver deres versjon, kommer ikke den enes endringer med i den andres.',
         mål: '[data-omvisning="tilstede"]',
       },
       {
@@ -255,7 +291,7 @@ export const VEILEDNINGER: Veiledning[] = [
       {
         tittel: 'Løp med klokka',
         tekst:
-          'Under «Løp med klokka» i menyen bak navnet på løpet lager du et løp av løypene du krysser av, og får en kode på seks sifre. Løperne taster koden i klokkeappen O-løyper, eller «O-løyper løper» på eldre klokker med lite minne (START før klokka er koblet, eller «Løp en løype» i menyen), velger løype på klokka (og klasse, når løypa har flere klasser i løypefila) og løper. I stedet for å taste koden med knappene kan løperen skrive den under «Løpskode» i innstillingene til O-løyper i Connect IQ-appen på telefonen: klokka kobler seg da til løpet neste gang appen er åpen, én gang per kode. Et løp tar imot høyst 500 klokker; deretter sier klokka at løpet er fullt. Aktiviteten på klokka går fra løypa er valgt (klokka sier fra når den starter), men tidtakingen i løypa starter når de løper ut av starttrekanten, og stopper når de kommer i mål. Klokka stempler posten når GPS-en er innenfor radiusen du valgte, i rekkefølgen løypa har, og sender tidene underveis. Vil ikke GPS-en, trykker løperen LAP og så START for å stemple for hånd. Etter en stempling viser klokka avstanden og retningen til der posten står i løypa (innenfor radiusen, og et halvt minutt etter stempling for hånd), så løperen ser om løypa eller kartet er litt forskjøvet. Langt trykk på START setter aktiviteten på pause; tidtakingen i løypa går uansett. I mål viser START strekktidene. Når klokka har kontakt med telefonen og sporet er sendt, regner serveren dem om fra sporet: hver post teller der løperen var nærmest den, midt i ringen, ikke der klokka kom innenfor radiusen (en post stemplet for hånd står), og ved hvert strekk står hvor langt bak den beste løperen var og plassen på strekket. Taster løperen den samme koden igjen, står «Strekktider» fra forrige gang i løpemenyen (langt trykk på OPP). Stempler løperen med brikke og bare vil ha sporet med, slår hen av «Pip ved poster» i løpemenyen på klokka (langt trykk på OPP): da stempler klokka postene og mål uten å dirre eller pipe. Lar du løperne få hjelp, har menyen på klokka «Vis vei» (pil og avstand) og kartet, og strekkene der de ble brukt, merkes med † i resultatene. Ingen trenger å logge inn: navnet, klubben og Eventor-ID-en står i innstillingene til O-løyper i Connect IQ-appen på telefonen, og alle er valgfrie. Navnet er det samme der og under «Navnet ditt» på klokka: endres det ett sted, gjelder det begge. Klubben står ved navnet i resultatene. Resultatene og strekktidene står fordelt på klasser i dialogen, og på resultatsida /lop/<koden>, som løperne når med den samme koden. Der har hver klasse en oppsummering (antall løpere, vinneren med tid per kilometer og idealtiden, de beste strekkene lagt sammen) og to visninger: «Strekktider», der hver rute viser strekktiden og sammenlagttiden med plassen på hver, farget etter hvor mye løperen tapte mot den beste på strekket, med anslåtte bom merket med rødt og summert i «Bom»; og «Tidstap», en graf over hvor langt bak idealløperen hver løper var ved hver post. På telefon står bare den smale navnekolonna fast mens tida og strekkene rulles sidelengs; fornavn, etternavn og klubb står på hver sin linje, kortet inn så alle radene er like høye, og farten og «Bom» står bare på bred skjerm. Klokka tar også opp hele sporet, uten telefon, og sender det når den har forbindelse igjen, også etter at appen er lukket. Sporene står under «Spor fra løpet» i «Loggspor», der de kan spilles av. Når løypa er valgt, spør klokka om løpet skal sendes hit (som «Offentlig» når løpet er offentlig, ellers «Del med klubben») eller holdes privat på klokka. Privat stempler klokka postene som ellers, men verken tidene eller sporet sendes: løperen kommer ikke i resultatlista, og sporet blir ikke med i avspillingen. På resultatsida kan et spor (GPX eller FIT) lastes opp for seg selv eller for en annen løper, med fornavn og etternavn hver for seg (eller valgt blant klubbens medlemmer fra Eventor), og løperen kommer i resultatlista med merket «fil». «Hvem kan laste opp spor» velger hvem som får: de som er logget inn i klubben (standard), også alle med Eventor-bruker fra andre klubber, eller alle med koden. «Resultatene og sporene er offentlige» (av for et nytt løp) gjør løpet synlig for alle i løpsarkivet på /lop og på resultatsida; slått av ser bare de som er logget inn, det. «Kartet og sporene kan ses fra» velger når resultatsida får «Se sporene», som viser løypene og spiller av sporene for alle med koden; før det viser den bare resultatlista. «Brikketider fra Eventor» under løpet i dialogen henter resultatlista med strekktidene fra stevnet: lim inn lenka til løpet i Eventor. Løperne som stemplet med brikke, kommer i resultatlista med merket «brikke», og en løper som også har et spor (fra klokka eller lastet opp på resultatsida), står én gang, med navnet og brikketidene fra Eventor, og spilles av med dem. Sporet kjennes igjen på Eventor-ID-en når løperen har skrevet den i klokkeinnstillingene (sikrest, også når flere heter det samme), så på navnet (med klubben når flere i løypa har samme navn), eller på at det var ved de samme postene til samme tid som brikka, så en klokke som bare heter «Løper», finner også fram. «Hent på nytt» henter lista igjen når resultatene er rettet.',
+          'Under «Løp med klokka» i menyen bak navnet på løpet lager du et løp av løypene du krysser av, og får en kode på seks sifre. Løperne taster koden i klokkeappen O-løyper, eller «O-løyper løper» på eldre klokker med lite minne (START før klokka er koblet, eller «Løp en løype» i menyen), velger løype på klokka (og klasse, når løypa har flere klasser i løypefila) og løper. I stedet for å taste koden med knappene kan løperen skrive den under «Løpskode» i innstillingene til O-løyper i Connect IQ-appen på telefonen: klokka kobler seg da til løpet neste gang appen er åpen, én gang per kode. Et løp tar imot høyst 500 klokker; deretter sier klokka at løpet er fullt. Aktiviteten på klokka går fra løypa er valgt (klokka sier fra når den starter), men tidtakingen i løypa starter når de løper ut av starttrekanten, og stopper når de kommer i mål. Klokka stempler posten når GPS-en er innenfor radiusen du valgte, i rekkefølgen løypa har, og sender tidene underveis. Vil ikke GPS-en, trykker løperen LAP og så START for å stemple for hånd. Etter en stempling viser klokka avstanden og retningen til der posten står i løypa (innenfor radiusen, og et halvt minutt etter stempling for hånd), så løperen ser om løypa eller kartet er litt forskjøvet. Vil løperen ta postene i en annen rekkefølge, eller hoppe over noen, velger hen «Fri rekkefølge» i løpemenyen (langt trykk på OPP): da stempler klokka den posten hen er ved, til hen velger «Følg rekkefølgen». Resultatet kommer med uten plass når rekkefølgen er en annen enn løypas. Øverst på skjermen viser et lite ikon om telefonen er tilkoblet (en strek over når den ikke er det), og grønt med bølger når løpet følges direkte. Uten telefon virker alt som ellers. Langt trykk på START setter aktiviteten på pause; tidtakingen i løypa går uansett. I mål viser START strekktidene. Når klokka har kontakt med telefonen og sporet er sendt, regner serveren dem om fra sporet: hver post teller der løperen var nærmest den, midt i ringen, ikke der klokka kom innenfor radiusen (en post stemplet for hånd står), og ved hvert strekk står hvor langt bak den beste løperen var og plassen på strekket. Taster løperen den samme koden igjen, står «Strekktider» fra forrige gang i løpemenyen (langt trykk på OPP). Stempler løperen med brikke og bare vil ha sporet med, slår hen av «Pip ved poster» i løpemenyen på klokka (langt trykk på OPP): da stempler klokka postene og mål uten å dirre eller pipe. Lar du løperne få hjelp, har menyen på klokka «Vis vei» (pil og avstand) og kartet, som klokka lagrer før start («Kartet er klart» på løpeskjermen), og strekkene der de ble brukt, merkes med † i resultatene. Ingen trenger å logge inn: navnet, klubben og Eventor-ID-en står i innstillingene til O-løyper i Connect IQ-appen på telefonen, og alle er valgfrie. Navnet er det samme der og under «Navnet ditt» på klokka: endres det ett sted, gjelder det begge. Klubben står ved navnet i resultatene. Resultatene og strekktidene står fordelt på klasser i dialogen, og på resultatsida /lop/<koden>, som løperne når med den samme koden. Der har hver klasse en oppsummering (antall løpere, vinneren med tid per kilometer og idealtiden, de beste strekkene lagt sammen) og to visninger: «Strekktider», der hver rute viser strekktiden og sammenlagttiden med plassen på hver, farget etter hvor mye løperen tapte mot den beste på strekket, med anslåtte bom merket med rødt og summert i «Bom»; og «Tidstap», en graf over hvor langt bak idealløperen hver løper var ved hver post. På telefon står bare den smale navnekolonna fast mens tida og strekkene rulles sidelengs; fornavn, etternavn og klubb står på hver sin linje, kortet inn så alle radene er like høye, og farten og «Bom» står bare på bred skjerm. Klokka tar også opp hele sporet, uten telefon, og sender det når den har forbindelse igjen, også etter at appen er lukket. Sporene står under «Spor fra løpet» i «Loggspor», der de kan spilles av. Når løypa er valgt, spør klokka om løpet skal sendes hit (som «Offentlig» når løpet er offentlig, ellers «Del med klubben») eller holdes privat på klokka. Privat stempler klokka postene som ellers, men verken tidene eller sporet sendes: løperen kommer ikke i resultatlista, og sporet blir ikke med i avspillingen. På resultatsida kan et spor (GPX eller FIT) lastes opp for seg selv eller for en annen løper, med fornavn og etternavn hver for seg (eller valgt blant klubbens medlemmer fra Eventor), og løperen kommer i resultatlista med merket «fil». «Hvem kan laste opp spor» velger hvem som får: de som er logget inn i klubben (standard), også alle med Eventor-bruker fra andre klubber, eller alle med koden. «Resultatene og sporene er offentlige» (av for et nytt løp) gjør resultatsida synlig for alle med koden, og løpet synlig for alle i løpsarkivet på /lop fra kartet og sporene kan ses (før det står det der bare for dem som er logget inn, siden koden gir postene); slått av ser bare de som er logget inn, det. «Kartet og sporene kan ses fra» velger når resultatsida får «Se sporene», som viser løypene og spiller av sporene for alle med koden; før det viser den bare resultatlista. «Brikketider fra Eventor» under løpet i dialogen henter resultatlista med strekktidene fra stevnet: lim inn lenka til løpet i Eventor. Løperne som stemplet med brikke, kommer i resultatlista med merket «brikke», og en løper som også har et spor (fra klokka eller lastet opp på resultatsida), står én gang, med navnet og brikketidene fra Eventor, og spilles av med dem. Sporet kjennes igjen på Eventor-ID-en når løperen har skrevet den i klokkeinnstillingene (sikrest, også når flere heter det samme), så på navnet (med klubben når flere i løypa har samme navn), eller på at det var ved de samme postene til samme tid som brikka, så en klokke som bare heter «Løper», finner også fram. «Hent på nytt» henter lista igjen når resultatene er rettet.',
       },
       {
         tittel: 'Brikketider fra arrangørsystemet',
@@ -280,7 +316,7 @@ export const VEILEDNINGER: Veiledning[] = [
       {
         tittel: 'Kartmenyen',
         tekst:
-          'Trykk en gang til på Kart-fanen (på telefon: menytegnet først i verktøyraden) for kartmenyen: kartfil og kartversjoner, sammenligning av kart, kalibrering, kartopplysninger, arbeidsområde og endringer til karttegneren.',
+          'Trykk en gang til på Kart-fanen (også på telefon) for kartmenyen: kartfil og kartversjoner, sammenligning av kart, kalibrering, kartopplysninger, arbeidsområde og endringer til karttegneren.',
         mål: MÅL.fane('kart'),
       },
       {
@@ -362,7 +398,7 @@ export const VEILEDNINGER: Veiledning[] = [
       {
         tittel: 'Sett ut poster',
         tekst:
-          'Velg postverktøyet og trykk i kartet. Med en løype valgt havner den nye posten i løypa, i rekkefølge. Start og mål har egne verktøy. Hold pekeren over verktøyene for hurtigtastene, eller trykk «?».',
+          'Velg postverktøyet og trykk i kartet. Med en løype valgt havner den nye posten i løypa, i rekkefølge. Start og mål har egne verktøy. Hold pekeren over verktøyene for hurtigtastene, eller trykk «?». På telefon står Velg og Post i kartet, og resten bak knappen under dem.',
         mål: MÅL.verktøy,
       },
       {
@@ -373,7 +409,7 @@ export const VEILEDNINGER: Veiledning[] = [
       {
         tittel: 'Løypeskjemaet',
         tekst:
-          'Sidepanelet viser den valgte posten eller løypa: kode, postbeskrivelse, lengde, stigning og målestokk. Postbeskrivelsen settes med de vanlige IOF-symbolene.',
+          'Sidepanelet viser postene i løypa, med navnet, lengden og dragene øverst. «Innstillinger» har det du setter sjelden: navn, løypetype, klasser, stigning, nummerering og målestokk. En ny løype åpner med dem framme, og de lukkes når den første posten er satt. Velger du en post, kommer kode, postbeskrivelse og valg for den under lista, som står i ro.',
         mål: MÅL.sidespalte,
       },
       {
@@ -389,7 +425,7 @@ export const VEILEDNINGER: Veiledning[] = [
       {
         tittel: 'Gafling, sommerfugl og diamant',
         tekst:
-          'Velg løypa øverst (ikke «Alle poster»), og sett ut posten gaflingen skal gå fra og posten der greinene møtes igjen. Gaflingstegnet på raden i postlista lager en gafling med to greiner fra posten (eller starten) til neste post. Postlista blir da et tre nedover: postene alle løper, står i stammen, og under posten gaflingen går fra, står greinene A, B … innrykket, hver i sin farge, til «Greinene møtes på …». Merket «Neste post kommer her» viser alltid hvor posten du setter ut i kartet, havner — i en grein, eller felles for alle variantene — og meldingen over kartet sier det samme. Trykk på en plass i treet («Tom — sett ut poster her», «Post i grein A», eller mellom to rader) for å flytte merket dit; postverktøyet velges, og de stiplede strekkene i kartet viser posten før og posten etter. Postene kommer så etter hverandre i den greina. Uten at du har pekt ut noe, går en ny post inn foran målet, felles for alle. «Ta ut» på raden tar posten ut på den plassen, og gaflingstegnet gafler videre inne i en grein. «+ Grein» i hodet på gaflingen legger til en til (opptil fire), og «Fjern» tar gaflingen bort. Sommerfugl og diamant lager du fra panelet for posten: «+ Sommerfugl (2 sløyfer)», der løperne kommer tilbake til den samme posten. Har du alt lagt ut sløyfene i én løype, med posten flere ganger (36–37–52–36–53–54–36), foreslår panelet for posten «Lag sommerfugl av sløyfene», som gjør dem om til en sommerfugl med de samme postene. Den andre veien er «+ Diamant» fra posten til neste post — velg posten løperne tar på vei tilbake (X) og posten på den andre veien (Y), og appen lager to varianter med de samme strekkene, som 31–32–33–31–34–32 og 31–34–32–33–31–32. Mange gaflinger gir fort hundrevis av varianter: «Høyst antall varianter» under «Varianter» setter et tak, og appen velger da ut variantene så greinene kommer med like ofte; utskriften, stafettfordelingen og eksporten bruker bare dem. «Stafett» fordeler variantene på lag og etapper. Postbeskrivelsen viser ikke variantkoden: i Utskrift setter «Variantkode på arket …» den ut som en egen tekst der du vil ha den ($(Variation) i en tekst gjør det samme).',
+          'Velg løypa øverst (ikke «Alle poster»), sett «Løypetype» under «Innstillinger» i panelet til «Gaflet», og sett ut posten gaflingen skal gå fra og posten der greinene møtes igjen. Gaflingstegnet på raden i postlista lager en gafling med to greiner fra posten (eller starten) til neste post. Postlista blir da et tre nedover: postene alle løper, står i stammen, og under posten gaflingen går fra, står greinene A, B … innrykket, hver i sin farge, til «Greinene møtes på …». Numrene foran postene er de samme som på kartet: «6/7» er en post som er nummer 6 i én variant og 7 i en annen. Merket «Neste post kommer her» viser alltid hvor posten du setter ut i kartet, havner — i en grein, eller felles for alle variantene — og meldingen over kartet sier det samme. Trykk på en plass i treet («Tom — sett ut poster her», «Post i grein A», eller mellom to rader) for å flytte merket dit; postverktøyet velges, og de stiplede strekkene i kartet viser posten før og posten etter. Postene kommer så etter hverandre i den greina. Uten at du har pekt ut noe, går en ny post inn foran målet, felles for alle. «Ta ut» på raden tar posten ut på den plassen, og gaflingstegnet gafler videre inne i en grein. «+ Grein» i hodet på gaflingen legger til en til (opptil fire), og «Fjern» tar gaflingen bort. Sommerfugl og diamant lager du fra panelet for posten: «+ Sommerfugl», der løperne kommer tilbake til den samme posten. Har du alt lagt ut sløyfene i én løype, med posten flere ganger (36–37–52–36–53–54–36), foreslår panelet for posten «Lag sommerfugl av sløyfene», som gjør dem om til en sommerfugl med de samme postene. Den andre veien er «+ Diamant» fra posten til neste post — velg posten løperne tar på vei tilbake (X) og posten på den andre veien (Y), og appen lager to varianter med de samme strekkene, som 31–32–33–31–34–32 og 31–34–32–33–31–32. Mange gaflinger gir fort hundrevis av varianter: «Høyst antall varianter» under «Innstillinger» setter et tak, og appen velger da ut variantene så greinene kommer med like ofte; utskriften, stafettfordelingen og eksporten bruker bare dem. «Stafett» fordeler variantene på lag og etapper. Postbeskrivelsen viser ikke variantkoden: i Utskrift setter «Variantkode på arket …» den ut som en egen tekst der du vil ha den ($(Variation) i en tekst gjør det samme).',
       },
       {
         tittel: 'Kutting',
@@ -399,17 +435,17 @@ export const VEILEDNINGER: Veiledning[] = [
       {
         tittel: 'Klype-O',
         tekst:
-          'I klype-O henger det klesklyper på noen av postene. Er det en klype igjen når løperen kommer, tar hen den med seg og løper innom en ekstrapost før neste post; er det tomt, løper hen rett videre. Flest klyper i mål vinner, og ved likt antall den som kom først. Velg løypa og verktøyet «Klype-O» (E) under «Strekk og klipp»: trykk på posten klypene skal henge på, og så der ekstraposten skal stå — eller på en post som finnes utenfor løypa. Strekkene til og fra ekstraposten er stiplede på kartet og på arket, og ekstraposten har ikke nummer, så den ikke forveksles med postene alle skal ta. Den får sin egen rad med kode i postbeskrivelsen, rett under posten med klyper. Vanlig er korte strekk, en ekstrapost på hvert strekk som gir 20–50 sekunder omvei, felles start, og klyper til mellom en firedel og alle av løperne på hver post. Lengden og numrene i løypa er som uten klyper. I panelet for posten skriver du hvor mange klyper som skal henge der, ser hvor mye lenger ekstraposten gjør løypa, og kan bytte den eller ta den bort. Knekk og klipp virker på strekkene til ekstraposten som på andre strekk. I Poster settes ekstraposten ut som de andre, og panelet sier hvor mange klyper som skal henges ut. Purple Pen viser ekstraposten, men ikke strekkene til den, og appen teller ikke klypene i resultatene.',
+          'I klype-O henger det klesklyper på noen av postene. Er det en klype igjen når løperen kommer, tar hen den med seg og løper innom en ekstrapost før neste post; er det tomt, løper hen rett videre. Flest klyper i mål vinner, og ved likt antall den som kom først. Velg løypa, sett «Løypetype» under «Innstillinger» til «Klype-O», og velg verktøyet «Klype-O» (E), som da står under «Strekk og klipp»: trykk på posten klypene skal henge på, og så der ekstraposten skal stå — eller på en post som finnes utenfor løypa. Strekkene til og fra ekstraposten er stiplede på kartet og på arket, og ekstraposten har ikke nummer, så den ikke forveksles med postene alle skal ta. Den får sin egen rad med kode i postbeskrivelsen, rett under posten med klyper. Vanlig er korte strekk, en ekstrapost på hvert strekk som gir 20–50 sekunder omvei, felles start, og klyper til mellom en firedel og alle av løperne på hver post. Lengden og numrene i løypa er som uten klyper. I panelet for posten skriver du hvor mange klyper som skal henge der, ser hvor mye lenger ekstraposten gjør løypa, og kan bytte den eller ta den bort. Knekk og klipp virker på strekkene til ekstraposten som på andre strekk. I Poster settes ekstraposten ut som de andre, og panelet sier hvor mange klyper som skal henges ut. Purple Pen viser ekstraposten, men ikke strekkene til den, og appen teller ikke klypene i resultatene.',
       },
       {
         tittel: 'Tsjekkisk stafett',
         tekst:
-          'To løpere på hvert lag følger en sti med vekslingspunkter. Den ene løper en sløyfe i terrenget mens den andre jogger stien til neste vekslingspunkt, og der bytter de. Ved det siste snur de, og tilbake tar hver av dem sløyfene den andre hadde fram, så begge løper alt. Legg først én vanlig løype gjennom det hele, «grunnløypa»: start, postene i den første sløyfa, en post på stien der de skal veksle, postene i neste sløyfe, og så videre til målet. Trykk «Tsjekkisk stafett …» i panelet for løypa og kryss av postene som er vekslingspunkter (poster på en sti er foreslått, og «Merk hver 4. post» gjør det etter antallet). Appen lager Lang 1, Lang 2, Kort 1 og Kort 2 — de korte uten postene du tar ut under «Med i kort» — med transporten mellom sløyfene merket langs stien i kartet. Tabellen viser lengden for hver løper og hver sløyfe. Endrer du grunnløypa, sier panelet fra, og «Oppdater løypene» bygger de samme løypene på nytt; knekk du har lagt på transporten, står. Skriv ut løypene løperne skal ha, ikke grunnløypa. De kan ikke brukes i «Løp med klokka», som bare har én start og ett mål.',
+          'To løpere på hvert lag følger en sti med vekslingspunkter. Den ene løper en sløyfe i terrenget mens den andre jogger stien til neste vekslingspunkt, og der bytter de. Ved det siste snur de, og tilbake tar hver av dem sløyfene den andre hadde fram, så begge løper alt. Legg først én vanlig løype gjennom det hele, «grunnløypa»: start, postene i den første sløyfa, en post på stien der de skal veksle, postene i neste sløyfe, og så videre til målet. Sett «Løypetype» under «Innstillinger» til «Tsjekkisk stafett», trykk «Tsjekkisk stafett …» i panelet for løypa og kryss av postene som er vekslingspunkter (poster på en sti er foreslått, og «Merk hver 4. post» gjør det etter antallet). Appen lager Lang 1, Lang 2, Kort 1 og Kort 2 — de korte uten postene du tar ut under «Med i kort» — med transporten mellom sløyfene merket langs stien i kartet. Tabellen viser lengden for hver løper og hver sløyfe. Endrer du grunnløypa, sier panelet fra, og «Oppdater løypene» bygger de samme løypene på nytt; knekk du har lagt på transporten, står. Skriv ut løypene løperne skal ha, ikke grunnløypa. De kan ikke brukes i «Løp med klokka», som bare har én start og ett mål.',
       },
       {
         tittel: 'Angre',
         tekst:
-          'Alt du gjør, er et utkast som lagres for hvert grep, og kan angres (Ctrl/Cmd+Z). «Forkast utkastet» går tilbake til versjonen som gjelder.',
+          'Alt du gjør, er et utkast som lagres for hvert grep, og kan angres (Ctrl/Cmd+Z). «Forkast utkastet» nederst i sidepanelet går tilbake til versjonen som gjelder. På telefon står «Forkast» ved siden av «Lagre som versjon …» i kortet over fanen.',
       },
     ],
   },
@@ -617,7 +653,7 @@ export const VEILEDNINGER: Veiledning[] = [
       {
         tittel: 'Lista',
         tekst:
-          'Lista viser postene med status, og hvem som har dem. På telefon bytter du mellom kart og liste øverst.',
+          'Lista viser postene med status, og hvem som har dem. På telefon åpner listeknappen i kartet den, og «Kart» tar deg tilbake.',
         mål: MÅL.postliste,
       },
       {
@@ -654,7 +690,7 @@ export const VEILEDNINGER: Veiledning[] = [
       {
         tittel: 'Kommentarer i kartet',
         tekst:
-          'Med kommentarknappen i kartet setter du en lapp der du trykker: «Stien er gjengrodd», «Bytt til post 54». Pila ved siden av tegner en pil med kommentar, og linjalen måler avstand. Slå på «Gjelder kartet» ved navnet under teksten, så følger lappen med til karttegneren. Svaret skrives i feltet nederst, med pila for å sende og kamera og mikrofon ved siden av; «Svar og løs» sender svaret og løser kommentaren. Endre, flytt og slett ligger bak «⋯» øverst, og postnummeret øverst åpner posten.',
+          'Med kommentarknappen i kartet setter du en lapp der du trykker: «Stien er gjengrodd», «Bytt til post 54». Pila ved siden av tegner en pil med kommentar, og linjalen måler avstand (på telefon velger du «Pil» i linja som kommer fram, og «Mål avstand» ligger i kortet over fanen Poster). Slå på «Gjelder kartet» ved navnet under teksten, så følger lappen med til karttegneren. Svaret skrives i feltet nederst, med pila for å sende og kamera og mikrofon ved siden av; «Svar og løs» sender svaret og løser kommentaren. Endre, flytt og slett ligger bak «⋯» øverst, og postnummeret øverst åpner posten.',
         mål: '[aria-label="Sett en kommentar"]',
       },
       {
@@ -694,7 +730,7 @@ export const VEILEDNINGER: Veiledning[] = [
       {
         tittel: 'Garmin-klokke',
         tekst:
-          'Klokkeappen heter O-løyper (O-Loyper på klokker som ikke er satt til norsk). Kobler du klokka til arrangementet, viser den vei til postene og kan krysse dem av. Den kan også få o-kartet på kartskjermene sine. Arrangementet må være delt og kartet kalibrert først. Ber klokka om serveradressen, står den under koden i «Garmin-klokke», og skrives under «Serveradresse» i innstillingene til O-løyper i Connect IQ-appen på telefonen. Eldre klokker med lite minne (fēnix 5 og 6 uten Pro, Forerunner 55, 245, 645 og 935, Instinct E og 3 Solar, Venu Sq og vívoactive 3) har ikke plass til hele appen. De har to mindre apper, som ikke ligger i Connect IQ-butikken og legges over på klokka med kabel: «O-løyper arrangør» til postene og «O-løyper løper» til klokkeløp. Klokker som kan dreie kartet (fēnix 7 og nyere, epix og Forerunner 165, 255, 265, 955, 965, 970) får hele o-kartet rundt postene som kartskjerm: telefonen tegner det i små fliser, og klokka henter dem der du er, med kursen opp, så lenge den har kontakt med telefonen. I et klokkeløp er det det samme kartet, med løypa tegnet inn, under «Kart» i løpemenyen.',
+          'Klokkeappen heter O-løyper (O-Loyper på klokker som ikke er satt til norsk). Kobler du klokka til arrangementet, viser den vei til postene og kan krysse dem av. Den kan også få o-kartet på kartskjermene sine. Arrangementet må være delt og kartet kalibrert først. Ber klokka om serveradressen, står den under koden i «Garmin-klokke», og skrives under «Serveradresse» i innstillingene til O-løyper i Connect IQ-appen på telefonen. Eldre klokker med lite minne (fēnix 5 og 6 uten Pro, Forerunner 55, 245, 645 og 935, Instinct E og 3 Solar, Venu Sq og vívoactive 3) har ikke plass til hele appen. De har to mindre apper, som ikke ligger i Connect IQ-butikken og legges over på klokka med kabel: «O-løyper arrangør» til postene og «O-løyper løper» til klokkeløp. Klokker som kan dreie kartet (fēnix 7 og nyere, epix og Forerunner 165, 255, 265, 955, 965, 970) får hele o-kartet rundt postene som kartskjerm: telefonen tegner det i små fliser, og klokka henter dem der du er, med kursen opp, så lenge den har kontakt med telefonen. I et klokkeløp er det det samme kartet, med løypa tegnet inn, under «Kart» i løpemenyen. Der har også fēnix 5X, 5 Plus og 6 Pro, Forerunner 745 og 945 og andre klokker som ikke kan dreie kartet, det, med kartets opp øverst. Kartet langs løypa lagres på klokka før start, så det virker uten telefonen.',
       },
     ],
   },
@@ -937,6 +973,11 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
           'På en telefon eller et nettbrett står «Legg … på telefonen» øverst på startsida til appen er installert. Trykk «Installer» (Android), eller trykk på Del-knappen i Safari og velg «Legg til på Hjem-skjerm» (iPhone og iPad). Da åpnes appen fra hjemskjermen i fullskjerm og virker uten dekning, og nettleseren rydder ikke bort kartene og løpene den har lagret. «Ikke nå» skjuler forslaget i 30 dager. Uten forslaget: i Chrome på Android ligger «Installer app» eller «Legg til på startskjermen» i menyen bak de tre prikkene.',
       },
       {
+        hva: 'Få en ny versjon av appen',
+        hvordan:
+          'Appen ser etter en ny versjon når du åpner den, og tar den i bruk før den viser noe («Henter ny versjon …»). Kommer det en mens du holder på, hentes den i bakgrunnen og venter til neste gang du åpner appen, så den ikke avbryter deg. Vil du ha den nå, trykker du «Se etter ny versjon» nederst på startsida.',
+      },
+      {
         hva: 'Endre navnet ditt',
         hvordan:
           'Trykk på navnet ditt øverst på sida. Navnet står på det du krysser av og skriver. Er du logget inn, kommer navnet fra innloggingen (Eventor eller brukeren din), og trykket åpner «Innlogging».',
@@ -990,6 +1031,11 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       'Bakgrunnskartet: gjør det klart for løypene, og rett småfeil i OCAD-kartet som du kan sende til karttegneren.',
     kan: [
       {
+        hva: 'Forkaste endringene siden siste versjon',
+        hvordan:
+          'På telefon: trykk på fanen Kart en gang til, og «Forkast» ved siden av «Lag kartversjon». På bred skjerm: «Forkast» i verktøyraden. Appen spør først, og det kan ikke angres. Skal du tilbake til en eldre versjon, velger du «Kartfil og kartversjoner» i kartmenyen og «Ta i bruk» ved den.',
+      },
+      {
         hva: 'Se om andre endrer det samme',
         hvordan:
           'Tegnet med tallet ved navnet på løpet viser hvem andre som er inne, og om noen har ulagrede endringer i kartet. Holder noen på med det samme som deg, står en beskjed over kartet — snakk sammen før dere lager hver deres versjon, for den enes endringer kommer ikke med i den andres.',
@@ -1002,7 +1048,7 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       {
         hva: 'Kalibrere, fylle inn kartopplysninger og avgrense arbeidsområdet',
         hvordan:
-          'Trykk en gang til på Kart-fanen (på telefon: menytegnet først i verktøyraden) for kartmenyen.',
+          'Trykk en gang til på Kart-fanen (også på telefon) for kartmenyen.',
       },
       {
         hva: 'Skrive inn hvem som har konstruert, synfart, rentegnet og revidert kartet',
@@ -1017,7 +1063,7 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       {
         hva: 'Rette i kartet',
         hvordan:
-          'Velg et verktøy langs kanten, eller et symbol i sidepanelet, og tegn i kartet. Hold pekeren over et verktøy for hva det gjør, og trykk «?» på tastaturet for alle hurtigtastene.',
+          'Velg et verktøy langs kanten, eller et symbol i sidepanelet, og tegn i kartet. På telefon: trykk «Tegn» i kartet og velg symbolet, og trykk på symbolet øverst for å bytte det. Hold pekeren over et verktøy for hva det gjør, og trykk «?» på tastaturet for alle hurtigtastene.',
       },
       {
         hva: 'Se kommentarene som gjelder kartet',
@@ -1080,6 +1126,11 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
     ingress: 'Løypeleggingen: poster, rekkefølge, strekk, terrengpåtrykk, klasser og kvalitetskontroll.',
     kan: [
       {
+        hva: 'Forkaste endringene siden siste versjon',
+        hvordan:
+          'På telefon: trykk på fanen Løyper en gang til, og «Forkast» ved siden av «Lagre som versjon …». På bred skjerm: «Forkast utkastet» nederst i sidepanelet. Appen spør først, og det kan ikke angres. Skal du tilbake til en eldre versjon, velger du «Versjoner» og «Ta i bruk» ved den.',
+      },
+      {
         hva: 'Se om andre endrer det samme',
         hvordan:
           'Tegnet med tallet ved navnet på løpet viser hvem andre som er inne, og om noen har ulagrede endringer i løypene. Holder noen på med det samme som deg, står en beskjed over kartet — snakk sammen før dere lager hver deres versjon, for den enes endringer kommer ikke med i den andres.',
@@ -1099,9 +1150,29 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
           'Velg verktøyet langs kanten (eller høyreklikk i kartet) og trykk der posten skal stå. Statuslinja viser strekklengde og retning mens du peker eller drar.',
       },
       {
+        hva: 'Velge hva slags løype det er',
+        hvordan:
+          '«Innstillinger» øverst i panelet for løypa, så «Løypetype»: vanlig, gaflet, intervaller, klype-O, tsjekkisk stafett eller poengløype. Panelet for posten viser bare det som hører til typen. Skal kartet byttes eller vendes underveis, krysser du av «Kartbytte eller kartvending underveis», og velger «Kartbytte» eller «Kartvending» på posten der det skjer.',
+      },
+      {
+        hva: 'Endre navnet, klassene, stigningen, nummereringen eller målestokken til en løype',
+        hvordan:
+          '«Innstillinger» øverst i panelet for løypa. Et nytt trykk lukker dem, så postlista får plassen. En rød prikk på knappen sier at klassene ikke stemmer med klasseplanen.',
+      },
+      {
+        hva: 'Ta bort et symbol i postbeskrivelsen',
+        hvordan:
+          'Trykk på krysset oppe i hjørnet av ruta i panelet for posten. Det tømmer bare den ruta, og virker også i Poster.',
+      },
+      {
+        hva: 'Sette en post inn i løypa en gang til, eller bytte den ut',
+        hvordan:
+          'Trykk på posten og «Flere valg» nederst i panelet: «Ta med en gang til …» og «Bytt ut …». Har du flyttet nummeret, står «Nummeret tilbake» der også.',
+      },
+      {
         hva: 'Lage en poengløype (poengorientering)',
         hvordan:
-          'Velg «Poengløype (Score-O)» under «Løypeart» i løypeskjemaet, og legg postene i løypa. Hver post får poengene sine under «Poeng i …» når den er valgt, eller alle på én gang med «Poeng etter koden»: «31 → 3 p» gir tierssifferet (31–39 gir 3 poeng), «31 → 30 p» det samme i tiere. Makstid og trekk for å komme for sent settes når løpet lages i «Løp med klokka».',
+          'Velg «Poengløype (Score-O)» som «Løypetype» under «Innstillinger» i panelet for løypa, og legg postene i løypa. Hver post får poengene sine under «Poeng i …» når den er valgt, eller alle på én gang med «Poeng etter koden»: «31 → 3 p» gir tierssifferet (31–39 gir 3 poeng), «31 → 30 p» det samme i tiere. Makstid og trekk for å komme for sent settes når løpet lages i «Løp med klokka».',
       },
       {
         hva: 'Bruke kodene til enhetene klubben har',
@@ -1141,12 +1212,12 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       {
         hva: 'Gafle en løype, eller lage en sommerfugl eller diamant',
         hvordan:
-          'Gaflingstegnet på raden i postlista gafler fra posten (eller starten) til neste post. Lista blir et tre: greinene står innrykket under posten, og merket «Neste post kommer her» viser hvor neste post havner. Trykk på en plass i treet for å flytte merket, og sett ut postene i kartet. «+ Grein» og «Fjern» står i hodet på gaflingen. Sommerfugl og diamant: trykk på posten gaflingen går fra, og velg «+ Sommerfugl (2 sløyfer)» eller «+ Diamant» i panelet. Står posten flere ganger på rad med sløyfer imellom, foreslår panelet «Lag sommerfugl av sløyfene». I «Alle poster» står ikke valget.',
+          'Sett «Løypetype» under «Innstillinger» i panelet for løypa til «Gaflet» (eller «Intervaller», når dragene skal gafles). Gaflingstegnet på raden i postlista gafler da fra posten (eller starten) til neste post. Lista blir et tre: greinene står innrykket under posten, med de samme numrene som på kartet («6/7» når variantene har ulikt), og merket «Neste post kommer her» viser hvor neste post havner. Trykk på en plass i treet for å flytte merket, og sett ut postene i kartet. Med mus kan du også dra en post i treet fram og tilbake, inn i en grein eller ut av den; bare posten en gafling går fra, må stå. «+ Grein» og «Fjern» står i hodet på gaflingen. Sommerfugl og diamant: trykk på posten gaflingen går fra, og velg «+ Sommerfugl» eller «+ Diamant» i panelet. Står posten flere ganger på rad med sløyfer imellom, foreslår panelet «Lag sommerfugl av sløyfene». I «Alle poster» står ikke valget.',
       },
       {
         hva: 'Holde antall varianter nede i en løype med mange gaflinger',
         hvordan:
-          '«Høyst antall varianter» under «Varianter» i løypeskjemaet. Appen velger ut så mange, slik at greinene kommer med like ofte, og utskriften, stafettfordelingen og eksporten bruker bare dem. Tomt felt gir alle.',
+          '«Høyst antall varianter» under «Innstillinger» i panelet for løypa. Appen velger ut så mange, slik at greinene kommer med like ofte, og utskriften, stafettfordelingen og eksporten bruker bare dem. Tomt felt gir alle. Skal du bare skrive ut noen av dem, velger du dem under «Løyper» i Utskrift.',
       },
       {
         hva: 'Legge en kortere løype på samme kart (kutting)',
@@ -1156,17 +1227,22 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       {
         hva: 'Lage en klype-O: ekstrapost for den som tar en klype',
         hvordan:
-          'Velg løypa og «Klype-O» (E) under «Strekk og klipp». Trykk på posten klypene skal henge på, og så der ekstraposten skal stå. Strekkene til den blir stiplede, og den får ikke nummer. «+ Ekstrapost for klyper …» i panelet for posten gjør det samme, og der skriver du antall klyper.',
+          'Velg løypa, og sett «Løypetype» under «Innstillinger» til «Klype-O». Da kommer verktøyet «Klype-O» (E) under «Strekk og klipp». Trykk på posten klypene skal henge på, og så der ekstraposten skal stå. Strekkene til den blir stiplede, og den får ikke nummer. «+ Ekstrapost for klyper …» i panelet for posten gjør det samme, og der skriver du antall klyper.',
       },
       {
         hva: 'Lage en intervalløype med flere drag på samme kart',
         hvordan:
-          'Legg én sammenhengende løype, og trykk «Intervaller …» i panelet for den. Kryss av postene der et drag slutter og det neste begynner, eller bruk «Merk hver … post». De får både postring og starttrekant, tabellen viser lengden på hvert drag, og du velger om postbeskrivelsen skal vise det som et kartbytte, som «Drag 2 · 1,2 km» eller ikke i det hele tatt. For én post velger du «Nytt drag» i panelet for posten.',
+          'Legg én sammenhengende løype, sett «Løypetype» under «Innstillinger» til «Intervaller», og trykk «Intervaller …» øverst i panelet for den (blyanten bak dragene når løypa alt har noen). Kryss av postene der et drag slutter og det neste begynner, eller bruk «Merk hver … post». De får både postring og starttrekant, tabellen viser lengden på hvert drag, og du velger om postbeskrivelsen skal vise det som et kartbytte, som «Drag 2 · 1,2 km» eller ikke i det hele tatt. For én post velger du «Nytt drag» i panelet for posten. Lengden på hvert drag står på rad over postlista mens du legger løypa, og draget du holder på med, står nederst i vinduet (på telefon ved navnet på løypa i kartet). Trykk på et drag for å se bare det i kartet.',
+      },
+      {
+        hva: 'Gafle dragene i en intervalløype',
+        hvordan:
+          'En løype med «Løypetype» satt til «Intervaller» kan gafles som en gaflet løype: med gaflingstegnet på raden i postlista, eller «+ Gafling», «+ Sommerfugl» og «+ Diamant» i panelet for posten. Trykk så «Intervaller …» og «Merk der greinene går ut og møtes», så begynner og slutter alle på dragene på de samme postene, men løper ulike greiner imellom. Tabellen viser hvor ulikt lange greinene gjør hvert drag («1,12–1,30 km»). «Nytt drag» på en post gjelder i alle variantene som har den. I en sommerfugl begynner et nytt drag hver gang løperen er innom midten.',
       },
       {
         hva: 'Lage en tsjekkisk stafett',
         hvordan:
-          'Legg én løype gjennom alle sløyfene, med en post på stien ved hvert vekslingspunkt. Velg løypa, trykk «Tsjekkisk stafett …» i panelet, kryss av vekslingspunktene, og «Lag fire løyper». Etter endringer i grunnløypa åpner du den igjen og trykker «Oppdater løypene».',
+          'Legg én løype gjennom alle sløyfene, med en post på stien ved hvert vekslingspunkt. Velg løypa, sett «Løypetype» under «Innstillinger» til «Tsjekkisk stafett», trykk «Tsjekkisk stafett …» i panelet, kryss av vekslingspunktene, og «Lag fire løyper». Etter endringer i grunnløypa åpner du den igjen og trykker «Oppdater løypene».',
       },
       {
         hva: 'Få helt rette linjer og strekk',
@@ -1176,7 +1252,7 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       {
         hva: 'Legge løypa på riktig nivå (N1, N2, C, B, A)',
         hvordan:
-          '«Løypenivåer» i verktøyraden (på smalere skjerm bak «⋯») viser hva som kjennetegner en god løype på hvert nivå, hva løperne skal kunne, og tips til løypeleggeren, med lenke til Norges Orienteringsforbund. Den åpner på nivået løypa du står i, er lagt for, når det kan leses av klasseplanen, navnet eller klassene (D/H 11-12 er C). Lenken står også i «Klasser».',
+          '«Løypenivåer» i verktøyraden (på smalere skjerm bak «⋯», på telefon i kortet over fanen) viser hva som kjennetegner en god løype på hvert nivå, hva løperne skal kunne, og tips til løypeleggeren, med lenke til Norges Orienteringsforbund. Den åpner på nivået løypa du står i, er lagt for, når det kan leses av klasseplanen, navnet eller klassene (D/H 11-12 er C). Lenken står også i «Klasser».',
       },
       {
         hva: 'Se hva som er endret mellom to løypeversjoner',
@@ -1186,7 +1262,7 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       {
         hva: 'Se hvor løperne eller postutsetterne faktisk gikk',
         hvordan:
-          '«Spor» i verktøyraden (på smalere skjerm bak «⋯») velger sporene som vises under løypa: loggsporene fra utsettingen og kontrollen, og sporene fra løpet (klokkeløp, GPX og FIT). Tallet på knappen er hvor mange som vises. Sporene vises bare i Løyper, ikke i Utskrift, og kartet må være georeferert.',
+          '«Spor» i verktøyraden (på smalere skjerm bak «⋯», på telefon i kortet over fanen) velger sporene som vises under løypa: loggsporene fra utsettingen og kontrollen, og sporene fra løpet (klokkeløp, GPX og FIT). Tallet på knappen er hvor mange som vises. Sporene vises bare i Løyper, ikke i Utskrift, og kartet må være georeferert.',
       },
       {
         hva: 'Legge løypa til et gammelt løp ut fra sporet ditt',
@@ -1229,9 +1305,14 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
           'Saksa, «Foreslå klipp», knekk og bue virker på strekkene som står i kartet: alle greinene når «alle varianter» er valgt, ellers varianten du har valgt. Et klipp i et strekk gjelder strekket i alle variantene som løper det. I Utskrift står oversikten med strekkene buet utenom andre poster, og klippet settes langs buen.',
       },
       {
+        hva: 'Velge hvilke gaflinger som skrives ut',
+        hvordan:
+          'En gaflet løype er én rad under «Løyper», med antallet varianter som er med («12 av 243 varianter»). Trykk på raden for å åpne den. «Alle» og «Ingen» tar alle eller ingen, og «Jevnt utvalg på …» velger så mange du skriver, slik at greinene kommer med like ofte; tallet som står der først, er nok til at alle greinene er med. Knappene med bokstaver («Etter 31: A B C») slår greinene av og på: slår du av B, forsvinner variantene som løper den. I en sommerfugl velger de sløyfa som løpes først. I rutenettet krysser du av variantene én og én, og et trykk på koden viser varianten; «Vis bare de … som er valgt» skjuler resten. Har løypa kartbytte, drag for seg eller utgaver, velger «Kart av hver variant» hvilke av dem som skal med, for alle variantene samlet. Valget huskes på enheten.',
+      },
+      {
         hva: 'Skrive ut ett kart med alle gaflingene',
         hvordan:
-          'En gaflet løype har raden «… – alle gaflinger» øverst blant variantene sine under «Løyper»: alle postene og strekkene i alle variantene på ett ark, til løypeleggeren og kontrolløren. Trykk på raden for å se arket, og kryss den av for å få den med i PDF-en («Alle løyper» tar den ikke med). Strekk som ville gått tvers gjennom ringen til en annen post, legges i en bue utenom, et strekk som løpes begge veier, bues til hver sin side, og krysninger kuttes. Strekk du selv har knekt i Løyper, står som du la dem. En pil midt på hvert strekk viser hvilken vei det løpes. Greinene i hver gafling har hver sin farge — rød, blå, oransje og grønn, de samme som i treet i postlista — på ringene og strekkene, og det alle løper, er lilla. Postene i en grein har ikke nummer på kartet, siden de har ulike nummer i variantene; postene alle løper, har nummeret sitt (som «5/8/11» for midtposten i en sommerfugl). Postbeskrivelsen på arket viser alle postene med nummer: greinene står etter hverandre under «Grein A», «Grein B» eller «Sløyfe C» i greinas farge, så «Alle variantene» der de møtes.',
+          'Åpne den gaflede løypa under «Løyper». Nederst står «… – alle gaflinger»: alle postene og strekkene i alle variantene på ett ark, til løypeleggeren og kontrolløren. Trykk på raden for å se arket, og kryss den av for å få den med i PDF-en («Alle løyper» tar den ikke med). Strekk som ville gått tvers gjennom ringen til en annen post, legges i en bue utenom, et strekk som løpes begge veier, bues til hver sin side, og krysninger kuttes. Strekk du selv har knekt i Løyper, står som du la dem. En pil midt på hvert strekk viser hvilken vei det løpes. Greinene i hver gafling har hver sin farge — rød, blå, oransje og grønn, de samme som i treet i postlista — på ringene og strekkene, og det alle løper, er lilla. Postene i en grein har ikke nummer på kartet, siden de har ulike nummer i variantene; postene alle løper, har nummeret sitt (som «5/8/11» for midtposten i en sommerfugl). Postbeskrivelsen på arket viser alle postene med nummer: greinene står etter hverandre under «Grein A», «Grein B» eller «Sløyfe C» i greinas farge, så «Alle variantene» der de møtes.',
       },
       {
         hva: 'Vise gaflingsvarianten på kartet',
@@ -1254,7 +1335,7 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       },
       {
         hva: 'Lage løse postbeskrivelser',
-        hvordan: '«⋯» i verktøyraden, så «Løse postbeskrivelser …».',
+        hvordan: '«⋯» i verktøyraden, så «Løse postbeskrivelser …». På telefon: trykk på Utskrift-fanen en gang til, så «Løse beskrivelser».',
       },
       {
         hva: 'Velge ark og målestokk',
@@ -1273,7 +1354,12 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       {
         hva: 'Skrive ut en intervalløype: alle dragene på ett kart, eller hvert drag for seg',
         hvordan:
-          'Til vanlig står hele løypa på ett kart. Velg «Hvert drag for seg» under løypelista for å få ett kart per drag — sammen med «Flere, i ruter» står dragene i hver sin rute på arket.',
+          'Til vanlig står hele løypa på ett kart. Velg «Hvert drag for seg» under løypelista for å få ett kart per drag — sammen med «Flere, i ruter» står dragene i hver sin rute på arket. Er løypa gaflet, gjelder valget hver variant, og «Kart av hver variant» under løypa velger hvilke av dragene som skal med.',
+      },
+      {
+        hva: 'Ha noen av dragene på den ene siden av arket, og resten på den andre',
+        hvordan:
+          'Velg «Dragene fordelt på sider» under løypelista, og kryss av siden hvert drag skal stå på, eller «Ikke med». Hver side blir ett ark i PDF-en, i rekkefølge: skriv ut tosidig, så havner side 1 og 2 på hver sin side av papiret. Sidene står under løypa i lista, og hver av dem kan ha sin egen målestokk og plassering. I en gaflet løype er fordelingen lik for alle variantene til du tar bort krysset i «Likt for alle variantene».',
       },
       {
         hva: 'Jobbe med trykket, treningskart eller fargene med god plass',
@@ -1293,7 +1379,7 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       {
         hva: 'Bruke de samme trykkinnstillingene igjen',
         hvordan:
-          'Velg «Trykk og symboler» i verktøyraden (på telefon: «Trykk» i panelet). «Lagre som nye …» øverst der lagrer lilla, strektykkelse og kartpåtrykk under et navn. Velg dem i «Lagrede innstillinger», eller la en utgave tegnes med dem.',
+          'Velg «Trykk og symboler» i verktøyraden (på telefon: «Trykk» bak «Valg» i forhåndsvisningen). «Lagre som nye …» øverst der lagrer lilla, strektykkelse og kartpåtrykk under et navn. Velg dem i «Lagrede innstillinger», eller la en utgave tegnes med dem.',
       },
       {
         hva: 'Endre hvordan symbolene trykkes (overtrykk, tagger, strekbredde, stipling, skravur)',
@@ -1622,7 +1708,17 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       {
         hva: 'O-kartet der du er, på klokka',
         hvordan:
-          'Av seg selv når klokka er koblet: telefonen tegner o-kartet rundt postene i fliser og laster dem opp. Klokker som kan dreie kartet, viser det på kartskjermen (OPP/NED fra posten), og under «Kart» i løpemenyen i et klokkeløp, med løypa. START bytter mellom kursen opp og kartets opp. Flisene hentes over telefonen, så de rundt deg bør være hentet før du løper fra den.',
+          'Av seg selv når klokka er koblet: telefonen tegner o-kartet rundt postene i fliser og laster dem opp. Klokker som kan dreie kartet, viser det på kartskjermen (OPP/NED fra posten), og under «Kart» i løpemenyen i et klokkeløp, med løypa. START bytter mellom kursen opp og kartets opp. I postutsettingen hentes flisene over telefonen, der du er.',
+      },
+      {
+        hva: 'Kartet på klokka i et klokkeløp, uten telefon',
+        hvordan:
+          'Lag løpet i «Løp med klokka» med «Løperne kan få hjelp på klokka» på, og la appen stå åpen til det står «Kartet er klart til klokkene» under løpet. Når løperen har valgt løype, henter klokka kartet langs løypa over telefonen og lagrer det. Løpeskjermen viser «Kart 40 %» og så «Kartet er klart» før start: da kan telefonen bli igjen. «Kart» i løpemenyen (langt trykk på OPP) viser det, og strekket merkes med †. Står det «Uten o-kart», har ikke appen lastet det opp ennå.',
+      },
+      {
+        hva: 'Ta postene i en annen rekkefølge, midt i et klokkeløp',
+        hvordan:
+          '«Fri rekkefølge» i løpemenyen på klokka (langt trykk på OPP): da stempler klokka den posten du er ved, og viser hvor mange du har tatt. «Følg rekkefølgen» går tilbake til løypa. Tidene kommer med i resultatlista, men uten plass når rekkefølgen er en annen enn løypas eller poster mangler.',
       },
       {
         hva: 'Poengorientering med klokka',
@@ -1632,7 +1728,7 @@ export const SKJERMHJELP: Record<Skjerm, Skjermhjelp> = {
       {
         hva: 'Løpe en løype med klokka, som stempler postene selv',
         hvordan:
-          '«Løp med klokka» i menyen bak tittelen: kryss av løypene og trykk «Lag løpet», og gi løperne koden. De taster den i klokkeappen O-løyper (eller skriver den under «Løpskode» i innstillingene til appen i Connect IQ på telefonen), velger løype og løper — uten innlogging. Tida går fra starttrekanten til mål, og LAP og så START stempler for hånd når GPS-en ikke vil. Resultatene og strekktidene ser du i den samme dialogen, og løperne på /lop/<koden>. Alle løpene i klubben står i løpsarkivet på /lop. Under løpet i dialogen velger du om resultatene og sporene er offentlige, og hvem som kan laste opp spor: innloggede i klubben, alle med Eventor-bruker eller alle med koden. Sporet klokka tar opp, kommer under «Spor fra løpet» i «Loggspor», klart til å spilles av. Tidspunktet under «Kartet og sporene kan ses fra» åpner «Se sporene» på resultatsida for alle med koden, og «Åpne nå» gjør det med en gang. «Hent brikketider» tar inn strekktidene fra brikka i Eventor, fra lenka du limer inn, så de som stemplet med brikke, kommer i resultatlista, og sporene spilles av med brikketidene.',
+          '«Løp med klokka» i menyen bak tittelen: kryss av løypene og trykk «Lag løpet», og gi løperne koden. De taster den i klokkeappen O-løyper (eller skriver den under «Løpskode» i innstillingene til appen i Connect IQ på telefonen), velger løype og løper — uten innlogging. Tida går fra starttrekanten til mål, og LAP og så START stempler for hånd når GPS-en ikke vil. Resultatene og strekktidene ser du i den samme dialogen, og løperne på /lop/<koden>. Alle løpene i klubben står i løpsarkivet på /lop for dem som er logget inn; andre ser bare de offentlige, og først når kartet og sporene er åpne. Under løpet i dialogen velger du om resultatene og sporene er offentlige, og hvem som kan laste opp spor: innloggede i klubben, alle med Eventor-bruker eller alle med koden. Sporet klokka tar opp, kommer under «Spor fra løpet» i «Loggspor», klart til å spilles av. Tidspunktet under «Kartet og sporene kan ses fra» åpner «Se sporene» på resultatsida for alle med koden, og «Åpne nå» gjør det med en gang. «Hent brikketider» tar inn strekktidene fra brikka i Eventor, fra lenka du limer inn, så de som stemplet med brikke, kommer i resultatlista, og sporene spilles av med brikketidene.',
       },
       {
         hva: 'Legge en trening i treningsbiblioteket, så klubben kan løpe den når det passer',

@@ -1,10 +1,15 @@
 import {
 ChevronsLeft,
+ClipboardCheck,
 Ellipsis,
 Eye,
 Focus,
+Footprints,
+GraduationCap,
+History,
 Keyboard,
 LayoutTemplate,
+List as ListIcon,
 Map as MapIcon,
 Maximize2,
 PanelRightClose,
@@ -13,11 +18,13 @@ Redo2,
 Route,
 Sparkles,
 Undo2,
+UsersRound,
 ZoomIn,
-ZoomOut
+ZoomOut,
+type LucideIcon
 } from 'lucide-react'
 import type { Map as MapLibreMap } from 'maplibre-gl'
-import { memo,Suspense,useCallback,useEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode } from 'react'
+import { memo,Suspense,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode } from 'react'
 import { beskrivelsesark } from '../lib/beskrivelsesark'
 import { buerForNyeGjennomganger } from '../lib/buerundt'
 import { KIND_LABEL } from '../lib/control'
@@ -80,6 +87,7 @@ meterTilKartMm,
 STANDARD_KORRIDORBREDDE_M
 } from '../lib/korridor'
 import { STANDARD_LINJETEKSTHØYDE } from '../lib/linjetekst'
+import { løypevalgFor } from '../lib/loypetype'
 import { klypestrekk, klypevisning, klyperI, parIRekken } from '../lib/klypeo'
 import {
 KUTTFARGE,
@@ -119,6 +127,7 @@ import { legNøkkel,legOppslag,projiser } from '../lib/legs'
 import { type Logo } from '../lib/logobank'
 import {
 delvisning,
+dragILøypa,
 løypedeler,
 løypeStrekkGeometri
 } from '../lib/loypedeler'
@@ -205,7 +214,11 @@ type Registerfilter
 } from '../lib/postregister'
 import { kryssluftKartMm,radiusKartMm,ringVisningsskala,strekkuttKartMm } from '../lib/postsymbol'
 import { ringklippSomTegnes } from '../lib/ringklipp'
+import { luftRundt,useKartUnderLinjene } from '../lib/helskjerm'
 import { useBredSkjerm,useMediaQuery } from '../lib/skjerm'
+import { IkonPostbeskrivelse } from './ikoner'
+import { type Kortflis,type Kortkobling,Kartpille,Kartvenstre,Kortfliser,Kortlagring,Kortvisninger,Områdekort,useUlagretPrikk } from './Omradekort'
+import { type Verktøyvalg,Verktøyark,Verktøyskinne } from './Verktoyark'
 import { harKorridor } from '../lib/treningskart'
 import { OMRÅDEVALG, STANDARD_OMRÅDEVALG, områdevalgFor } from '../lib/filteromrade'
 import type { Filtergruppe } from '../lib/trykk/kartfilter'
@@ -251,7 +264,7 @@ gruppemidt,INGEN_VALGT,isKartobjekt,iSkrivefelt,LAYOUT,LAYOUT_HURTIGTASTER,
 LAYOUT_VERKTØY_ID,LAYOUT_VERKTØYLINJE_BRED,LAYOUT_VERKTØYLINJE_SMAL,LØYPE_HURTIGTASTER,
 LØYPE_VERKTØY_ID,LØYPE_VERKTØYLINJE_BRED,LØYPE_VERKTØYLINJE_SMAL,
 medDrag,
-mellomknotter,MERKEVALG,midtpunkt,MOD,objektmidt,objektnavn,OMRÅDENAVN,punktform,KURVEHJELP,PUNKTHJELP,PUNKTSYMBOL_ART,SNAPPER,STANDARD_KORRIDOR_MM,strekFra,strekknøkkelFor,strøkbane,SYMBOLNAVN,TRENINGSVERKTØY,VERKTØY,verktøyinfo,vinkelTil,
+mellomknotter,MERKEVALG,midtpunkt,MOD,objektmidt,objektnavn,OMRÅDENAVN,punktform,KURVEHJELP,PUNKTHJELP,PUNKTSYMBOL_ART,rullTilValgt,SNAPPER,STANDARD_KORRIDOR_MM,strekFra,strekknøkkelFor,strøkbane,SYMBOLNAVN,TRENINGSVERKTØY,VERKTØY,verktøyinfo,vinkelTil,
 type Hvittvalg,type Kartformstate,type Klippforslag,type Layoutverktøy,
 type Strekkforslag,type Strekstil,type Strøk,type Verktøy,type Verktøygruppe,
 type Verktøyinfo
@@ -260,8 +273,9 @@ import {
 Flervalgpanel,
 Layoutpanel,Objektpanel,Strekvalg,Valgknapper
 } from './LoypeleggerLayoutPaneler'
-import { AllePoster,antallPoster,Lagredialog,Løypeskjema,Postnummerpanel,Postpanel,Symbolpanel } from './LoypeleggerPostPaneler'
-import { kroppBounds,MapView,type DragHandle,type Kartspor,type Kropp } from './MapView'
+import { AllePoster,antallPoster,Lagredialog,Løypeskjema,Postnummerpanel,Postpanel,Symbolpanel,Variantvalg } from './LoypeleggerPostPaneler'
+import { DeltMapView } from './DeltKart'
+import { kroppBounds,type DragHandle,type Kartspor,type Kropp } from './MapView'
 import type { Kartstempling } from './kartlagSpor'
 import { Klokkeavvikpanel } from './Klokkeavvik'
 import { type Kartforslag, leggPosterFraForslag } from '../lib/postforslag'
@@ -361,6 +375,8 @@ export interface LoypeleggerProps {
    */
   treningskart?: boolean
   onTreningskart?: (på: boolean) => void
+  /** Arrangementet, så Utskrift husker på enheten hvilke varianter som var krysset av. */
+  arrangementId?: string | null
   /**
    * Spesialkart er valgt bort som modul (`lib/moduler.ts`): korridor,
    * skrapepensel og bolken «Treningskart» står ikke framme, bortsett fra det
@@ -400,10 +416,10 @@ export interface LoypeleggerProps {
   /** Områdene som bunnlinje på en telefon. */
   fot?: ReactNode
   /**
-   * Knappen først i verktøyraden, som åpner det som hører til området:
-   * løypeversjonene og rapportene for versjonen som er i bruk.
+   * Kortet over fanen på en telefon (components/Omradekort.tsx). Der har
+   * redigereren ingen verktøyrad: det som sto i den, står i kortet.
    */
-  meny?: ReactNode
+  kort?: Kortkobling
   /**
    * Åpner kartoppsettet hver gang tallet øker (0 er «ikke bedt om»).
    * Oppsettet hører til utskriften og nås derfra, men det legges på utkastet,
@@ -531,6 +547,7 @@ export const Loypelegger = memo(function Loypelegger({
   onGåTilLayout,
   utskriftsvalg,
   onUtskriftsvalg,
+  arrangementId = null,
   fargejustering,
   fargeoppsett,
   onFargejustering,
@@ -569,7 +586,7 @@ export const Loypelegger = memo(function Loypelegger({
   onLøype,
   hode,
   fot,
-  meny,
+  kort,
   åpneOppsett = 0,
   åpneRapport = 0,
   meldeposter,
@@ -623,17 +640,31 @@ export const Loypelegger = memo(function Loypelegger({
    */
   const utenKorridor =
     (skjulTreningskart || (Boolean(onTreningskart) && !treningskart)) && !harKorridor(event)
-  const tillatteVerktøy = useMemo(
-    () => (utenKorridor ? new Set([...alleTillatte].filter((v) => !TRENINGSVERKTØY.has(v))) : alleTillatte),
-    [utenKorridor, alleTillatte],
-  )
-  const aktivVerktøylinje = useMemo(
-    () => (utenKorridor ? heleVerktøylinja.filter((v) => typeof v !== 'string' || !TRENINGSVERKTØY.has(v as Verktøy)) : heleVerktøylinja),
-    [utenKorridor, heleVerktøylinja],
-  )
 
   const [løypeId, setLøypeId] = useState(() =>
     startløype && start.event.courses.some((l) => l.id === startløype) ? startløype : 'alle',
+  )
+  /** Klype-O står i paletten bare når løypa er satt opp med det (lib/loypetype.ts). */
+  const utenKlyper = useMemo(() => {
+    const åpen = event.courses.find((l) => l.id === løypeId)
+    return !(åpen ? [åpen] : event.courses).some((l) => løypevalgFor(l).klyper)
+  }, [event.courses, løypeId])
+  const tillatteVerktøy = useMemo(
+    () =>
+      new Set(
+        [...alleTillatte].filter(
+          (v) => !(utenKorridor && TRENINGSVERKTØY.has(v)) && !(utenKlyper && v === 'klype'),
+        ),
+      ),
+    [utenKorridor, utenKlyper, alleTillatte],
+  )
+  const aktivVerktøylinje = useMemo(
+    () =>
+      heleVerktøylinja.flatMap((v): typeof heleVerktøylinja => {
+        if (typeof v === 'string') return v === 'skille' || tillatteVerktøy.has(v as Verktøy) ? [v] : []
+        return [{ ...v, verktøy: v.verktøy.filter((id) => tillatteVerktøy.has(id)) }]
+      }),
+    [heleVerktøylinja, tillatteVerktøy],
   )
   const onLøypeRef = useRef(onLøype)
   onLøypeRef.current = onLøype
@@ -923,6 +954,10 @@ export const Loypelegger = memo(function Loypelegger({
   /** Samleknappen som står åpen, og verktøyet som sist ble brukt fra hver av dem. */
   const [åpenGruppe, setÅpenGruppe] = useState<string | null>(null)
   const [sistIGruppe, setSistIGruppe] = useState<Record<string, Verktøy>>({})
+  /** På en telefon: arket med alle verktøyene er framme. */
+  const [verktøyarkÅpent, setVerktøyarkÅpent] = useState(false)
+  const appRef = useRef<HTMLDivElement>(null)
+  useKartUnderLinjene(appRef, !bredSkjerm)
   // Et trykk utenfor menyen lukker den.
   useEffect(() => {
     if (!åpenGruppe) return
@@ -1039,10 +1074,11 @@ export const Loypelegger = memo(function Loypelegger({
     () => (løypeRå && gyldigVariant ? variantLøype(event, løypeRå, gyldigVariant) : løypeRå),
     [event, løypeRå, gyldigVariant],
   )
-  const delerRå = useMemo(
-    () => (effektivLøypeRå ? løypedeler(event, effektivLøypeRå) : []),
-    [event, effektivLøypeRå],
-  )
+  const delerRå = useMemo(() => {
+    const deler = effektivLøypeRå ? løypedeler(event, effektivLøypeRå) : []
+    // Med alle variantene framme er det ikke ett drag å vise for seg.
+    return deler[0]?.drag && erGafletRå && !gyldigVariant ? [] : deler
+  }, [event, effektivLøypeRå, erGafletRå, gyldigVariant])
   const gyldigDel =
     effektivLøypeRå &&
     aktivDel !== null &&
@@ -1245,6 +1281,11 @@ export const Loypelegger = memo(function Loypelegger({
     }
   }
 
+  // Verktøyet legges bort når løypa som åpnes, ikke har det.
+  useEffect(() => {
+    if (!tillatteVerktøy.has(verktøy)) setVerktøy('velg')
+  }, [tillatteVerktøy, verktøy])
+
   // Forslagene til klipp hører til løypa og saksa de ble laget med.
   useEffect(() => setKlippforslag(null), [verktøy, løypeId, setKlippforslag])
 
@@ -1319,6 +1360,13 @@ export const Loypelegger = memo(function Loypelegger({
     [event, løypeRå, gyldigDel, gyldigVariant],
   )
   const endret = useMemo(() => erEndret(basis, event), [basis, event])
+  useUlagretPrikk(kort, endret)
+  /** Tilbake til versjonen som er i bruk, etter en bekreftelse. */
+  const forkastUtkast = () => {
+    if (!window.confirm('Forkaste alt du har endret i løypene siden siste versjon? Det kan ikke angres.')) return
+    onUtkast(null)
+    onForkastet()
+  }
   /** Det kartet viser: utkastet, med draget som pågår lagt oppå. */
   const vist = useMemo(
     () =>
@@ -1409,6 +1457,23 @@ export const Loypelegger = memo(function Loypelegger({
       ? `Neste post kommer ${hvor}, etter ${navn(innsettingsted.fra[0])}`
       : `Neste post kommer etter ${navn(innsettingsted.fra[0])}, felles for alle variantene`
   }, [innsettingsted, innsettingspunkt, perId])
+  /**
+   * Lista ruller til posten som velges (også i kartet) og til plassen som pekes
+   * ut, men bare når de ellers ikke ville vært synlige. Ellers står den i ro.
+   */
+  const listeRef = useRef<HTMLDivElement>(null)
+  const listevalg = valgtId
+    ? `${valgtId}|${innsettingspunkt?.slag ?? ''}|${innsettingspunkt?.ledd ?? ''}`
+    : utpekt?.valgt === null
+      ? `|${utpekt.punkt.slag}|${utpekt.punkt.ledd}`
+      : null
+  // En annen løype begynner øverst, ikke så langt nede som den forrige sto.
+  useLayoutEffect(() => {
+    if (listeRef.current) listeRef.current.scrollTop = 0
+  }, [løypeId])
+  useLayoutEffect(() => {
+    if (listevalg && !erLayoutModus && listeRef.current) rullTilValgt(listeRef.current)
+  }, [listevalg, erLayoutModus, visning, løypeId])
   const effektivLøype = useMemo(
     () => (løype && gyldigVariant && erGaflet ? variantLøype(vist, løype, gyldigVariant) : løype),
     [vist, løype, gyldigVariant, erGaflet],
@@ -1438,6 +1503,14 @@ export const Loypelegger = memo(function Loypelegger({
           ? aktivDelVisning.sekvens
           : INGEN_NUMRE,
     [alleVar, aktivDelVisning],
+  )
+  /** Numrene i treet i postlista: som på kartet, men for hele løypa også når bare ett drag vises. */
+  const trenumre = useMemo(
+    () =>
+      !erGaflet || gyldigDel === null || !effektivLøype
+        ? sekvens
+        : delvisning(vist, effektivLøype, null).sekvens,
+    [erGaflet, gyldigDel, effektivLøype, sekvens, vist],
   )
   // I Utskrift står oversikten over alle gaflingene som på arket: postene i
   // en grein har ikke nummer (loypeTegner.ts).
@@ -1586,9 +1659,27 @@ export const Loypelegger = memo(function Loypelegger({
   /**
    * Der nummeret til en post i løypa står: flyttet for hånd, eller der det
    * finner plass selv — samme valg som kartet og PDF-en gjør.
+   *
+   * Mens noe dras, står numrene i forhold til postene som da draget begynte
+   * (nummeret følger posten sin), og finner ny plass når det slippes: å legge
+   * alle på nytt for hver bevegelse gjorde draget tregt. Et nummer som selv
+   * dras, følger musa.
    */
+  const numreFørDraget = useRef<{ løypeId: string; plasser: ReturnType<typeof plasserNumre> } | null>(null)
   const nummerplasser = useMemo(() => {
     if (!løype) return null
+    const før = numreFørDraget.current
+    if (drag && før?.løypeId === løype.id) {
+      const [slag, , postId] = drag.id.split('|')
+      const midt = slag === 'nr' && postId ? løype.nummerplass?.[postId] : undefined
+      if (!postId || !midt) return før.plasser
+      return new Map(før.plasser).set(postId, {
+        vinkel: (Math.atan2(midt.y, midt.x) * 180) / Math.PI,
+        avstand: Math.hypot(midt.x, midt.y),
+        dekker: [],
+        midt,
+      })
+    }
     const skrift = nummerSkrift(kartMm(normmål(aktivtPaatrykk).nummer, aktivtPaatrykk))
     const luft = nummerLuft(skrift) + kartMm(normmål(aktivtPaatrykk).strek, aktivtPaatrykk) / 2
     const løypeGeo = erPoengløype(løype)
@@ -1604,7 +1695,7 @@ export const Loypelegger = memo(function Loypelegger({
       ekstraMål && !iLøypa.some((c) => c.id === ekstraMål.id)
         ? [...medEkstra, ekstraMål]
         : medEkstra
-    return plasserNumre(
+    const plasser = plasserNumre(
       allePoster.map((c) => ({
         id: c.id,
         x: c.x,
@@ -1622,7 +1713,9 @@ export const Loypelegger = memo(function Loypelegger({
       løypeGeo?.strekk ?? [],
       bakgrunnFra(mørkekart),
     )
-  }, [løype, sekvens, etiketter, iLøypa, medEkstra, klyper, ekstraMål, kartbytteStartId, strekk, strekkPar, positionOf, aktivtPaatrykk, mørkekart])
+    numreFørDraget.current = { løypeId: løype.id, plasser }
+    return plasser
+  }, [drag, løype, sekvens, etiketter, iLøypa, medEkstra, klyper, ekstraMål, kartbytteStartId, strekk, strekkPar, positionOf, aktivtPaatrykk, mørkekart])
   const nummerpunkt = useCallback(
     (post: Control): Punkt | null => {
       const plass = nummerplasser?.get(post.id)
@@ -3812,7 +3905,7 @@ export const Loypelegger = memo(function Loypelegger({
   const tilpassHeleKartet = () => {
     if (!kartet) return
     setEnTilEn(false)
-    kartet.fitBounds(synlig(), { padding: 24, duration: 200, bearing: kartet.getBearing() })
+    kartet.fitBounds(synlig(), { padding: luftRundt(kartet.getContainer()), duration: 200, bearing: kartet.getBearing() })
   }
 
   /** Zoomer til det som er valgt (post, objekt, symbol), eller hele den åpne løypa. */
@@ -3840,7 +3933,7 @@ export const Loypelegger = memo(function Loypelegger({
     const marg = b.minX === b.maxX && b.minY === b.maxY ? 25 * tilKartMm : 12 * tilKartMm
     const sw = mmToSynth(b.minX - marg, b.minY - marg, mapData.crs)
     const ne = mmToSynth(b.maxX + marg, b.maxY + marg, mapData.crs)
-    kartet.fitBounds([sw, ne], { padding: 64, maxZoom: 18.5, duration: 220, bearing: kartet.getBearing() })
+    kartet.fitBounds([sw, ne], { padding: luftRundt(kartet.getContainer(), 64), maxZoom: 18.5, duration: 220, bearing: kartet.getBearing() })
   }
 
   /** Dupliserer valgt(e) layoutobjekt(er) eller påtrykksymbol(er) med ⌘D. */
@@ -4300,6 +4393,31 @@ export const Loypelegger = memo(function Loypelegger({
     )
   }
 
+  /** Et verktøy slik skinna og arket på en telefon viser det. */
+  const somValg = (id: Verktøy): Verktøyvalg => {
+    const v = verktøyinfo(id)
+    return {
+      id,
+      navn: v.navn,
+      kort: v.kort,
+      ikon: v.ikon,
+      valgt: verktøy === id,
+      onVelg: id === 'bilde' ? () => setLogobankÅpen(true) : () => velgVerktøy(id),
+    }
+  }
+  /** Det som står framme i kartet på en telefon: å velge og flytte, og i Løyper å sette en post. */
+  const fasteVerktøy: Verktøy[] = erLayoutModus ? ['velg'] : ['velg', 'post']
+  /** Alle verktøyene på telefon, med gruppene fra paletten som overskrifter. */
+  const verktøybolker = () => {
+    const løse = aktivVerktøylinje.filter((v): v is Verktøy => typeof v === 'string' && v !== 'skille')
+    return [
+      { verktøy: løse.map(somValg) },
+      ...aktivVerktøylinje
+        .filter((v): v is Verktøygruppe => typeof v !== 'string')
+        .map((g) => ({ tittel: g.tittel, verktøy: g.verktøy.map(somValg) })),
+    ]
+  }
+
   /**
    * Et punkt i en flate eller linje som slippes oppå naboen sin, tas bort.
    * Gir utkastet uten punktet, eller `null` når slippet er en vanlig flytting.
@@ -4552,6 +4670,7 @@ export const Loypelegger = memo(function Loypelegger({
       raster={raster}
       kropp={kropp}
       georef={georef}
+      arrangementId={arrangementId}
       husket={utskriftsvalg}
       onHusk={onUtskriftsvalg}
       onLagreUtsnitt={lagreUtsnitt}
@@ -4606,12 +4725,36 @@ export const Loypelegger = memo(function Loypelegger({
     />
   )
 
+  /** Draget som vises, ellers det med posten som er valgt (den som sist ble satt ut), eller det siste. */
+  const dragILegging = useMemo(() => {
+    if (!effektivLøype || gafletAlle) return null
+    const drag = dragILøypa(vist, effektivLøype)
+    const plass = valgtId ? effektivLøype.controlIds.lastIndexOf(valgtId) : -1
+    const i = drag.findIndex((d) => plass > d.fra && plass <= d.til)
+    const vistDrag = gyldigDel !== null && delerRå[0]?.drag ? gyldigDel : i
+    const nr = vistDrag >= 0 ? vistDrag : drag.length - 1
+    return nr >= 0 ? `drag ${nr + 1}: ${(drag[nr]!.lengdeM / 1000).toFixed(2).replace('.', ',')} km` : null
+  }, [vist, effektivLøype, gafletAlle, valgtId, gyldigDel, delerRå])
+
   const aktivtVerktøyNavn = verktøyinfo(verktøy).navn
   const løypeSammendrag = løype
     ? erPoengløype(løype)
       ? `${antallPoster(event, løype.controlIds)} poster · ${poengsum(løype)} p`
       : `${antallPoster(event, løype.controlIds)} poster · ${(løype.lengthM / 1000).toFixed(1).replace('.', ',')} km`
     : `${event.controls.filter((c) => c.kind === 'normal').length} poster`
+
+  /** Navnet på løypa og varianten som vises, i kartet på en telefon. */
+  const vistNavn = løype
+    ? [
+        løype.name,
+        gyldigVariant && `variant ${gyldigVariant}`,
+        gyldigDel !== null && `${delerRå[0]?.drag ? 'drag' : 'del'} ${gyldigDel + 1}`,
+        // Mens postene settes ut, er lengden på draget det man legger etter.
+        gyldigDel === null && verktøy === 'post' && dragILegging,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : null
 
   const kart = (
     <div
@@ -4623,8 +4766,9 @@ export const Loypelegger = memo(function Loypelegger({
         className={`kartflate${verktøy !== 'velg' ? ' plasserer' : ''}${plasserer ? ' setter-poster' : ''}${innsetting ? ' skisserer' : ''}`}
         data-verktoy={verktøy}
       >
-        <MapView
+        <DeltMapView
           mapData={mapData}
+          valgtIRo
           panorerMedMellomrom
           onHøyreklikk={høyreklikk}
           visMålestokk={visMålestokk}
@@ -4672,7 +4816,7 @@ export const Loypelegger = memo(function Loypelegger({
         showLegs={Boolean(løype) && !erPoengløype(løype)}
         strekkPar={erPoengløype(løype) ? undefined : strekkPar}
         kartbytteStartId={kartbytteStartId}
-        dragstarter={aktivDelVisning?.dragstarter}
+        dragstarter={(alleVar ?? aktivDelVisning)?.dragstarter}
         ekstraMål={ekstraMål}
         klyper={klyper}
         legs={strekk}
@@ -4905,7 +5049,8 @@ export const Loypelegger = memo(function Loypelegger({
           )}
         </div>
       )}
-      {kanEnTilEn && (
+      {/* På en telefon velges 1:1 bak «⋯», og boksen står bare mens den er på. */}
+      {kanEnTilEn && (bredSkjerm || enTilEn) && (
         <div className="ekte-størrelse">
           <button
             aria-pressed={enTilEn}
@@ -4934,8 +5079,9 @@ export const Loypelegger = memo(function Loypelegger({
           </button>
         </div>
       )}
+      {bredSkjerm ? (
       <div
-        className={`kart-knapper${bredSkjerm ? ' palett' : ''}`}
+        className="kart-knapper palett"
         role="toolbar"
         aria-label="Verktøy"
         aria-orientation="vertical"
@@ -4950,6 +5096,35 @@ export const Loypelegger = memo(function Loypelegger({
           ),
         )}
       </div>
+      ) : (
+        <Verktøyskinne
+          liste={
+            erLayoutModus
+              ? event.controls.length > 0
+                ? { id: 'forhånd', navn: 'Forhåndsvis arket', ikon: Eye, onVelg: () => setVisning('utskrift') }
+                : undefined
+              : {
+                  id: 'liste',
+                  navn: løype ? 'Vis løypa og postene i den' : 'Vis postene',
+                  ikon: ListIcon,
+                  onVelg: () => setVisning('liste'),
+                }
+          }
+          faste={fasteVerktøy.map(somValg)}
+          aktivt={fasteVerktøy.includes(verktøy) ? null : somValg(verktøy)}
+          onÅpne={() => setVerktøyarkÅpent(true)}
+        />
+      )}
+      {!bredSkjerm && (
+        <Kartvenstre
+          onAngre={historie.i > 0 ? () => gå(-1) : undefined}
+          løype={vistNavn}
+          onLøype={kort?.onÅpne}
+        />
+      )}
+      {!bredSkjerm && verktøyarkÅpent && (
+        <Verktøyark bolker={verktøybolker()} onLukk={() => setVerktøyarkÅpent(false)} />
+      )}
       {(verktøy === 'whiteout' ||
         verktøy === 'maskering' ||
         verktøy === 'filterområde' ||
@@ -5316,7 +5491,7 @@ export const Loypelegger = memo(function Loypelegger({
             )}
           </div>
           <div className="loype-status-hoyre">
-            <span className="loype-status-sammendrag">{løypeSammendrag}</span>
+            <span className="loype-status-sammendrag">{[løypeSammendrag, dragILegging].filter(Boolean).join(' · ')}</span>
             <span className="loype-status-skille" aria-hidden="true" />
             <div className="loype-zoomgruppe" role="group" aria-label="Zoom">
               <button
@@ -5363,7 +5538,7 @@ export const Loypelegger = memo(function Loypelegger({
   )
 
   const liste = (
-    <div className="liste løypelegger-liste">
+    <div className="liste løypelegger-liste" ref={listeRef}>
       {!erLayoutModus && feltrettelser > 0 && (
         <p className="varsel">
           {feltrettelser === 1
@@ -5420,7 +5595,6 @@ export const Loypelegger = memo(function Loypelegger({
             setAktivVariant(v)
             setAktivDel(null)
           }}
-          onStafett={() => setStafettÅpen(true)}
           onTsjekkisk={() => setTsjekkiskÅpen(true)}
           onIntervaller={() => setIntervallerÅpen(true)}
           onVelgLøype={byttLøype}
@@ -5446,6 +5620,7 @@ export const Loypelegger = memo(function Loypelegger({
             setVerktøy('velg')
             setVisning('kart')
           }}
+          numre={trenumre}
           innsettingspunkt={innsettingspunkt}
           setter={verktøy === 'post' || verktøy === 'kryssing' || verktøy === 'kartbytte'}
           onLeggIGrein={settInnHer}
@@ -5495,11 +5670,7 @@ export const Loypelegger = memo(function Loypelegger({
         <p className="løypelegger-forkast">
           <button
             className="liten fare"
-            onClick={() => {
-              if (!window.confirm('Forkaste alt som er gjort i utkastet?')) return
-              onUtkast(null)
-              onForkastet()
-            }}
+            onClick={forkastUtkast}
           >
             Forkast utkastet
           </button>
@@ -5517,6 +5688,9 @@ export const Loypelegger = memo(function Loypelegger({
    */
   const sjeldne: {
     navn: string
+    /** Kortere navn på flisa på en telefon. */
+    kort?: string
+    ikon: LucideIcon
     merke?: string
     varsel?: boolean
     title: string
@@ -5528,6 +5702,8 @@ export const Loypelegger = memo(function Loypelegger({
       [
         {
           navn: 'Løse postbeskrivelser …',
+          kort: 'Løse beskrivelser',
+          ikon: IkonPostbeskrivelse,
           title: 'Lag PDF med løse postbeskrivelser til kutting og utdeling',
           av: event.controls.length === 0,
           onClick: () => setBeskrivelserÅpen(true),
@@ -5536,6 +5712,7 @@ export const Loypelegger = memo(function Loypelegger({
           ? [
               {
                 navn: 'Hurtigtaster',
+                ikon: Keyboard,
                 title: 'Hurtigtaster (?)',
                 onClick: () => setHjelp(true),
               },
@@ -5545,6 +5722,7 @@ export const Loypelegger = memo(function Loypelegger({
     : [
         {
           navn: 'Klasser',
+          ikon: UsersRound,
           title: plan?.courses.length
             ? 'Klassene i hver løype, og klasseplanen fra arrangørsystemet'
             : 'Klassene som går hver løype',
@@ -5552,11 +5730,13 @@ export const Loypelegger = memo(function Loypelegger({
         },
         {
           navn: 'Løypenivåer',
+          ikon: GraduationCap,
           title: 'Hva som kjennetegner en løype på N-, C-, B- og A-nivå, og tips til løypeleggeren',
           onClick: () => setNivåerÅpen(true),
         },
         {
           navn: 'Rapporter',
+          ikon: ClipboardCheck,
           title: 'Rapporter: kvalitetskontroll, løypeoversikt, belastning og postmatrise',
           av: event.controls.length === 0 && event.courses.length === 0,
           onClick: () => setRapportÅpen(true),
@@ -5565,6 +5745,7 @@ export const Loypelegger = memo(function Loypelegger({
           ? [
               {
                 navn: 'Spor',
+                ikon: Footprints,
                 merke: spor && spor.length > 0 ? `${spor.length}` : undefined,
                 varsel: false,
                 title: 'Vis loggsporene fra utsettingen eller spor fra løpet under løypa',
@@ -5576,6 +5757,7 @@ export const Loypelegger = memo(function Loypelegger({
           ? [
               {
                 navn: 'Versjoner',
+                ikon: History,
                 merke: versjoner.merke,
                 varsel: versjoner.varsel,
                 title: versjoner.varsel
@@ -5610,37 +5792,10 @@ export const Loypelegger = memo(function Loypelegger({
     </button>
   )
 
-  return (
-    <div className="app løypelegger">
-      {hode}
-      <div className="toppbar verktøyrad">
-        {meny}
-        <select
-          value={løypeId}
-          onChange={(e) => byttLøype(e.target.value)}
-          aria-label="Løype"
-        >
-          <option value="alle">Alle poster</option>
-          {event.courses.map((l) => {
-            const pSum = erPoengløype(l) ? poengsum(l) : 0
-            return (
-              <option key={l.id} value={l.id}>
-                {l.name}
-                {/* På en telefon er velgeren smal, og «Løype 1 (» sa ingenting;
-                    lengden står i løypeskjemaet. */}
-                {bredSkjerm &&
-                  ` (${
-                    erPoengløype(l)
-                      ? pSum > 0
-                        ? `poeng · ${pSum} p`
-                        : 'poeng'
-                      : `${(l.lengthM / 1000).toFixed(1)} km`
-                  })`}
-              </option>
-            )
-          })}
-          {!erLayoutModus && <option value="ny">＋ Ny løype</option>}
-        </select>
+  /** Varianten og delen av løypa som vises. */
+  const harDelvalg = Boolean(løype) && (varianterRå.length > 0 || delerRå.length > 1)
+  const delvalg = (
+    <>
         {løype && varianterRå.length > 0 && (
           <>
             <select
@@ -5653,11 +5808,7 @@ export const Loypelegger = memo(function Loypelegger({
               title="Velg gaflingsvariant eller alle varianter"
             >
               <option value="alle">Alle varianter ({varianterRå.length})</option>
-              {varianterRå.map((v) => (
-                <option key={v.kode} value={v.kode}>
-                  Variant {v.kode} ({(v.lengdeM / 1000).toFixed(2)} km)
-                </option>
-              ))}
+              <Variantvalg varianter={varianterRå} />
             </select>
             {!erLayoutModus && (
               <button
@@ -5683,12 +5834,98 @@ export const Loypelegger = memo(function Loypelegger({
             </option>
             {delerRå.map((d) => (
               <option key={d.del} value={String(d.del)}>
-                {d.drag ? 'Drag' : 'Del'} {d.del + 1} ({(d.lengdeM / 1000).toFixed(1)} km)
+                {d.drag ? 'Drag' : 'Del'} {d.del + 1} ({(d.lengdeM / 1000).toFixed(d.drag ? 2 : 1).replace('.', ',')} km)
                 {d.slutterMedKartbytte?.vending ? ' ↻' : ''}
               </option>
             ))}
           </select>
         )}
+    </>
+  )
+
+  const løypevelger = (
+        <select
+          value={løypeId}
+          onChange={(e) => {
+            byttLøype(e.target.value)
+            kort?.onLukk()
+          }}
+          aria-label="Løype"
+        >
+          <option value="alle">Alle poster</option>
+          {event.courses.map((l) => {
+            const pSum = erPoengløype(l) ? poengsum(l) : 0
+            return (
+              <option key={l.id} value={l.id}>
+                {l.name}
+                {` (${
+                    erPoengløype(l)
+                      ? pSum > 0
+                        ? `poeng · ${pSum} p`
+                        : 'poeng'
+                      : `${(l.lengthM / 1000).toFixed(1)} km`
+                  })`}
+              </option>
+            )
+          })}
+          {!erLayoutModus && <option value="ny">＋ Ny løype</option>}
+        </select>
+  )
+
+  /** Flisene i kortet på en telefon: det som gjøres av og til. */
+  const fliser: Kortflis[] = [
+    ...(historie.i < historie.steg.length - 1
+      ? [{ id: 'gjør-om', navn: 'Gjør om', ikon: Redo2, onClick: () => gå(1) }]
+      : []),
+    ...sjeldne.map((k) => ({
+      id: k.navn,
+      navn: k.kort ?? k.navn,
+      ikon: k.ikon,
+      hjelp: k.title,
+      merkelapp: k.merke,
+      varsel: k.varsel,
+      av: k.av,
+      onClick: k.onClick,
+    })),
+    {
+      id: 'vis-alt',
+      navn: løype ? 'Vis hele løypa' : 'Vis alle postene',
+      ikon: Focus,
+      hjelp: 'Zoom kartet så alt kommer med',
+      onClick: () => {
+        setVisning('kart')
+        zoomTilValgtEllerLøype()
+      },
+    },
+    ...(kanEnTilEn
+      ? [
+          {
+            id: 'en-til-en',
+            navn: 'Størrelse 1:1',
+            ikon: Maximize2,
+            hjelp: enTilEn
+              ? 'Slå av, og zoom fritt igjen'
+              : 'Vis kartet i samme størrelse som på det utskrevne arket',
+            merkelapp: enTilEn ? 'på' : undefined,
+            onClick: () => {
+              setVisning('kart')
+              veksleEnTilEn()
+            },
+          },
+        ]
+      : []),
+  ]
+
+  return (
+    <div
+      className={`app løypelegger${bredSkjerm ? '' : ' mobil'}${!bredSkjerm && visning === 'kart' ? ' mobilkart' : ''}`}
+      ref={appRef}
+    >
+      {hode}
+      {bredSkjerm && (
+      <div className="toppbar verktøyrad">
+        {løypevelger}
+        {delvalg}
         <button
           onClick={() => gå(-1)}
           disabled={historie.i === 0}
@@ -5705,12 +5942,12 @@ export const Loypelegger = memo(function Loypelegger({
         >
           <Redo2 aria-hidden="true" />
         </button>
-        {bredSkjerm && !erLayoutModus && (
+        {!erLayoutModus && (
           <button onClick={() => setHjelp(true)} aria-label="Hurtigtaster" title="Hurtigtaster (?)">
             <Keyboard aria-hidden="true" />
           </button>
         )}
-        {bredSkjerm && romsligVerktøyrad && !erLayoutModus ? (
+        {romsligVerktøyrad && !erLayoutModus ? (
           <>
             {sjeldne.map(sjeldenKnapp)}
             {lagreknapp}
@@ -5722,37 +5959,14 @@ export const Loypelegger = memo(function Loypelegger({
                 onClick={() => setÅpenGruppe(åpenGruppe === 'mer' ? null : 'mer')}
                 aria-haspopup="menu"
                 aria-expanded={åpenGruppe === 'mer'}
-                aria-label={
-                  (!bredSkjerm && endret) || sjeldentVarsel
-                    ? 'Mer — noe krever oppmerksomhet'
-                    : 'Mer'
-                }
-                title={
-                  bredSkjerm
-                    ? 'Flere verktøy og dialoger'
-                    : 'Lagre, utseende, rapporter og utskrift'
-                }
+                aria-label={sjeldentVarsel ? 'Mer — noe krever oppmerksomhet' : 'Mer'}
+                title="Flere verktøy og dialoger"
               >
                 <Ellipsis aria-hidden="true" />
-                {((!bredSkjerm && endret) || sjeldentVarsel) && (
-                  <span className="varselprikk" aria-hidden="true" />
-                )}
+                {sjeldentVarsel && <span className="varselprikk" aria-hidden="true" />}
               </button>
               {åpenGruppe === 'mer' && (
                 <div className="layoutmeny" role="menu" aria-label="Mer">
-                  {!bredSkjerm && (
-                    <button
-                      role="menuitem"
-                      className="primar"
-                      disabled={!endret}
-                      onClick={() => {
-                        setÅpenGruppe(null)
-                        setLagrer(true)
-                      }}
-                    >
-                      {endret ? `Lagre som versjon ${nesteVersjon}` : 'Ingenting å lagre'}
-                    </button>
-                  )}
                   {sjeldne.map((k) => (
                     <button
                       key={k.navn}
@@ -5769,11 +5983,10 @@ export const Loypelegger = memo(function Loypelegger({
                 </div>
               )}
             </div>
-            {bredSkjerm && lagreknapp}
+            {lagreknapp}
           </>
         )}
-        {bredSkjerm && (
-          <button
+        <button
             onMouseDown={utenFokus}
             onClick={() => leggSidespalteSammen(!sidespalteSammen)}
             aria-pressed={!sidespalteSammen}
@@ -5786,51 +5999,51 @@ export const Loypelegger = memo(function Loypelegger({
               <PanelRightClose aria-hidden="true" />
             )}
           </button>
-        )}
         {/* Hva venstre rute viser — layouten eller trykket; Utskriftsmodus fyller den. */}
         {åpenForhånd && <div className="arbeidslinje" ref={setArbeidslinjeMål} />}
-        {!bredSkjerm && (
-          <div className="veksler" role="tablist" aria-label="Visning">
-            {/* I Utskrift er det tre faner, og med ord på brakk de ut på en
-                egen linje over kartet. Tegn holder dem i verktøyraden. */}
-            <button
-              role="tab"
-              aria-selected={visning === 'kart'}
-              onClick={() => setVisning('kart')}
-              aria-label={erLayoutModus ? 'Kart' : undefined}
-              title={erLayoutModus ? 'Kart' : undefined}
-            >
-              {erLayoutModus ? <MapIcon aria-hidden="true" /> : 'Kart'}
-            </button>
-            <button
-              role="tab"
-              aria-selected={visning === 'liste'}
-              onClick={() => setVisning('liste')}
-              aria-label={erLayoutModus ? 'Layout' : undefined}
-              title={erLayoutModus ? 'Layout: objektene på arket' : undefined}
-            >
-              {erLayoutModus ? (
-                <LayoutTemplate aria-hidden="true" />
-              ) : løype ? (
-                'Løype'
-              ) : (
-                'Poster'
-              )}
-            </button>
-            {erLayoutModus && event.controls.length > 0 && (
-              <button
-                role="tab"
-                aria-selected={visning === 'utskrift'}
-                onClick={() => setVisning('utskrift')}
-                aria-label="Forhåndsvisning"
-                title="Forhåndsvisning: arket slik det skrives ut"
-              >
-                <Eye aria-hidden="true" />
-              </button>
-            )}
-          </div>
-        )}
       </div>
+      )}
+      {!bredSkjerm && kort?.åpent && (
+        <Områdekort tittel={erLayoutModus ? 'Utskrift' : 'Løyper'} onLukk={kort.onLukk}>
+          {/* Utkastet lagres på telefonen for hvert grep. Versjonen er det de
+              andre får, så den står øverst når det er noe å lagre. */}
+          {endret && (
+            <Kortlagring
+              lagre={`Lagre som versjon ${nesteVersjon}`}
+              onLagre={() => setLagrer(true)}
+              onForkast={forkastUtkast}
+              onLukk={kort.onLukk}
+            />
+          )}
+          <Kortvisninger
+            onLukk={kort.onLukk}
+            visninger={[
+              { navn: 'Kart', ikon: MapIcon, valgt: visning === 'kart', onVelg: () => setVisning('kart') },
+              {
+                navn: erLayoutModus ? 'Layout' : løype ? 'Løypa' : 'Postene',
+                ikon: erLayoutModus ? LayoutTemplate : ListIcon,
+                valgt: visning === 'liste',
+                onVelg: () => setVisning('liste'),
+              },
+              ...(erLayoutModus && event.controls.length > 0
+                ? [
+                    {
+                      navn: 'Forhåndsvis',
+                      ikon: Eye,
+                      valgt: visning === 'utskrift',
+                      onVelg: () => setVisning('utskrift'),
+                    },
+                  ]
+                : []),
+            ]}
+          />
+          <div className="kortvelgere">
+            {løypevelger}
+            {harDelvalg && delvalg}
+          </div>
+          <Kortfliser fliser={fliser} onLukk={kort.onLukk} />
+        </Områdekort>
+      )}
 
       <div
         className={`innhold${bredSkjerm ? ' delt' : ''}${visForhånd ? ' forhåndsviser' : ''}${bredSkjerm && sidespalteSammen ? ' sidespalte-sammen' : ''}`}
@@ -5922,27 +6135,6 @@ export const Loypelegger = memo(function Loypelegger({
               ref={sidespalteRef}
               aria-label={erLayoutModus ? 'Layout og utskrift' : 'Løype og poster'}
             >
-            {!erLayoutModus && !valgt && valgtSymbol && (
-              <Symbolpanel
-                symbol={valgtSymbol}
-                løype={løype}
-                antallDeler={delerRå.length}
-                utkast={utkast}
-                gjør={gjør}
-                onLukk={() => setValgtObjektId(null)}
-                velgFlere={velgFlere}
-                onVelgFlere={() => setVelgFlere((v) => !v)}
-                kutt={valgtKutt}
-                kuttlengder={kuttlengder}
-                normTilKartMm={(mm) => kartMm(mm, aktivtPaatrykk)}
-                onFortsett={
-                  valgtSymbol.id &&
-                  (valgtSymbol.art === 'forbudt-grense' || valgtSymbol.art === 'kryssingsseksjon')
-                    ? (ende) => startFortsett('symbol', valgtSymbol.id!, ende)
-                    : undefined
-                }
-              />
-            )}
             {erLayoutModus && !valgt && flervalg.length > 0 && flervalgpanel}
             {erLayoutModus && !valgt && valgtObjekt && (
               <Objektpanel
@@ -5968,24 +6160,6 @@ export const Loypelegger = memo(function Loypelegger({
                 }
               />
             )}
-            {!erLayoutModus && valgt && (
-              <Postpanel
-                post={valgt}
-                løype={løype}
-                variant={gyldigVariant}
-                onVelgVariant={setAktivVariant}
-                onLeggIGrein={settInnHer}
-          onSettKlype={() => velgVerktøy('klype')}
-                antallLøyper={antallLøyper.get(valgt.id) ?? 0}
-                kartindeks={mapData.indeks}
-                ringradius={normradius}
-                flyttes={drag?.id === 'post'}
-                hurtigtaster={!opptatt}
-                utkast={utkast}
-                gjør={gjør}
-                onLukk={() => setValgtId(null)}
-              />
-            )}
             {erLayoutModus && valgt && løype && (
               <Postnummerpanel
                 post={valgt}
@@ -5999,6 +6173,47 @@ export const Loypelegger = memo(function Loypelegger({
                 først, så det som står på arket, så trykket og PDF-en. */}
             {visForhånd && <div className="sidespalte-utskrift topp" ref={setUtskriftstopp} />}
             <div className="sidespalte-liste">{liste}</div>
+            {/* I Løyper står panelet under lista. Over den skjøv det postene ned
+                hver gang en post ble valgt, og opp igjen når den ble sluppet. */}
+            {!erLayoutModus && !valgt && valgtSymbol && (
+              <Symbolpanel
+                symbol={valgtSymbol}
+                løype={løype}
+                antallDeler={delerRå.length}
+                utkast={utkast}
+                gjør={gjør}
+                onLukk={() => setValgtObjektId(null)}
+                velgFlere={velgFlere}
+                onVelgFlere={() => setVelgFlere((v) => !v)}
+                kutt={valgtKutt}
+                kuttlengder={kuttlengder}
+                normTilKartMm={(mm) => kartMm(mm, aktivtPaatrykk)}
+                onFortsett={
+                  valgtSymbol.id &&
+                  (valgtSymbol.art === 'forbudt-grense' || valgtSymbol.art === 'kryssingsseksjon')
+                    ? (ende) => startFortsett('symbol', valgtSymbol.id!, ende)
+                    : undefined
+                }
+              />
+            )}
+            {!erLayoutModus && valgt && (
+              <Postpanel
+                post={valgt}
+                løype={løype}
+                variant={gyldigVariant}
+                onVelgVariant={setAktivVariant}
+                onLeggIGrein={settInnHer}
+                onSettKlype={() => velgVerktøy('klype')}
+                antallLøyper={antallLøyper.get(valgt.id) ?? 0}
+                kartindeks={mapData.indeks}
+                ringradius={normradius}
+                flyttes={drag?.id === 'post'}
+                hurtigtaster={!opptatt}
+                utkast={utkast}
+                gjør={gjør}
+                onLukk={() => setValgtId(null)}
+              />
+            )}
             {/* Trykk og PDF under layouten, og «Lag PDF» fast nederst i spalta. */}
             {visForhånd && <div className="sidespalte-utskrift" ref={setUtskriftspanel} />}
             {visForhånd && <div className="sidespalte-pdf" ref={setPdfknappMål} />}
@@ -6008,6 +6223,7 @@ export const Loypelegger = memo(function Loypelegger({
         ) : (
           <>
             {visning === 'liste' && liste}
+            {visning !== 'kart' && <Kartpille onKart={() => setVisning('kart')} />}
             {visning === 'utskrift' && erLayoutModus && (
               <Suspense fallback={<div className="utskrift-innebygd" />}>
                 {utskriftsrute({ panelUnder: true, onLukk: () => setVisning('kart') })}
@@ -6033,6 +6249,7 @@ export const Loypelegger = memo(function Loypelegger({
             hentKart={hentKart}
             raster={raster}
             georef={georef}
+            arrangementId={arrangementId}
             husket={utskriftsvalg}
             onHusk={onUtskriftsvalg}
             onLagreUtsnitt={lagreUtsnitt}

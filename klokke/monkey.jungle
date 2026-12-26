@@ -3,11 +3,11 @@ project.manifest = manifest.xml
 # Kartbildene lages med `new Graphics.BufferedBitmap` på API 3 og med
 # `Graphics.createBufferedBitmap` fra API 4, der den gamle konstruktøren er
 # borte (se Kartbilder.mc). Typesjekken godtar ikke begge i samme bygg, så
-# hver klokke får én av dem. O-kartet i fliser (`fliser`, Fliskart.mc) følger
-# med den nye. `ikkeLoper` og `ikkeArrangor` er erstatningene de små appene
+# hver klokke får én av dem. `ikkeFliser` er for de små appene, som ikke har
+# o-kartet i fliser (Fliskart.mc). `ikkeLoper` og `ikkeArrangor` er erstatningene de små appene
 # har for det de mangler (arrangor.jungle, loper.jungle), og er aldri med
 # her. Vedlikeholdes automatisk av `./bygg.sh enheter`.
-base.excludeAnnotations = bitmapNy;fliser;ikkeLoper;ikkeArrangor;liten
+base.excludeAnnotations = bitmapNy;ikkeFliser;ikkeLoper;ikkeArrangor;liten
 d2mach2.excludeAnnotations = bitmapGammel;ikkeFliser;ikkeLoper;ikkeArrangor;liten
 epix2.excludeAnnotations = bitmapGammel;ikkeFliser;ikkeLoper;ikkeArrangor;liten
 epix2pro42mm.excludeAnnotations = bitmapGammel;ikkeFliser;ikkeLoper;ikkeArrangor;liten

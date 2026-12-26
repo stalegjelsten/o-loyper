@@ -26,7 +26,7 @@
  * i et tittelfelt — følger feltet, så det som hører sammen, holder sammen.
  */
 import { ALLE_POSTER, boks, hvittUtenfor, kartfaste, nøkkelhull, objekterIVisningen } from './layoutverktoy'
-import type { EventData, Kartobjekt, Punkt } from './types'
+import type { EventData, Kartobjekt, Punkt, Delvalg } from './types'
 
 /** Arket layouten legges på. */
 export interface Arkplass {
@@ -190,7 +190,7 @@ const likt = (a: number, b: number) => Math.abs(a - b) < 1e-6
 export function layoutPåArket(
   event: EventData,
   løypeId: string | null,
-  del: number | null | undefined,
+  del: Delvalg | null | undefined,
   ark: Arkplass,
   standard: number,
   /** Kartet dreies på arket: hvite felt man har tegnet selv, følger da kartet, se `kartfaste`. */

@@ -1,5 +1,5 @@
 import { Check, Link, RefreshCw, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Dialog } from './Dialog'
 import {
   besøksrekkefølge,
@@ -22,6 +22,7 @@ import {
 } from '../lib/klokkelop'
 import {
   hentBrikketider,
+  hentKlokkekartmerke,
   hentKlokkeløp,
   hentArrangørløp,
   type Arrangørløp,
@@ -66,13 +67,18 @@ export interface KlokkelopDialogProps {
    * (kartet er ikke georeferert, eller løypa har ingen poster å stemple).
    */
   lagLøype: (løype: Course) => Løpsløype | null
+  /**
+   * Arrangementet har et løp der løperne kan se kartet: appen skal tegne
+   * kartflisene klokkene henter før start (`lib/useKlokkeSynk.ts`).
+   */
+  onTrengerKart?: () => void
   onClose: () => void
 }
 
 const RADIUSER = [10, 15, 20, 25, 30]
 
 const OFFENTLIGHJELP =
-  'Offentlige: løpet står i løpsarkivet, og resultatsida og sporene (fra tidspunktet over) kan ses av alle. Ellers, som er standard for et nytt løp, bare av dem som er logget inn. Resultatene og sporene er personopplysninger om løperne: gjør løpet offentlig bare når de vet det. Løperne kan også holde sitt eget løp privat på klokka: da kommer verken tidene eller sporet hit.'
+  'Offentlige: resultatsida kan ses av alle med koden med en gang, og fra tidspunktet over sporene også. Først da står løpet i løpsarkivet for dem som ikke er logget inn, siden koden der gir postene. Ellers, som er standard for et nytt løp, bare av dem som er logget inn. Resultatene og sporene er personopplysninger om løperne: gjør løpet offentlig bare når de vet det. Løperne kan også holde sitt eget løp privat på klokka: da kommer verken tidene eller sporet hit.'
 
 /** Hva hvert valg for opplasting betyr, under velgeren. */
 const OPPLASTINGSHJELP: Record<Opplasting, string> = {
@@ -101,6 +107,10 @@ const tidspunkt = (ms: number) =>
   new Date(ms).toLocaleString('nb-NO', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 const DAGER = [1, 3, 7, 14, 30]
 
+/** Om løperne kan se kartet på klokka i løpet, og løpet fortsatt er åpent. */
+const trengerKart = (l: KlokkeløpMedResultater) =>
+  l.hjelp && (l.utløper >= Date.now() || iBiblioteket(l.bibliotek, Date.now()))
+
 /** Hvor ofte resultatene hentes på nytt mens dialogen er åpen. */
 const OPPDATER_MS = 20_000
 
@@ -110,7 +120,7 @@ const OPPDATER_MS = 20_000
  * løper — uten innlogging. Klokka stempler postene selv, og resultatene kommer
  * hit og på resultatsida `/lop/<kode>`. Se lib/klokkelop.ts.
  */
-export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onClose }: KlokkelopDialogProps) {
+export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onTrengerKart, onClose }: KlokkelopDialogProps) {
   const [løp, setLøp] = useState<KlokkeløpMedResultater[] | null>(null)
   const [nytt, setNytt] = useState<{
     tittel: string
@@ -142,9 +152,20 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onCl
     }
   }, [åpen, arrangørløp, config, kode])
 
+  /** Om kartflisene til klokkene er på serveren. `null`: ukjent, eller ikke spurt. */
+  const [kartKlart, setKartKlart] = useState<boolean | null>(null)
+  const onTrengerKartRef = useRef(onTrengerKart)
+  useEffect(() => {
+    onTrengerKartRef.current = onTrengerKart
+  })
+
   const lesInn = useCallback(async () => {
     const svar = await hentKlokkeløp(config, kode)
     setLøp(svar)
+    if (svar.some((l) => trengerKart(l))) {
+      onTrengerKartRef.current?.()
+      setKartKlart(await hentKlokkekartmerke(config, kode).then((m) => Boolean(m.fv), () => null))
+    }
     return svar
   }, [config, kode])
 
@@ -339,6 +360,13 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onCl
                   <p className="klokkelop-kode" aria-label={`Koden er ${l.kode}`}>
                     {l.kode}
                   </p>
+                  {kartKlart !== null && trengerKart(l) && (
+                    <p className="hjelp">
+                      {kartKlart
+                        ? 'Kartet er klart til klokkene. De henter det over telefonen når løypa velges.'
+                        : 'Kartet til klokkene er ikke lastet opp ennå. La appen stå åpen, så tegner den det og sender det.'}
+                    </p>
+                  )}
                   <button className="liten" onClick={() => setÅpen(åpen === l.id ? null : l.id)}>
                     {åpen === l.id ? 'Skjul resultatene' : 'Vis resultatene'}
                   </button>
@@ -906,7 +934,15 @@ function Resultater({ løp }: { løp: KlokkeløpMedResultater }) {
                   <tbody>
                     {tabell.map((s) => (
                       <tr key={s.resultat.id}>
-                        <td>{s.plass !== null ? `${s.plass}.` : s.status === 'underveis' ? 'ute' : 'mangler'}</td>
+                        <td>
+                          {s.plass !== null
+                            ? `${s.plass}.`
+                            : s.status === 'underveis'
+                              ? 'ute'
+                              : s.poeng || s.resultat.tider.includes(null)
+                                ? 'mangler'
+                                : 'fri rekkefølge'}
+                        </td>
                         <th scope="row">
                           {s.resultat.navn}
                           {s.resultat.kilde === 'fil' && (

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import {
   APP_CSP,
   cacheControlFor,
+  erBygdFil,
   erUtenforOpprinnelse,
   erÅpenStatiskFil,
   medSkriptNonce,
@@ -37,6 +38,16 @@ describe('cacheControlFor', () => {
   })
 })
 
+describe('erBygdFil', () => {
+  it('kjenner filene fra byggingen, så en som mangler får 404 og ikke app-skallet', () => {
+    expect(erBygdFil('assets/Loypelegger-Ab12Cd34.js')).toBe(true)
+    expect(erBygdFil('/assets/style-9f8e7d6c.css')).toBe(true)
+    for (const sti of ['', 'index.html', 'sw.js', 'lop/123456/kart', 'engangsloype/assets/x']) {
+      expect(erBygdFil(sti), sti).toBe(false)
+    }
+  })
+})
+
 describe('erÅpenStatiskFil', () => {
   it('slipper gjennom favicon og apple-touch-icon, men ikke appfiler', () => {
     expect(erÅpenStatiskFil('/favicon.png')).toBe(true)
@@ -64,7 +75,7 @@ describe('settSikkerhetshoder', () => {
       const vanlig = await fetch(`http://127.0.0.1:${port}/`)
       expect(vanlig.headers.get('x-content-type-options')).toBe('nosniff')
       expect(vanlig.headers.get('x-frame-options')).toBe('SAMEORIGIN')
-      expect(vanlig.headers.get('referrer-policy')).toBe('same-origin')
+      expect(vanlig.headers.get('referrer-policy')).toBe('strict-origin-when-cross-origin')
       expect(vanlig.headers.get('content-security-policy')).toBe(APP_CSP)
 
       const streng = await fetch(`http://127.0.0.1:${port}/streng`)

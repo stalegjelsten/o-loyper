@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   byggLøpsløype,
+  iRekkefølge,
   iSammeKlasse,
   klasseI,
   lesLøpsløype,
@@ -11,6 +12,8 @@ import {
   resultatgrupper,
   resultatstatus,
   sammenlign,
+  strekktider,
+  tiderIRekkefølge,
   tidTekst,
 } from './klokkelop'
 import type { Control } from './types'
@@ -66,6 +69,24 @@ describe('sammenlign', () => {
     expect(alene.strekk[0]).toMatchObject({ plass: 1, bak: 0, hjelp: false })
     // Sluttida og plassen i løypa står som før.
     expect(hjulpet.plass).toBe(1)
+  })
+
+  it('gir ingen plass når postene er tatt i en annen rekkefølge', () => {
+    // Fri rekkefølge på klokka: 1, 3, 2, 4 og mål.
+    const fri = r('fri', [50, 200, 120, 260, 300])
+    const vanlig = r('vanlig', [100, 200, 300, 400, 500])
+    expect(iRekkefølge(fri)).toBe(false)
+    expect(resultatstatus(fri)).toBe('mangler')
+    // Brikketidene er alt godkjent i Eventor.
+    expect(resultatstatus({ ...fri, kilde: 'eventor' })).toBe('ok')
+    const tabell = sammenlign([fri, vanlig])
+    expect(tabell.map((s) => [s.resultat.id, s.plass])).toEqual([['vanlig', 1], ['fri', null]])
+    // Bare strekkene som ble løpt rett fra den ene posten til den neste.
+    expect(tabell[1].strekk.map((s) => s.tid)).toEqual([50, null, null, null, 40])
+    expect(tabell[0].strekk[1]).toEqual({ tid: 100, plass: 1, bak: 0, hjelp: false })
+    // Tiden siden forrige stempling, i den rekkefølgen postene ble tatt.
+    expect(strekktider(fri)).toEqual([50, 80, 70, 60, 40])
+    expect(tiderIRekkefølge(fri)).toEqual([50, null, null, 260, 300])
   })
 
   it('gir plassen klokka viser', () => {

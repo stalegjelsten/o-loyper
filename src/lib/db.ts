@@ -198,6 +198,12 @@ export interface StoredEvent {
    */
   klokke?: boolean
   /**
+   * Arrangementet har et klokkeløp der løperne kan se kartet på klokka. Denne
+   * enheten tegner da kartflisene, som når en klokke er koblet: ellers har
+   * klokkene ikke noe o-kart å hente. Settes av `KlokkelopDialog`.
+   */
+  klokkeløpskart?: boolean
+  /**
    * Overstyrt oppsett for løypepåtrykket. Uten dette leses
    * utskriftsmålestokken fra løypefila, se lib/kartnorm.ts. `norm` og
    * `størrelser` står bare når de er andre enn løypefila sier (eller

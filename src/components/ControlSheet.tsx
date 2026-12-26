@@ -1656,33 +1656,45 @@ export function DescriptionGrid({
         {boxes.map((box) => {
           const entry = byBox.get(box)
           return (
-            <button
-              key={box}
-              className="rute"
-              onClick={() => setRedigerer(box)}
-              title={`Kolonne ${box} — ${KOLONNE_NAVN[box]}${
-                hurtigtaster === 'full'
-                  ? ` (${box}, Shift+${box} tøm)`
-                  : hurtigtaster === 'skift'
-                    ? ` (Shift+${box})`
-                    : ''
-              }`}
-              aria-label={`${KOLONNE_NAVN[box]}, kolonne ${box}${
-                entry ? `: ${entry.ref}` : ', tom'
-              }`}
-            >
-              {/* Bokstaven alene sier ingenting for den som ikke kan
-                  beskrivelsesarket utenat, så kolonnens navn står under den. */}
-              <span className="kolonne">
-                <span className="kolonne-bokstav">{box}</span>
-                <span className="kolonne-navn">{KOLONNE_KORT[box]}</span>
-              </span>
-              {entry ? (
-                <Symbol box={box} ref={entry.ref} size={30} />
-              ) : (
-                <span className="tom">–</span>
+            <div key={box} className="rutecelle">
+              <button
+                className="rute"
+                onClick={() => setRedigerer(box)}
+                title={`Kolonne ${box} — ${KOLONNE_NAVN[box]}${
+                  hurtigtaster === 'full'
+                    ? ` (${box}, Shift+${box} tøm)`
+                    : hurtigtaster === 'skift'
+                      ? ` (Shift+${box})`
+                      : ''
+                }`}
+                aria-label={`${KOLONNE_NAVN[box]}, kolonne ${box}${
+                  entry ? `: ${entry.ref}` : ', tom'
+                }`}
+              >
+                {/* Bokstaven alene sier ingenting for den som ikke kan
+                    beskrivelsesarket utenat, så kolonnens navn står under den. */}
+                <span className="kolonne">
+                  <span className="kolonne-bokstav">{box}</span>
+                  <span className="kolonne-navn">{KOLONNE_KORT[box]}</span>
+                </span>
+                {entry ? (
+                  <Symbol box={box} ref={entry.ref} size={30} />
+                ) : (
+                  <span className="tom">–</span>
+                )}
+              </button>
+              {entry && (
+                <button
+                  type="button"
+                  className="rute-tøm"
+                  onClick={() => oppdater(box, null)}
+                  aria-label={`Ta bort ${KOLONNE_NAVN[box].toLowerCase()} (${box})`}
+                  title="Ta bort"
+                >
+                  <X aria-hidden="true" />
+                </button>
               )}
-            </button>
+            </div>
           )
         })}
       </div>

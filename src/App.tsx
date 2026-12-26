@@ -4,7 +4,9 @@ Blocks,
 BookOpen,
 CalendarDays,
 ChevronDown,
+ChevronLeft,
 ChevronsLeft,
+ChevronUp,
 CircleHelp,
 ClipboardCheck,
 CloudAlert,
@@ -13,6 +15,7 @@ CloudUpload,
 Crop,
 Crosshair,
 Download,
+Ellipsis,
 Eye,
 FileDiff,
 FileStack,
@@ -25,15 +28,16 @@ KeyRound,
 Layers,
 LayoutTemplate,
 Link2,
-ListChecks,
 List as ListIcon,
+ListChecks,
 ListOrdered,
 Locate,
+LocateOff,
 LocateFixed,
 Map as MapIcon,
 MapPinned,
-Menu,
 MessageSquarePlus,
+MessageSquareText,
 MoveUpRight,
 PanelRightClose,
 PanelRightOpen,
@@ -51,7 +55,7 @@ UsersRound,
 Watch,
 Waypoints,
 X,
-type LucideIcon,
+type LucideIcon
 } from 'lucide-react'
 import { delvisning } from './lib/loypedeler'
 import { klypearbeid, klypevisning, parIRekken } from './lib/klypeo'
@@ -71,13 +75,15 @@ import type { JusterPost } from './components/JusteringDialog'
 import type { KartpaatrykkKilde } from './components/Kartpaatrykkvalg'
 import type { Rapportlager } from './components/KartrapportDialog'
 import type { Sammenligningskilde } from './components/Kartsammenligning'
+import { DeltKart,DeltMapView } from './components/DeltKart'
 import type { Kartspor } from './components/MapView'
 import { MapView,type DragHandle,type Kartfokus } from './components/MapView'
 import { NameDialog } from './components/NameDialog'
 import { OcadVarselDialog } from './components/OcadVarselDialog'
 import type { VeiviserSteg } from './components/OppsettVeiviser'
 import { TilstedeKnapp,useTilstede,type Tilstandsleser } from './components/Tilstede'
-import { Verktoyliste,VerktoyMeny,type Verktoy } from './components/VerktoyMeny'
+import { Verktoyliste,VerktoyMeny,somFliser,type Verktoy } from './components/VerktoyMeny'
+import { Kartpille,Kartvenstre,Kortfliser,Kortvisninger,Områdekort,Fanelinje } from './components/Omradekort'
 import { aktivtKrav,førUtført,KRAV_VED_DELING } from './lib/annen'
 import { appnavn } from './lib/appnavn'
 import { settArrangørsystem } from './lib/arrangorsystem'
@@ -175,6 +181,7 @@ import { iLøypeorden } from './lib/loypeorden'
 import { formaterMeter,harMålestokk,måling } from './lib/maling'
 import { useMinTilgang } from './lib/minTilgang'
 import { moduleneTil,ordnet,sammeModuler,type Modul } from './lib/moduler'
+import { medNyVersjon } from './lib/nyversjon'
 import { kartIMinnet,useMørkekart } from './lib/morkekartHenter'
 import { georefFromMap } from './lib/ocadGeoref'
 import * as konvertering from './lib/ocadKonvertering'
@@ -271,6 +278,8 @@ utsnittFor,
 type Kartutsnitt,
 type SisteVisning,
 } from './lib/sistevisning'
+import { fordelOmråder } from './lib/mobilnavigasjon'
+import { useHelskjerm,useKartUnderLinjene } from './lib/helskjerm'
 import { useBredSkjerm,useMediaQuery,useVåkenSkjerm } from './lib/skjerm'
 import { lesSporfil,type Sporpunkt } from './lib/sporfil'
 import { aktiveSteg,erUtsatt,nesteSteg,tellStatuser } from './lib/status'
@@ -342,8 +351,9 @@ Leg,
 Rasterplassering,
 } from './lib/types'
 
-const Loypelegger = lazyNamed(() => import('./components/Loypelegger'), 'Loypelegger')
-const Kartredigerer = lazy(() => import('./components/Kartredigerer'))
+const hentLoypelegger = () => import('./components/Loypelegger')
+const Loypelegger = lazyNamed(hentLoypelegger, 'Loypelegger')
+const Kartredigerer = lazy(() => medNyVersjon(() => import('./components/Kartredigerer')))
 const Utskriftsmodus = lazyNamed(() => import('./components/Utskriftsmodus'), 'Utskriftsmodus')
 const PostoversiktDialog = lazyNamed(() => import('./components/PostoversiktDialog'), 'PostoversiktDialog')
 const RapportDialog = lazyNamed(() => import('./components/RapportDialog'), 'RapportDialog')
@@ -758,6 +768,14 @@ export default function App() {
    * først, og der er det sløsing å skjule den ene bak den andre.
    */
   const bredSkjerm = useBredSkjerm()
+  const appRef = useRef<HTMLDivElement>(null)
+  /** Redigereren som er framme på en telefon, har noe å lagre: fanen får en prikk. */
+  const [ulagretHer, setUlagretHer] = useState(false)
+  /** Beskjeden om posisjonen som er lukket på en telefon. En ny tekst vises likevel. */
+  const [lukketGpsMelding, setLukketGpsMelding] = useState<string | null>(null)
+  // Kartet går helt ut til kanten av telefonen, se lib/helskjerm.ts.
+  useHelskjerm(!bredSkjerm && loaded !== null)
+  useKartUnderLinjene(appRef, !bredSkjerm && loaded !== null)
   /** Om valgene for treningskart står framme i Utskrift, se `lib/treningskart.ts`. */
   const [treningskartPå, settTreningskart] = useTreningskart(loaded?.stored.id ?? null)
   /** Modulene i arrangementet, se `lib/moduler.ts`. Uten valg gjelder alle. */
@@ -2218,6 +2236,9 @@ export default function App() {
    */
   const åpneLøypelegger = useCallback(async () => {
     if (!loaded) return
+    // Koden hentes mens kartet leses, ikke etterpå. En feil her kommer igjen,
+    // og tas av `lazyNamed`, når løypeleggeren skal vises.
+    hentLoypelegger().catch(() => {})
     try {
       const original = await db.getCourseFile(loaded.courseRev.id)
       if (!original) {
@@ -2288,6 +2309,17 @@ export default function App() {
         }
       }
       setSelectedId(null)
+      // På en telefon deler fanene kartet (components/DeltKart.tsx), og da må de
+      // vise den samme innlesingen. Det holder også én av dem i minnet, og ikke
+      // både hele kartet og biten rundt postene.
+      if (!bredSkjerm && mapData !== loaded.mapData) {
+        deltHele.current = kropp ? null : loaded.stored.mapRevId
+        setLoaded((f) =>
+          f?.stored.id === loaded.stored.id && f.stored.mapRevId === loaded.stored.mapRevId
+            ? { ...f, mapData, kartLestMed: kropp ?? 'hele' }
+            : f,
+        )
+      }
       setLøypelegger({ mapData, start, kroppLest: kropp })
     } catch (err) {
       // Feilfeltet vises bare før et arrangement er åpnet. Linja under
@@ -2295,7 +2327,7 @@ export default function App() {
       // stedet de fleste av disse feilene rettes.
       setVersjonsvarsel(err instanceof Error ? err.message : String(err))
     }
-  }, [loaded])
+  }, [loaded, bredSkjerm])
 
   /**
    * Hovedkartet leses inn på nytt når utsnittet er endret i løypeleggeren.
@@ -2305,6 +2337,8 @@ export default function App() {
    * Et bildekart klippes ikke, og dekkes bare til i visningen.
    */
   const leserUtsnitt = useRef(false)
+  /** Kartversjonen som er lest i sin helhet til løypeleggeren på en telefon, og deles med Poster. */
+  const deltHele = useRef<string | null>(null)
   // Utsnittet til eksporten skal kunne dras utover postene. Med et
   // arbeidsområde er det kartet, og da er det alt lest.
   const utsnittIHele = setterUtsnitt && område === 'eksport' && !loaded?.stored.kartkropp
@@ -2315,6 +2349,7 @@ export default function App() {
     const kropp = loaded.stored.kartkropp ?? null
     const lest = loaded.kartLestMed ?? null
     if (lest !== 'hele' && sammeKartkropp(lest, kropp)) return
+    if (!bredSkjerm && !kropp && deltHele.current === loaded.stored.mapRevId) return
     const id = loaded.stored.id
     leserUtsnitt.current = true
     setVersjonsframdrift({ steg: 'Leser kartet …', andel: null })
@@ -2334,7 +2369,7 @@ export default function App() {
         leserUtsnitt.current = false
         setVersjonsframdrift(null)
       })
-  }, [loaded, løypelegger, område, kalibrererHele, beskjærer, utsnittIHele])
+  }, [loaded, løypelegger, område, kalibrererHele, beskjærer, utsnittIHele, bredSkjerm])
 
   // Når arbeidsområdet (`kartkropp`) endres mens løypeleggeren står i live i
   // bakgrunnen, oppdateres kartdataene dens til det nye utsnittet (eller hele
@@ -4358,7 +4393,7 @@ export default function App() {
     server,
     delingskode,
     eventId: loaded?.stored.id,
-    koblet: Boolean(loaded?.stored.klokke),
+    koblet: Boolean(loaded?.stored.klokke || loaded?.stored.klokkeløpskart),
     georef,
     alleControls,
     statuses,
@@ -5954,6 +5989,7 @@ export default function App() {
       id: 'trinn',
       ikon: ListChecks,
       navn: 'Trinn og sjekklister',
+      kort: 'Trinn og sjekk\u00adlister',
       merkelapp: strengModus ? 'streng modus' : undefined,
       hjelp: 'Hvilke trinn en post går gjennom, og hva som skal sjekkes på hvert',
       ariaLabel: 'Trinn og sjekklister',
@@ -6001,6 +6037,7 @@ export default function App() {
             id: 'oppsettveiviser',
             ikon: ListChecks,
             navn: 'Oppsettveiviser',
+            kort: 'Oppsett\u00adveiviser',
             hjelp: 'Stegvis gjennomgang av kart, georeferering, kartutsnitt, kartinfo, løyper og synk',
             ariaLabel: 'Oppsettveiviser for arrangementet',
             onClick: () => setVeiviser({ steg: 'kart', nyttLøp: false }),
@@ -6010,6 +6047,7 @@ export default function App() {
       id: 'bakgrunnskart',
       ikon: Layers,
       navn: 'Kartfil og kartversjoner',
+      kort: 'Kartfil og versjoner',
       merkelapp: kartversjon ? `v${kartversjon}` : undefined,
       hjelp: 'Bytt kartfil, eller gå tilbake til en tidligere',
       ariaLabel: 'Kartfil og kartversjoner',
@@ -6035,6 +6073,7 @@ export default function App() {
       id: 'kartinfo',
       ikon: Info,
       navn: 'Kartopplysninger',
+      kort: 'Kart\u00adopplysninger',
       merkelapp: loaded.stored.kartinfo?.navn ?? (loaded.stored.kartinfo ? undefined : 'mangler'),
       hjelp: 'Kartnavn, utgitt og revidert år, ekvidistanse og karteier — trykkes på arket',
       ariaLabel: 'Kartopplysninger',
@@ -6077,6 +6116,7 @@ export default function App() {
             id: 'kartendringer',
             ikon: FileDiff,
             navn: 'Endringer til karttegneren',
+            kort: 'Til kart\u00adtegneren',
             merkelapp: [
               redigerteKart.length > 0
                 ? `${redigerteKart.length} ${redigerteKart.length === 1 ? 'versjon' : 'versjoner'}`
@@ -6097,6 +6137,7 @@ export default function App() {
             id: 'kartrapporter',
             ikon: FileStack,
             navn: 'Rapporter til karttegneren',
+            kort: 'Rapporter',
             hjelp: 'Rapportene laget har lagret på serveren: rett kommentarene, legg til forskjeller og lag filene på nytt',
             ariaLabel: 'Rapporter til karttegneren',
             onClick: () => setKartrapporter({}),
@@ -6128,6 +6169,7 @@ export default function App() {
       id: 'beskjær',
       ikon: Crop,
       navn: 'Arbeidsområde (beskjær kartet)',
+      kort: 'Beskjær kartet',
       merkelapp: kartkropp ? 'beskåret' : 'hele kartet',
       hjelp: 'Velg området av kartet arrangementet bruker. Resten skjules og tegnes ikke',
       ariaLabel: 'Arbeidsområde og beskjæring av kartet',
@@ -6209,6 +6251,7 @@ export default function App() {
       id: 'kartinfo-layout',
       ikon: Info,
       navn: 'Kartopplysninger',
+      kort: 'Kart\u00adopplysninger',
       merkelapp: loaded.stored.kartinfo?.navn ?? (loaded.stored.kartinfo ? undefined : 'mangler'),
       hjelp: 'Kartnavn, utgitt og revidert år, ekvidistanse og karteier — trykkes på arket',
       ariaLabel: 'Kartopplysninger',
@@ -6327,6 +6370,7 @@ export default function App() {
             id: 'gjestelenker',
             ikon: Link2,
             navn: 'Lenker til enkelte løyper',
+            kort: 'Lenker til løyper',
             hjelp: 'Send en løypekontrollør bare løypene hen skal se',
             ariaLabel: 'Lenker til enkelte løyper',
             onClick: () => setGjestelenker(true),
@@ -6399,6 +6443,7 @@ export default function App() {
       id: 'hjelp',
       ikon: BookOpen,
       navn: 'Hjelp og veiledninger',
+      kort: 'Hjelp',
       hjelp: 'Slik virker hvert område — les, eller la appen vise deg rundt',
       ariaLabel: 'Hjelp og veiledninger',
       onClick: () => setHjelp({ område: område === 'spor' ? 'avspilling' : område }),
@@ -6471,10 +6516,18 @@ export default function App() {
           ? kan('løyper')
           : true
   const OMRÅDER = alleOmråder.filter((o) => områdeTillatt(o.id))
+  // På en telefon står høyst fire områder fast nederst; resten ligger øverst
+  // bak «Mer», se lib/mobilnavigasjon.ts.
+  const fordelt = fordelOmråder(OMRÅDER.map((o) => o.id))
   const aktivtOmråde = alleOmråder.find((o) => o.id === område)!
 
   const gåTilOmråde = (id: Område) => {
     setOmråde(id)
+    // Løypeleggeren åpnes av en effekt etter byttet. På en telefon sto oversikten
+    // over området framme så lenge; nå står kartet.
+    if (!bredSkjerm && (id === 'løyper' || id === 'layout') && !løypelegger && kan('løyper')) {
+      setÅpnerModus(id)
+    }
     setOmrådemeny(false)
     sluttBeskjæring(false)
   }
@@ -6485,7 +6538,7 @@ export default function App() {
       innhold: (
         <span>
           <o.ikon className="områdeikon" aria-hidden="true" />
-          {bredSkjerm ? o.navn : o.kort}
+          {o.navn}
           {varsel && <span className="varselprikk" aria-hidden="true" />}
         </span>
       ),
@@ -6518,34 +6571,12 @@ export default function App() {
   )
   const menynavn =
     område === 'kart' ? 'Kartmeny' : område === 'layout' ? 'Utskriftsmeny' : 'Løypemeny'
-  /** Menytegnet først i verktøyraden på en telefon. */
-  const menyknapp = (
-    <button
-      className="områdemeny smal"
-      onClick={() => setOmrådemeny(true)}
-      aria-haspopup="menu"
-      aria-label={
-        menyverktoy.some((v) => v.varsel)
-          ? `${menynavn} — noe trenger et blikk`
-          : menynavn
-      }
-      title={`${menynavn}: ${menyverktoy.map((v) => v.navn.toLowerCase()).join(', ')}`}
-    >
-      {/* Ikonet ligger i et spenn: kartredigererens rad gjør knapper med et
-          ikon først kvadratiske og uten luft. */}
-      <span className="områdemeny-ikon">
-        <Menu aria-hidden="true" />
-      </span>
-      {menyverktoy.some((v) => v.varsel) && <span className="varselprikk" aria-hidden="true" />}
-    </button>
-  )
-
   /*
    * På en bred skjerm er den valgte fanen også menyen til området: et trykk
    * til på den lar fanen vokse nedover til et panel med radene som hører til
    * (versjoner, kartpåtrykk, arbeidsområde …). Slik står menyen der fanen
    * står, og leses som en del av den. På en telefon står fanene nederst, og
-   * radene ligger bak menytegnet først i verktøyraden.
+   * radene ligger bak «⋯» i redigererens linje.
    */
   const fanemeny = bredSkjerm && (iLøypelegger || iKartredigerer) && menyverktoy.length > 0
   const områdefane = (o: (typeof OMRÅDER)[number]) => {
@@ -6574,7 +6605,6 @@ export default function App() {
         {medMeny && <ChevronDown className="fanepil" aria-hidden="true" />}
       </button>
     )
-    if (!bredSkjerm) return knapp
     return (
       <span
         key={o.id}
@@ -6588,6 +6618,102 @@ export default function App() {
           </div>
         )}
       </span>
+    )
+  }
+  /**
+   * Kortet over fanen på en telefon: det redigererne tegner, åpent når fanen
+   * man står i, trykkes på en gang til.
+   */
+  const områdekort = (framme: boolean) =>
+    bredSkjerm || !framme ? undefined : {
+          åpent: områdemeny,
+          onLukk: () => setOmrådemeny(false),
+          onÅpne: () => setOmrådemeny(true),
+          onUlagret: setUlagretHer,
+        }
+  /** Om området har et kort over fanen sin: redigererne, og Poster. */
+  const harKort = (id: Område) =>
+    id === 'felt' || (id === 'kart' && kanRedigereKart) || ((id === 'løyper' || id === 'layout') && kan('løyper'))
+  const åpneMer = () => {
+    setOmrådemeny(false)
+    setArrangementsmeny(true)
+  }
+  /** Fingeren gled langs fanene og ble sluppet på denne. */
+  const velgFane = (id: string) => {
+    if (id === 'mer') return åpneMer()
+    setArrangementsmeny(false)
+    if (id !== område) gåTilOmråde(id as Område)
+  }
+  /** Fanen ble dratt opp eller holdt: til området, og kortet med en gang. */
+  const åpneFane = (id: string) => {
+    if (id === 'mer') return åpneMer()
+    velgFane(id)
+    if (harKort(id as Område)) setOmrådemeny(true)
+  }
+  /** En fane på en telefon. Fanen man står i, har en pil og åpner kortet sitt. */
+  function smalFane(o: (typeof OMRÅDER)[number]) {
+    const { merke } = områdeinnhold(o)
+    const valgt = område === o.id
+    const medKort = valgt && harKort(o.id)
+    const åpent = medKort && områdemeny
+    const varsel = o.verktoy.some((v) => v.varsel) || (valgt && ulagretHer)
+    return (
+      <button
+        key={o.id}
+        role="tab"
+        data-omvisning={`område-${o.id}`}
+        data-fane={o.id}
+        className={åpent ? 'åpen' : undefined}
+        aria-current={valgt}
+        aria-selected={valgt}
+        aria-haspopup={medKort ? 'dialog' : undefined}
+        aria-expanded={medKort ? åpent : undefined}
+        aria-label={medKort ? `${merke} — valg for området` : merke}
+        onClick={() => {
+          setArrangementsmeny(false)
+          if (medKort) setOmrådemeny((v) => !v)
+          else gåTilOmråde(o.id)
+        }}
+      >
+        {medKort && <ChevronUp className="fanepil" aria-hidden="true" />}
+        <span>
+          <o.ikon className="områdeikon" aria-hidden="true" />
+          {o.kort}
+          {varsel && <span className="varselprikk" aria-hidden="true" />}
+        </span>
+      </button>
+    )
+  }
+  /**
+   * «Mer» på en telefon: områdene det ikke er plass til, og alt som gjelder
+   * arrangementet (navn og dato, deling, hjelp …). Er man i et av områdene bak
+   * den, viser den det området, så linja alltid sier hvor man er.
+   */
+  function merfane() {
+    const her = fordelt.bakMer.includes(område) ? aktivtOmråde : null
+    const varsel =
+      arrangementVarsel || OMRÅDER.some((o) => fordelt.bakMer.includes(o.id) && o.verktoy.some((v) => v.varsel))
+    const Ikon = her?.ikon ?? Ellipsis
+    return (
+      <button
+        role="tab"
+        data-omvisning="mer"
+        data-fane="mer"
+        className={arrangementsmeny ? 'åpen' : undefined}
+        aria-current={her !== null}
+        aria-selected={her !== null}
+        aria-haspopup="dialog"
+        aria-expanded={arrangementsmeny}
+        aria-label={`${her ? `${her.navn} — mer` : 'Mer'}${varsel ? ' — noe trenger et blikk' : ''}`}
+        onClick={() => (arrangementsmeny ? setArrangementsmeny(false) : åpneMer())}
+      >
+        <ChevronUp className="fanepil" aria-hidden="true" />
+        <span>
+          <Ikon className="områdeikon" aria-hidden="true" />
+          {her ? her.kort : 'Mer'}
+          {varsel && <span className="varselprikk" aria-hidden="true" />}
+        </span>
+      </button>
     )
   }
   /*
@@ -6619,9 +6745,21 @@ export default function App() {
       </button>
     </>
   ) : (
-    <div className="faner områder" role="tablist" aria-label="Område" data-omvisning="områder">
-      {OMRÅDER.map(områdefane)}
-    </div>
+    <Fanelinje
+      faner={[
+        ...OMRÅDER.filter((o) => fordelt.faste.includes(o.id)).map((o) => ({
+          id: o.id,
+          navn: o.navn,
+          harKort: harKort(o.id),
+        })),
+        { id: 'mer', navn: 'Mer', harKort: true },
+      ]}
+      onVelg={velgFane}
+      onÅpne={åpneFane}
+    >
+      {OMRÅDER.filter((o) => fordelt.faste.includes(o.id)).map(smalFane)}
+      {merfane()}
+    </Fanelinje>
   )
 
 
@@ -6677,9 +6815,32 @@ export default function App() {
     </Suspense>
   )
 
+  /** Løypa som vises i Poster, Spor og Eksport. I toppbaren, eller i kortet på en telefon. */
+  const løypevelger = (
+    <select
+      value={courseId}
+      onChange={(e) => {
+        setCourseId(e.target.value)
+        setSelectedId(null)
+        // Valgt i kortet på en telefon: kartet skal fram igjen.
+        setOmrådemeny(false)
+        setArrangementsmeny(false)
+      }}
+      aria-label="Løype"
+    >
+      <option value="alle">Alle poster</option>
+      {event!.courses.map((c) => (
+        <option key={c.id} value={c.id}>
+          {c.name} ({(c.lengthM / 1000).toFixed(1)} km)
+        </option>
+      ))}
+    </select>
+  )
+
   const områdepanel = (
     <div className={`områdepanel${eksportpanel ? ' eksport' : ''}`}>
       <h2>{aktivtOmråde.navn}</h2>
+      {!bredSkjerm && område === 'eksport' && løypevelger}
       {eksportpanel || <Verktoyliste verktoy={aktivtOmråde.verktoy} />}
       {aktivtOmråde.merknad && <p className="hjelp">{aktivtOmråde.merknad}</p>}
     </div>
@@ -6928,6 +7089,8 @@ export default function App() {
             )}
           </span>
         </button>
+        {/* På en telefon står verktøyene i kortet over fanen Poster. */}
+        {bredSkjerm && (
         <button
           role="tab"
           aria-current={listefane === 'verktøy'}
@@ -6936,13 +7099,14 @@ export default function App() {
         >
           <span>Verktøy</span>
         </button>
+        )}
       </div>
 
-      {listefane === 'verktøy' ? (
+      {listefane === 'verktøy' && bredSkjerm ? (
         <div className="områdepanel i-liste">
           <Verktoyliste verktoy={feltverktoy} />
         </div>
-      ) : listefane === 'poster' ? (
+      ) : listefane !== 'kommentarer' ? (
         <ControlList
           controls={listeposter}
           event={event}
@@ -6993,16 +7157,34 @@ export default function App() {
   /** Andre som kan komme i veien for det som gjøres i området. Se lib/tilstede.ts. */
   const iVeien = iVeienTekst(andreInne, område)
 
-  const toppbar = (midt: ReactNode, sist: ReactNode) => (
+  /** «‹»: alltid øverst til venstre, og alltid ut til arrangementslista. */
+  const tilbakeknapp = (
+    <button
+      className="tilbakeknapp"
+      onClick={() => setForlater(true)}
+      aria-label="Tilbake til arrangementer"
+      title="Tilbake til arrangementslista"
+      data-omvisning="tilbake"
+    >
+      <ChevronLeft aria-hidden="true" />
+    </button>
+  )
+  /** Den som bare har innsyn, skal se det uten å prøve seg fram: trykkene på
+      postene gjør ingenting, og da må det stå hvorfor. */
+  const innsynsmerke = delt && tilgang?.styrt && !kanFøre && (
+    <span
+      className="innsynsmerke"
+      role="status"
+      title="Du har innsyn: du ser kartet, løypene og postene, men kan ikke endre noe. Eieren av arrangementet kan gi deg mer."
+    >
+      Innsyn
+    </span>
+  )
+  /** Bare på bred skjerm. På en telefon er linja nederst den eneste, og det som
+      står her, ligger i kortene over fanene, se components/Omradekort.tsx. */
+  const toppbar = (midt: ReactNode, sist: ReactNode) => !bredSkjerm ? null : (
     <div className="toppbar">
-        <button
-          onClick={() => setForlater(true)}
-          aria-label="Tilbake til arrangementer"
-          title="Tilbake til arrangementslista"
-          data-omvisning="tilbake"
-        >
-          ‹
-        </button>
+        {tilbakeknapp}
         {/* Tittelen er også veien til det som gjelder arrangementet selv: navn
             og dato, deling, og hvem du er. Det er ikke noe man gjør med kartet
             eller løypene, og hører derfor ikke hjemme i noe område. */}
@@ -7022,17 +7204,7 @@ export default function App() {
           <ChevronDown className="tittelpil" aria-hidden="true" />
         </button>
         <TilstedeKnapp andre={andreInne} />
-        {/* Den som bare har innsyn, skal se det uten å prøve seg fram: trykkene
-            på postene gjør ingenting, og da må det stå hvorfor. */}
-        {delt && tilgang?.styrt && !kanFøre && (
-          <span
-            className="innsynsmerke"
-            role="status"
-            title="Du har innsyn: du ser kartet, løypene og postene, men kan ikke endre noe. Eieren av arrangementet kan gi deg mer."
-          >
-            Innsyn
-          </span>
-        )}
+        {innsynsmerke}
 {midt}
         {/* Delingen står for seg i toppbaren, ikke bare i menyen bak tittelen:
             det er den ene tingen ved arrangementet man leter etter uten å vite
@@ -7059,7 +7231,7 @@ export default function App() {
           </button>
         )}
 
-        {bredSkjerm && områdevelger}
+        {områdevelger}
 {sist}
         {hjelpeknapp(område === 'spor' ? 'avspilling' : område)}
     </div>
@@ -7464,8 +7636,20 @@ export default function App() {
     : null
   if (avspillingsside) return publikumsflate
 
+  /** Hvorfor posisjonen din ikke vises, eller at den er gammel. */
+  const gpsMelding = kartMelding(georef, gps, gpsError, gpsFersk)
+  /** Kartet her i App står framme på en telefon (ikke lista, og ikke en redigerer over). */
+  const mobilkart =
+    !bredSkjerm &&
+    !iKartredigerer &&
+    !iLøypelegger &&
+    ((åpnerModus === område && område !== 'kart') ||
+      område === 'spor' ||
+      (område === 'felt' ? view === 'kart' || beskjærer : Boolean(picking) || beskjærer || drarUtsnitt))
+
   return (
-    <div className="app">
+    <DeltKart på={!bredSkjerm} hold={iKartredigerer ? null : loaded.stored.mapRevId}>
+    <div className={`app${bredSkjerm ? '' : ' mobil'}${mobilkart ? ' mobilkart' : ''}`} ref={appRef}>
       {slippflate}
       {forhåndsvisPublikum && <div className="publikumslag">{publikumsflate}</div>}
       {/* Redigererne står i DOM-en også når de ikke er framme, skjult med
@@ -7477,7 +7661,8 @@ export default function App() {
           <Kartredigerer
             hode={iKartredigerer ? redigererhode : null}
             fot={iKartredigerer && !bredSkjerm ? områdevelger : undefined}
-            meny={iKartredigerer && !bredSkjerm && menyverktoy.length > 0 ? menyknapp : null}
+            kort={områdekort(iKartredigerer)}
+            menyrader={iKartredigerer && !bredSkjerm ? menyverktoy : undefined}
             opptatt={!iKartredigerer || dialogOver}
             kartRevId={loaded.stored.mapRevId}
             hentKart={hentKart}
@@ -7507,7 +7692,7 @@ export default function App() {
             mørkekart={mørkekart}
             hode={iLøypelegger ? redigererhode : null}
             fot={iLøypelegger && !bredSkjerm ? områdevelger : undefined}
-            meny={iLøypelegger && !bredSkjerm && menyverktoy.length > 0 ? menyknapp : null}
+            kort={områdekort(iLøypelegger)}
             åpneOppsett={åpneOppsett}
             åpneRapport={åpneRapport}
             meldeposter={meldeposter}
@@ -7523,6 +7708,7 @@ export default function App() {
             }}
             visMålestokk={visMålestokk}
             onVekslMålestokk={vekslMålestokk}
+            arrangementId={loaded.stored.id}
             utskriftsvalg={husketUtskrift}
             onUtskriftsvalg={huskUtskrift}
             fargejustering={loaded.stored.kartfarger}
@@ -7583,7 +7769,27 @@ export default function App() {
       {iKartredigerer || iLøypelegger ? null : åpnerModus === område ? (
         <>
           {redigererhode}
-          {lasterVisning}
+          {bredSkjerm || område === 'kart' ? (
+            lasterVisning
+          ) : (
+            // Kartet blir stående mens løypene åpnes: det er det samme kartet.
+            <div className="innhold">
+              <div className="kartflate">
+                <DeltMapView
+                  mapData={loaded.mapData}
+                  mørkekart={mørkekart}
+                  kropp={loaded.stored.kartkropp}
+                  visMålestokk={visMålestokk}
+                  onVekslMålestokk={vekslMålestokk}
+                  paatrykk={løypePaatrykk}
+                  startUtsnitt={utsnitt.current}
+                />
+                <div className="kart-melding åpner" role="status">
+                  Åpner …
+                </div>
+              </div>
+            </div>
+          )}
           {!bredSkjerm && områdevelger}
         </>
       ) : (
@@ -7591,21 +7797,7 @@ export default function App() {
       {toppbar(
         // Løypevalget gjelder postene som vises, sporavspillingen, eksporten og utskrift uten redigerer.
         (område === 'felt' || område === 'spor' || område === 'eksport' || (område === 'layout' && !løypelegger)) && (
-        <select
-          value={courseId}
-          onChange={(e) => {
-            setCourseId(e.target.value)
-            setSelectedId(null)
-          }}
-          aria-label="Løype"
-        >
-          <option value="alle">Alle poster</option>
-          {event!.courses.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name} ({(c.lengthM / 1000).toFixed(1)} km)
-            </option>
-          ))}
-        </select>
+        løypevelger
         ),
         <>
         {område === 'spor' && (
@@ -7616,7 +7808,7 @@ export default function App() {
               aria-label="Velg eller last opp spor"
             >
               <Footprints aria-hidden="true" />
-              {bredSkjerm && <span>Velg / last opp</span>}
+              <span>Velg / last opp</span>
             </button>
             {delingskode && kan('styre') && (
               <button
@@ -7625,7 +7817,7 @@ export default function App() {
                 aria-label="Klokkeløp"
               >
                 <Timer aria-hidden="true" />
-                {bredSkjerm && <span>Klokkeløp</span>}
+                <span>Klokkeløp</span>
               </button>
             )}
             {delingskode && (
@@ -7636,35 +7828,10 @@ export default function App() {
                 data-omvisning="spor-publikum"
               >
                 <Eye aria-hidden="true" />
-                {bredSkjerm && <span>Som publikum</span>}
+                <span>Som publikum</span>
               </button>
             )}
           </>
-        )}
-        {!bredSkjerm && område === 'felt' && (
-          <div className="veksler" role="tablist" aria-label="Visning">
-            <button
-              role="tab"
-              aria-selected={view === 'kart'}
-              onClick={() => setView('kart')}
-              title="Kart"
-              aria-label="Kart"
-            >
-              {/* Tegn framfor ord: på en telefon er det tittelen som må gi
-                  plass, og «KO…» sier ingenting. */}
-              <MapIcon aria-hidden="true" />
-            </button>
-            <button
-              role="tab"
-              aria-selected={view === 'liste'}
-              onClick={() => setView('liste')}
-              title="Poster og kommentarer"
-              aria-label="Liste"
-            >
-              <ListIcon aria-hidden="true" />
-              {gjenstår > 0 && <span className="merke">{gjenstår}</span>}
-            </button>
-          </div>
         )}
         {bredSkjerm && område !== 'spor' && (
           <button
@@ -7694,7 +7861,7 @@ export default function App() {
           område === 'spor' ||
           (område === 'felt' ? view === 'kart' || beskjærer : Boolean(picking) || beskjærer || drarUtsnitt)) && (
           <div className="kartflate">
-            <MapView
+            <DeltMapView
               mapData={loaded.mapData}
               mørkekart={mørkekart}
               // Mens kartet kalibreres, skal hele kartet kunne velges fra.
@@ -7913,11 +8080,35 @@ export default function App() {
             )}
             {tegnemodus && (
               <div className="kart-melding">
-                {tegnemodus === 'lapp'
-                  ? 'Trykk der kommentaren skal stå'
-                  : pilStart
-                    ? 'Trykk der pila skal peke'
-                    : 'Trykk der pila skal starte'}
+                {/* På en telefon er det én knapp for det man legger i kartet;
+                    pila velges her, etter at den er trykket. */}
+                {!bredSkjerm && !pilStart && (
+                  <span className="veksler tegneslag" role="radiogroup" aria-label="Legg i kartet">
+                    {(
+                      [
+                        ['lapp', 'Kommentar'],
+                        ['pil', 'Pil'],
+                      ] as const
+                    ).map(([slag, navn]) => (
+                      <button
+                        key={slag}
+                        role="radio"
+                        aria-checked={tegnemodus === slag}
+                        aria-selected={tegnemodus === slag}
+                        onClick={() => setTegnemodus(slag)}
+                      >
+                        {navn}
+                      </button>
+                    ))}
+                  </span>
+                )}
+                <span>
+                  {tegnemodus === 'lapp'
+                    ? 'Trykk der kommentaren skal stå'
+                    : pilStart
+                      ? 'Trykk der pila skal peke'
+                      : 'Trykk der pila skal starte'}
+                </span>
                 <button
                   className="avbryt-tegning"
                   onClick={() => {
@@ -7950,14 +8141,36 @@ export default function App() {
               håndtak.length === 0 &&
               !kalibreringUlagret &&
               event!.controls.length > 0 &&
-              kartMelding(georef, gps, gpsError, gpsFersk) && (
+              gpsMelding &&
+              (bredSkjerm || gpsMelding !== lukketGpsMelding) && (
               <div className="kart-melding">
-                {kartMelding(georef, gps, gpsError, gpsFersk)}
+                <span>{gpsMelding}</span>
+                {/* På en telefon dekker den kartet. Lukket kommer den fram igjen
+                    med posisjonsknappen, eller når den sier noe nytt. */}
+                {!bredSkjerm && (
+                  <button
+                    className="avbryt-tegning"
+                    onClick={() => setLukketGpsMelding(gpsMelding)}
+                    aria-label="Lukk beskjeden"
+                  >
+                    <X aria-hidden="true" />
+                  </button>
+                )}
               </div>
             )}
 
             {område !== 'spor' && (
             <div className="kart-knapper">
+              {!bredSkjerm && område === 'felt' && (
+                <button
+                  className="skinne-liste"
+                  onClick={() => setView('liste')}
+                  aria-label={gjenstår > 0 ? `Lista med postene, ${gjenstår} gjenstår` : 'Lista med postene'}
+                >
+                  <ListIcon aria-hidden="true" />
+                  {gjenstår > 0 && <span className="merke">{gjenstår}</span>}
+                </button>
+              )}
               {kanFøre && (
               <>
               <button
@@ -7972,6 +8185,7 @@ export default function App() {
               >
                 <MessageSquarePlus aria-hidden="true" />
               </button>
+              {bredSkjerm && (
               <button
                 onClick={() => {
                   setTegnemodus((m) => (m === 'pil' ? null : 'pil'))
@@ -7984,9 +8198,12 @@ export default function App() {
               >
                 <MoveUpRight aria-hidden="true" />
               </button>
+              )}
               </>
               )}
-              {/* Avstandsmåling: som pila, en modus der hvert trykk er et sted. */}
+              {/* Avstandsmåling: som pila, en modus der hvert trykk er et sted.
+                  På en telefon ligger den i kortet over fanen. */}
+              {(bredSkjerm || målepunkter !== null) && (
               <button
                 onClick={vekslMåling}
                 aria-pressed={målepunkter !== null}
@@ -7997,6 +8214,7 @@ export default function App() {
               >
                 <Ruler aria-hidden="true" />
               </button>
+              )}
               {/* Kalibreringen lå her før. Den hører hjemme i innstillingene:
                   den gjøres én gang per kart, og et georeferert kart trenger
                   den aldri — mens knappene rundt brukes hele tiden. */}
@@ -8005,7 +8223,11 @@ export default function App() {
                   knappen heter: står følgingen på, er neste trykk et «slutt å
                   følge», og det skal man kunne lese uten å se fargen. */}
               <button
-                onClick={() => setFollowGps((v) => !v)}
+                onClick={() => {
+                  // Uten posisjon viser knappen hvorfor.
+                  if (!ownPosition) setLukketGpsMelding(null)
+                  else setFollowGps((v) => !v)
+                }}
                 aria-pressed={followGps}
                 aria-label={
                   followGps
@@ -8015,11 +8237,22 @@ export default function App() {
                 title={
                   followGps ? 'Følger min posisjon' : 'Sentrer på min posisjon'
                 }
-                disabled={!ownPosition}
+                disabled={!ownPosition && bredSkjerm}
+                className={ownPosition ? undefined : 'uten-gps'}
               >
-                {followGps ? <LocateFixed aria-hidden="true" /> : <Locate aria-hidden="true" />}
+                {followGps ? (
+                  <LocateFixed aria-hidden="true" />
+                ) : ownPosition ? (
+                  <Locate aria-hidden="true" />
+                ) : (
+                  <LocateOff aria-hidden="true" />
+                )}
               </button>
             </div>
+            )}
+
+            {!bredSkjerm && område === 'felt' && (
+              <Kartvenstre løype={course?.name} onLøype={() => setOmrådemeny(true)} />
             )}
 
             {/* På en telefon legger panelet seg nederst over kartet. På en bred
@@ -8055,7 +8288,12 @@ export default function App() {
             </aside>
           )
         ) : område === 'felt' ? (
-          view === 'liste' && liste
+          view === 'liste' && (
+            <>
+              {liste}
+              <Kartpille onKart={() => setView('kart')} />
+            </>
+          )
         ) : (
           !picking && !beskjærer && !drarUtsnitt && områdepanel
         )}
@@ -8065,12 +8303,54 @@ export default function App() {
         </>
       )}
 
-      {områdemeny && !fanemeny && (
-        <VerktoyMeny
-          tittel={aktivtOmråde.navn}
-          verktoy={menyverktoy}
-          onClose={() => setOmrådemeny(false)}
-        />
+      {/* Kortene over fanene på en telefon. Kart, Løyper og Utskrift tegner
+          sine egne i redigereren, som vet hva som er valgt og hva som kan angres. */}
+      {!bredSkjerm && områdemeny && område === 'felt' && !beskjærer && (
+        <Områdekort tittel="Poster" ved={innsynsmerke} onLukk={() => setOmrådemeny(false)}>
+          <Kortvisninger
+            onLukk={() => setOmrådemeny(false)}
+            visninger={[
+              { navn: 'Kart', ikon: MapIcon, valgt: view === 'kart', onVelg: () => setView('kart') },
+              {
+                navn: 'Poster',
+                ikon: ListIcon,
+                valgt: view === 'liste' && listefane !== 'kommentarer',
+                merke: gjenstår,
+                onVelg: () => {
+                  setListefane('poster')
+                  setView('liste')
+                },
+              },
+              {
+                navn: 'Kommentarer',
+                ikon: MessageSquareText,
+                valgt: view === 'liste' && listefane === 'kommentarer',
+                merke: åpneKommentarer,
+                onVelg: () => {
+                  setListefane('kommentarer')
+                  setView('liste')
+                },
+              },
+            ]}
+          />
+          {løypevelger}
+          <Kortfliser
+            fliser={[
+              ...somFliser(feltverktoy),
+              {
+                id: 'mål',
+                navn: 'Mål avstand',
+                ikon: Ruler,
+                hjelp: 'Trykk i kartet for å måle avstanden mellom punktene',
+                onClick: () => {
+                  setView('kart')
+                  vekslMåling()
+                },
+              },
+            ]}
+            onLukk={() => setOmrådemeny(false)}
+          />
+        </Områdekort>
       )}
 
       {forlater && <ForlatDialog onBekreft={lukkArrangement} onAvbryt={() => setForlater(false)} />}
@@ -8088,12 +8368,70 @@ export default function App() {
         />
       )}
 
-      {arrangementsmeny && (
+      {arrangementsmeny && bredSkjerm && (
         <VerktoyMeny
           tittel={loaded.stored.title}
           verktoy={arrangementsverktoy}
           onClose={() => setArrangementsmeny(false)}
         />
+      )}
+      {arrangementsmeny && !bredSkjerm && (
+        <Områdekort
+          tittel={loaded.stored.title}
+          ved={
+            <>
+              {innsynsmerke}
+              <TilstedeKnapp andre={andreInne} />
+            </>
+          }
+          onLukk={() => setArrangementsmeny(false)}
+        >
+          {/* Sporene har ingen egen fane, så valgene deres står øverst her. */}
+          {område === 'spor' && (
+            <>
+              {løypevelger}
+              <Kortfliser
+                fliser={[
+                  {
+                    id: 'velg-spor',
+                    navn: 'Velg eller last opp spor',
+                    ikon: Footprints,
+                    onClick: åpneSporDialog,
+                  },
+                  ...(delingskode && kan('styre')
+                    ? [{ id: 'klokkeløp', navn: 'Klokkeløp', ikon: Timer, onClick: () => setKlokkeløp(true) }]
+                    : []),
+                  ...(delingskode
+                    ? [
+                        {
+                          id: 'publikum',
+                          navn: 'Som publikum',
+                          ikon: Eye,
+                          omvisning: 'spor-publikum',
+                          onClick: () => vekslPublikum(true),
+                        },
+                      ]
+                    : []),
+                ]}
+                onLukk={() => setArrangementsmeny(false)}
+              />
+            </>
+          )}
+          <Kortfliser
+            fliser={[
+              ...OMRÅDER.filter((o) => fordelt.bakMer.includes(o.id)).map((o) => ({
+                id: `område-${o.id}`,
+                navn: o.navn,
+                ikon: o.ikon,
+                valgt: område === o.id,
+                omvisning: `område-${o.id}`,
+                onClick: () => gåTilOmråde(o.id),
+              })),
+              ...somFliser(arrangementsverktoy),
+            ]}
+            onLukk={() => setArrangementsmeny(false)}
+          />
+        </Områdekort>
       )}
 
       {hjelp && (
@@ -8673,6 +9011,7 @@ export default function App() {
           hentKart={hentKart}
           raster={raster}
           kropp={loaded.stored.kartkropp}
+          arrangementId={loaded.stored.id}
           husket={husketUtskrift}
           onHusk={huskUtskrift}
           fargejustering={loaded.stored.kartfarger}
@@ -8893,6 +9232,10 @@ export default function App() {
               return null
             }
           }}
+          onTrengerKart={() => {
+            if (loaded.stored.klokkeløpskart || !kanFøreForLaget) return
+            void endreArrangement(loaded.stored.id, { klokkeløpskart: true })
+          }}
           onClose={() => setKlokkeløp(false)}
         />
       )}
@@ -8979,6 +9322,7 @@ export default function App() {
 
       {pending > 0 && null /* Reservert for delt status, se lib/sync.ts */}
     </div>
+    </DeltKart>
   )
 }
 

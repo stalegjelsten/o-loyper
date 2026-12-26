@@ -1,4 +1,5 @@
-import { useState,type ReactNode } from 'react'
+import { TriangleExclamationPoint } from 'lucide-react'
+import { memo,useState,type ReactNode } from 'react'
 import {
 type Fargejustering,
 type Fargeoppsett
@@ -68,6 +69,8 @@ export interface UtskriftsmodusProps {
    * flyttet. Nøkkelen er løypas id, og `''` for alle postene.
    */
   husket?: Record<string, Utskriftsvalg>
+  /** Arrangementet, så variantene som er krysset av i en gaflet løype, huskes på enheten. */
+  arrangementId?: string | null
   onHusk?: (valg: Record<string, Utskriftsvalg>) => void
   /**
    * Lagrer arkets plassering, målestokk og størrelse i løypefila — eller tar
@@ -303,6 +306,63 @@ export const parseNøkkel = (
   return { løypeId: utenDel.slice(0, at), variant: utenDel.slice(at + 1) || null, del, utgave }
 }
 
+
+/**
+ * Én løype, variant, del eller utgave i lista over det som skal skrives ut.
+ * En gaflet løype gir hundrevis av rader, så en rad tegnes bare på nytt når
+ * noe i den er endret: alt den får, er tekst og ja/nei, og funksjonene er faste.
+ */
+export const Løyperad = memo(function Løyperad({
+  n,
+  navn,
+  utgavenavn,
+  innrykk,
+  tekst,
+  passer,
+  valgt,
+  aktiv,
+  låst,
+  onVeksle,
+  onVelg,
+}: {
+  n: string
+  navn: string
+  /** Navnet på utgaven, når raden er en utgave: den står under løypa og trenger bare det. */
+  utgavenavn?: string
+  innrykk: boolean
+  tekst: string
+  passer: boolean
+  valgt: boolean
+  aktiv: boolean
+  låst: boolean
+  onVeksle: (n: string, på: boolean) => void
+  onVelg: (n: string) => void
+}) {
+  return (
+    <li className={innrykk ? 'utgave' : undefined} aria-current={aktiv ? 'true' : undefined}>
+      <input
+        type="checkbox"
+        checked={valgt}
+        disabled={låst}
+        onChange={(e) => onVeksle(n, e.target.checked)}
+        aria-label={`Ta med ${navn}`}
+      />
+      <button className="utskrift-løype" onClick={() => onVelg(n)} title={`Vis og endre ${navn}`}>
+        <span className="navn" title={utgavenavn !== undefined ? navn : undefined}>
+          {utgavenavn ?? navn}
+        </span>
+        <small className={passer ? undefined : 'advarseltekst'}>
+          {passer ? null : (
+            <>
+              <TriangleExclamationPoint className="i-tekst" aria-label="Advarsel:" />{' '}
+            </>
+          )}
+          {tekst}
+        </small>
+      </button>
+    </li>
+  )
+})
 
 /** Grensene for en målestokk skrevet inn for hånd. */
 export const MINSTE_NEVNER = 500

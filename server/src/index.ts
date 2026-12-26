@@ -24,7 +24,7 @@ import { KILDE as LOKAL_KILDE, Lokalbrukere } from './lokale.ts'
 import { Medlemsliste } from './medlemmer.ts'
 import { Engangsløypelager } from './engangsloyper.ts'
 import { Passnøkler, passkeyOppsett } from './passkey.ts'
-import { cacheControlFor, erÅpenStatiskFil, medSkriptNonce, settSikkerhetshoder } from './sikkerhet.ts'
+import { cacheControlFor, erBygdFil, erÅpenStatiskFil, medSkriptNonce, settSikkerhetshoder } from './sikkerhet.ts'
 import { Store } from './store.ts'
 import { Kartarkivdata } from './kartarkiv.ts'
 import { lagArrangementsvarsler, lagStatusvarsler, lagVarsler } from './varsel.ts'
@@ -396,6 +396,9 @@ function svarInnlogging(
  * helst sti. `index.html` settes uten cache med vilje: filnavnene til skript og
  * stilark får ny hash ved hver bygging, og en cachet index kan peke på filer som
  * ikke finnes lenger — da blir appen blank uten en eneste feilmelding.
+ *
+ * En fil under `assets/` som ikke finnes, er fra en eldre versjon og får 404.
+ * Appen laster seg da på nytt (`src/lib/nyversjon.ts`).
  */
 function serverKlient(
   req: IncomingMessage,
@@ -409,13 +412,14 @@ function serverKlient(
   let fil = join(KLIENT, trygg)
   let info = fil.startsWith(KLIENT_ROT) ? statFil(fil) : null
 
-  if (!info && fallTilbake) {
+  const skall = fallTilbake && !erBygdFil(trygg)
+  if (!info && skall) {
     fil = join(KLIENT, 'index.html')
     info = statFil(fil)
   }
   if (!info) {
-    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
-    res.end(fallTilbake ? 'Appen er ikke bygget. Kjør «npm run build».' : 'Ikke funnet.')
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+    res.end(skall ? 'Appen er ikke bygget. Kjør «npm run build».' : 'Ikke funnet.')
     return
   }
 

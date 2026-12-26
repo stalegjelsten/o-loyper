@@ -174,9 +174,16 @@ module Lopsspor {
             return;
         }
         skrevet = sisteT;
+        var bit = [ nokkel, forsok, t0, a0, o0, data ] as Lang.Array<Application.Storage.ValueType>;
         try {
-            Application.Storage.setValue("ls" + neste.toString(),
-                [ nokkel, forsok, t0, a0, o0, data ] as Lang.Array<Application.Storage.ValueType>);
+            try {
+                Application.Storage.setValue("ls" + neste.toString(), bit);
+            } catch (e) {
+                // Sporet går foran kartet (Kartlager.mc): kast litt av det,
+                // og prøv en gang til.
+                slippKart();
+                Application.Storage.setValue("ls" + neste.toString(), bit);
+            }
         } catch (e) {
             // Storage er full: det som står, sendes, og resten tas glisnere.
             intervall = 5;

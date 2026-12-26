@@ -1,3 +1,4 @@
+import { LØYPETYPE_PPEN, løypetypeFraAttributt } from './loypetype'
 import { påLøypeorden } from './loypeorden'
 import { lesToppfelt } from './toppfelt'
 import type {
@@ -676,6 +677,7 @@ function parseCourse(
   }
 
   const tsjekkisk = oppsettFraAttributt(el.getAttribute('layout-czech-relay'))
+  const løypetype = løypetypeFraAttributt(el.getAttribute('layout-course-type'))
 
   const skjulVarianterPåKart = nameEl?.getAttribute('hide-variations-on-map') === 'true'
   const maksRå = Number(nameEl?.getAttribute('layout-max-variations'))
@@ -719,6 +721,8 @@ function parseCourse(
     ...(Object.keys(ringklipp).length > 0 ? { ringklipp } : {}),
     ...(klyper.length > 0 ? { klyper } : {}),
     ...(tsjekkisk ? { tsjekkisk } : {}),
+    ...(løypetype ? { løypetype } : {}),
+    ...(el.getAttribute('layout-map-exchanges') === 'true' ? { medKartbytte: true } : {}),
   }
 }
 
@@ -1738,6 +1742,14 @@ export function skrivLøyperPpen(xmlText: string, ønsket: EventData): SkrevetL�
       if (tsjekkisk) el.setAttribute('layout-czech-relay', tsjekkisk)
       else el.removeAttribute('layout-czech-relay')
     }
+    if (gammel?.løypetype !== løype.løypetype) {
+      if (løype.løypetype) el.setAttribute('layout-course-type', LØYPETYPE_PPEN[løype.løypetype])
+      else el.removeAttribute('layout-course-type')
+    }
+    if (Boolean(gammel?.medKartbytte) !== Boolean(løype.medKartbytte)) {
+      if (løype.medKartbytte) el.setAttribute('layout-map-exchanges', 'true')
+      else el.removeAttribute('layout-map-exchanges')
+    }
     if (gammel && løype.orden && gammel.orden !== løype.orden) {
       el.setAttribute('order', String(løype.orden))
     }
@@ -1827,13 +1839,18 @@ export function skrivLøyperPpen(xmlText: string, ønsket: EventData): SkrevetL�
         ledd.delete(g.getAttribute('id') ?? '')
         fjern(g)
       }
+      // Leddene beholder id-en sin når den er ledig i fila. De som må få en ny,
+      // får den over alle som er i bruk, også id-ene de andre leddene i løypa
+      // beholder: ellers kunne to ledd få den samme.
       const idKart = new Map<string, string>()
+      const beholder = (id: string) => /^\d+$/.test(id) && !ledd.has(id)
       for (const node of løype.ledd!) {
-        const rå = node.id
-        const ledig = /^\d+$/.test(rå) && !ledd.has(rå)
-        const nyId = ledig ? rå : String(++nesteLedd)
-        if (ledig) nesteLedd = Math.max(nesteLedd, Number(nyId))
-        idKart.set(node.id, nyId)
+        if (!beholder(node.id)) continue
+        idKart.set(node.id, node.id)
+        nesteLedd = Math.max(nesteLedd, Number(node.id))
+      }
+      for (const node of løype.ledd!) {
+        if (!idKart.has(node.id)) idKart.set(node.id, String(++nesteLedd))
       }
       for (const node of løype.ledd!) {
         const nyId = idKart.get(node.id)!
@@ -1955,7 +1972,10 @@ export function skrivLøyperPpen(xmlText: string, ønsket: EventData): SkrevetL�
   // Postnumre flyttet for hånd: <number-location> i leddet, som avstanden fra
   // postens senter. Et ledd uten den får nummeret der Purple Pen finner plass.
   for (const løype of mål.courses) {
-    if (likt(førLøype.get(løype.id)?.nummerplass, løype.nummerplass)) continue
+    const gammel = førLøype.get(løype.id)
+    // Tas en gafling bort, er leddene nye, og numrene må skrives på dem igjen.
+    const mistetGraf = Boolean(gammel?.ledd?.length) && !løype.ledd?.length
+    if (!mistetGraf && likt(gammel?.nummerplass, løype.nummerplass)) continue
     const el = løypeEl.get(løype.id)
     if (!el) continue
     if (løype.ledd?.length) {
@@ -2027,6 +2047,8 @@ export function skrivLøyperPpen(xmlText: string, ønsket: EventData): SkrevetL�
     const gammel = førLøype.get(løype.id)
     if (
       gammel &&
+      // Var løypa gaflet, er leddene skrevet på nytt, og har ingenting med seg.
+      !gammel.ledd?.length &&
       likt(gammel.kartbytter ?? [], løype.kartbytter ?? []) &&
       gammel.controlIds.join() === løype.controlIds.join()
     ) {
@@ -2046,6 +2068,8 @@ export function skrivLøyperPpen(xmlText: string, ønsket: EventData): SkrevetL�
     const gammel = førLøype.get(løype.id)
     if (
       gammel &&
+      // Var løypa gaflet, er leddene skrevet på nytt, og har ingenting med seg.
+      !gammel.ledd?.length &&
       likt(gammel.poeng ?? {}, løype.poeng ?? {}) &&
       gammel.controlIds.join() === løype.controlIds.join()
     ) {

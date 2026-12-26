@@ -18,11 +18,15 @@ using Toybox.WatchUi;
 // Det er ett lerret og ikke hver flis for seg som dreies: med bilineær
 // filtrering ville skjøtene mellom flisene synes.
 //
-// Bare klokkene som kan dreie et bilde (`drawBitmap2`, Connect IQ 4.2, se
-// `kanDreieKart` i HovedView.mc) har dette; de andre beholder bildene rundt
-// postene og Garmins eget kart. Kartet er skjerm 2 i postutsettingen
-// (Sider.mc) og «Kart» i løpemenyen i et klokkeløp (LopHjelp.mc), der det
-// merker strekket med † som det andre kartet.
+// Kartet er skjerm 2 i postutsettingen (Sider.mc) og «Kart» i løpemenyen i et
+// klokkeløp (LopHjelp.mc), der det merker strekket med † som det andre kartet.
+// I klokkeløpet leses flisene fra Storage når de er hentet før start
+// (Kartlager.mc), så kartet virker uten telefon.
+//
+// Klokkene som ikke kan dreie et bilde (`drawBitmap2`, Connect IQ 4.2, se
+// `kanDreieKart` i HovedView.mc), har bare kartet i klokkeløpet, og med
+// kartets opp øverst; i postutsettingen beholder de bildene rundt postene og
+// Garmins eget kart.
 
 // Flisene i minnet, og hentingen av dem. Én om gangen, som bildene rundt
 // postene: Bluetooth-røret er smalt.
@@ -69,6 +73,8 @@ class Kartfliser {
     // det neste: det ville tegnet radene til en annen flis inn i denne.
     // Kartbilder har ikke det samme: klokkene med 128 kB har ikke plass til det.
     var runde as Lang.Boolean = false;
+    // Det er mer å lese fra lageret på klokka (Kartlager.mc).
+    var leser as Lang.Boolean = true;
     var spurtFra as Lang.Number = 0;
     var radPerDel as Lang.Number = RADER_PER_DEL;
     var ventende as Lang.Dictionary or Null = null;
@@ -182,6 +188,12 @@ class Kartfliser {
             tegnNoen();
             return;
         }
+        if (henter == null) {
+            leser = fraLager();
+            if (leser) {
+                return;
+            }
+        }
         var naa = System.getTimer();
         if (henter != null) {
             if (naa - henterSiden < SVAR_TIDSFRIST_MS) {
@@ -204,6 +216,38 @@ class Kartfliser {
             hent(n);
             return;
         }
+    }
+
+    // Tar den viktigste flisa som er lagret på klokka (Kartlager.mc). `true`
+    // når en er tatt og tegnes nå.
+    function fraLager() as Lang.Boolean {
+        var naa = System.getTimer();
+        for (var i = 0; i < onsket.size(); i++) {
+            var n = onsket[i];
+            if (fliser.hasKey(n) || tomme.hasKey(n)) {
+                continue;
+            }
+            var t = feilet[n];
+            if (t != null && naa - t < VENT_ETTER_FEIL_MS) {
+                continue;
+            }
+            var r = Kartlager.hentRader(fv, n);
+            if (r == null) {
+                continue;
+            }
+            if (r.size() == 0) {
+                tomme.put(n, true);
+                versjon++;
+                continue;
+            }
+            henter = n;
+            henterSiden = naa;
+            ventende = null;
+            lerret = null;
+            tegnDel(fl, r.size(), 0, r);
+            return true;
+        }
+        return false;
     }
 
     function hent(n as Lang.String) as Void {
@@ -443,6 +487,9 @@ class FlisKartView extends WatchUi.View {
     // Så langt (i kartets piksler) du kan flytte deg før lerretet limes på
     // nytt. Lerretet er så mye større enn skjermen på hver side.
     const FLYTT = 24;
+    // Minnet som skal være igjen når flisene er tegnet, på klokkene der
+    // bildene tar av minnet til appen.
+    const RESERVE = 200000;
     // Postringene, som andel av skjermen.
     const RING = 0.045;
     // Lilla som i løypetrykket, en av skjermens 64 farger.
@@ -462,6 +509,9 @@ class FlisKartView extends WatchUi.View {
     var lerretVersjon as Lang.Number = -1;
     var lerretFeil as Lang.Boolean = false;
     var erRund as Lang.Boolean = false;
+    var tikkNr as Lang.Number = 0;
+    // Fliser på lerretet som ennå ikke er her.
+    var hull as Lang.Number = 0;
 
     function initialize(iLop as Lang.Boolean) {
         View.initialize();
@@ -485,7 +535,9 @@ class FlisKartView extends WatchUi.View {
         }
         if (timer == null) {
             timer = new Timer.Timer();
-            (timer as Timer.Timer).start(method(:onTikk), 250, true);
+            // I et løp ofte: flisene fra lageret tegnes litt for hvert tikk,
+            // og løperen venter på kartet.
+            (timer as Timer.Timer).start(method(:onTikk), lop ? 50 : 250, true);
         }
     }
 
@@ -505,8 +557,11 @@ class FlisKartView extends WatchUi.View {
     function onTikk() as Void {
         settKilde();
         fliser.tikk();
+        tikkNr++;
         if (!lop) {
             Sider.sjekkHold();
+        } else if (tikkNr % 5 != 0) {
+            return;
         }
         WatchUi.requestUpdate();
     }
@@ -561,13 +616,13 @@ class FlisKartView extends WatchUi.View {
         var cy = midt[1];
 
         // Som bildene rundt postene: en skjerm over 280 piksler forstørrer.
-        var skala = minst > 280 ? minst / 280.0 : 1.0;
+        var skala = minst > 280 && kanDreieKart() ? minst / 280.0 : 1.0;
         var dreid = 0.0d;
         var paaKart = null as Lang.Double or Null;
         var retning = Modell.klokkeretning();
         if (retning != null) {
             paaKart = fliser.retningPaaKart(retning as Lang.Double);
-            if (paaKart != null && !kartOpp) {
+            if (paaKart != null && !kartOpp && kanDreieKart()) {
                 dreid = paaKart as Lang.Double;
             }
         }
@@ -575,15 +630,7 @@ class FlisKartView extends WatchUi.View {
         limLerret(w, h, skala, cx, cy);
         var b = lerret;
         if (b != null) {
-            // Leses bakfra: deg til origo, forstørr, drei, og origo i midten.
-            var t = new Graphics.AffineTransform();
-            t.rotate(-dreid.toFloat());
-            t.scale(skala, skala);
-            t.translate((lerretX - cx).toFloat(), (lerretY - cy).toFloat());
-            dc.drawBitmap2(mx, my, b, {
-                :transform => t,
-                :filterMode => Graphics.FILTER_MODE_BILINEAR
-            });
+            tegnLerret(dc, b, mx, my, (lerretX - cx).toFloat(), (lerretY - cy).toFloat(), skala, dreid.toFloat());
         } else if (lerretFeil) {
             dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
             dc.drawText(mx, my - 40, Graphics.FONT_XTINY, "For lite minne til kartet", senter);
@@ -638,9 +685,11 @@ class FlisKartView extends WatchUi.View {
             var d = Math.sqrt(nordM * nordM + ostM * ostM).toNumber();
             tekst = d >= 1000 ? (d / 1000.0).format("%.1f") + " km" : d.toString() + " m";
         }
-        if (fliser.venterPaa() > 0) {
+        // I et løp teller bare det du ser: resten av kartet er kanskje aldri
+        // hentet, og avstanden skal ikke vente på det.
+        if ((lop ? hull : fliser.venterPaa()) > 0) {
             var synk = (Application.getApp() as KlokkeApp).getSynk();
-            tekst = synk.harTelefon() ? "Henter kart..." : "Uten telefon";
+            tekst = fliser.leser || synk.harTelefon() ? "Henter kart..." : "Ikke hele kartet";
         }
         if (tekst != null) {
             var ty = (h * 0.86).toNumber();
@@ -650,6 +699,49 @@ class FlisKartView extends WatchUi.View {
             dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
             dc.drawText(mx, ty, Graphics.FONT_XTINY, tekst as Lang.String, senter);
         }
+    }
+
+    // Tegner lerretet dreid og forstørret om (mx, my), med hjørnet sitt i
+    // (x, y) i kartets piksler derfra.
+    (:bitmapNy)
+    function tegnLerret(dc as Graphics.Dc, b as Graphics.BufferedBitmap, mx as Lang.Number, my as Lang.Number,
+            x as Lang.Float, y as Lang.Float, skala as Lang.Float, dreid as Lang.Float) as Void {
+        // Leses bakfra: deg til origo, forstørr, drei, og origo i midten.
+        var t = new Graphics.AffineTransform();
+        t.rotate(-dreid);
+        t.scale(skala, skala);
+        t.translate(x, y);
+        dc.drawBitmap2(mx, my, b, {
+            :transform => t,
+            :filterMode => Graphics.FILTER_MODE_BILINEAR
+        });
+    }
+
+    // Uten dreining og forstørring: `skala` er 1 og `dreid` 0 på disse klokkene.
+    (:bitmapGammel)
+    function tegnLerret(dc as Graphics.Dc, b as Graphics.BufferedBitmap, mx as Lang.Number, my as Lang.Number,
+            x as Lang.Float, y as Lang.Float, skala as Lang.Float, dreid as Lang.Float) as Void {
+        dc.drawBitmap(Math.round(mx + x).toNumber(), Math.round(my + y).toNumber(), b);
+    }
+
+    // Uten palett: `drawBitmap2` avviser et bilde med palett («Source must not
+    // use a color palette»). Flisene limes inn med `drawBitmap`, og kan ha den.
+    (:bitmapNy)
+    function lagLerret(side as Lang.Number) as Graphics.BufferedBitmap {
+        return Graphics.createBufferedBitmap({ :width => side, :height => side }).get() as Graphics.BufferedBitmap;
+    }
+
+    // Med palett, som er halvparten så stort. Bildene ligger her i minnet til
+    // appen, og går det tomt, stopper den: antallet fliser følger det som er
+    // ledig når lerretet er laget.
+    (:bitmapGammel)
+    function lagLerret(side as Lang.Number) as Graphics.BufferedBitmap {
+        var kb = (Application.getApp() as KlokkeApp).getKartbilder();
+        var b = kb.lagBilde(side, side, kb.farger);
+        var ledig = System.getSystemStats().freeMemory - RESERVE;
+        var plass = fliser.fliser.size() + ledig / (fliser.fl * fliser.fl + 512);
+        fliser.maks = plass < 4 ? 4 : (plass > fliser.MAKS_FLISER ? fliser.MAKS_FLISER : plass);
+        return b;
     }
 
     // Limer flisene rundt (cx, cy) inn i lerretet, når du har flyttet deg et
@@ -676,12 +768,8 @@ class FlisKartView extends WatchUi.View {
         }
         if (lerret == null || lerretSide != side) {
             lerret = null;
-            // Uten palett: `drawBitmap2` avviser et bilde med palett («Source
-            // must not use a color palette»). Flisene limes inn med
-            // `drawBitmap`, og kan ha den.
             try {
-                lerret = Graphics.createBufferedBitmap({ :width => side, :height => side }).get()
-                    as Graphics.BufferedBitmap;
+                lerret = lagLerret(side);
                 lerretSide = side;
                 lerretFeil = false;
             } catch (e) {
@@ -698,8 +786,12 @@ class FlisKartView extends WatchUi.View {
         var i1 = gulv(lerretX + lerretSide - 1, fl);
         var j0 = gulv(lerretY, fl);
         var j1 = gulv(lerretY + lerretSide - 1, fl);
+        hull = 0;
         for (var j = j0; j <= j1; j++) {
             for (var i = i0; i <= i1; i++) {
+                if (fliser.mangler(i, j)) {
+                    hull++;
+                }
                 var f = fliser.flis(i, j);
                 if (f != null) {
                     ldc.drawBitmap(i * fl - lerretX, j * fl - lerretY, f);
@@ -904,15 +996,15 @@ class FlisLopDelegate extends WatchUi.BehaviorDelegate {
     }
 }
 
-// Om o-kartet i fliser kan vises: klokka kan dreie et bilde, og serveren
-// har flisene — til løpet (`lop`) eller til arrangementet.
+// Om o-kartet i fliser kan vises: serveren har flisene, til løpet (`lop`)
+// eller til arrangementet — det siste bare på klokkene som kan dreie det.
 (:fliser)
 function harFlisKart(lop as Lang.Boolean) as Lang.Boolean {
     if (lop) {
         return Lop.kart != null;
     }
     var k = Modell.kart;
-    return k != null && (k as Lang.Dictionary).hasKey("fv");
+    return kanDreieKart() && k != null && (k as Lang.Dictionary).hasKey("fv");
 }
 
 (:ikkeFliser)

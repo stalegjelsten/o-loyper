@@ -4,6 +4,7 @@ import { legNøkkel, legOppslag, strekklengdeMm } from './legs.ts'
 import type {
   Control,
   Course,
+  Dragrad,
   EventData,
   KartbyttePåPost,
   Løypeledd,
@@ -327,19 +328,26 @@ export function allePostIderILøype(løype: Course): string[] {
   ]
 }
 
-/** Løypelengde i meter for en gitt sekvens av post-id-er (uavhengig av DOM). */
+/**
+ * Løypelengde i meter for en gitt sekvens av post-id-er (uavhengig av DOM).
+ * Strekkene er de samme i mange varianter, og måles én gang (`målt`).
+ */
 function lengdeFor(
   controlIds: string[],
   byId: Map<string, Control>,
   mapScale: number,
   legs: ReturnType<typeof legOppslag>,
+  målt: Map<string, number>,
 ): number {
   let mm = 0
   for (let i = 1; i < controlIds.length; i++) {
     const a = byId.get(controlIds[i - 1]!)
     const b = byId.get(controlIds[i]!)
     if (!a || !b) continue
-    mm += strekklengdeMm(a, b, legs.get(legNøkkel(a.id, b.id)))
+    const nøkkel = legNøkkel(a.id, b.id)
+    let l = målt.get(nøkkel)
+    if (l === undefined) målt.set(nøkkel, (l = strekklengdeMm(a, b, legs.get(nøkkel))))
+    mm += l
   }
   return Math.round((mm * mapScale) / 1000)
 }
@@ -498,24 +506,45 @@ export function variantantall(løype: Course): { mulige: number; brukt: number; 
   return { mulige, brukt: Math.min(mulige, varianttak(løype)), flere: mulige >= MAKS_UTFORSKET }
 }
 
+/** Variantene av en graf uten lengdene: det som er likt uansett hvor postene står. */
+type Variantrekke = Omit<Variant, 'lengdeM'>
+
+/** Variantene regnet ut for ett sett poster og strekk, med oppslag på koden. */
+interface Variantsett {
+  varianter: readonly Variant[]
+  perKode: ReadonlyMap<string, Variant>
+  legs: EventData['legs']
+  mapScale: number
+  løypeId: string
+}
+
+interface Grafminne {
+  førsteLedd: string
+  tak: number
+  rekker: Variantrekke[]
+  /** Per postliste, så et drag (som gir en ny liste for hver bevegelse) ikke kaster ut den som gjelder. */
+  sett: WeakMap<Control[], Variantsett>
+}
+
 /**
- * Variantene av en løype med gafling eller sommerfugl, sortert på
- * variantkoden (`A`, `B`, `AB`, `BA`, `AC`, …): alle, eller et utvalg når
- * løypa har et tak (`Course.maksVarianter`) eller gir flere enn
- * `MAKS_VARIANTER`. Utskriften, stafettfordelingen og eksporten bruker
- * disse. For løyper uten gafling returneres en tom liste.
+ * Variantene som er regnet ut, per graf (`Course.ledd`). Med mange gaflinger
+ * spør appen om de samme variantene hundrevis av ganger i én tegning — én gang
+ * for hver rad i Utskrift — og de skal bare regnes ut én gang. Grafen, postene
+ * og strekkene endres aldri på stedet: et grep gir nye lister, og dermed et
+ * nytt svar her.
  */
-export function alleVarianter(event: EventData, løype: Course): Variant[] {
-  if (!harGafling(løype) || !løype.førsteLedd || !løype.ledd?.length) return []
+const variantminne = new WeakMap<Løypeledd[], Grafminne>()
 
-  const perLedd = new Map(løype.ledd.map((l) => [l.id, l]))
-  const perPost = new Map(event.controls.map((c) => [c.id, c]))
-  const legs = legOppslag(event.legs ?? [], løype.id)
+const INGEN_VARIANTER: Pick<Variantsett, 'varianter' | 'perKode'> = { varianter: [], perKode: new Map() }
+
+function grafminne(løype: Course, ledd: Løypeledd[], førsteLedd: string): Grafminne {
+  const tak = varianttak(løype)
+  const husket = variantminne.get(ledd)
+  if (husket && husket.førsteLedd === førsteLedd && husket.tak === tak) return husket
+
+  const perLedd = new Map(ledd.map((l) => [l.id, l]))
   const bokstaver = greinBokstaver(løype)
-  const rå = utvalg(råvarianter(løype), varianttak(løype))
-
-  const ut: Variant[] = rå.map(({ valg, leddIder }) => {
-    const kode = valg.map((id) => bokstaver.get(id) ?? '').join('')
+  const rekker = utvalg(råvarianter(løype), tak).map(({ valg, leddIder }): Variantrekke => {
     const controlIds: string[] = []
     const kartbytter: KartbyttePåPost[] = []
     for (const id of leddIder) {
@@ -523,21 +552,73 @@ export function alleVarianter(event: EventData, løype: Course): Variant[] {
       if (!n) continue
       const plass = controlIds.length
       controlIds.push(n.postId)
-      if (n.kartbytte) {
-        kartbytter.push({ plass, ...byttefelt(n) })
-      }
+      if (n.kartbytte) kartbytter.push({ plass, ...byttefelt(n) })
     }
-    return {
-      kode,
-      leddIder,
-      controlIds,
-      lengdeM: lengdeFor(controlIds, perPost, event.mapScale, legs),
-      kartbytter,
-    }
+    return { kode: valg.map((id) => bokstaver.get(id) ?? '').join(''), leddIder, controlIds, kartbytter }
   })
-
-  return ut.sort((a, b) => a.kode.localeCompare(b.kode, 'en'))
+  rekker.sort((a, b) => a.kode.localeCompare(b.kode, 'en'))
+  const nytt: Grafminne = { førsteLedd, tak, rekker, sett: new WeakMap() }
+  variantminne.set(ledd, nytt)
+  return nytt
 }
+
+function variantsett(event: EventData, løype: Course): Pick<Variantsett, 'varianter' | 'perKode'> {
+  if (!harGafling(løype) || !løype.førsteLedd || !løype.ledd?.length) return INGEN_VARIANTER
+  const graf = grafminne(løype, løype.ledd, løype.førsteLedd)
+  const husket = graf.sett.get(event.controls)
+  if (
+    husket &&
+    husket.legs === event.legs &&
+    husket.mapScale === event.mapScale &&
+    husket.løypeId === løype.id
+  ) {
+    return husket
+  }
+
+  const perPost = new Map(event.controls.map((c) => [c.id, c]))
+  const legs = legOppslag(event.legs ?? [], løype.id)
+  const målt = new Map<string, number>()
+  const varianter = graf.rekker.map(
+    (r): Variant => ({ ...r, lengdeM: lengdeFor(r.controlIds, perPost, event.mapScale, legs, målt) }),
+  )
+  const perKode = new Map<string, Variant>()
+  for (const v of varianter) if (!perKode.has(v.kode)) perKode.set(v.kode, v)
+  const nytt: Variantsett = {
+    varianter,
+    perKode,
+    legs: event.legs,
+    mapScale: event.mapScale,
+    løypeId: løype.id,
+  }
+  graf.sett.set(event.controls, nytt)
+  return nytt
+}
+
+/**
+ * Variantene av en løype med gafling eller sommerfugl, sortert på
+ * variantkoden (`A`, `B`, `AB`, `BA`, `AC`, …): alle, eller et utvalg når
+ * løypa har et tak (`Course.maksVarianter`) eller gir flere enn
+ * `MAKS_VARIANTER`. Utskriften, stafettfordelingen og eksporten bruker
+ * disse. For løyper uten gafling returneres en tom liste.
+ *
+ * Lista huskes og deles av alle som spør (`variantminne`), så den skal ikke
+ * endres. Trengs bare én variant, er `finnVariant` et oppslag.
+ */
+export function alleVarianter(event: EventData, løype: Course): readonly Variant[] {
+  return variantsett(event, løype).varianter
+}
+
+/** Varianten med koden, eller `null` når løypa ikke har den. */
+export function finnVariant(
+  event: EventData,
+  løype: Course,
+  variantKode: string | null | undefined,
+): Variant | null {
+  return variantKode ? (variantsett(event, løype).perKode.get(variantKode) ?? null) : null
+}
+
+/** Løypene `variantLøype` har bygget, så den samme varianten er det samme objektet hver gang. */
+const variantløyper = new WeakMap<Course, Map<string, { variant: Variant; løype: Course }>>()
 
 /**
  * Bygger en vanlig lineær `Course` for én valgt variant av en gaflet løype,
@@ -549,17 +630,23 @@ export function variantLøype(
   variantKode: string | null | undefined,
   valg?: { påKart?: boolean },
 ): Course {
-  if (!variantKode || !harGafling(løype)) return løype
-  const funnet = alleVarianter(event, løype).find((v) => v.kode === variantKode)
+  const funnet = finnVariant(event, løype, variantKode)
   if (!funnet) return løype
   const skjul = Boolean(valg?.påKart && løype.skjulVarianterPåKart)
-  return {
+  let bygget = variantløyper.get(løype)
+  if (!bygget) variantløyper.set(løype, (bygget = new Map()))
+  const nøkkel = `${skjul ? '-' : '+'}${funnet.kode}`
+  const husket = bygget.get(nøkkel)
+  if (husket?.variant === funnet) return husket.løype
+  const ny: Course = {
     ...løype,
     name: skjul ? løype.name : `${løype.name} ${funnet.kode}`,
     controlIds: funnet.controlIds,
     lengthM: funnet.lengdeM,
     ...(funnet.kartbytter.length > 0 ? { kartbytter: funnet.kartbytter } : { kartbytter: undefined }),
   }
+  bygget.set(nøkkel, { variant: funnet, løype: ny })
+  return ny
 }
 
 /**
@@ -575,6 +662,8 @@ export function alleVarianterVisning(
   strekkPar: { fromId: string; toId: string }[]
   sekvens: Map<string, number[]>
   lengdeSpenn: { minM: number; maksM: number }
+  /** Postene der et drag begynner, og posten hvert av dem går mot, se `Delvisning.dragstarter`. */
+  dragstarter: Map<string, string[]>
 } {
   const perPost = new Map(event.controls.map((c) => [c.id, c]))
   const varianter = alleVarianter(event, løype)
@@ -582,6 +671,7 @@ export function alleVarianterVisning(
   const strekkSett = new Set<string>()
   const strekkPar: { fromId: string; toId: string }[] = []
   const sekvensSett = new Map<string, Set<number>>()
+  const dragstarter = new Map<string, string[]>()
 
   // Gå gjennom alle ledd direkte slik at også tomme/nye greiner uten egne poster
   // viser strekkene sine.
@@ -590,6 +680,12 @@ export function alleVarianterVisning(
     for (const l of løype.ledd) {
       const p = perPost.get(l.postId)
       if (p && !posterMap.has(p.id)) posterMap.set(p.id, p)
+      // Som på kartet til løperen: én trekant ut fra en gafling (mot den første
+      // greina, som starten), og én for hver gang midten i en sommerfugl passeres.
+      if (l.drag && l.neste && (l.gafling?.type !== 'gafling' || l.gafling.greiner[0] === l.id)) {
+        const mot = perLedd.get(l.neste)?.postId
+        if (mot && mot !== l.postId) dragstarter.set(l.postId, [...(dragstarter.get(l.postId) ?? []), mot])
+      }
       if (l.neste) {
         const neste = perLedd.get(l.neste)
         if (neste && l.postId !== neste.postId) {
@@ -640,6 +736,7 @@ export function alleVarianterVisning(
     poster: [...posterMap.values()],
     strekkPar,
     sekvens,
+    dragstarter,
     lengdeSpenn: {
       minM: lengder.length > 0 ? Math.min(...lengder) : løype.lengthM,
       maksM: lengder.length > 0 ? Math.max(...lengder) : løype.lengthM,
@@ -659,6 +756,10 @@ const byttefelt = (b: Pick<KartbyttePåPost, 'vending' | 'drag'>): Pick<Kartbytt
   ...(b.vending ? { vending: true } : {}),
   ...(b.drag ? { drag: b.drag } : {}),
 })
+
+/** Kartbyttet eller draget på et ledd, til et annet ledd for den samme posten. */
+const byttePåLedd = (l: Løypeledd): Pick<Løypeledd, 'kartbytte' | 'vending' | 'drag'> =>
+  l.kartbytte ? { kartbytte: true, ...byttefelt(l) } : {}
 
 /** Gjør en lineær løype om til en graf av `Løypeledd`. */
 function tilGraf(løype: Course): { førsteLedd: string; ledd: Løypeledd[] } {
@@ -773,6 +874,9 @@ export function gaflFraLedd(
   const nyeAntall = type === 'sløyfe' ? antall : antall - 1
   const greiner = [node.id]
   const nyeNoder: Løypeledd[] = []
+  // Et drag gjelder hver gang posten passeres. Et kartbytte står i alle
+  // greinene, men bare på veien ut av en sommerfugl.
+  const bytte = type === 'gafling' || node.drag ? byttePåLedd(node) : {}
   for (let i = 0; i < nyeAntall; i++) {
     const id = nesteLeddId([...ledd, ...nyeNoder])
     greiner.push(id)
@@ -781,6 +885,7 @@ export function gaflFraLedd(
       postId: node.postId,
       neste: sluttLedd,
       gafling: { type, sluttLedd, greiner },
+      ...bytte,
     })
   }
   node.gafling = { type, sluttLedd, greiner }
@@ -829,8 +934,10 @@ export function sløyferRundtPost(løype: Course, postId: string): Sløyfeforsla
       const sløyfer: string[][] = []
       for (let t = s; t < steder.length - 1; t++) {
         const mellom = bit.slice(steder[t]! + 1, steder[t + 1]!)
-        // Et kartbytte på posten hører til den ene gangen, og har ingen plass i en sommerfugl.
-        if (mellom.length === 0 || bit[steder[t + 1]!]!.kartbytte) break
+        // Et kartbytte på posten hører til den ene gangen, og har ingen plass i en
+        // sommerfugl. Et nytt drag gjelder derimot hver gang.
+        const igjen = bit[steder[t + 1]!]!
+        if (mellom.length === 0 || (igjen.kartbytte && !igjen.drag)) break
         sløyfer.push(mellom.map((l) => l.postId))
       }
       if (sløyfer.length >= 2) return { leddId: bit[steder[s]!]!.id, sløyfer }
@@ -853,6 +960,7 @@ export function sommerfuglAvSløyfer(løype: Course, postId: string): Course {
   if (!node) return løype
   const alle = [...ledd]
   const greiner = [node.id]
+  let drag = node.drag
   let p = node.neste
   for (const sløyfe of forslag.sløyfer) {
     const første = p
@@ -864,6 +972,7 @@ export function sommerfuglAvSløyfer(løype: Course, postId: string): Course {
     // `p` er nå posten igjen, ved slutten av sløyfa.
     const igjen = perId.get(p!)
     if (!siste || !igjen || !første) return løype
+    drag ??= igjen.drag
     siste.neste = node.id
     const hode = nesteLeddId(alle)
     alle.push({ id: hode, postId: node.postId, neste: første })
@@ -875,7 +984,9 @@ export function sommerfuglAvSløyfer(løype: Course, postId: string): Course {
   const gafling = { type: 'sløyfe' as const, sluttLedd: node.id, greiner }
   for (const id of greiner) {
     const l = alle.find((x) => x.id === id)
-    if (l) l.gafling = { ...gafling, greiner: [...greiner] }
+    if (!l) continue
+    l.gafling = { ...gafling, greiner: [...greiner] }
+    if (drag && (!l.kartbytte || l.drag)) Object.assign(l, { kartbytte: true, drag })
   }
   return normaliserGraf(løype, førsteLedd, alle)
 }
@@ -894,8 +1005,7 @@ function leddPåPlass(
 ): Løypeledd | undefined {
   let målLeddId: string | undefined
   if (harGafling(løype) && variantKode) {
-    const v = alleVarianter(event, løype).find((x) => x.kode === variantKode)
-    målLeddId = v?.leddIder[plass]
+    målLeddId = finnVariant(event, løype, variantKode)?.leddIder[plass]
   } else {
     const perId = new Map(ledd.map((l) => [l.id, l]))
     let p: string | undefined = førsteLedd
@@ -959,7 +1069,7 @@ export function opprettDiamant(
     }
     return neste
   }
-  const andre: Løypeledd = { id: nesteLeddId(alle), postId: a }
+  const andre: Løypeledd = { id: nesteLeddId(alle), postId: a, ...byttePåLedd(node) }
   alle.push(andre)
   node.neste = grein([b, x, a, y])
   andre.neste = grein([y, b, x, a])
@@ -987,6 +1097,7 @@ export function leggTilGreinIGafling(løype: Course, splitLeddId: string): Cours
     postId: mål.postId,
     neste: sluttLedd,
     gafling: { type, sluttLedd, greiner: nyeGreiner },
+    ...(type === 'gafling' || mål.drag ? byttePåLedd(mål) : {}),
   })
   return normaliserGraf(løype, førsteLedd, ledd)
 }
@@ -1033,7 +1144,7 @@ export function settInnIVariantGraf(
   etterIndeks: number,
 ): Course {
   if (!løype.førsteLedd || !løype.ledd?.length) return løype
-  const variant = alleVarianter(event, løype).find((v) => v.kode === variantKode)
+  const variant = finnVariant(event, løype, variantKode)
   if (!variant || variant.leddIder.length === 0) return løype
 
   const i = Math.max(0, Math.min(variant.leddIder.length - 1, etterIndeks))
@@ -1108,6 +1219,42 @@ export function settInnVedPunkt(
 }
 
 /**
+ * Om leddet kan flyttes til et annet sted i løypa: ikke start, mål og
+ * kartutdeling, og ikke posten en gafling går fra — da måtte greinene bli med.
+ */
+export function kanFlyttes(event: EventData, løype: Course, leddId: string): boolean {
+  const l = løype.ledd?.find((x) => x.id === leddId)
+  if (!l || l.gafling) return false
+  const slag = event.controls.find((c) => c.id === l.postId)?.kind
+  return slag === 'normal' || slag === 'crossing-point' || slag === 'map-exchange'
+}
+
+/**
+ * Flytter ett ledd til innsettingspunktet `til`: fram eller tilbake i stammen,
+ * inn i en grein, ut av den eller over i en annen. Kartbyttet eller draget på
+ * posten følger med. Løypa kommer uendret tilbake når posten alt står der,
+ * eller når flyttingen ville lagt en post inntil seg selv.
+ */
+export function flyttLedd(event: EventData, løype: Course, leddId: string, til: Innsettingspunkt): Course {
+  if (!kanFlyttes(event, løype, leddId) || til.ledd === leddId || !punktFinnes(løype, til)) return løype
+  const perId = new Map(løype.ledd!.map((l) => [l.id, l]))
+  const mål = perId.get(leddId)!
+  const mot = perId.get(til.ledd)!
+  // Posten greinene møtes på, er nabo til den siste i hver grein, men står
+  // utenfor dem: å legge den sist i en grein er en flytting.
+  const erMøtepost = løype.ledd!.some((l) => l.gafling?.type === 'gafling' && l.gafling.sluttLedd === leddId)
+  if (til.slag === 'etter' ? mot.neste === leddId && !erMøtepost : mot.gafling!.sluttLedd === leddId) return løype
+  // Posten foran og posten bak møtes når denne tas ut. En tom grein er lov.
+  const etterpå = mål.neste ? perId.get(mål.neste) : undefined
+  const møtesLikt = løype.ledd!.some((l) => l.neste === leddId && !l.gafling && l.postId === etterpå?.postId)
+  if (møtesLikt) return løype
+  const satt = settInnVedPunkt(fjernLedd(løype, leddId), til, mål.postId)
+  if (!satt) return løype
+  const bytte = byttePåLedd(mål)
+  return bytte.kartbytte ? settByttePåLedd(satt.løype, satt.leddId, byttefelt(bytte)) : satt.løype
+}
+
+/**
  * Tar ett ledd ut av en gaflet løype: posten på den plassen, ikke de andre
  * stedene den står.
  */
@@ -1129,7 +1276,7 @@ export function fjernFraVariantGraf(
   indeks: number,
 ): Course {
   if (!løype.førsteLedd || !løype.ledd?.length) return løype
-  const variant = alleVarianter(event, løype).find((v) => v.kode === variantKode)
+  const variant = finnVariant(event, løype, variantKode)
   if (!variant || indeks < 0 || indeks >= variant.leddIder.length) return løype
 
   const fjernId = variant.leddIder[indeks]!
@@ -1183,6 +1330,120 @@ function fjernLeddFraGraf(
   )
 }
 
+// --- Kartbytter og drag på leddene --------------------------------------------
+
+/**
+ * Setter eller tar bort kartbyttet eller draget på leddet `leddId`. Går en
+ * gafling fra posten, har den ett ledd per grein, og alle får det samme, så det
+ * gjelder i alle variantene. Midten i en sommerfugl passeres flere ganger: et
+ * nytt drag begynner hver gang, mens et kartbytte bare står på det ene leddet.
+ */
+export function settByttePåLedd(
+  løype: Course,
+  leddId: string,
+  bytte: Pick<KartbyttePåPost, 'vending' | 'drag'> | null,
+): Course {
+  const { førsteLedd, ledd } = tilGraf(løype)
+  const mål = ledd.find((l) => l.id === leddId)
+  if (!mål) return løype
+  const gruppe = new Set(mål.gafling?.greiner ?? [leddId])
+  const alle = Boolean(bytte?.drag) || mål.gafling?.type !== 'sløyfe'
+  const nye = ledd.map((l) => {
+    if (!gruppe.has(l.id)) return l
+    const { kartbytte: _k, vending: _v, drag: _d, ...uten } = l
+    return bytte && (alle || l.id === leddId) ? { ...uten, kartbytte: true, ...byttefelt(bytte) } : uten
+  })
+  return normaliserGraf(løype, førsteLedd, nye)
+}
+
+/** Et sted i løypa der et drag kan slutte og det neste begynne. */
+export interface Dragsted {
+  /** Leddet i grafen; i en løype uten gafling plassen, talt fra 1. */
+  leddId: string
+  postId: string
+  /** Greina stedet står i, når det ikke er felles for alle variantene. */
+  grein: Greinnavn | null
+}
+
+/**
+ * Stedene som kan være start- og stopp-post i en intervalløype: de vanlige
+ * postene mellom den første og den siste i løypa, også inne i greinene, uten
+ * dem som alt har et kartbytte. Posten en gafling går fra, er ett sted.
+ */
+export function dragsteder(event: EventData, løype: Course): Dragsted[] {
+  const vanlige = new Set(event.controls.filter((c) => c.kind === 'normal').map((c) => c.id))
+  const perId = new Map(tilGraf(løype).ledd.map((l) => [l.id, l]))
+  const ut: Dragsted[] = []
+  const gå = (ledd: Strukturledd[], grein: Greinnavn | null) => {
+    ledd.forEach((l, i) => {
+      if (l.slag === 'gafling') {
+        for (const g of l.greiner) gå(g.innhold, { bokstav: g.bokstav, type: l.type })
+        return
+      }
+      const node = perId.get(l.leddId)
+      const iEnden = !grein && (i === 0 || i === ledd.length - 1)
+      if (iEnden || !node || !vanlige.has(l.postId) || (node.kartbytte && !node.drag)) return
+      ut.push({ leddId: l.leddId, postId: l.postId, grein })
+    })
+  }
+  gå(løypestruktur(løype), null)
+  return ut
+}
+
+/** Stedene som er start- og stopp-post i løypa nå. */
+export function valgteDragsteder(event: EventData, løype: Course): string[] {
+  const drag = new Set(tilGraf(løype).ledd.flatMap((l) => (l.drag ? [l.id] : [])))
+  return dragsteder(event, løype).flatMap((s) => (drag.has(s.leddId) ? [s.leddId] : []))
+}
+
+/**
+ * Stedene der alle løperne er samlet rundt gaflingene: posten hver gafling går
+ * fra, og den greinene møtes på. Gaflinger inni en grein er ikke med.
+ */
+export function dragVedGaflingene(event: EventData, løype: Course): string[] {
+  const ender = new Set(
+    løypestruktur(løype).flatMap((l) => (l.slag === 'gafling' ? [l.fraLedd, l.sluttLedd] : [])),
+  )
+  return dragsteder(event, løype).flatMap((s) => (ender.has(s.leddId) ? [s.leddId] : []))
+}
+
+/**
+ * Lar start- og stopp-postene være `steder` (fra `dragsteder`), i stedet for
+ * dem løypa hadde. Kartbytter røres ikke.
+ */
+export function settDragsteder(
+  event: EventData,
+  løype: Course,
+  steder: readonly string[],
+  rad: Dragrad,
+): Course {
+  const { førsteLedd, ledd } = tilGraf(løype)
+  const perId = new Map(ledd.map((l) => [l.id, l]))
+  const ønsket = new Set<string>()
+  for (const { leddId } of dragsteder(event, løype)) {
+    if (!steder.includes(leddId)) continue
+    for (const id of perId.get(leddId)?.gafling?.greiner ?? [leddId]) ønsket.add(id)
+  }
+  if (ledd.every((l) => l.drag === (ønsket.has(l.id) ? rad : undefined))) return løype
+  const nye = ledd.map((l) => {
+    if (ønsket.has(l.id)) {
+      const { vending: _v, ...uten } = l
+      return { ...uten, kartbytte: true, drag: rad }
+    }
+    if (!l.drag) return l
+    const { kartbytte: _k, drag: _d, ...uten } = l
+    return uten
+  })
+  return normaliserGraf(løype, førsteLedd, nye)
+}
+
+/** Hva postbeskrivelsen viser der et drag begynner: likt for alle dragene i løypa. */
+export function dragradFor(løype: Course): Dragrad {
+  return (
+    løype.kartbytter?.find((k) => k.drag)?.drag ?? løype.ledd?.find((l) => l.drag)?.drag ?? 'kartbytte'
+  )
+}
+
 /** Sletter en post fra en gaflet løype (fjerner alle ledd som peker på den). */
 export function slettPostFraGraf(løype: Course, postId: string): Course {
   if (!løype.førsteLedd || !løype.ledd?.length) return løype
@@ -1223,7 +1484,7 @@ export function byttUtPostIGraf(løype: Course, fraId: string, tilId: string): C
  * og at alle varianter brukes like mange ganger totalt.
  */
 export function stafettFordeling(
-  varianter: Variant[],
+  varianter: readonly Variant[],
   stafett: StafettOppsett,
 ): StafettLag[] {
   const lagAntall = Math.max(0, Math.floor(stafett.lag))
@@ -1233,7 +1494,7 @@ export function stafettFordeling(
 
   const låste = stafett.etappeGreiner ?? {}
   // Hvilke varianter som er tillatt på hver etappe (1-indeksert).
-  const muligePerEtappe = (etappe: number): Variant[] => {
+  const muligePerEtappe = (etappe: number): readonly Variant[] => {
     const krevde = Object.entries(låste)
       .filter(([, e]) => e === etappe)
       .map(([b]) => b)
@@ -1250,6 +1511,7 @@ export function stafettFordeling(
 
   const perEtappe = Array.from({ length: etapper }, (_, e) => muligePerEtappe(e + 1))
   const brukAntall = new Map<string, number>(varianter.map((v) => [v.kode, 0]))
+  const plass = new Map(varianter.map((v, i) => [v, i]))
   const ut: StafettLag[] = []
 
   for (let t = 0; t < lagAntall; t++) {
@@ -1260,13 +1522,17 @@ export function stafettFordeling(
       const nyeILaget = kandidater.filter((v) => !bruktILaget.has(v.kode))
       const basseng = nyeILaget.length > 0 ? nyeILaget : kandidater
       // Velg varianten som er brukt færrest ganger hittil (rotert med lagnummer for god spredning).
-      const sortert = [...basseng].sort(
-        (a, b) =>
-          (brukAntall.get(a.kode) ?? 0) - (brukAntall.get(b.kode) ?? 0) ||
-          ((varianter.indexOf(a) + t) % varianter.length) -
-            ((varianter.indexOf(b) + t) % varianter.length),
-      )
-      const valgt = sortert[0]!
+      let valgt = basseng[0]!
+      let færrest = Infinity
+      let først = Infinity
+      for (const v of basseng) {
+        const antall = brukAntall.get(v.kode) ?? 0
+        const tur = (plass.get(v)! + t) % varianter.length
+        if (antall > færrest || (antall === færrest && tur >= først)) continue
+        valgt = v
+        færrest = antall
+        først = tur
+      }
       bruktILaget.add(valgt.kode)
       brukAntall.set(valgt.kode, (brukAntall.get(valgt.kode) ?? 0) + 1)
       lagEtapper.push({ etappe: e + 1, variantKode: valgt.kode, lengdeM: valgt.lengdeM })

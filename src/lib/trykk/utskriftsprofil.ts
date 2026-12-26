@@ -27,7 +27,7 @@
  */
 import type { Paatrykk, PaatrykkLøype } from '../kartnorm'
 import { utskriftForDel } from '../loypedeler'
-import type { EventData, Punkt, Utskrift } from '../types'
+import type { EventData, Punkt, Utskrift, Delvalg } from '../types'
 import type { Lilla } from './loypeTegner'
 import { rensKartfilter, type Kartfilter } from './kartfilter'
 import { rensMaske, type Teknikkmaske } from './teknikkmaske'
@@ -147,7 +147,7 @@ function vanligArk(ark: { bredde: number; høyde: number }): Papirvalg {
  */
 export function valgFraProfil(
   event: EventData,
-  ref: { løypeId: string | null; variant?: string | null; del?: number | null },
+  ref: { løypeId: string | null; variant?: string | null; del?: Delvalg | null },
   ark: Profilark,
   lilla: Lilla,
   paatrykk: Paatrykk,

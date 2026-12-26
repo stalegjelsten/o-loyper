@@ -13,6 +13,7 @@ import {
   type Hjelpeområde,
   type Veiledning,
 } from '../lib/hjelp'
+import { useBredSkjerm } from '../lib/skjerm'
 
 /** Avsnittene i et steg: skilt med tom linje i teksten. */
 function Avsnitt({ tekst }: { tekst: string }) {
@@ -67,6 +68,8 @@ export function HjelpDialog({
     return () => window.removeEventListener('keydown', tast, true)
   }, [valgt, onLukk])
 
+  const bredSkjerm = useBredSkjerm()
+  const telefonveiledning = VEILEDNINGER.find((v) => v.id === 'telefon')!
   const skjerm = område && område !== 'arrangement' ? SKJERMHJELP[område] : undefined
   const skjermveiledninger = (skjerm?.veiledninger ?? [])
     .map((id) => VEILEDNINGER.find((v) => v.id === id))
@@ -115,6 +118,17 @@ export function HjelpDialog({
                 <section className="skjermhjelp" aria-labelledby="skjermhjelp-tittel">
                   <h2 id="skjermhjelp-tittel">Hjelp: {skjerm.navn}</h2>
                   <p className="skjermhjelp-ingress">{skjerm.ingress}</p>
+                  {/* Rådene under er skrevet for alle skjermer. På en telefon er
+                      det ingen verktøyrad: det som står i den, ligger i kortet. */}
+                  {!bredSkjerm && område !== 'start' && område !== 'avspilling' && (
+                    <p className="hjelp">
+                      På telefon ligger det som står i «verktøyraden», bak fanen du står i: trykk på den en gang
+                      til. Det som står «bak tittelen», ligger under «Mer».{' '}
+                      <button type="button" className="lenkeknapp" onClick={() => setValgt(telefonveiledning)}>
+                        Appen på telefonen
+                      </button>
+                    </p>
+                  )}
                   <h3>Dette kan du gjøre her</h3>
                   <dl className="skjermhjelp-liste">
                     {forTjenesten(skjerm.kan, arrangørsystem).map((k) => (

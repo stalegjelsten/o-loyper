@@ -12,10 +12,11 @@ Hand,
 LayoutGrid,
 Plus,
 Scissors,
-TriangleExclamationPoint,
-X,
+SlidersHorizontal,
+X
 } from 'lucide-react'
-import { useEffect,useLayoutEffect,useMemo,useRef,useState } from 'react'
+import { Dragsider } from './Dragsider'
+import { useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState } from 'react'
 import { createPortal } from 'react-dom'
 import { lastNedFil } from '../lib/eksport'
 import {
@@ -24,11 +25,12 @@ type Fargejustering,
 type Fargeoppsett,
 type Kartfarge,
 } from '../lib/fargejustering'
-import { alleVarianter,harGafling,stafettFordeling,variantLøype } from '../lib/gafling'
+import { alleVarianter,harGafling,stafettFordeling,variantLøype,type Variant } from '../lib/gafling'
+import { greinsteder,type Greinsted } from '../lib/gaflingsvalg'
 import { georeferertBilde,lastNedFiler,type Nedlasting } from '../lib/georefbilde'
 import { VANLIGE_MALESTOKKER,målestokkTekst,normForMålestokk,type Paatrykk } from '../lib/kartnorm'
 import { iKartvinduet } from '../lib/layoutverktoy'
-import { delNavn,harKartvending,løypedeler } from '../lib/loypedeler'
+import { delNavn,dragoversikt,harKartvending,løypedeler } from '../lib/loypedeler'
 import { useMellomrom } from '../lib/skjerm'
 import { harKorridor,trykketErTreningskart } from '../lib/treningskart'
 import { sammeDelte } from '../lib/trykk/delteUtgaver'
@@ -105,6 +107,10 @@ utenInnstilling,
 utenUtgave,
 utgaveFor,
 utgavenavn,
+sideAvUtgave,
+medDragfordeling,
+dragfordeling,
+halvtOmHalvt,
 utgavenøkkel,
 type Utskriftsutgaver,
 } from '../lib/trykk/utgaver'
@@ -146,7 +152,9 @@ type Trykkvalg,
 type Utskriftsoppsett,
 type Utskriftsvalg,
 } from '../lib/trykk/utskriftsvalg'
-import type { Control,Punkt } from '../lib/types'
+import type { Control,Course,Punkt } from '../lib/types'
+import { lesVariantvalg,skrivVariantvalg,type Variantvalg } from '../lib/variantvalg'
+import { Gaflingsgruppe } from './Gaflingsgruppe'
 import { BILDE_DPI,FORMATNAVN,huskFilformat,lesFilformat,tilProjeksjon,type Filformat } from '../lib/worldfil'
 import { Portal } from './Ark'
 import { Foldbolk } from './Foldbolk'
@@ -159,7 +167,7 @@ import { Kartsymboler } from './Kartsymboler'
 import { Blindevalg,Golfvalg } from './Maskevalg'
 import './Utskriftsmodus.css'
 import { børRettes, graderTekst, lesLøpsdato, medRetting, misvisningFor, MINSTE_RETTING_GRADER } from '../lib/misvisning'
-import { EgenMålestokk,KLIPP_MM_PÅ_ARKET,OMGIVELSER,VENT_MS,arkoppsettene,lagreDramodus,lagreSamlevalg,lesDramodus,lesSamlevalg,lukkBilder,mm,nøkkel,parseNøkkel,plassmelding,rect,type Arbeidsvisning,type Dramodus,type UtskriftsmodusProps } from './UtskriftsmodusHjelpere'
+import { EgenMålestokk,Løyperad,KLIPP_MM_PÅ_ARKET,OMGIVELSER,VENT_MS,arkoppsettene,lagreDramodus,lagreSamlevalg,lesDramodus,lesSamlevalg,lukkBilder,mm,nøkkel,parseNøkkel,plassmelding,rect,type Arbeidsvisning,type Dramodus,type UtskriftsmodusProps } from './UtskriftsmodusHjelpere'
 export type { Arbeidsvisning,UtskriftsmodusProps } from './UtskriftsmodusHjelpere'
 
 /**
@@ -174,7 +182,27 @@ export type { Arbeidsvisning,UtskriftsmodusProps } from './UtskriftsmodusHjelper
  * Flere løyper kan krysses av og lages i én PDF, en side per løype, hver med
  * sin målestokk og sitt ark — eller flere på samme ark, hver i sitt felt.
  */
+/** Hvordan dragene i en intervalløype kommer på papiret. */
+type Dragoppsett = 'hel' | 'drag' | 'sider'
+
 /** Om to bokser er like store (de kan stå hvert sitt sted). */
+/** Den samme tomme lista hver gang, så det som er regnet av den, står. */
+const INGEN_NØKLER: string[] = []
+
+/** Hva et kart av en variant er: løypa (eller delene ved et kartbytte), ett av dragene, eller en utgave. */
+type Variantkartslag = 'standard' | 'drag' | 'utgave'
+
+/** En gaflet løype i løypelista, med kartene hver variant kan skrives ut med. */
+interface Gaflingsgruppedata {
+  løype: Course
+  varianter: readonly Variant[]
+  steder: Greinsted[]
+  /** Kartet med alle gaflingene, og utgavene av det. */
+  oversikt: string[]
+  /** Per variantkode; `id` er den samme for det samme kartet av hver variant. */
+  kart: Map<string, { n: string; id: string; slag: Variantkartslag }[]>
+}
+
 const likeStore = (a: Boks, b: Boks) =>
   Math.abs(a.maxX - a.minX - (b.maxX - b.minX)) < 1e-6 && Math.abs(a.maxY - a.minY - (b.maxY - b.minY)) < 1e-6
 
@@ -192,6 +220,7 @@ export function Utskriftsmodus({
   georef = null,
   kropp,
   lagMotor,
+  arrangementId = null,
   husket,
   onHusk,
   onLagreUtsnitt,
@@ -345,9 +374,10 @@ export function Utskriftsmodus({
               ...varianter.flatMap((v) => {
                 const vl = variantLøype(event, l, v.kode)
                 const deler = løypedeler(event, vl)
-                return deler.length > 1 && !deler[0]!.drag
-                  ? deler.map((d) => nøkkel(l.id, d.del, v.kode))
-                  : [nøkkel(l.id, null, v.kode)]
+                const delnøkler = deler.length > 1 ? deler.map((d) => nøkkel(l.id, d.del, v.kode)) : []
+                // Som i en intervalløype uten gafling: varianten hel, og dragene for seg.
+                if (deler[0]?.drag) return [nøkkel(l.id, null, v.kode), ...delnøkler]
+                return delnøkler.length > 0 ? delnøkler : [nøkkel(l.id, null, v.kode)]
               }),
             ]
           }
@@ -410,17 +440,98 @@ export function Utskriftsmodus({
     const r = parseNøkkel(n)
     return r.løypeId !== null && r.variant === null && harGafling(event.courses.find((l) => l.id === r.løypeId))
   }
-  /** Et drag i en intervalløype, skrevet ut for seg. Til vanlig står hele løypa på ett kart. */
-  const erDrag = (n: string) => {
+  /** Hele løypa eller varianten et drag hører til. */
+  const helNøkkel = (n: string) => {
     const r = parseNøkkel(n)
-    return r.del !== null && basisnøkler.includes(nøkkel(r.løypeId ?? '')) && !erOversikt(nøkkel(r.løypeId ?? ''))
+    return nøkkel(r.løypeId ?? '', null, r.variant)
   }
+  /** Siden når nøkkelen er en av sidene dragene er fordelt på, ellers `null`. */
+  const dragsideFor = (n: string) => sideAvUtgave(delNøkkel(n).utgave ?? '')
+  /**
+   * Dragene i hver intervalløype (eller variant av den), etter nøkkelen til
+   * hele løypa. En gaflet intervalløype har fort tusenvis av nøkler, og det
+   * spørres om dem for hver rad: her er det oppslag, aldri et søk i lista.
+   */
+  const { basissett, dragPerLøype } = useMemo(() => {
+    const basissett = new Set(basisnøkler)
+    const dragPerLøype = new Map<string, string[]>()
+    for (const n of basisnøkler) {
+      if (parseNøkkel(n).del === null) continue
+      const hel = helNøkkel(n)
+      if (!basissett.has(hel)) continue
+      const drag = dragPerLøype.get(hel)
+      if (drag) drag.push(n)
+      else dragPerLøype.set(hel, [n])
+    }
+    return { basissett, dragPerLøype }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [basisnøkler])
+  /** Et drag i en intervalløype, skrevet ut for seg. Til vanlig står hele løypa på ett kart. */
+  const erDrag = (n: string) => parseNøkkel(n).del !== null && basissett.has(helNøkkel(n))
   /** Det «Alle løyper» krysser av. */
-  const alleLøypene = basisnøkler.filter(
-    (n) => (n !== '' || event.courses.length === 0) && !erOversikt(n) && !erDrag(n),
+  const alleLøypene = useMemo(
+    () => basisnøkler.filter((n) => (n !== '' || event.courses.length === 0) && !erOversikt(n) && !erDrag(n)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [basisnøkler, event.courses],
   )
   /** Alt som kan krysses av: hver løype fulgt av utgavene sine. */
-  const nøkler = useMemo(() => medUtgavenøkler(basisnøkler, utg), [basisnøkler, utg])
+  const nøkler = useMemo(
+    // Sidene dragene er fordelt på, gir bare mening så lenge løypa har drag.
+    () =>
+      medUtgavenøkler(basisnøkler, utg).filter((n) => {
+        const { basis } = delNøkkel(n)
+        return dragsideFor(n) === null || dragPerLøype.has(basis)
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [basisnøkler, dragPerLøype, utg],
+  )
+  /**
+   * De gaflede løypene, hver som én gruppe i lista: variantene, stedene
+   * løperne skilles, og kartene hver variant kan skrives ut med — hele løypa
+   * eller delene, dragene for seg, og utgavene.
+   */
+  const grupper = useMemo(() => {
+    const ut = new Map<string, Gaflingsgruppedata>()
+    for (const løype of event.courses) {
+      if (!harGafling(løype)) continue
+      const varianter = alleVarianter(event, løype)
+      if (varianter.length === 0) continue
+      ut.set(løype.id, {
+        løype,
+        varianter,
+        steder: greinsteder(løype),
+        oversikt: [],
+        kart: new Map(varianter.map((v) => [v.kode, []])),
+      })
+    }
+    if (ut.size === 0) return ut
+    for (const n of nøkler) {
+      const r = parseNøkkel(n)
+      const g = r.løypeId === null ? undefined : ut.get(r.løypeId)
+      if (!g) continue
+      if (r.variant === null) g.oversikt.push(n)
+      else {
+        g.kart.get(r.variant)?.push({
+          n,
+          id: `${r.del ?? ''}|${r.utgave ?? ''}`,
+          slag: r.utgave ? 'utgave' : erDrag(n) ? 'drag' : 'standard',
+        })
+      }
+    }
+    return ut
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [event, nøkler, basissett])
+  /** Variantene som sist var krysset av i hver løype, også når en annen løype er valgt. */
+  const sisteVarianter = useRef<Variantvalg | null>(null)
+  sisteVarianter.current ??= lesVariantvalg(arrangementId)
+  /** Det som er husket for løypa og fortsatt finnes. Er greinene endret, betyr kodene noe annet. */
+  const husketFor = (løypeId: string): string[] => {
+    const h = sisteVarianter.current?.[løypeId]
+    const g = grupper.get(løypeId)
+    if (!h || !g || h.av !== g.varianter.length) return INGEN_NØKLER
+    const finnes = new Set([...g.oversikt, ...[...g.kart.values()].flatMap((k) => k.map((x) => x.n))])
+    return h.nøkler.filter((n) => finnes.has(n))
+  }
   /** Løypa (variant, del) som er valgt utenfor, og hvilke som da krysses av. */
   const startFor = (id: string | null, vr: string | null, d: number | null) => {
     const startLøype = event.courses.find((l) => l.id === id) ?? null
@@ -435,7 +546,8 @@ export function Utskriftsmodus({
     const oversikt = startVarianter.length > 0 && !startVariant
     const startDeler = startEffektiv && !oversikt ? løypedeler(event, startEffektiv) : []
     // En intervalløype vises hel til ett av dragene er valgt.
-    const hel = startDeler[0]?.drag && (d === null || d >= startDeler.length || startVariant !== null)
+    const hel = startDeler[0]?.drag && (d === null || d < 0 || d >= startDeler.length)
+    const iDrag = Boolean(startDeler[0]?.drag) && !hel
     const start = !startLøype
       ? ''
       : startDeler.length > 1 && !hel
@@ -445,9 +557,20 @@ export function Utskriftsmodus({
             startVariant,
           )
         : nøkkel(startLøype.id, null, startVariant)
+    // Variantene brukeren sist valgte, ellers alle.
+    const husketHer = startLøype && startVarianter.length > 0 ? husketFor(startLøype.id) : INGEN_NØKLER
+    const husketVarianter = new Set(husketHer.flatMap((n) => parseNøkkel(n).variant ?? []))
     const startValgte =
       startLøype && startVarianter.length > 0
-        ? new Set(basisnøkler.filter((n) => parseNøkkel(n).løypeId === startLøype.id && !erOversikt(n)))
+        ? husketHer.length > 0 && (!iDrag || husketHer.some(erDrag))
+          ? new Set(husketHer)
+          : new Set(
+              basisnøkler.filter((n) => {
+                const r = parseNøkkel(n)
+                if (r.løypeId !== startLøype.id || r.variant === null || erDrag(n) !== iDrag) return false
+                return husketVarianter.size === 0 || husketVarianter.has(r.variant)
+              }),
+            )
         : startLøype && startDeler.length > 1 && !hel
           ? new Set(startDeler.map((dl) => nøkkel(startLøype.id, dl.del)))
           : new Set([start])
@@ -467,6 +590,32 @@ export function Utskriftsmodus({
   })
   const [aktiv, setAktiv] = useState(init.start)
   const [valgte, setValgte] = useState<Set<string>>(init.startValgte)
+  // Variantene som er valgt, huskes: Utskrift lukkes når man går til Løyper.
+  useEffect(() => {
+    const valg = { ...sisteVarianter.current }
+    let endret = false
+    for (const [id, g] of grupper) {
+      const variantkart = [...g.kart.values()].flat()
+      const mine = variantkart.filter((k) => valgte.has(k.n))
+      const oversikt = g.oversikt.filter((n) => valgte.has(n))
+      if (mine.length + oversikt.length === 0) continue
+      // Alle variantene hele er utgangspunktet, og trenger ikke huskes.
+      const standard =
+        oversikt.length === 0 && variantkart.every((k) => valgte.has(k.n) === (k.slag === 'standard'))
+      if (standard && !valg[id]) continue
+      if (standard) delete valg[id]
+      else {
+        const nøklene = [...oversikt, ...mine.map((k) => k.n)]
+        const før = valg[id]
+        if (før?.av === g.varianter.length && før.nøkler.join() === nøklene.join()) continue
+        valg[id] = { av: g.varianter.length, nøkler: nøklene }
+      }
+      endret = true
+    }
+    if (!endret) return
+    sisteVarianter.current = valg
+    skrivVariantvalg(arrangementId, valg)
+  }, [valgte, grupper, arrangementId])
   const [egne, setEgne] = useState<Record<string, Utskriftsvalg>>(() => husket ?? {})
   // Innebygd følger utskriften løypa som velges i Layout.
   const [fulgt, setFulgt] = useState(() => init.start)
@@ -479,7 +628,19 @@ export function Utskriftsmodus({
     setAktiv(start)
     // Er løypa alt krysset av (som når den står på et felles ark med andre),
     // beholdes avkryssingen, så arket ikke mister de andre løypene.
-    setValgte((før) => ([...startValgte].every((n) => før.has(n)) ? før : startValgte))
+    // Det samme gjelder variantene som er valgt i en gaflet løype, når en
+    // annen variant av den vises — er bare én krysset av, følger krysset med.
+    setValgte((før) => {
+      if ([...startValgte].every((n) => før.has(n))) return før
+      const r = parseNøkkel(start)
+      if (r.løypeId === null || !grupper.has(r.løypeId)) return startValgte
+      const her = [...før].filter((n) => {
+        const x = parseNøkkel(n)
+        return x.løypeId === r.løypeId && x.variant !== null
+      })
+      if (her.length === 0 || (erDrag(start) && !her.some(erDrag))) return startValgte
+      return før.size === 1 && før.has(aktiv) && r.variant !== null ? new Set([start]) : før
+    })
     setFerdig(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [innebygd, løypeId, variant, del])
@@ -592,9 +753,10 @@ export function Utskriftsmodus({
   )
   /** Løypene som deler ark, i rekkefølgen de fyller feltene. */
   const iFeltene = useMemo(
-    () => (fellesArk ? iRekkefølge.filter((n) => !alleEgne[n]?.egetArk) : []),
+    () => (fellesArk ? iRekkefølge.filter((n) => !alleEgne[n]?.egetArk) : INGEN_NØKLER),
     [fellesArk, iRekkefølge, alleEgne],
   )
+  const plassIFeltene = useMemo(() => new Map(iFeltene.map((n, i) => [n, i])), [iFeltene])
   /** Arrangementet løypa skrives ut med: en løype med eget ark har sin egen layout, ikke kartvinduenes. */
   const eventFor = (n: string) => (egetArkFor(n) ? event : utskriftEvent)
   const regnValg = (n: string, plass: number): Utskriftsvalg => {
@@ -607,41 +769,56 @@ export function Utskriftsmodus({
     return {
       ...(gyldig ?? standardvalg(event, id, paatrykk, d)),
       ...(vr !== null ? { variant: vr } : {}),
-      ...(d !== null ? { del: d } : {}),
+      // En utgave kan ha bare noen av dragene; ellers er delen den nøkkelen sier.
+      ...(d !== null ? { del: d } : utgave && Array.isArray(egen?.del) ? { del: egen.del } : { del: undefined }),
       lilla: gyldig?.trykk?.lilla ?? innstillingFor(utg, n)?.lilla ?? lilla,
       felt: f ?? undefined,
     }
   }
-  const valgPerNøkkel = useMemo(() => {
-    const indeks = new Map(iFeltene.map((n, i) => [n, i]))
-    return new Map(nøkler.map((n) => [n, regnValg(n, indeks.get(n) ?? 0)]))
+  /**
+   * Valgene som er regnet ut. De regnes først når noen spør om løypa, og på
+   * nytt bare når noe som gjelder den, er endret: en løype med mange varianter
+   * har hundrevis av nøkler, og et grep gjelder som regel én av dem.
+   */
+  const valgminne = useMemo(
+    () => new Map<string, { egen?: Utskriftsvalg; innstilling: ReturnType<typeof innstillingFor>; plass: number; valg: Utskriftsvalg }>(),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nøkler, alleEgne, utg, event, paatrykk, lilla, fellesArk, iFeltene])
+    [event, paatrykk, lilla, fellesArk],
+  )
   /** Valgene for en løype, variant eller del: det som er endret her, ellers det fila sier. */
-  const valgFor = (n: string): Utskriftsvalg => valgPerNøkkel.get(n) ?? regnValg(n, iFeltene.indexOf(n))
+  const valgFor = (n: string): Utskriftsvalg => {
+    const egen = alleEgne[n]
+    const innstilling = innstillingFor(utg, n)
+    const plass = plassIFeltene.get(n) ?? 0
+    const husket = valgminne.get(n)
+    if (husket && husket.egen === egen && husket.innstilling === innstilling && husket.plass === plass) {
+      return husket.valg
+    }
+    const valg = regnValg(n, plass)
+    valgminne.set(n, { egen, innstilling, plass, valg })
+    return valg
+  }
   /** Påtrykket for løypa eller utgaven: en utgave som bruker lagrede innstillinger, tegnes med påtrykket derfra. */
   const paatrykkFor = (n: string): Paatrykk => paatrykkMed(paatrykk, innstillingFor(utg, n)?.paatrykk)
 
-  const oppsettPerNøkkel = useMemo(() => {
-    const ut = new Map<string, Utskriftsoppsett | null>()
-    for (const [n, v] of valgPerNøkkel) {
-      try {
-        ut.set(n, utskriftsoppsett(eventFor(n), v, paatrykkFor(n)))
-      } catch {
-        ut.set(n, null)
-      }
-    }
-    return ut
+  /** Arkene som er regnet ut, etter valgene de er regnet av (`valgminne` gir et nytt objekt når noe er endret). */
+  const oppsettminne = useMemo(
+    () => new WeakMap<Utskriftsvalg, Utskriftsoppsett | null>(),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [valgPerNøkkel, utskriftEvent, paatrykk, utg])
-
+    [event, utskriftEvent, paatrykk],
+  )
   const oppsettFor = (n: string): Utskriftsoppsett | null => {
-    if (oppsettPerNøkkel.has(n)) return oppsettPerNøkkel.get(n) ?? null
-    try {
-      return utskriftsoppsett(eventFor(n), valgFor(n), paatrykkFor(n))
-    } catch {
-      return null
+    const v = valgFor(n)
+    let o = oppsettminne.get(v)
+    if (o === undefined) {
+      try {
+        o = utskriftsoppsett(eventFor(n), v, paatrykkFor(n))
+      } catch {
+        o = null
+      }
+      oppsettminne.set(v, o)
     }
+    return o
   }
 
   /**
@@ -652,7 +829,7 @@ export function Utskriftsmodus({
    * Gir det samme objektet tilbake når feltet stemmer.
    */
   const medRiktigFelt = (n: string, v: Utskriftsvalg): Utskriftsvalg => {
-    const i = fellesArk && !v.egetArk ? iFeltene.indexOf(n) : -1
+    const i = fellesArk && !v.egetArk ? (plassIFeltene.get(n) ?? -1) : -1
     const f = fellesArk && i >= 0 ? feltstørrelse(fellesArk, i) : undefined
     if (f?.bredde === v.felt?.bredde && f?.høyde === v.felt?.høyde) return v
     const { felt: _, ...uten } = v
@@ -728,24 +905,59 @@ export function Utskriftsmodus({
     return plassTil(andre) > plassTil(v.felt) ? andre : v.felt
   }
   /** Løypene med drag: om de avkryssede står hele på ett kart, eller med hvert drag for seg. */
-  const dragløyper = basisnøkler.filter((n) => basisnøkler.some((d) => erDrag(d) && nøkkel(parseNøkkel(d).løypeId!) === n))
+  const dragløyper = useMemo(() => basisnøkler.filter((n) => dragPerLøype.has(n)), [basisnøkler, dragPerLøype])
   const dragHverForSeg = [...valgte].some(erDrag)
-  const velgDragoppsett = (hverForSeg: boolean) => {
-    const dragene = (n: string) =>
-      basisnøkler.filter((d) => erDrag(d) && parseNøkkel(d).løypeId === parseNøkkel(n).løypeId)
+  const dragPåSider = iRekkefølge.some((n) => dragsideFor(n) !== null)
+  const dragoppsett: Dragoppsett = dragPåSider ? 'sider' : dragHverForSeg ? 'drag' : 'hel'
+  /** Dragene i en intervalløype (eller en variant av den), hvert for seg. */
+  const dragene = (n: string): readonly string[] => dragPerLøype.get(n) ?? INGEN_NØKLER
+  const sidene = (u: Utskriftsutgaver, n: string) =>
+    (u.utgaver[n] ?? []).flatMap((x) => (sideAvUtgave(x.id) === null ? [] : [utgavenøkkel(n, x.id)]))
+  const erMed = (n: string) => [n, ...dragene(n), ...sidene(utg, n)].some((x) => valgte.has(x))
+  const velgDragoppsett = (slag: Dragoppsett) => {
     // De som er krysset av, hele eller som drag — ellers alle intervalløypene.
-    const med = dragløyper.filter((n) => valgte.has(n) || dragene(n).some((d) => valgte.has(d)))
+    const med = dragløyper.some(erMed) ? dragløyper.filter(erMed) : dragløyper
+    let u = utgRef.current
+    if (slag === 'sider') {
+      for (const n of med) {
+        // Fordelingen fra sist står, ellers begynner vi med halvparten på hver side.
+        if (sidene(u, n).length === 0) u = medDragfordeling(u, n, halvtOmHalvt(dragene(n).length), () => utgavevalg(n))
+      }
+      endreUtg(u)
+    }
+    const nøklene = (n: string) => (slag === 'sider' ? sidene(u, n) : slag === 'drag' ? dragene(n) : [n])
     const neste = new Set(valgte)
-    for (const n of med.length > 0 ? med : dragløyper) {
-      neste.delete(n)
-      for (const d of dragene(n)) neste.delete(d)
-      for (const x of hverForSeg ? dragene(n) : [n]) neste.add(x)
+    for (const n of med) {
+      for (const x of [n, ...dragene(n), ...sidene(u, n)]) neste.delete(x)
+      for (const x of nøklene(n)) neste.add(x)
     }
-    const aktivLøype = parseNøkkel(aktiv).løypeId
-    if (aktivLøype && dragløyper.includes(nøkkel(aktivLøype))) {
-      velgAktiv(hverForSeg ? dragene(nøkkel(aktivLøype))[0]! : nøkkel(aktivLøype))
-    }
+    const aktivHel = helNøkkel(delNøkkel(aktiv).basis)
+    if (dragløyper.includes(aktivHel)) velgAktiv(nøklene(aktivHel)[0] ?? aktivHel)
     // Etter velgAktiv, som lar avkrysningen følge løypa når bare den er krysset av.
+    setValgte(neste)
+    setFerdig(null)
+  }
+  /** Løypa eller varianten dragene fordeles for: den som er åpen, ellers den første som er med. */
+  const fordelesFor = dragløyper.includes(helNøkkel(delNøkkel(aktiv).basis))
+    ? helNøkkel(delNøkkel(aktiv).basis)
+    : (dragløyper.find(erMed) ?? dragløyper[0])
+  /** Variantene av den samme løypa, som til vanlig fordeles likt. */
+  const søsken = dragløyper.filter((n) => parseNøkkel(n).løypeId === parseNøkkel(fordelesFor ?? '').løypeId)
+  const [bareVarianten, setBareVarianten] = useState(false)
+  /** Flytter draget til en side (fra 1), eller tar det bort fra alle (0). */
+  const settDragside = (drag: number, side: number) => {
+    let u = utgRef.current
+    const neste = new Set(valgte)
+    for (const n of bareVarianten && fordelesFor ? [fordelesFor] : søsken) {
+      const antall = dragene(n).length
+      if (drag >= antall) continue
+      const fordeling = dragfordeling(u, n, antall) ?? halvtOmHalvt(antall)
+      const med = erMed(n)
+      for (const x of sidene(u, n)) neste.delete(x)
+      u = medDragfordeling(u, n, fordeling.map((s, d) => (d === drag ? side : s)), () => utgavevalg(n))
+      if (med) for (const x of sidene(u, n)) neste.add(x)
+    }
+    endreUtg(u)
     setValgte(neste)
     setFerdig(null)
   }
@@ -1041,7 +1253,8 @@ export function Utskriftsmodus({
   /** Det som sendes til tegningen for en løype, variant eller del. */
   const sidevalg = (n: string, o: Utskriftsoppsett): Sidevalg => {
     const v = valgFor(n)
-    const { løypeId: id, variant: vr, del: d } = parseNøkkel(n)
+    const { løypeId: id, variant: vr } = parseNøkkel(n)
+    const d = v.del ?? null
     const paatrykk = paatrykkFor(n)
     const tynning = tynningFor(paatrykk.kartmålestokk / v.målestokk, trykkFor(n))
     // Et bildekart har ingen symboler å sile; bare gråtonene gjelder.
@@ -1142,6 +1355,8 @@ export function Utskriftsmodus({
     // Flata finnes ikke mens forhåndsvisningen er lagt sammen.
   }, [sammen])
 
+  /** Valgene under forhåndsvisningen på en telefon er åpnet. */
+  const [valgÅpne, setValgÅpne] = useState(false)
   const [zoom, setZoom] = useState(1)
   /**
    * Punktet under musa når det zoomes med hjulet: hvor i scenen (som andel)
@@ -1578,39 +1793,32 @@ export function Utskriftsmodus({
     null,
   )
 
-  const navnPerNøkkel = useMemo(() => {
-    const løypePerId = new Map(event.courses.map((l) => [l.id, l]))
-    const ut = new Map<string, string>()
-    for (const n of nøkler) {
-      const { løypeId: id, variant: vr, del: d } = parseNøkkel(n)
-      if (id === null) {
-        // Uten poster er det bare kartet som skrives ut (et kart uten løp).
-        ut.set(n, event.controls.length === 0 ? 'Kartet' : 'Alle poster')
-        continue
-      }
-      const løype = løypePerId.get(id)
-      if (!løype) {
-        ut.set(n, n)
-        continue
-      }
-      const baseNavn = vr ? `${løype.name} ${vr}` : harGafling(løype) ? `${løype.name} – alle gaflinger` : løype.name
-      if (d === null) {
-        ut.set(n, baseNavn)
-        continue
-      }
-      const effektiv = vr ? variantLøype(event, løype, vr) : løype
-      const deler = løypedeler(event, effektiv)
-      const base = delNavn(baseNavn, d, deler.length, deler[0]?.drag)
-      ut.set(n, harKartvending(effektiv) && !deler[0]?.drag ? `${base} (snu)` : base)
-    }
+  const navneminne = useMemo(
+    () => new Map<string, string>(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [event, utg],
+  )
+  const regnNavn = (n: string): string => {
     // En utgave heter som løypa, med navnet sitt bak.
-    for (const n of nøkler) {
-      const u = utgaveFor(utg, n)
-      if (u) ut.set(n, `${ut.get(delNøkkel(n).basis) ?? ''} · ${u.navn}`)
-    }
-    return ut
-  }, [event, nøkler, utg])
-  const navnPå = (n: string) => navnPerNøkkel.get(n) ?? n
+    const u = utgaveFor(utg, n)
+    if (u) return `${navnPå(delNøkkel(n).basis)} · ${u.navn}`
+    const { løypeId: id, variant: vr, del: d } = parseNøkkel(n)
+    // Uten poster er det bare kartet som skrives ut (et kart uten løp).
+    if (id === null) return event.controls.length === 0 ? 'Kartet' : 'Alle poster'
+    const løype = event.courses.find((l) => l.id === id)
+    if (!løype) return n
+    const baseNavn = vr ? `${løype.name} ${vr}` : harGafling(løype) ? `${løype.name} – alle gaflinger` : løype.name
+    if (d === null) return baseNavn
+    const effektiv = vr ? variantLøype(event, løype, vr) : løype
+    const deler = løypedeler(event, effektiv)
+    const base = delNavn(baseNavn, d, deler.length, deler[0]?.drag)
+    return harKartvending(effektiv) && !deler[0]?.drag ? `${base} (snu)` : base
+  }
+  const navnPå = (n: string): string => {
+    let navn = navneminne.get(n)
+    if (navn === undefined) navneminne.set(n, (navn = regnNavn(n)))
+    return navn
+  }
   /** Filnavnet for løypa eller utgaven; en utgave har navnet sitt med, så to av samme løype ikke får samme fil. */
   const filnavnFor = (n: string) => {
     const fil = pdfFilnavn(tittel, event, valgFor(n))
@@ -1786,10 +1994,93 @@ export function Utskriftsmodus({
     }
   }
 
+  const radRef = useRef<{
+    veksleValgt: (n: string, på: boolean) => void
+    velgAktiv: (n: string) => void
+    veksleVariant: (løypeId: string, kode: string, på: boolean) => void
+    velgVariant: (løypeId: string, kode: string | null) => void
+  } | null>(null)
+  const radVeksle = useCallback((n: string, på: boolean) => radRef.current?.veksleValgt(n, på), [])
+  const radVelg = useCallback((n: string) => radRef.current?.velgAktiv(n), [])
+  const variantVeksle = useCallback(
+    (løypeId: string, kode: string, på: boolean) => radRef.current?.veksleVariant(løypeId, kode, på),
+    [],
+  )
+  const variantVelg = useCallback((løypeId: string, kode: string | null) => radRef.current?.velgVariant(løypeId, kode), [])
   const veksleValgt = (n: string, på: boolean) => {
     const neste = new Set(valgte)
     if (på) neste.add(n)
     else neste.delete(n)
+    setValgte(neste)
+    setFerdig(null)
+  }
+
+  /** Variantene av en gaflet løype som er med, med ett eller flere kart. */
+  const variantvalg = (g: Gaflingsgruppedata, sett: ReadonlySet<string> = valgte) =>
+    new Set([...g.kart].filter(([, kart]) => kart.some((k) => sett.has(k.n))).map(([kode]) => kode))
+  /**
+   * Velger variantene med `koder` og ingen andre. De som alt er med, står; en
+   * ny får de samme kartene som de andre har — hele løypa, dragene for seg,
+   * en utgave — ellers som sist.
+   */
+  const settVarianter = (løypeId: string, koder: ReadonlySet<string>) => {
+    const g = grupper.get(løypeId)
+    if (!g) return
+    let mal: ReadonlySet<string> = valgte
+    let med = variantvalg(g)
+    if (med.size === 0) med = variantvalg(g, (mal = new Set(husketFor(løypeId))))
+    const maler = [...med].map((kode) => g.kart.get(kode)!)
+    const ider = new Set(maler.flatMap((kart) => kart.filter((k) => mal.has(k.n)).map((k) => k.id)))
+    // Har de som er med, alle dragene (eller delene), får den nye det også, om den har flere eller ikke.
+    const alleAv = (slag: Variantkartslag) =>
+      maler.some((kart) => kart.some((k) => k.slag === slag)) &&
+      maler.every((kart) => kart.every((k) => k.slag !== slag || mal.has(k.n)))
+    const hele = { standard: alleAv('standard'), drag: alleAv('drag'), utgave: false }
+    const neste = new Set(valgte)
+    for (const [kode, kart] of g.kart) {
+      const har = kart.some((k) => valgte.has(k.n))
+      if (!koder.has(kode)) {
+        if (har) for (const k of kart) neste.delete(k.n)
+        continue
+      }
+      if (har) continue
+      const som = kart.filter((k) => hele[k.slag] || ider.has(k.id))
+      for (const k of som.length > 0 ? som : kart.filter((x) => x.slag === 'standard')) neste.add(k.n)
+    }
+    setValgte(neste)
+    setFerdig(null)
+  }
+  const veksleVariant = (løypeId: string, kode: string, på: boolean) => {
+    const g = grupper.get(løypeId)
+    if (!g) return
+    const koder = variantvalg(g)
+    if (på) koder.add(kode)
+    else koder.delete(kode)
+    settVarianter(løypeId, koder)
+  }
+  /** Viser varianten med det samme kartet som vises nå (draget, utgaven), når den har det. */
+  const velgVariant = (løypeId: string, kode: string | null) => {
+    const kart = kode === null ? undefined : grupper.get(løypeId)?.kart.get(kode)
+    if (!kart?.length) return
+    const { del: d, utgave: u, løypeId: aktivId } = parseNøkkel(aktiv)
+    const samme = aktivId === løypeId ? kart.find((k) => k.id === `${d ?? ''}|${u ?? ''}`) : undefined
+    velgAktiv((samme ?? kart.find((k) => valgte.has(k.n)) ?? kart[0]!).n)
+  }
+  /** Kartene med id-en: hos variantene som er med, ellers hos alle som har det. */
+  const kartMed = (g: Gaflingsgruppedata, id: string): string[] => {
+    const alle = [...g.kart].flatMap(([kode, kart]) => kart.filter((k) => k.id === id).map((k) => ({ kode, n: k.n })))
+    const koder = variantvalg(g)
+    const hos = alle.filter((k) => koder.has(k.kode))
+    return (hos.length > 0 ? hos : alle).map((k) => k.n)
+  }
+  const veksleKart = (løypeId: string, id: string, på: boolean) => {
+    const g = grupper.get(løypeId)
+    if (!g) return
+    const neste = new Set(valgte)
+    for (const n of kartMed(g, id)) {
+      if (på) neste.add(n)
+      else neste.delete(n)
+    }
     setValgte(neste)
     setFerdig(null)
   }
@@ -1821,23 +2112,21 @@ export function Utskriftsmodus({
     [paatrykk.kartmålestokk],
   )
   /** Største målestokk der løypa får plass midt på arket eller i feltet, når den ikke gjør det nå. */
-  const forslagPerNøkkel = useMemo(() => {
-    const ut = new Map<string, ReturnType<typeof passendeMålestokk>>()
-    for (const [n, o] of oppsettPerNøkkel) {
-      if (!o || o.løypaPasser) continue
-      const v = valgPerNøkkel.get(n)
-      if (!v) continue
-      const f = passendeMålestokk(utskriftEvent, v, paatrykk, kandidater)
-      if (f) ut.set(n, f)
-    }
-    return ut
-  }, [oppsettPerNøkkel, valgPerNøkkel, utskriftEvent, paatrykk, kandidater])
-  const forslagFor = (n: string) => forslagPerNøkkel.get(n) ?? null
-  const forslag = forslagFor(aktiv)
-  const andreSomIkkePasser = useMemo(
-    () => skalMed.filter((n) => n !== aktiv && forslagPerNøkkel.has(n)),
-    [skalMed, aktiv, forslagPerNøkkel],
+  const forslagminne = useMemo(
+    () => new WeakMap<Utskriftsvalg, ReturnType<typeof passendeMålestokk>>(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [event, utskriftEvent, paatrykk, kandidater],
   )
+  const forslagFor = (n: string) => {
+    const o = oppsettFor(n)
+    if (!o || o.løypaPasser) return null
+    const v = valgFor(n)
+    let f = forslagminne.get(v)
+    if (f === undefined) forslagminne.set(v, (f = passendeMålestokk(utskriftEvent, v, paatrykk, kandidater)))
+    return f
+  }
+  const forslag = forslagFor(aktiv)
+  const andreSomIkkePasser = skalMed.filter((n) => n !== aktiv && forslagFor(n))
   /** Setter hver løype som ikke får plass, i den største målestokken der den gjør det. */
   const tilpassMålestokk = (hvilke: string[]) => {
     const neste = { ...egne }
@@ -1937,7 +2226,12 @@ export function Utskriftsmodus({
   const utgavevalg = (n: string): Utskriftsvalg => {
     const v = valgFor(n)
     const r = valgFraProfil(event, parseNøkkel(n), profilark(event, v, paatrykk), lilla, paatrykk, false).valg
-    return r.papir === 'fil' ? { ...r, papir: 'a4-liggende' } : r
+    return {
+      ...r,
+      ...(r.papir === 'fil' ? { papir: 'a4-liggende' as const } : {}),
+      // Har utgaven bare noen av dragene, har den nye det også.
+      ...(Array.isArray(v.del) ? { del: v.del } : {}),
+    }
   }
   /** Lager en utgave av hver av løypene, lik arket de har nå, og åpner den for løypa som er åpen. */
   const lagUtgaver = (navn: string, fra: string[]) => {
@@ -2101,26 +2395,15 @@ export function Utskriftsmodus({
   const arktittel = antallArk > 1 ? `ark ${arkNr + 1} av ${antallArk}` : 'hele arket'
   const helarkplass = visArk && fellesArk ? px({ minX: 0, minY: 0, maxX: fellesArk.bredde, maxY: fellesArk.høyde }) : null
 
-  const statusPerNøkkel = useMemo(() => {
-    const ut = new Map<string, { tekst: string; passer: boolean }>()
-    for (const [n, v] of valgPerNøkkel) {
-      const o = oppsettPerNøkkel.get(n)
-      if (!o) {
-        ut.set(n, { tekst: 'Ingen poster', passer: false })
-        continue
-      }
-      ut.set(n, {
-        tekst: `${målestokkTekst(v.målestokk)} · ${v.felt ? `rute ${mm(o.papir.bredde)}×${mm(o.papir.høyde)} mm` : v.papir === 'utsnitt' ? `${mm(o.papir.bredde)}×${mm(o.papir.høyde)} mm` : PAPIRNAVN[v.papir]}${fellesArk && v.egetArk ? ' · eget ark' : ''}${v.midt ? ' · flyttet' : ''}`,
-        passer: o.passer,
-      })
+  const status = (n: string): { tekst: string; passer: boolean } => {
+    const o = oppsettFor(n)
+    if (!o) return { tekst: 'Ingen poster', passer: false }
+    const v = valgFor(n)
+    return {
+      tekst: `${målestokkTekst(v.målestokk)} · ${v.felt ? `rute ${mm(o.papir.bredde)}×${mm(o.papir.høyde)} mm` : v.papir === 'utsnitt' ? `${mm(o.papir.bredde)}×${mm(o.papir.høyde)} mm` : PAPIRNAVN[v.papir]}${fellesArk && v.egetArk ? ' · eget ark' : ''}${v.midt ? ' · flyttet' : ''}`,
+      // Et dreid, speilvendt eller rundt kart har løypa et annet sted på arket.
+      passer: sjekket(n, o).passer,
     }
-    return ut
-  }, [valgPerNøkkel, oppsettPerNøkkel, fellesArk])
-  const status = (n: string) => {
-    const s = statusPerNøkkel.get(n) ?? { tekst: 'Ingen poster', passer: false }
-    // Et dreid, speilvendt eller rundt kart har løypa et annet sted på arket.
-    const o = oppsettPerNøkkel.get(n)
-    return o ? { ...s, passer: sjekket(n, o).passer } : s
   }
 
   /** Knappene zoomer om midten av det som synes, så arket ikke glir ut av ruta. */
@@ -2468,57 +2751,140 @@ export function Utskriftsmodus({
         ? `${justerte} justert`
         : 'Som i kartfila'
       : undefined
+  // Radene i lista tegnes bare på nytt når noe i dem er endret, så de får faste
+  // funksjoner som slår opp det som gjelder når de blir trykket på.
+  radRef.current = { veksleValgt, velgAktiv, veksleVariant, velgVariant }
+  const rad = (n: string, innrykk = false) => {
+    const s = status(n)
+    const u = utgaveFor(utg, n)
+    return (
+      <Løyperad
+        key={n}
+        n={n}
+        navn={navnPå(n)}
+        utgavenavn={u?.navn}
+        innrykk={innrykk || Boolean(u)}
+        tekst={s.tekst}
+        passer={s.passer}
+        valgt={valgte.has(n)}
+        aktiv={n === aktiv}
+        låst={jobber}
+        onVeksle={radVeksle}
+        onVelg={radVelg}
+      />
+    )
+  }
+  /** Om nøkkelen står i lista nå: dragene og sidene bare når løypene skrives ut slik. */
+  const vises = (n: string) => {
+    if (n === aktiv) return true
+    if (dragsideFor(n) !== null) return dragPåSider
+    return !erDrag(delNøkkel(n).basis) || dragHverForSeg || Boolean(utgaveFor(utg, n))
+  }
+  const kodeFor = (postId: string) => {
+    const c = event.controls.find((x) => x.id === postId)
+    return c?.kind === 'start' ? 'start' : (c?.code ?? '?')
+  }
+  /** En gaflet løype: én rad i lista, med valget av variantene under seg. */
+  const gruppe = (g: Gaflingsgruppedata) => {
+    const { løype } = g
+    const koder = variantvalg(g)
+    const her = aktivRef.løypeId === løype.id
+    const aktivKart = her && aktivRef.variant ? g.kart.get(aktivRef.variant) : undefined
+    const slag = new Map<string, string>()
+    for (const kart of g.kart.values()) {
+      for (const k of kart) if (!slag.has(k.id) && vises(k.n)) slag.set(k.id, k.n)
+    }
+    return (
+      <Gaflingsgruppe
+        key={løype.id}
+        løypeId={løype.id}
+        navn={løype.name}
+        varianter={g.varianter}
+        steder={g.steder}
+        kodeFor={kodeFor}
+        valgte={koder}
+        aktiv={her}
+        aktivVariant={her ? aktivRef.variant : null}
+        ikkePasser={[...g.kart.values()].flat().filter((k) => valgte.has(k.n) && !status(k.n).passer).length}
+        statusFor={(kode) => {
+          const kart = g.kart.get(kode)!
+          const med = kart.filter((k) => valgte.has(k.n))
+          const alle = (med.length > 0 ? med : kart.slice(0, 1)).map((k) => status(k.n))
+          return alle.find((s) => !s.passer) ?? alle[0]!
+        }}
+        kart={
+          slag.size < 2
+            ? []
+            : [...slag].map(([id, første]) => {
+                const hos = kartMed(g, id)
+                const n = aktivKart?.find((k) => k.id === id)?.n ?? hos[0] ?? første
+                const med = hos.filter((x) => valgte.has(x)).length
+                const s = status(n)
+                const { variant: kode, løypeId: lid } = parseNøkkel(n)
+                const hele = navnPå(nøkkel(lid, null, kode))
+                return {
+                  id,
+                  // Navnet uten løypa og varianten foran: «Drag 2», «Del 1 · 1:7 500».
+                  navn: navnPå(n).slice(hele.length).replace(/^ [–·] /, '') || 'Hele løypa',
+                  tekst: hos.length < koder.size ? `${s.tekst} · bare ${hos.length} av variantene` : s.tekst,
+                  passer: s.passer,
+                  valgt: med === 0 ? ('ingen' as const) : med === hos.length ? ('alle' as const) : ('noen' as const),
+                  aktiv: n === aktiv,
+                }
+              })
+        }
+        låst={jobber}
+        onVarianter={settVarianter}
+        onVeksle={variantVeksle}
+        onVelg={variantVelg}
+        onKart={veksleKart}
+        onVelgKart={(_, id) => velgAktiv(aktivKart?.find((k) => k.id === id)?.n ?? kartMed(g, id)[0]!)}
+        oversikt={<ul className="utskrift-løyper">{g.oversikt.map((n) => rad(n))}</ul>}
+      />
+    )
+  }
   const panelTopp = (
     <>
       <section className="utskrift-bolk">
         <h2>Løyper</h2>
         <ul className="utskrift-løyper" data-omvisning="utgaver">
           {nøkler.map((n) => {
-            const s = status(n)
-            const u = utgaveFor(utg, n)
-            const drag = erDrag(delNøkkel(n).basis)
-            if (drag && !dragHverForSeg && n !== aktiv && !u) return null
-            return (
-              <li key={n} className={u || drag ? 'utgave' : undefined} aria-current={n === aktiv ? 'true' : undefined}>
-                <input
-                  type="checkbox"
-                  checked={valgte.has(n)}
-                  disabled={jobber}
-                  onChange={(e) => veksleValgt(n, e.target.checked)}
-                  aria-label={`Ta med ${navnPå(n)}`}
-                />
-                <button
-                  className="utskrift-løype"
-                  onClick={() => velgAktiv(n)}
-                  title={`Vis og endre ${navnPå(n)}`}
-                >
-                  <span className="navn" title={u ? navnPå(n) : undefined}>
-                    {u ? u.navn : navnPå(n)}
-                  </span>
-                  <small className={s.passer ? undefined : 'advarseltekst'}>
-                    {s.passer ? null : (
-                      <>
-                        <TriangleExclamationPoint className="i-tekst" aria-label="Advarsel:" />{' '}
-                      </>
-                    )}
-                    {s.tekst}
-                  </small>
-                </button>
-              </li>
-            )
+            const { løypeId: id } = parseNøkkel(n)
+            const g = id === null ? undefined : grupper.get(id)
+            // Hele den gaflede løypa står der den første nøkkelen dens er.
+            if (g) return n === g.oversikt[0] ? gruppe(g) : null
+            return vises(n) ? rad(n, erDrag(delNøkkel(n).basis)) : null
           })}
         </ul>
         {dragløyper.length > 0 && (
           <div className="arkdeling" data-omvisning="dragoppsett">
-            <Valgknapper<'hel' | 'drag'>
+            <Valgknapper<Dragoppsett>
               navn={dragløyper.length > 1 ? 'Intervalløypene skrives ut med' : 'Intervalløypa skrives ut med'}
-              verdi={dragHverForSeg ? 'drag' : 'hel'}
+              verdi={dragoppsett}
               valg={[
                 ['hel', 'Alle dragene på ett kart'],
                 ['drag', 'Hvert drag for seg'],
+                // Sidene er utgaver, og de lagres på arrangementet.
+                ...(onUtgaver ? ([['sider', 'Dragene fordelt på sider']] as [Dragoppsett, string][]) : []),
               ]}
-              onChange={(v) => !jobber && velgDragoppsett(v === 'drag')}
+              onChange={(v) => !jobber && velgDragoppsett(v)}
             />
+            {dragPåSider && fordelesFor && (
+              <Dragsider
+                navn={navnPå(fordelesFor)}
+                drag={dragoversikt(
+                  event,
+                  event.courses.find((l) => l.id === parseNøkkel(fordelesFor).løypeId)!,
+                  parseNøkkel(fordelesFor).variant,
+                )}
+                fordeling={dragfordeling(utg, fordelesFor, dragene(fordelesFor).length) ?? []}
+                flereVarianter={søsken.length > 1}
+                bareVarianten={bareVarianten}
+                onBareVarianten={setBareVarianten}
+                onSide={settDragside}
+                låst={jobber}
+              />
+            )}
           </div>
         )}
         <div className="knapperad">
@@ -3557,7 +3923,7 @@ export function Utskriftsmodus({
             <label className="glider-navn" htmlFor="utskrift-dreining">
               Dreining
             </label>
-            <div className="strekglider kartdreining">
+            <div className="strekglider">
               <input
                 id="utskrift-dreining"
                 type="range"
@@ -3749,11 +4115,19 @@ export function Utskriftsmodus({
    * «Nordlinjer», så ingen skriver ut uten å ha tenkt på det.
    */
   const misvisningsvarsel =
-    kanRettes && !retterNå ? (
+    // Med valgene åpne på en telefon står det under «Nordlinjer» der.
+    kanRettes && !retterNå && !(panelUnder && valgÅpne) ? (
       <p className="advarsel misvisningsvarsel" role="status">
-        Misvisning på {Math.abs(misvisning.retting).toFixed(1).replace('.', ',')}°: et vanlig kompass peker{' '}
-        {graderTekst(misvisning.retting)} for nordlinjene i kartet. Undersøk om du bør rette opp misvisningen før
-        kartet skrives ut — «Rett opp misvisningen» under «Nordlinjer».
+        Misvisning på {Math.abs(misvisning.retting).toFixed(1).replace('.', ',')}°
+        {/* På en telefon står forklaringen ved valget, ikke over arket. */}
+        {panelUnder ? (
+          <> — se «Nordlinjer» under «Valg» før du skriver ut.</>
+        ) : (
+          <>
+            : et vanlig kompass peker {graderTekst(misvisning.retting)} for nordlinjene i kartet. Undersøk om du bør
+            rette opp misvisningen før kartet skrives ut — «Rett opp misvisningen» under «Nordlinjer».
+          </>
+        )}
         {iVenstre && arbeidsvisning !== 'trykk' && (
           <>
             {' '}
@@ -4242,7 +4616,29 @@ export function Utskriftsmodus({
       {filbolk}
     </>
   )
-  const panelet = (
+  // På en telefon er valgene framme bare når de åpnes: panelet er lengre enn
+  // tre skjermer, og sammen med arket ble begge deler for små til å bruke.
+  const panelet = panelUnder ? (
+    <>
+      {valgÅpne && (
+        <aside className="utskrift-panel" aria-label="Valg for utskriften">
+          {panelTopp}
+          {panelBunn}
+        </aside>
+      )}
+      <div className="utskrift-bunnlinje">
+        <button
+          className="utskrift-valgknapp"
+          aria-expanded={valgÅpne}
+          onClick={() => setValgÅpne((v) => !v)}
+        >
+          {valgÅpne ? <ChevronDown aria-hidden="true" /> : <SlidersHorizontal aria-hidden="true" />}
+          {valgÅpne ? 'Lukk' : 'Valg'}
+        </button>
+        {pdflinje}
+      </div>
+    </>
+  ) : (
     <aside className="utskrift-panel" aria-label="Valg for utskriften">
       {panelTopp}
       {panelBunn}

@@ -391,16 +391,6 @@ textarea {
   padding: 0 var(--rom-2);
 }
 
-@media (max-width: 419px) {
-  .toppbar .delknapp .del-tekst {
-    display: none;
-  }
-
-  .toppbar .delknapp {
-    padding: 0 var(--rom-1);
-  }
-}
-
 /* Gult merke på et område: en av radene i det trenger et blikk. */
 .varselprikk {
   display: inline-block;
@@ -2470,6 +2460,7 @@ p.krav-oppgaver {
 /* Postbeskrivelsen tegnes som på et trykt beskrivelsesark: like store,
    kvadratiske ruter med svart ramme. */
 .rutenett {
+  container: beskrivelsesruter / inline-size;
   display: grid;
   grid-template-columns: repeat(6, 1fr);
   border: 2px solid var(--tekst);
@@ -2479,9 +2470,49 @@ p.krav-oppgaver {
   background: var(--bg);
 }
 
-.rutenett .rute {
-  border: 0;
+.rutecelle {
+  position: relative;
+  display: flex;
+  min-width: 0;
   border-right: 1px solid var(--kant);
+}
+
+.rutecelle:last-child {
+  border-right: 0;
+}
+
+/* Krysset som tømmer ruta. Flaten er større enn tegnet, for fingre. */
+.rute-tøm {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: grid;
+  place-items: start end;
+  width: 24px;
+  min-width: 0;
+  height: 24px;
+  min-height: 0;
+  padding: 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--tekst-svak);
+}
+
+.rute-tøm svg {
+  width: 13px;
+  height: 13px;
+}
+
+.rute-tøm:hover,
+.rute-tøm:focus-visible {
+  color: var(--raud);
+}
+
+.rutenett .rute {
+  flex: 1;
+  min-width: 0;
+  border: 0;
   border-radius: 0;
   background: transparent;
   color: var(--tekst);
@@ -2492,10 +2523,6 @@ p.krav-oppgaver {
   align-items: center;
   justify-content: center;
   gap: var(--rom-0);
-}
-
-.rutenett .rute:last-child {
-  border-right: 0;
 }
 
 .rutenett .rute:active {
@@ -2513,6 +2540,19 @@ p.krav-oppgaver {
   color: var(--tekst-svak);
   font-size: 1.1rem;
   line-height: 30px;
+}
+
+/* Et smalt sidepanel: bokstaven står til venstre, så krysset får hjørnet for
+   seg selv. Kolonnens navn står i verktøytipset. */
+@container beskrivelsesruter (max-width: 17rem) {
+  .rutenett .kolonne {
+    align-self: flex-start;
+    padding-left: 4px;
+  }
+
+  .rutenett .kolonne-navn {
+    display: none;
+  }
 }
 
 /* Forslag fra kartgjenkjenningen rett under rutenettet. */
@@ -3318,6 +3358,27 @@ p.krav-oppgaver {
 @media (prefers-reduced-motion: reduce) {
   .snurr {
     animation-duration: 2.4s;
+  }
+}
+
+/* Før appen starter, mens den ser etter en ny versjon. Det tar til vanlig et
+   blunk, så snurren kommer først når det drøyer. */
+.oppstart {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+}
+
+.oppstart.venter {
+  animation: vis-oppstart 0s 0.5s both;
+}
+
+@keyframes vis-oppstart {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
   }
 }
 
@@ -4381,6 +4442,21 @@ p.krav-oppgaver {
     flex: 0 0 auto;
   }
 
+  /* I løypeleggeren står panelet under lista, så radene ikke flytter seg når
+     en post velges eller slippes. */
+  .sidespalte-liste ~ .panel {
+    max-height: 46%;
+    border-top: 1px solid var(--kant);
+    border-bottom: 0;
+    box-shadow: 0 -6px 14px rgb(0 0 0 / 0.06);
+  }
+
+  /* Uten et panel har lista luft nederst, omtrent så høy som panelet: er den
+     rullet langt ned når panelet lukkes, ville den ellers rykket ned. */
+  .sidespalte:not(.rullende, :has(> .panel)) > .sidespalte-liste > .løypelegger-liste {
+    padding-bottom: 46vh;
+  }
+
   /* Dialogene sentreres framfor å klistre seg til nedre kant. */
   .overlegg {
     align-items: center;
@@ -4861,11 +4937,6 @@ button.liten.pa {
 }
 
 @media (max-width: 899px) {
-  /* Velgeren gir seg før raden brekker: navnet på løypa står også i lista. */
-  .løypelegger .toppbar.verktøyrad select {
-    min-width: 4.5rem;
-  }
-
   /* Panelet for det som er valgt, tok 72 % av kartflata, og posten man
      flyttet på forsvant bak det. Her skal kartet ha minst halvparten. */
   .løypelegger .kartflate > .panel {
@@ -4898,46 +4969,9 @@ button.liten.pa {
   pointer-events: none;
 }
 
-/* Det som hører til området, først i redigererens verktøyrad. */
-.toppbar .områdemeny {
-  display: flex;
-  align-items: center;
-  gap: var(--rom-1);
-  padding: 0 var(--rom-2) 0 var(--rom-2);
-  margin-right: var(--rom-1);
-  font-weight: 600;
-  /* Rammen har fargen til den valgte fanen over, så knappen leses som
-     fanens meny og ikke som ett verktøy blant de andre. */
-  border: 2px solid var(--lilla-mork);
-}
-
-.toppbar .områdemeny svg {
-  width: 1rem;
-  height: 1rem;
-}
-
-.toppbar .områdemeny .områdemeny-ikon {
-  display: flex;
-}
-
-/* Kartredigererens rad setter knappene tett; her står det ord etter ikonet. */
-.kartredigerer .toppbar.kartred-rad button.områdemeny {
-  gap: var(--rom-1);
-}
-
-.toppbar .områdemeny .områdemeny-ikon svg {
-  width: 1.15rem;
-  height: 1.15rem;
-}
-
-/* Med knappen foran har løypevelgeren litt mindre å gå på før raden brekker. */
+/* Løypevelgeren gir seg før raden brekker på et smalt vindu. */
 .løypelegger .toppbar.verktøyrad select {
   min-width: 4.5rem;
-}
-
-.toppbar .områdemeny.smal {
-  padding: 0;
-  justify-content: center;
 }
 
 /* Eksport står for seg ved siden av de fire arbeidsmåtene. */
@@ -5042,8 +5076,9 @@ button.liten.pa {
 
 .løypelegger-tall {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
-  gap: var(--rom-4);
+  gap: 0 var(--rom-4);
 }
 
 .løypelegger-tall .felt {
@@ -5052,18 +5087,6 @@ button.liten.pa {
   flex: 1 1 9rem;
   min-width: 0;
   max-width: 14rem;
-}
-
-.løypelegger-lengde {
-  margin: 0 0 var(--rom-3);
-  font-size: 1.15rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.løypelegger-lengde small {
-  display: block;
-  color: var(--tekst-svak);
-  font-size: 0.76rem;
 }
 
 .løypelegger-forkast {
@@ -5086,6 +5109,41 @@ button.liten.pa {
 
 .løypelegger-postknapper {
   margin-top: var(--rom-3);
+}
+
+/* Panelet kan dras ned til 240 px. Knappene i et valg brytes da over flere
+   linjer og fyller dem, framfor å gå ut over kanten. */
+.løypelegger-panel .valgknapper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rom-1);
+  margin-bottom: var(--rom-3);
+}
+
+.løypelegger-panel .valgknapper-navn {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+.løypelegger-panel .valgknapper button:nth-of-type(n) {
+  flex: 1 1 auto;
+  margin-left: 0;
+  border-radius: 8px;
+}
+
+.løypelegger-panel .knapperad button {
+  flex: 1 1 auto;
+  min-width: 5rem;
+  padding-inline: var(--rom-2);
+  font-size: 0.9rem;
+}
+
+.løypelegger-panel .greinliste li {
+  flex-wrap: wrap;
+}
+
+.løypelegger-panel .greinliste-poster {
+  flex-basis: 8rem;
 }
 
 .løypelegger-postverktoy {
@@ -5111,16 +5169,213 @@ button.liten.pa {
   margin: 0;
 }
 
-.løypelegger-fane {
+/* Hodet over postene i en løype: navnet, lengden, visningen og dragene. Det
+   står fast mens lista ruller, og dekker kanten av spalta over radene. */
+.løypehode {
+  position: sticky;
+  /* Regnes fra innsiden av luften i lista, så hodet må opp like mye. */
+  top: calc(-1 * var(--flatekant));
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: calc(-1 * var(--flatekant)) calc(-1 * var(--flatekant)) var(--rom-2);
+  padding: var(--rom-2) var(--flatekant);
+  border-bottom: 1px solid var(--kant);
+  background: var(--bg-2);
+}
+
+.løypehode-linje {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--rom-2);
-  margin-top: var(--rom-2);
+  gap: 4px var(--rom-2);
 }
 
-.løypelegger-fane .gruppe-tittel {
+.løypehode-navn {
+  flex: 1;
+  min-width: 0;
   margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 1rem;
+}
+
+.løypehode-tall {
+  flex: 1;
+  min-width: 0;
+  color: var(--tekst-svak);
+  font-size: 0.8rem;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.løypehode-innstillinger {
+  position: relative;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.løypehode-innstillinger svg {
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+.løypehode-innstillinger[aria-expanded='true'] {
+  background: var(--lilla-mork);
+  border-color: var(--lilla-mork);
+  color: #fff;
+}
+
+.løypehode-prikk {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--raud);
+}
+
+.løypehode .veksler {
+  flex: none;
+  margin: 0;
+}
+
+/* Dragene, eller delene mellom kartbyttene, som knapper på rad. */
+.delrad {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 3px;
+}
+
+.delrad-navn {
+  margin-right: 1px;
+  color: var(--tekst-svak);
+  font-size: 0.78rem;
+}
+
+.delrad ol {
+  display: contents;
+  list-style: none;
+}
+
+.delrad li > * {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 0;
+  padding: 0.22rem 0.36rem;
+  border: 1px solid var(--kant);
+  border-radius: 999px;
+  background: var(--bg);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.delrad li strong {
+  color: var(--lilla-mork);
+}
+
+@media (prefers-color-scheme: dark) {
+  .delrad li strong {
+    color: #e4a3dd;
+  }
+}
+
+.delrad button[aria-pressed='true'],
+.delrad button[aria-pressed='true'] strong {
+  background: var(--lilla-mork);
+  color: #fff;
+}
+
+.delrad-endre svg {
+  display: block;
+  width: 0.9rem;
+  height: 0.9rem;
+}
+
+.løypeinnstillinger:not([hidden]) {
+  margin-bottom: var(--rom-3);
+  padding: var(--rom-2) 0;
+  border-bottom: 1px solid var(--kant);
+}
+
+/* Med mus kan knappene i hodet og radene i lista være lave. */
+@media (hover: hover) and (pointer: fine) {
+  .løypehode button.liten,
+  .løypehode .veksler button {
+    min-height: 0;
+    padding: 0.22rem 0.55rem;
+    font-size: 0.78rem;
+  }
+
+  .løypehode button.liten.delrad-endre {
+    padding: 0.28rem 0.34rem;
+  }
+
+  /* Panelet under lista: lavere felter og knapper, så mer av det synes uten å
+     rulle, og lista beholder plassen sin. */
+  .sidespalte-liste ~ .løypelegger-panel {
+    padding-top: var(--rom-2);
+  }
+
+  .sidespalte-liste ~ .løypelegger-panel .panel-topp {
+    align-items: center;
+    margin-bottom: var(--rom-1);
+  }
+
+  .sidespalte-liste ~ .løypelegger-panel .panel-lukk {
+    min-height: 0;
+    padding: 0.35rem;
+  }
+
+  .sidespalte-liste ~ .løypelegger-panel .løypelegger-kode input {
+    width: 4.2rem;
+    min-height: 0;
+    font-size: 1.1rem;
+  }
+
+  .sidespalte-liste ~ .løypelegger-panel .beskrivelse {
+    margin-bottom: var(--rom-1);
+    font-size: 0.88rem;
+  }
+
+  .sidespalte-liste ~ .løypelegger-panel .kartforslag {
+    margin-bottom: var(--rom-2);
+  }
+
+  .sidespalte-liste ~ .løypelegger-panel .kartforslag-knapp {
+    min-height: 0;
+    padding-block: 0.16rem;
+    font-size: 0.78rem;
+  }
+
+  .sidespalte-liste ~ .løypelegger-panel .rutenett .rute {
+    min-height: 3.2rem;
+  }
+
+  .sidespalte-liste ~ .løypelegger-panel :is(.knapperad, .valgknapper) button {
+    min-height: 0;
+    padding-block: 0.35rem;
+    font-size: 0.82rem;
+  }
+
+  .sidespalte-liste ~ .løypelegger-panel .valgknapper {
+    align-items: center;
+    margin-bottom: var(--rom-2);
+  }
+
+  .sidespalte-liste ~ .løypelegger-panel .valgknapper-navn {
+    flex: 0 0 auto;
+    margin-right: var(--rom-1);
+    font-size: 0.82rem;
+  }
 }
 
 /* Interaktivt IOF-postbeskrivelsesark i sidespalta. */
@@ -5340,6 +5595,12 @@ button.liten.pa {
   align-items: center;
   gap: var(--rom-2);
   margin: 0 0 var(--rom-3);
+}
+
+.felt > .løypelegger-kryss {
+  display: flex;
+  align-items: flex-start;
+  margin: var(--rom-2) 0;
 }
 
 .løypelegger-panel textarea {
@@ -7701,23 +7962,6 @@ ol.velkomst-deler li::before {
 }
 
 /* --- Postlista i løypeskjemaet (Poster) --- */
-.postliste-antall {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  margin-left: 0.45rem;
-  padding: 0 0.42rem;
-  min-width: 1.35rem;
-  height: 1.2rem;
-  border-radius: 999px;
-  background: var(--bg-3);
-  color: var(--tekst-svak);
-  font-size: 0.72rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  vertical-align: middle;
-}
-
 .postliste {
   margin-top: var(--rom-2);
   border: 1px solid var(--kant);
@@ -7894,6 +8138,13 @@ ol.velkomst-deler li::before {
   white-space: nowrap;
 }
 
+@media (prefers-color-scheme: dark) {
+  .postrad-merkelapp {
+    background: color-mix(in srgb, #d982d0 18%, transparent);
+    color: #e4a3dd;
+  }
+}
+
 .postrad-besk {
   font-size: 0.76rem;
   color: var(--tekst-svak);
@@ -7990,6 +8241,34 @@ ol.velkomst-deler li::before {
   .postrad:focus-within .postrad-strekk,
   .postrad[aria-current='true'] .postrad-strekk {
     display: none;
+  }
+
+  /* Koden og beskrivelsen på én linje, så lista viser flest mulig poster. Med
+     finger står de på to: da trenger raden høyden uansett. */
+  .postrad-knapp {
+    padding-block: 0.2rem;
+  }
+
+  .postrad-info {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 0.6rem;
+  }
+
+  .postrad-tittel {
+    flex: none;
+  }
+
+  .postrad-merke {
+    width: 1.45rem;
+    height: 1.45rem;
+    margin-inline: 0.1rem;
+    font-size: 0.74rem;
+  }
+
+  .postliste:not(.poeng) .postrad:not(:first-child) .postrad-merke::before,
+  .postliste:not(.poeng) .postrad:not(:last-child) .postrad-merke::after {
+    height: 0.25rem;
   }
 }
 
@@ -11882,6 +12161,44 @@ a.knapp {
   min-width: 0;
 }
 
+/* Siden hvert drag i en intervalløype står på i utskriften. */
+.dragsider {
+  margin-top: 0.6rem;
+}
+.dragsider .løypelegger-kryss {
+  margin-top: 0.5rem;
+}
+.dragsider table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+.dragsider th,
+.dragsider td {
+  padding: 0.3rem 0.25rem;
+  border-bottom: 1px solid var(--kant);
+  text-align: center;
+  font-weight: 400;
+}
+.dragsider thead th {
+  font-size: 0.78rem;
+  vertical-align: bottom;
+}
+.dragsider th:first-child {
+  text-align: left;
+  font-weight: 600;
+}
+.dragsider th small {
+  display: block;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.dragsider input[type='radio'] {
+  width: 1.2rem;
+  height: 1.2rem;
+  margin: 0;
+}
+
 /* Forslaget om å gjøre sløyfene rundt en post om til en sommerfugl. */
 .sløyfeforslag {
   border: 1px solid var(--kant);
@@ -11912,7 +12229,7 @@ a.knapp {
    settes inn, og den som gjelder, er merket. */
 .postliste.struktur {
   --greinfarge: var(--lilla-mork);
-  --tre-akse: 1.375rem; /* midten av merket på raden */
+  --tre-akse: 1.6rem; /* midten av merket på raden */
   padding: 0.2rem 0;
 }
 .postliste.struktur .postrad {
@@ -11941,9 +12258,17 @@ a.knapp {
 .postliste.struktur > .postrad:last-child::before {
   bottom: 50%;
 }
+/* Plass til to numre («13/14»): posten kan ha ulikt nummer i variantene. */
 .postliste.struktur .postrad-merke {
+  width: 2.4rem;
+  height: 1.35rem;
+  margin: 0;
   background: color-mix(in srgb, var(--greinfarge) 16%, var(--bg));
   color: var(--greinfarge);
+  font-size: 0.74rem;
+}
+.postliste.struktur .postrad-knapp {
+  padding-left: 0.4rem;
 }
 .postliste.struktur .postrad-merke.spesial {
   background: var(--bg);
@@ -12003,6 +12328,14 @@ a.knapp {
 }
 /* Plassene mellom radene er stille til man peker på dem. */
 @media (hover: hover) and (pointer: fine) {
+  .treplass:not(.fast) {
+    min-height: 0;
+    height: 0.7rem;
+  }
+  .treplass.fast {
+    min-height: 0;
+    height: 1.5rem;
+  }
   .treplass:not(.fast):not(.her) .treplass-merke,
   .treplass:not(.fast):not(.her) .treplass-tekst {
     opacity: 0;
@@ -12015,37 +12348,37 @@ a.knapp {
   }
 }
 @media not ((hover: hover) and (pointer: fine)) {
+  .treplass:not(.fast) {
+    min-height: 1.6rem;
+  }
   .treplass:not(.fast):not(.her) {
-    min-height: 1.5rem;
     opacity: 0.6;
   }
 }
-/* Der neste post kommer. */
+/* Der neste post kommer. Merket ligger over plassen uten å gjøre den høyere,
+   så radene under står i ro når det flytter seg. */
 .treplass.her {
-  min-height: 1.9rem;
-  margin: 2px 0;
-  font-size: 0.8rem;
+  z-index: 2;
+  font-size: 0.76rem;
   font-weight: 600;
-  background: color-mix(in srgb, var(--greinfarge) 12%, transparent);
-  box-shadow:
-    inset 0 1.5px 0 color-mix(in srgb, var(--greinfarge) 55%, transparent),
-    inset 0 -1.5px 0 color-mix(in srgb, var(--greinfarge) 55%, transparent);
 }
 .treplass.her .treplass-merke {
   border-color: var(--greinfarge);
 }
-.treplass.her.setter {
+.treplass.her .treplass-tekst {
+  padding: 0.22rem 0.55rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--greinfarge) 14%, var(--bg));
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--greinfarge) 55%, transparent);
+}
+.treplass.her.setter .treplass-merke,
+.treplass.her.setter .treplass-tekst {
   background: var(--greinfarge);
   color: white;
-  box-shadow: none;
 }
-.treplass.her.setter .treplass-merke {
-  background: white;
-  border-color: white;
-  color: var(--greinfarge);
-}
-.treplass.her.setter::before {
-  background: color-mix(in srgb, white 55%, transparent);
+
+.postliste.struktur .postrad[draggable='true'] {
+  cursor: grab;
 }
 
 /* Gaflingen: en ramme som henger på stammen, med greinene under hverandre. */
@@ -12082,6 +12415,15 @@ a.knapp {
   font-weight: 500;
   color: var(--tekst-svak);
 }
+@media (hover: hover) and (pointer: fine) {
+  .gaffel-hode {
+    padding-block: 0.12rem;
+  }
+  .gaffel-fot {
+    padding-block: 0 0.1rem;
+    font-size: 0.74rem;
+  }
+}
 .gaffelgrein {
   position: relative;
   margin: 0 0 0.3rem 0.7rem;
@@ -12101,35 +12443,44 @@ a.knapp {
   background: color-mix(in srgb, var(--lilla-mork) 45%, transparent);
 }
 /* De samme fargene som på kartet med alle gaflingene: GREINFARGER i gafling.ts. */
-.gaffelgrein.grein-0 {
+.gaffelgrein.grein-0,
+.greinknapp.grein-0 {
   --greinfarge: #c62828;
 }
-.gaffelgrein.grein-1 {
+.gaffelgrein.grein-1,
+.greinknapp.grein-1 {
   --greinfarge: #1f3a93;
 }
-.gaffelgrein.grein-2 {
+.gaffelgrein.grein-2,
+.greinknapp.grein-2 {
   --greinfarge: #b4530a;
 }
-.gaffelgrein.grein-3 {
+.gaffelgrein.grein-3,
+.greinknapp.grein-3 {
   --greinfarge: #1b7f47;
 }
 @media (prefers-color-scheme: dark) {
   .postliste.struktur {
     --greinfarge: #d58fe6;
   }
-  .gaffelgrein.grein-0 {
+  .gaffelgrein.grein-0,
+  .greinknapp.grein-0 {
     --greinfarge: #f28b82;
   }
-  .gaffelgrein.grein-1 {
+  .gaffelgrein.grein-1,
+  .greinknapp.grein-1 {
     --greinfarge: #6db8f2;
   }
-  .gaffelgrein.grein-2 {
+  .gaffelgrein.grein-2,
+  .greinknapp.grein-2 {
     --greinfarge: #f0a25c;
   }
-  .gaffelgrein.grein-3 {
+  .gaffelgrein.grein-3,
+  .greinknapp.grein-3 {
     --greinfarge: #6fd09a;
   }
-  .treplass.her.setter {
+  .treplass.her.setter .treplass-merke,
+  .treplass.her.setter .treplass-tekst {
     color: #16161d;
   }
 }
@@ -12142,14 +12493,14 @@ a.knapp {
   align-items: center;
   flex-wrap: wrap;
   gap: 0.4rem;
-  padding: 0.3rem 0.5rem;
+  padding: 0.16rem 0.5rem;
   background: color-mix(in srgb, var(--greinfarge) 10%, transparent);
 }
 .gaffelgrein-bokstav {
   display: grid;
   place-items: center;
-  width: 1.4rem;
-  height: 1.4rem;
+  width: 1.25rem;
+  height: 1.25rem;
   border-radius: 999px;
   background: var(--greinfarge);
   color: var(--bg);
@@ -12800,4 +13151,730 @@ a.knapp {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
   gap: 0 var(--rom-3);
+}
+
+/* --- Telefon: kartet ut til kanten ------------------------------------------
+ *
+ * Kartet er det bakerste laget og fyller skjermen, også bak klokka øverst og
+ * streken eller adressefeltet nederst. Det er ingen toppbar. Områdene står som
+ * et smalt ark nederst, der tommelen er, og fanen man står i åpner et kort
+ * rett over seg med det som hører til området (components/Omradekort.tsx).
+ * Alt annet i kartet (knapper, meldinger, paneler) står i ruta over arket.
+ *
+ * `--kart-over` og `--kart-under` måles av `useKartUnderLinjene`, og
+ * `--ute-topp`/`--ute-bunn` settes av `useHelskjerm`, se lib/helskjerm.ts.
+ */
+:root {
+  --side-v: max(6px, env(safe-area-inset-left, 0px));
+  --side-h: max(6px, env(safe-area-inset-right, 0px));
+  /* Streken nederst på telefonen trenger ikke hele sonen sin. */
+  --fanekant: max(6px, calc(var(--bunn) - 14px));
+  --fanehøyde: 50px;
+}
+
+.app.mobil {
+  position: relative;
+  padding-top: var(--topp);
+}
+
+/* Redigererne har luften for klokka selv, så kartet i dem kan gå bak den. */
+.app.mobil:has(> .modus:not(.skjult)) {
+  padding-top: 0;
+}
+
+.mobil > .innhold > .kartflate,
+.mobil > .innhold > .kartred-arbeidsflate {
+  position: absolute;
+  inset: 0;
+}
+
+/* Kartet er ett, og flyttes mellom fanene: se components/DeltKart.tsx. Det
+   som bærer det, har ingen boks, så kartet og målestokken står i kartflata. */
+.kartplass,
+.kartvert {
+  display: contents;
+}
+
+.mobil .kartflate .kart {
+  inset: calc(-1 * (var(--kart-over, 0px) + var(--ute-topp, 0px))) 0
+    calc(-1 * (var(--kart-under, 0px) + var(--ute-bunn, 0px)));
+}
+
+/* Områdene. Navnene står under tegnene, og den valgte har farget flate og en
+   pil: et trykk til åpner kortet. */
+.app.app.mobil > .faner.områder {
+  position: relative;
+  /* Over laget kortet står i, så et annet område kan velges med kortet framme. */
+  z-index: 7;
+  height: var(--fanehøyde);
+  margin: 0 var(--side-h) var(--fanekant) var(--side-v);
+  padding: 2px;
+  border: 1px solid var(--kant);
+  border-radius: 16px;
+  background: var(--bg);
+  box-shadow: var(--skygge);
+  /* Fingeren kan gli langs linja og opp fra den, se `Fanelinje`. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.app.app.mobil > .faner.områder button {
+  position: relative;
+  min-width: 0;
+  min-height: 44px;
+  padding: 2px;
+  border-radius: 13px;
+  box-shadow: none;
+}
+
+.app.app.mobil > .faner.områder button[aria-selected='true'] {
+  background: color-mix(in srgb, var(--lilla-mork) 13%, transparent);
+  box-shadow: none;
+}
+
+.app.app.mobil > .faner.områder button.åpen {
+  background: var(--lilla-mork);
+  color: #fff;
+}
+
+/* Fanen under fingeren mens den glir langs linja. */
+.app.app.mobil > .faner.områder button[data-under] {
+  background: color-mix(in srgb, var(--lilla-mork) 34%, transparent);
+}
+
+.app.app.mobil > .faner.områder button > span {
+  position: relative;
+  transition: transform 0.12s;
+}
+
+.app.app.mobil > .faner.områder button[data-under] > span {
+  transform: translateY(-2px) scale(1.08);
+}
+
+/* Navnet på den, over fingeren. Pila sier at den kan dras videre opp. */
+.fanelapp {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px var(--rom-3);
+  border-radius: 999px;
+  background: var(--lilla-mork);
+  color: #fff;
+  font-size: 0.95rem;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: var(--skygge);
+  pointer-events: none;
+  transform: translateX(-50%);
+  transition: left 0.12s ease-out;
+}
+
+.fanelapp svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.app.app.mobil > .faner.områder .fanepil {
+  position: absolute;
+  top: 3px;
+  right: 7px;
+  width: 0.8rem;
+  height: 0.8rem;
+  opacity: 0.75;
+  transition: transform 0.15s;
+}
+
+.app.app.mobil > .faner.områder button.åpen .fanepil {
+  transform: rotate(180deg);
+}
+
+.app.app.mobil > .faner.områder .varselprikk {
+  position: absolute;
+  top: 0;
+  left: calc(50% + 0.65rem);
+}
+
+/* Beskjedene øverst (en ny versjon, et avvik), som egne kort. */
+.app.mobil > .versjonslinje,
+.app.mobil > .registerlinje,
+.app.mobil > .engangslinje {
+  position: relative;
+  z-index: 6;
+  margin: 4px var(--side-h) 0 var(--side-v);
+  border: 1px solid var(--kant);
+  border-radius: 12px;
+  box-shadow: var(--skygge);
+}
+
+/* --- Kortet over fanen --- */
+.kortlag {
+  position: fixed;
+  inset: 0;
+  /* Under fanene (7), over det som står i kartet. */
+  z-index: 6;
+  background: rgb(0 0 0 / 0.22);
+}
+
+.områdekort {
+  position: absolute;
+  left: var(--side-v);
+  right: var(--side-h);
+  bottom: calc(var(--fanekant) + var(--fanehøyde) + 6px);
+  max-width: 32rem;
+  max-height: calc(100% - var(--topp) - var(--fanekant) - var(--fanehøyde) - 14px);
+  margin: 0 auto;
+  padding: var(--rom-3);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--kant);
+  border-radius: 18px;
+  background: var(--bg);
+  box-shadow: 0 10px 34px rgb(0 0 0 / 0.28);
+  outline: none;
+  transform-origin: 50% 100%;
+  animation: kort-opp 0.16s ease-out;
+}
+
+@keyframes kort-opp {
+  from {
+    transform: translateY(14px) scale(0.97);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .områdekort {
+    animation: none;
+  }
+}
+
+.områdekort > * + * {
+  margin-top: var(--rom-2);
+}
+
+.områdekort-topp {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+  min-height: 1.6rem;
+}
+
+.områdekort-topp h2 {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  padding-left: 2px;
+  overflow: hidden;
+  font-size: 1rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Hvem andre som er inne: lista legger seg i kortet, ikke utenfor det. */
+.områdekort .tilstede {
+  position: static;
+}
+
+.områdekort .tilstede-liste {
+  top: 3rem;
+  right: var(--rom-3);
+  left: var(--rom-3);
+  width: auto;
+}
+
+.kortlagring {
+  display: flex;
+  gap: var(--rom-2);
+}
+
+.kortlagring .primar {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 var(--rom-2);
+}
+
+/* Mindre enn den ved siden av, men ikke lavere enn en finger. */
+.kortlagring .fare {
+  flex: 0 0 auto;
+  padding: 0 var(--rom-3);
+  font-size: 0.88rem;
+}
+
+.kortvisninger {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 12px;
+  background: var(--bg-3);
+}
+
+.kortvisninger button {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 42px;
+  padding: 0 var(--rom-1);
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  font-size: 0.85rem;
+}
+
+.kortvisninger button[aria-selected='true'] {
+  background: var(--lilla-mork);
+  color: #fff;
+  font-weight: 600;
+}
+
+.kortvisninger .merke {
+  min-width: 1.15rem;
+  padding: 0 var(--rom-1);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tekst) 14%, transparent);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.kortvisninger button[aria-selected='true'] .merke {
+  background: rgb(255 255 255 / 0.25);
+}
+
+.kortvelgere {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rom-2);
+}
+
+.kortvelgere > select {
+  flex: 1 1 40%;
+  min-width: 0;
+}
+
+.kortvelgere > select:first-child {
+  flex-basis: 100%;
+}
+
+.områdekort h3 {
+  margin: var(--rom-1) 2px;
+  color: var(--tekst-svak);
+  font-size: 0.78rem;
+}
+
+.kortfliser,
+.verktøyark-rutenett {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(4.8rem, 1fr));
+  gap: 6px;
+}
+
+.kortfliser button,
+.verktøyark-rutenett button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  min-width: 0;
+  min-height: 66px;
+  padding: 9px 3px 5px;
+  border-color: transparent;
+  border-radius: 12px;
+  background: var(--bg-2);
+  font-size: 0.72rem;
+  line-height: 1.15;
+  hyphens: auto;
+  overflow-wrap: anywhere;
+}
+
+.kortfliser button .lucide,
+.verktøyark-rutenett button .lucide {
+  width: 1.4rem;
+  height: 1.4rem;
+}
+
+.kortfliser button > .lucide {
+  color: var(--lenke);
+}
+
+.kortflis-navn {
+  text-wrap: balance;
+}
+
+.kortfliser small {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--tekst-svak);
+  font-size: 0.66rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kortfliser small.varsel {
+  color: var(--gul);
+  font-weight: 600;
+}
+
+.kortfliser .varselprikk {
+  position: absolute;
+  top: 7px;
+  right: 9px;
+}
+
+.kortfliser button[aria-current='true'] {
+  border-color: var(--lilla-mork);
+}
+
+/* --- Det som står i kartet --- */
+.mobil .kart-melding {
+  top: 0.5rem;
+  max-width: calc(100% - 1rem);
+  padding: 0.4rem var(--rom-3);
+  font-size: 0.82rem;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+
+.mobil .kart-melding button {
+  min-height: 36px;
+}
+
+/* Krysset står ved siden av teksten, ikke på en linje for seg. */
+.mobil .kart-melding:has(> .avbryt-tegning) {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+}
+
+.mobil .kart-melding > .avbryt-tegning {
+  flex: 0 0 auto;
+  margin: 0 -4px 0 0;
+}
+
+/* Bare når det tar tid: ellers er løypene framme før man rekker å lese det. */
+.kart-melding.åpner {
+  animation: åpner-fram 0.2s 0.4s both;
+}
+
+@keyframes åpner-fram {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Kommentar eller pil, foran det meldingen ber om. */
+.tegneslag {
+  display: inline-flex;
+  margin-right: var(--rom-2);
+  vertical-align: middle;
+}
+
+.mobil .kart-knapper:not(.palett) {
+  right: calc(var(--side-h) + 2px);
+  bottom: 0.6rem;
+  z-index: 4;
+}
+
+.mobil .kart-knapper:not(.palett) > button {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+}
+
+.kart-knapper .merke {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 1.15rem;
+  padding: 0 4px;
+  border-radius: 999px;
+  /* Det som gjenstår, er ikke en feil: samme lilla som ellers, ikke rødt. */
+  background: var(--lilla-mork);
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 1.2rem;
+}
+
+.kart-knapper .uten-gps {
+  color: var(--gul);
+}
+
+/* Angre og navnet på løypa, nederst til venstre over målestokken. */
+.kart-venstre {
+  position: absolute;
+  left: calc(var(--side-v) + 2px);
+  bottom: 2.4rem;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--rom-2);
+  max-width: calc(100% - 5.5rem);
+}
+
+.kart-angre {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border-radius: 14px;
+  background: var(--bg);
+  box-shadow: var(--skygge);
+  font-size: 1.15rem;
+}
+
+/* Synlig 30 px, men treffes i 44. */
+.kart-løype {
+  position: relative;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 0 var(--rom-3);
+  border-radius: 999px;
+  background: var(--bg);
+  box-shadow: var(--skygge);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.kart-løype::after {
+  content: '';
+  position: absolute;
+  inset: -7px 0;
+}
+
+.kart-løype > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobil .kartflate:not(:has(.kartdreining)) .målestokk {
+  left: calc(var(--side-v) + 2px);
+  bottom: 0.5rem;
+}
+
+.mobil .ekte-størrelse {
+  bottom: 7.4rem;
+}
+
+/* Tilbake til kartet fra en liste, på samme sted som knappen man kom med. */
+.kartpille {
+  position: absolute;
+  right: calc(var(--side-h) + 6px);
+  bottom: 0.6rem;
+  z-index: 4;
+  min-height: 48px;
+  padding: 0 var(--rom-4);
+  border-radius: 14px;
+  border-color: var(--lilla-mork);
+  background: var(--lilla-mork);
+  color: #fff;
+  font-weight: 600;
+  box-shadow: var(--skygge);
+}
+
+/* Over «Valg» og «Lag PDF»; med valgene åpne er det dem man ser på. */
+.innhold:has(> .panel-under) > .kartpille {
+  bottom: 4.4rem;
+}
+
+.innhold:has(.misvisningsvarsel) > .kartpille {
+  bottom: 7rem;
+}
+
+.innhold:has(> .panel-under > .utskrift-panel) > .kartpille {
+  display: none;
+}
+
+/* Luft nederst i listene, så det siste kan rulles fram over pilla. */
+.mobil > .innhold:has(> .kartpille) :is(.liste, .løypelegger-panel, .områdepanel) {
+  padding-bottom: 4.5rem;
+}
+
+/* Bunnpanelet er et ark til, rett over områdene. Bunnen av skjermen er
+   områdelinjas sak, så panelet trenger ingen luft for den. */
+.mobil .kartflate > .panel {
+  --bunn: 0px;
+  left: var(--side-v);
+  right: var(--side-h);
+  bottom: 6px;
+  z-index: 5;
+  border: 1px solid var(--kant);
+  border-radius: 18px;
+}
+
+/* Tettere enn på bred skjerm: posten, trinnet og de tre knappene skal stå
+   framme uten å rulle, med mest mulig kart igjen over. */
+.mobil .kartflate > .panel > .ark-hank {
+  height: 1.2rem;
+  margin-bottom: 0;
+}
+
+.mobil .kartflate > .panel > .panel-topp {
+  align-items: center;
+  margin-bottom: 0;
+}
+
+.mobil .kartflate > .panel > .beskrivelse {
+  margin-bottom: var(--rom-1);
+}
+
+.mobil .kartflate > .panel .trinnlinje {
+  margin-bottom: 0;
+}
+
+.mobil .kartflate > .panel .lapper,
+.mobil .kartflate > .panel > .mer-knapp {
+  margin-top: var(--rom-1);
+}
+
+.mobil .kartflate > .panel > .mer-knapp small {
+  display: none;
+}
+
+/* Knappene står over panelet der det høyst tar halve kartet (redigererne), så
+   den neste posten kan settes med panelet framme. I Poster er panelet høyere,
+   og der viker de. */
+.mobil.løypelegger .kartflate:has(> .panel) > .kart-knapper:not(.palett),
+.mobil.løypelegger .kartflate:has(> .panel) > .kart-venstre {
+  bottom: calc(50% + 0.6rem);
+}
+
+.mobil:not(.løypelegger) > .innhold > .kartflate:has(> .panel) > :is(.kart-knapper, .kart-venstre),
+.mobil .kartflate:has(> .panel) :is(.målestokk, .ekte-størrelse) {
+  display: none;
+}
+
+.mobil.løypelegger .kartflate > .panel {
+  max-height: calc(50% - 6px);
+}
+
+/* Valgene for verktøyet i bruk: nederst, ved siden av knappene. */
+.mobil .verktøyvalg {
+  left: calc(var(--side-v) + 2px);
+  bottom: 0.6rem;
+  max-width: calc(100% - 48px - 1.6rem);
+}
+
+.mobil .kartflate:has(> .verktøyvalg) .målestokk {
+  display: none;
+}
+
+.mobil .kartflate:has(> .verktøyvalg) > .kart-venstre {
+  bottom: auto;
+  top: 4.5rem;
+}
+
+/* Områdelinja står under avspillingen, og har alt luften for streken nederst. */
+.mobil .avspilling-rutenett {
+  padding-bottom: var(--rom-1);
+}
+
+/* --- Verktøyarket, og det andre som kommer nedenfra --- */
+.overlegg.lett {
+  background: rgb(0 0 0 / 0.2);
+}
+
+.verktøyark {
+  max-height: 80%;
+}
+
+.verktøyark h3 {
+  margin: var(--rom-3) 0 var(--rom-1);
+  color: var(--tekst-svak);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+/* Verktøyene er mange, men navnene korte: fem i bredden. */
+.verktøyark-rutenett {
+  grid-template-columns: repeat(auto-fill, minmax(3.9rem, 1fr));
+}
+
+.verktøyark-rutenett button {
+  min-height: 60px;
+  font-size: 0.68rem;
+}
+
+.verktøyark-rutenett button[aria-checked='true'] {
+  background: var(--lilla-mork);
+  color: #fff;
+}
+
+/* --- Skrivefelt --- */
+/* Safari på iPhone zoomer inn i et felt med mindre skrift enn 16 px, og
+   zoomer ikke ut igjen: da er halve appen utenfor skjermen. */
+@media (max-width: 899px) and (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* --- Bak klokka og adressefeltet --- */
+/* Fra hjemskjermen går appen bak klokka, som står i hvitt
+   (`apple-mobile-web-app-status-bar-style` i index.html). Den trenger mørk
+   bunn: en stripe i appens farge, eller en skygge når det er kart bak. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--topp);
+  z-index: 9000;
+  background: var(--lilla-mork);
+  pointer-events: none;
+}
+
+body:has(.mobilkart)::before {
+  background: linear-gradient(rgb(0 0 0 / 0.6), rgb(0 0 0 / 0.42) 75%, transparent);
+}
+
+/* Fra hjemskjermen på iPhone er det to slags installasjoner, og iOS bestemmer
+   hvilken da ikonet ble lagt til:
+   - Ny: siden begynner bak klokka (`--topp` er 50 px på en 13 mini), men `100%`
+     og `dvh` er regnet uten den, så det sto igjen en død stripe nederst.
+   - Fra før `black-translucent` kom i index.html: siden begynner under klokka,
+     `--topp` er 0, og `dvh` er hele høyden. `vh` er likevel hele skjermen, så
+     med den havnet områdene nederst utenfor.
+   Høyden er derfor `dvh` og det klokka dekker, og aldri mer enn skjermen
+   så det holder også der `dvh` alt har klokka med. Målt i iOS 27.3. */
+html.hjemskjerm,
+html.hjemskjerm body,
+html.hjemskjerm #root {
+  height: min(100vh, calc(100dvh + var(--topp)));
+}
+
+/* Safari på iPhone, se `useHelskjerm`: siden er litt høyere enn skjermen og
+   rullet ned det lille, så kartet kan gå bak feltene. */
+html.helskjerm,
+html.helskjerm body {
+  height: auto;
+  overflow: visible;
+}
+
+html.helskjerm {
+  --ute-bunn: calc(var(--skjerm) - 100dvh);
+}
+
+html.helskjerm body {
+  position: relative;
+  height: calc(var(--skjerm) + var(--ute-topp));
+  /* Fingeren ruller ikke siden. Lister og dialoger ruller for seg selv. */
+  touch-action: none;
+}
+
+html.helskjerm #root {
+  position: absolute;
+  inset: var(--ute-topp) 0 auto;
+  height: 100dvh;
 }

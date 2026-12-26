@@ -405,6 +405,12 @@ export interface Tekstlinje {
  */
 export type Dragrad = 'kartbytte' | 'tekst' | 'ingen'
 
+/**
+ * Delen av løypa som vises eller skrives ut: én del (0 = Del 1), eller flere
+ * drag av en intervalløype på samme kart, som drag 1 og 2 på den ene siden.
+ */
+export type Delvalg = number | readonly number[]
+
 /** Kartbytte lagt på en vanlig post i løypa (`<course-control map-exchange="true">`). */
 export interface KartbyttePåPost {
   /** Indeks i `course.controlIds` der kartbyttet skjer. */
@@ -452,6 +458,9 @@ export interface Løypeledd {
 
 /** Løypeart: vanlig rekkefølgeløype (`normal`) eller poengløype / Score-O (`poeng`). */
 export type Løypeart = 'normal' | 'poeng'
+
+/** Hva slags løype det er, når den ikke er en vanlig løype eller en poengløype (lib/loypetype.ts). */
+export type Løypetype = 'gaflet' | 'intervaller' | 'klype' | 'tsjekkisk'
 
 /**
  * Hva som skrives ved hver postring på kartet (Purple Pens `<labels label-kind="...">`).
@@ -539,6 +548,13 @@ export interface Course {
   stafett?: StafettOppsett
   /** Løypeart: utelatt / `'normal'` for vanlig løype, `'poeng'` for poengløype (Score-O). */
   art?: Løypeart
+  /**
+   * Typen som er valgt i løypeskjemaet. Styrer bare hvilke valg som står
+   * framme (lib/loypetype.ts). I .ppen `layout-course-type` på `<course>`.
+   */
+  løypetype?: Løypetype
+  /** Løypa skal ha kartbytte, så valget står ved postene. I .ppen `layout-map-exchanges`. */
+  medKartbytte?: boolean
   /** Nummereringsstil ved postringene på kartet (`<labels label-kind="...">`). */
   nummereringsstil?: Nummereringsstil
   /** Første postnummer i løypa (`<labels first-control-ordinal="...">`, standard 1). */

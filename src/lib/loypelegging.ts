@@ -18,17 +18,22 @@ import { ALLE_POSTER, flyttHvittFelt, flyttILaget, kartfaste, objekterIVisningen
 import {
   allePostIderILøype,
   alleVarianter,
+  finnVariant,
   harGafling,
   byttUtPostIGraf,
   fjernFraVariantGraf,
   fjernGaflingFraLøype,
   leggTilGreinIGafling,
   opprettDiamant,
+  dragsteder,
+  settByttePåLedd,
+  settDragsteder,
   sommerfuglAvSløyfer,
   opprettGafling,
   settInnIVariantGraf,
   settInnVedPunkt,
   fjernLedd,
+  flyttLedd,
   gaflFraLedd,
   type Innsettingspunkt,
   slettPostFraGraf,
@@ -47,6 +52,7 @@ import type {
   Kartsymbol,
   Leg,
   Løypeart,
+  Løypetype,
   Merking,
   Nummereringsstil,
   Poengkolonne,
@@ -643,16 +649,29 @@ export function settDelValg(
 
 /**
  * Slår kartbytte (eller kartvending) av eller på ved en vanlig post i løypa
- * (`<course-control map-exchange="true" map-flip="true">`).
+ * (`<course-control map-exchange="true" map-flip="true">`). I en gaflet løype
+ * er `plass` plassen i varianten `variantKode`, ellers i den første.
  */
 export function settKartbyttePåPost(
   utkast: Løypeutkast,
   løypeId: string,
   plass: number,
   valg: { aktiv: boolean; vending?: boolean; drag?: Dragrad },
+  variantKode?: string | null,
 ): Løypeutkast {
   const perId = new Map(utkast.event.controls.map((c) => [c.id, c]))
   return endreLøypa(utkast, løypeId, (l) => {
+    if (harGafling(l)) {
+      // Byttene i en gaflet løype står på leddene i grafen, ikke på plassen i en variant.
+      const v = variantKode ? finnVariant(utkast.event, l, variantKode) : alleVarianter(utkast.event, l)[0]
+      const leddId = v && plass > 0 && plass < v.leddIder.length - 1 ? v.leddIder[plass] : undefined
+      if (!leddId || perId.get(v!.controlIds[plass] ?? '')?.kind !== 'normal') return l
+      return settByttePåLedd(
+        l,
+        leddId,
+        valg.aktiv ? (valg.drag ? { drag: valg.drag } : { vending: valg.vending }) : null,
+      )
+    }
     if (plass <= 0 || plass >= l.controlIds.length - 1) return l
     const post = perId.get(l.controlIds[plass] ?? '')
     if (!post || post.kind !== 'normal') return l
@@ -669,50 +688,30 @@ export function settKartbyttePåPost(
 }
 
 /**
- * Plassene i løypa som kan være start- og stopp-post i en intervalløype: de
- * vanlige postene mellom den første og den siste i løypa, uten dem som alt
- * har et kartbytte.
+ * Stedene (`Dragsted.leddId`) som gir et nytt drag etter hver `antall`. post,
+ * uten et siste drag som bare er veien til mål. For en løype uten gafling; i en
+ * gaflet løype er postene ikke like mange i alle greinene, se `dragVedGaflingene`.
  */
-export function muligeDragplasser(event: EventData, løype: Course): number[] {
+export function dragHver(event: EventData, løype: Course, antall: number): string[] {
   const vanlige = new Set(event.controls.filter((c) => c.kind === 'normal').map((c) => c.id))
-  const bytter = new Set((løype.kartbytter ?? []).filter((k) => !k.drag).map((k) => k.plass))
-  return løype.controlIds.flatMap((id, i) =>
-    i > 0 && i < løype.controlIds.length - 1 && vanlige.has(id) && !bytter.has(i) ? [i] : [],
-  )
-}
-
-/** Plassene som gir et nytt drag etter hver `antall`. post, uten et siste drag som bare er veien til mål. */
-export function dragHver(event: EventData, løype: Course, antall: number): number[] {
-  const vanlige = new Set(event.controls.filter((c) => c.kind === 'normal').map((c) => c.id))
-  const mulige = new Set(muligeDragplasser(event, løype))
-  const plasser = løype.controlIds.flatMap((id, i) => (vanlige.has(id) ? [i] : []))
+  const mulige = new Set(dragsteder(event, løype).map((s) => s.leddId))
+  const steder = løype.controlIds.flatMap((id, i) => (vanlige.has(id) ? [String(i + 1)] : []))
   const steg = Math.max(1, Math.floor(antall))
-  return plasser.filter((p, i) => (i + 1) % steg === 0 && i < plasser.length - 1 && mulige.has(p))
+  return steder.filter((s, i) => (i + 1) % steg === 0 && i < steder.length - 1 && mulige.has(s))
 }
 
 /**
- * Gjør løypa til en intervalløype med start- og stopp-post på plassene
- * `plasser`, i stedet for dem den hadde. Uten plasser er den en vanlig løype
- * igjen. Kartbytter røres ikke.
+ * Gjør løypa til en intervalløype med start- og stopp-post på `steder` (fra
+ * `dragsteder`), i stedet for dem den hadde. Uten steder er den en vanlig
+ * løype igjen. Kartbytter og gaflinger røres ikke.
  */
 export function settDrag(
   utkast: Løypeutkast,
   løypeId: string,
-  plasser: readonly number[],
+  steder: readonly string[],
   rad: Dragrad,
 ): Løypeutkast {
-  return endreLøypa(utkast, løypeId, (l) => {
-    // Kartbyttene i en gaflet løype står på leddene i grafen.
-    if (l.ledd?.length) return l
-    const mulige = new Set(muligeDragplasser(utkast.event, l))
-    const neste: KartbyttePåPost[] = [
-      ...(l.kartbytter ?? []).filter((k) => !k.drag),
-      ...[...new Set(plasser)].filter((p) => mulige.has(p)).map((plass) => ({ plass, drag: rad })),
-    ].sort((a, b) => a.plass - b.plass)
-    if (JSON.stringify(neste) === JSON.stringify(l.kartbytter ?? [])) return l
-    const { kartbytter: _g, ...resten } = l
-    return neste.length > 0 ? { ...resten, kartbytter: neste } : resten
-  })
+  return endreLøypa(utkast, løypeId, (l) => settDragsteder(utkast.event, l, steder, rad))
 }
 
 /**
@@ -858,6 +857,32 @@ export function nyLøypeFraPlan(
 ): { utkast: Løypeutkast; id: string } {
   const ny = nyLøype(utkast, ledigLøypenavn(utkast.event, navn.trim()))
   return { utkast: settKlasser(ny.utkast, ny.id, klasser), id: ny.id }
+}
+
+/** Setter hva slags løype det er, og dermed hvilke valg som står framme (lib/loypetype.ts). */
+export function settLøypetype(
+  utkast: Løypeutkast,
+  id: string,
+  type: 'vanlig' | Løypetype | 'poeng',
+): Løypeutkast {
+  const art: Løypeart = type === 'poeng' ? 'poeng' : 'normal'
+  const løype = utkast.event.courses.find((l) => l.id === id)
+  const u = løype && (løype.art ?? 'normal') !== art ? endreLøype(utkast, id, { art }) : utkast
+  return endreLøypa(u, id, (l) => {
+    const ny = type === 'vanlig' || type === 'poeng' ? undefined : type
+    if (l.løypetype === ny) return l
+    const { løypetype: _g, ...resten } = l
+    return ny ? { ...resten, løypetype: ny } : resten
+  })
+}
+
+/** Om valget for kartbytte skal stå ved postene i løypa. */
+export function settMedKartbytte(utkast: Løypeutkast, id: string, med: boolean): Løypeutkast {
+  return endreLøypa(utkast, id, (l) => {
+    if (Boolean(l.medKartbytte) === med) return l
+    const { medKartbytte: _g, ...resten } = l
+    return med ? { ...resten, medKartbytte: true } : resten
+  })
 }
 
 /** Navn, klasser, stigning, beskrivelsesmodus, løypeart og nummereringsstil. */
@@ -1103,6 +1128,7 @@ export function dupliserLøype(
     ...felles,
     id: nyId,
     name: ledigLøypenavn(event, navn?.trim() || `${original.name} kopi`),
+    ...(original.løypetype === 'tsjekkisk' ? { løypetype: undefined } : {}),
     controlIds: [...original.controlIds],
     ...(original.nummerplass ? { nummerplass: { ...original.nummerplass } } : {}),
     ...(original.ringklipp
@@ -1637,6 +1663,16 @@ export function settInnVedInnsettingspunkt(
   return { utkast: neste, leddId }
 }
 
+/** Flytter en post i en gaflet løype til et annet sted, også inn i og ut av greinene (`flyttLedd`). */
+export function flyttLeddTil(
+  utkast: Løypeutkast,
+  løypeId: string,
+  leddId: string,
+  til: Innsettingspunkt,
+): Løypeutkast {
+  return endreLøypa(utkast, løypeId, (l) => flyttLedd(utkast.event, l, leddId, til))
+}
+
 /** Tar ett ledd ut av en gaflet løype, og rydder etter posten som i `fjernFraLøype`. */
 export function taUtLedd(utkast: Løypeutkast, løypeId: string, leddId: string): Løypeutkast {
   const postId = utkast.event.courses.find((l) => l.id === løypeId)?.ledd?.find((l) => l.id === leddId)?.postId
@@ -1673,7 +1709,7 @@ export function gjentaplasser(
 ): { etter: number; tekst: string }[] {
   const perId = new Map(event.controls.map((c) => [c.id, c]))
   const rekke = variantKode
-    ? (alleVarianter(event, løype).find((v) => v.kode === variantKode)?.controlIds ?? [])
+    ? (finnVariant(event, løype, variantKode)?.controlIds ?? [])
     : løype.controlIds
   const ut: { etter: number; tekst: string }[] = []
   let nr = 0
@@ -1713,7 +1749,7 @@ export function fjernFraVariant(
 ): Løypeutkast {
   const løype = utkast.event.courses.find((l) => l.id === løypeId)
   const postId = løype
-    ? alleVarianter(utkast.event, løype).find((v) => v.kode === variantKode)?.controlIds[indeks]
+    ? finnVariant(utkast.event, løype, variantKode)?.controlIds[indeks]
     : undefined
   const etter = endreLøypa(utkast, løypeId, (l) =>
     fjernFraVariantGraf(utkast.event, l, variantKode, indeks),
@@ -1973,6 +2009,8 @@ export function erEndret(før: EventData, etter: EventData): boolean {
           Boolean(l.skjulVarianterPåKart),
           l.maksVarianter ?? 0,
           l.art ?? 'normal',
+          l.løypetype ?? '',
+          Boolean(l.medKartbytte),
           l.nummereringsstil ?? 'sekvens',
           l.førstePostnummer ?? 1,
           l.poengkolonne ?? '',

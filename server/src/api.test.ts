@@ -2674,7 +2674,8 @@ describe('klokkeløp', () => {
     expect(arkiv).toContain('Løpene i klubben')
     expect(arkiv).toContain(`href="/lop/${løp.kode}"`)
     expect(arkiv).toContain('1 løper')
-    // Åpent for alle, som resultatene; uten innlogging med lenka til den.
+    // Åpent for alle når kartet og sporene er det; uten innlogging med lenka til den.
+    await be('PATCH', `/api/events/${KODE}/klokkelop/${løp.id}`, { visningFra: Date.now() - 1000 })
     const utenfor = await (await fetch(`${base}/lop`)).text()
     expect(utenfor).toContain(`/lop/${løp.kode}`)
     expect(utenfor).toContain('Logg inn</a> for å laste opp spor')
@@ -2697,6 +2698,31 @@ describe('klokkeløp', () => {
     // Et spor et helt annet sted.
     const borte = gpxGjennomLøypa(t0).replaceAll('lon="10.700000"', 'lon="11.700000"')
     expect((await last('l=0&navn=Per&filnavn=per.gpx', borte)).status).toBe(422)
+  })
+
+  it('viser ikke koden til et offentlig løp i arkivet uten innlogging før kartet er åpent', async () => {
+    // Koden gir postene til hvem som helst med en klokke.
+    const løp = await lagLøp()
+    const arkiv = async (sti = '/lop', cookie?: string) =>
+      (await fetch(`${base}${sti}`, { headers: cookie ? { cookie } : {} })).text()
+    const sett = (visningFra: number | null) =>
+      be('PATCH', `/api/events/${KODE}/klokkelop/${løp.id}`, { visningFra })
+
+    // Uten et tidspunkt åpner kartet når koden går ut.
+    for (const visningFra of [null, Date.now() + 60_000]) {
+      await sett(visningFra)
+      const side = await arkiv()
+      expect(side).not.toContain(løp.kode)
+      expect(side).not.toContain('Trening tirsdag')
+      // Den som er logget inn, ser det, men ikke som publikum.
+      expect(await arkiv('/lop', GODKJENT)).toContain(`href="/lop/${løp.kode}"`)
+      expect(await arkiv('/lop?publikum', GODKJENT)).not.toContain(løp.kode)
+      // Den som har fått koden, når resultatsida som før.
+      expect(await arkiv(`/lop/${løp.kode}`)).toContain('Trening tirsdag')
+    }
+
+    await sett(Date.now() - 1000)
+    expect(await arkiv()).toContain(`href="/lop/${løp.kode}"`)
   })
 
   it('lar verten holde resultatene og sporene for innloggede', async () => {

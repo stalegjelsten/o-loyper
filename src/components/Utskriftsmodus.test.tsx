@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Utskriftsmodus, type UtskriftsmodusProps } from './Utskriftsmodus'
 import type { Utskriftsmotor } from '../lib/trykk/utskriftMotor'
 import type { Paatrykk } from '../lib/kartnorm'
+import type { Utskriftsutgaver } from '../lib/trykk/utgaver'
 import type { Control, EventData } from '../lib/types'
 
 const lastNedFil = vi.hoisted(() => vi.fn())
@@ -81,7 +82,14 @@ function lagProps(over: Partial<UtskriftsmodusProps> = {}, motor = lagMotor()) {
 function vis(over: Partial<UtskriftsmodusProps> = {}, motor = lagMotor()) {
   const r = lagProps(over, motor)
   render(<Utskriftsmodus {...r.props} />)
+  åpneValg()
   return r
+}
+
+/** På en telefon (`panelUnder`) står valgene bak «Valg», så arket får plassen. */
+function åpneValg() {
+  const valg = screen.queryByRole('button', { name: 'Valg' })
+  if (valg) fireEvent.click(valg)
 }
 
 /** Statusteksten under arkvalgene. */
@@ -638,11 +646,16 @@ describe('Utskriftsmodus', () => {
       flate.remove()
     })
 
-    it('har «Lag PDF» nederst i panelet når spalta ikke har en egen linje', () => {
+    it('har «Lag PDF» framme på en telefon, med valgene bak «Valg»', async () => {
       vis({ innebygd: true, panelUnder: true })
       const linje = screen.getByRole('button', { name: 'Lag PDF av A lang' }).parentElement!
       expect(linje).toHaveClass('utskrift-pdflinje')
-      expect(linje.parentElement).toHaveClass('utskrift-panel')
+      expect(linje.parentElement).toHaveClass('utskrift-bunnlinje')
+      // `vis` har åpnet valgene. Lukket har arket plassen, og PDF-en kan fortsatt lages.
+      expect(screen.getByLabelText('Ta med C')).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Lukk' }))
+      expect(screen.queryByLabelText('Ta med C')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Lag PDF av A lang' })).toBeEnabled()
     })
 
     it('husker at kartfargene er foldet ut', async () => {
@@ -659,6 +672,7 @@ describe('Utskriftsmodus', () => {
     it('følger løypa som velges i Layout', () => {
       const { props } = lagProps({ innebygd: true, panelUnder: true })
       const { rerender } = render(<Utskriftsmodus {...props} />)
+      åpneValg()
       rerender(<Utskriftsmodus {...props} løypeId="2" />)
       expect(screen.getByRole('heading', { name: 'Ark og målestokk · C' })).toBeInTheDocument()
       expect(screen.getByLabelText('Ta med C')).toBeChecked()
@@ -668,6 +682,7 @@ describe('Utskriftsmodus', () => {
     it('beholder avkryssingen når løypa som velges i Layout alt er krysset av', async () => {
       const { props } = lagProps({ innebygd: true, panelUnder: true })
       const { rerender } = render(<Utskriftsmodus {...props} />)
+      åpneValg()
       await userEvent.click(screen.getByLabelText('Ta med C'))
       rerender(<Utskriftsmodus {...props} løypeId="2" />)
       expect(screen.getByLabelText('Ta med C')).toBeChecked()
@@ -1129,6 +1144,271 @@ describe('Utskriftsmodus', () => {
     expect(screen.getByLabelText('Ta med A lang')).toBeChecked()
     expect(screen.getByRole('button', { name: 'Lag PDF' })).toBeInTheDocument()
     localStorage.removeItem('loypelegging.samleark')
+  })
+
+  it('skriver ut variantene av en gaflet intervalløype hele, eller med hvert drag for seg', async () => {
+    localStorage.removeItem('loypelegging.samleark')
+    const g = { type: 'gafling' as const, sluttLedd: '4', greiner: ['2', '5'] }
+    const drag = { kartbytte: true, drag: 'kartbytte' as const }
+    const event: EventData = {
+      ...EVENT,
+      controls: [...EVENT.controls, post('b', 'normal', 40, 50), post('c', 'normal', 30, 50), post('d', 'normal', 35, 60)],
+      courses: [
+        {
+          id: '1',
+          name: 'A lang',
+          controlIds: ['s', 'a', 'c', 'b', 'm'],
+          lengthM: 2000,
+          kartbytter: [{ plass: 1, drag: 'kartbytte' }, { plass: 3, drag: 'kartbytte' }],
+          førsteLedd: '1',
+          ledd: [
+            { id: '1', postId: 's', neste: '2' },
+            { id: '2', postId: 'a', neste: '3', gafling: g, ...drag },
+            { id: '3', postId: 'c', neste: '4' },
+            { id: '5', postId: 'a', neste: '6', gafling: g, ...drag },
+            { id: '6', postId: 'd', neste: '4' },
+            { id: '4', postId: 'b', neste: '7', ...drag },
+            { id: '7', postId: 'm' },
+          ],
+        },
+      ],
+    }
+    const { motor } = vis({ event, onUtgaver: vi.fn() })
+    await userEvent.click(screen.getByRole('button', { name: 'Alle løyper' }))
+    expect(screen.getByRole('button', { name: 'Lag PDF (2)' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('radio', { name: 'Hvert drag for seg' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Lag PDF (6)' }))
+    await waitFor(() => expect(motor.lagPdf).toHaveBeenCalledTimes(1))
+    expect(
+      motor.lagPdf.mock.calls[0]![0].map((s: { del?: number; variant?: string }) => `${s.variant}${s.del}`),
+    ).toEqual(['A0', 'A1', 'A2', 'B0', 'B1', 'B2'])
+    // På to sider: begge variantene får den samme fordelingen, til en av dem endres for seg.
+    await userEvent.click(screen.getByRole('radio', { name: 'Dragene fordelt på sider' }))
+    const lag = async () => {
+      motor.lagPdf.mockClear()
+      await userEvent.click(screen.getByRole('button', { name: 'Lag PDF (4)' }))
+      await waitFor(() => expect(motor.lagPdf).toHaveBeenCalledTimes(1))
+      return motor.lagPdf.mock.calls[0]![0].map((s: { del?: number[]; variant?: string }) => `${s.variant}:${s.del}`)
+    }
+    expect(await lag()).toEqual(['A:0,1', 'A:2', 'B:0,1', 'B:2'])
+    await userEvent.click(screen.getByLabelText('Likt for alle variantene'))
+    await userEvent.click(screen.getByRole('radio', { name: 'Drag 2 på side 2' }))
+    expect(await lag()).toEqual(['A:0', 'A:1,2', 'B:0,1', 'B:2'])
+    await userEvent.click(screen.getByRole('radio', { name: 'Alle dragene på ett kart' }))
+    expect(screen.getByRole('button', { name: 'Lag PDF (2)' })).toBeInTheDocument()
+  })
+
+  it('henger ikke med hundrevis av varianter med drag', async () => {
+    localStorage.removeItem('loypelegging.samleark')
+    // Fem gaflinger med tre greiner gir 243 varianter, og nesten 3000 valg med dragene.
+    const drag = { kartbytte: true, drag: 'kartbytte' as const }
+    const controls = [post('s', 'start', 0, 0), post('m', 'finish', 60, 0)]
+    const ledd: NonNullable<EventData['courses'][number]['ledd']> = [{ id: 's', postId: 's', neste: '0a' }]
+    for (let g = 0; g < 5; g++) {
+      controls.push(post(`f${g}`, 'normal', 5 + g * 10, 0), post(`t${g}`, 'normal', 10 + g * 10, 0))
+      const gafling = { type: 'gafling' as const, sluttLedd: `${g}m`, greiner: ['a', 'b', 'c'].map((x) => g + x) }
+      for (const x of ['a', 'b', 'c']) {
+        controls.push(post(`p${g}${x}`, 'normal', 7 + g * 10, x.charCodeAt(0) - 98))
+        ledd.push({ id: g + x, postId: `f${g}`, neste: `${g}${x}p`, gafling, ...drag })
+        ledd.push({ id: `${g}${x}p`, postId: `p${g}${x}`, neste: `${g}m` })
+      }
+      ledd.push({ id: `${g}m`, postId: `t${g}`, neste: g < 4 ? `${g + 1}a` : 'm', ...drag })
+    }
+    ledd.push({ id: 'm', postId: 'm' })
+    const event: EventData = {
+      ...EVENT,
+      controls,
+      courses: [{ id: '1', name: 'Lang', controlIds: ['s', 'f0', 'm'], lengthM: 2000, førsteLedd: 's', ledd }],
+    }
+    vis({ event, løypeId: '1', onUtgaver: vi.fn() })
+    fireEvent.click(screen.getByText('Alle løyper', { selector: 'button' }))
+    expect(screen.getByText('Lag PDF (243)')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('Ta med Lang ADGJM'))
+    expect(screen.getByText('Lag PDF (242)')).toBeInTheDocument()
+  })
+
+  describe('gaflede løyper i lista', () => {
+    /** Tre gaflinger etter hverandre med to greiner: åtte varianter, ACE til BDF. */
+    function gafletEvent(drag?: 'kartbytte'): EventData {
+      const bytte = drag ? { kartbytte: true, drag } : {}
+      const controls = [post('s', 'start', 0, 0), post('m', 'finish', 60, 0)]
+      const ledd: NonNullable<EventData['courses'][number]['ledd']> = [{ id: 's', postId: 's', neste: '0a' }]
+      for (let g = 0; g < 3; g++) {
+        controls.push({ ...post(`f${g}`, 'normal', 5 + g * 10, 0), code: `${31 + g}` }, post(`t${g}`, 'normal', 10 + g * 10, 0))
+        const gafling = { type: 'gafling' as const, sluttLedd: `${g}m`, greiner: [`${g}a`, `${g}b`] }
+        for (const x of ['a', 'b']) {
+          controls.push(post(`p${g}${x}`, 'normal', 7 + g * 10, x === 'a' ? 3 : -3))
+          ledd.push({ id: g + x, postId: `f${g}`, neste: `${g}${x}p`, gafling, ...(g === 1 ? bytte : {}) })
+          ledd.push({ id: `${g}${x}p`, postId: `p${g}${x}`, neste: `${g}m` })
+        }
+        ledd.push({ id: `${g}m`, postId: `t${g}`, neste: g < 2 ? `${g + 1}a` : 'm' })
+      }
+      ledd.push({ id: 'm', postId: 'm' })
+      return {
+        ...EVENT,
+        controls,
+        courses: [
+          { id: '1', name: 'Lang', controlIds: ['s', 'f0', 'm'], lengthM: 2000, førsteLedd: 's', ledd },
+          { id: '2', name: 'Kort', controlIds: ['s', 'm'], lengthM: 500 },
+        ],
+      }
+    }
+    const valgte = () =>
+      within(screen.getByRole('list', { name: 'Variantene av Lang' }))
+        .getAllByRole<HTMLInputElement>('checkbox')
+        .filter((x) => x.checked)
+        .map((x) => x.getAttribute('aria-label')!.replace('Ta med Lang ', ''))
+    const grein = (bokstav: string, post: string) => screen.getByRole('button', { name: `Grein ${bokstav} fra ${post}` })
+
+    it('står som én rad, som er åpen for løypa som vises', async () => {
+      vis({ event: gafletEvent(), løypeId: '2' })
+      const rad = screen.getByRole('button', { name: /^Lang/ })
+      expect(rad).toHaveTextContent('0 av 8 varianter')
+      expect(rad).toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByLabelText('Ta med Lang ACE')).not.toBeInTheDocument()
+
+      await userEvent.click(rad)
+      expect(screen.getByLabelText('Ta med Lang ACE')).not.toBeChecked()
+      await userEvent.click(screen.getByLabelText('Ta med alle variantene av Lang'))
+      expect(rad).toHaveTextContent('Alle 8 varianter')
+      expect(screen.getByRole('button', { name: 'Lag PDF (9)' })).toBeInTheDocument()
+      // Oversikten krysses aldri av uten at brukeren ber om det.
+      expect(screen.getByLabelText('Ta med Lang – alle gaflinger')).not.toBeChecked()
+    })
+
+    it('velger variantene etter greinene de løper', async () => {
+      const { motor } = vis({ event: gafletEvent() })
+      expect(valgte()).toHaveLength(8)
+      await userEvent.click(grein('B', '31'))
+      await userEvent.click(grein('D', '32'))
+      expect(valgte()).toEqual(['ACE', 'ACF'])
+      expect(grein('B', '31')).toHaveAttribute('aria-pressed', 'false')
+      expect(grein('A', '31')).toHaveAttribute('aria-pressed', 'true')
+      const kryss = screen.getByLabelText<HTMLInputElement>('Ta med alle variantene av Lang')
+      expect(kryss.indeterminate).toBe(true)
+      await userEvent.click(grein('B', '31'))
+      expect(valgte()).toEqual(['ACE', 'ACF', 'BCE', 'BCF'])
+      await userEvent.click(screen.getByRole('button', { name: 'Lag PDF (4)' }))
+      await waitFor(() => expect(motor.lagPdf).toHaveBeenCalledTimes(1))
+      expect(motor.lagPdf.mock.calls[0]![0].map((s: { variant?: string }) => s.variant)).toEqual(['ACE', 'ACF', 'BCE', 'BCF'])
+    })
+
+    it('velger ingen, noen få for hånd, og et jevnt utvalg', async () => {
+      vis({ event: gafletEvent() })
+      await userEvent.click(screen.getByRole('button', { name: 'Ingen varianter' }))
+      expect(valgte()).toEqual([])
+      await userEvent.click(screen.getByLabelText('Ta med Lang BDE'))
+      expect(valgte()).toEqual(['BDE'])
+      // To er nok til at alle greinene er med, og står i feltet.
+      const antall = screen.getByLabelText('Jevnt utvalg på')
+      expect(antall).toHaveValue(2)
+      await userEvent.click(screen.getByRole('button', { name: 'Velg' }))
+      expect([...valgte().join('')].sort().join('')).toBe('ABCDEF')
+      await userEvent.click(screen.getByLabelText('Vis bare de 2 som er valgt'))
+      expect(within(screen.getByRole('list', { name: 'Variantene av Lang' })).getAllByRole('checkbox')).toHaveLength(2)
+      await userEvent.clear(antall)
+      await userEvent.type(antall, '9')
+      expect(screen.getByRole('button', { name: 'Velg' })).toBeDisabled()
+      await userEvent.click(screen.getByRole('button', { name: 'Alle 8' }))
+      expect(valgte()).toHaveLength(8)
+    })
+
+    it('gir en ny variant de samme dragene som de andre har', async () => {
+      const { motor } = vis({ event: gafletEvent('kartbytte'), onUtgaver: vi.fn() })
+      await userEvent.click(screen.getByRole('radio', { name: 'Hvert drag for seg' }))
+      expect(screen.getByRole('button', { name: 'Lag PDF (16)' })).toBeInTheDocument()
+      // Bare det andre draget, for alle variantene samlet.
+      await userEvent.click(screen.getByLabelText('Ta med Drag 1 av variantene som er valgt'))
+      expect(screen.getByLabelText('Ta med Drag 2 av variantene som er valgt')).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Lag PDF (8)' })).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Ingen varianter' }))
+      await userEvent.click(screen.getByLabelText('Ta med Lang ADF'))
+      await userEvent.click(screen.getByLabelText('Ta med Lang BCE'))
+      await userEvent.click(screen.getByRole('button', { name: 'Lag PDF (2)' }))
+      await waitFor(() => expect(motor.lagPdf).toHaveBeenCalledTimes(1))
+      expect(
+        motor.lagPdf.mock.calls[0]![0].map((s: { del?: number; variant?: string }) => `${s.variant}${s.del}`),
+      ).toEqual(['ADF1', 'BCE1'])
+    })
+
+    it('husker variantene når utskriften åpnes igjen, og når en annen variant vises', async () => {
+      const event = gafletEvent()
+      const panelMål = document.body.appendChild(document.createElement('div'))
+      const { props } = lagProps({ event, arrangementId: 'e1', innebygd: true, panelMål })
+      const { rerender, unmount } = render(<Utskriftsmodus {...props} variant="ACE" />)
+      await userEvent.click(grein('B', '31'))
+      expect(valgte()).toHaveLength(4)
+      // Varianten byttes i kartet ved siden av: valget står.
+      rerender(<Utskriftsmodus {...props} variant="BDF" />)
+      expect(valgte()).toHaveLength(4)
+      // En annen løype og tilbake.
+      rerender(<Utskriftsmodus {...props} løypeId="2" />)
+      expect(screen.getByLabelText('Ta med Kort')).toBeChecked()
+      rerender(<Utskriftsmodus {...props} løypeId="1" />)
+      expect(valgte()).toEqual(['ACE', 'ACF', 'ADE', 'ADF'])
+      unmount()
+
+      render(<Utskriftsmodus {...props} />)
+      expect(valgte()).toEqual(['ACE', 'ACF', 'ADE', 'ADF'])
+      // Alle igjen er utgangspunktet, og huskes ikke.
+      await userEvent.click(screen.getByRole('button', { name: 'Alle 8' }))
+      expect(localStorage.getItem('utskriftsvarianter:e1')).toBeNull()
+      panelMål.remove()
+    })
+
+    it('viser en variant når koden trykkes på, uten å endre det som er krysset av', async () => {
+      const onVelgLøype = vi.fn()
+      const panelMål = document.body.appendChild(document.createElement('div'))
+      const { props } = lagProps({ event: gafletEvent(), innebygd: true, panelMål, onVelgLøype })
+      render(<Utskriftsmodus {...props} />)
+      await userEvent.click(screen.getByRole('button', { name: /^BCF/ }))
+      expect(onVelgLøype).toHaveBeenCalledWith('1', 'BCF', null)
+      expect(valgte()).toHaveLength(8)
+      panelMål.remove()
+    })
+  })
+
+  it('fordeler dragene på to sider, og husker det som utgaver av løypa', async () => {
+    localStorage.removeItem('loypelegging.samleark')
+    const event: EventData = {
+      ...EVENT,
+      controls: [...EVENT.controls, post('b', 'normal', 40, 50), post('c', 'normal', 30, 50)],
+      courses: [
+        {
+          id: '1',
+          name: 'A lang',
+          controlIds: ['s', 'a', 'b', 'c', 'm'],
+          lengthM: 2000,
+          kartbytter: [1, 2, 3].map((plass) => ({ plass, drag: 'kartbytte' as const })),
+        },
+      ],
+    }
+    const onUtgaver = vi.fn()
+    const { motor } = vis({ event, onUtgaver })
+    await userEvent.click(screen.getByRole('radio', { name: 'Dragene fordelt på sider' }))
+    const siste = () =>
+      (onUtgaver.mock.calls.at(-1)![0] as Utskriftsutgaver).utgaver['1']!.map((u) => [u.id, u.navn, u.valg.del])
+    expect(siste()).toEqual([
+      ['uside1', 'Side 1 · drag 1–2', [0, 1]],
+      ['uside2', 'Side 2 · drag 3–4', [2, 3]],
+    ])
+    expect(screen.getByLabelText('Ta med A lang')).not.toBeChecked()
+
+    await userEvent.click(screen.getByRole('radio', { name: 'Drag 2 på side 2' }))
+    await userEvent.click(screen.getByRole('radio', { name: 'Drag 4 er ikke med' }))
+    expect(siste().map((u) => u[2])).toEqual([[0], [1, 2]])
+    expect(screen.getByText(/Drag 4 står ikke på noen side/)).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Lag PDF (2)' }))
+    await waitFor(() => expect(motor.lagPdf).toHaveBeenCalledTimes(1))
+    expect(motor.lagPdf.mock.calls[0]![0].map((s: { del?: number[] }) => s.del)).toEqual([[0], [1, 2]])
+
+    // Hele løypa på ett kart igjen; fordelingen står til neste gang.
+    await userEvent.click(screen.getByRole('radio', { name: 'Alle dragene på ett kart' }))
+    expect(screen.getByLabelText('Ta med A lang')).toBeChecked()
+    expect(screen.queryByLabelText(/Side 1/)).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('radio', { name: 'Dragene fordelt på sider' }))
+    expect(siste().map((u) => u[2])).toEqual([[0], [1, 2]])
   })
 
   it('husker feltet bare for en løype som står i et felt, så løypeleggeren tegner riktig ark', async () => {

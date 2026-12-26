@@ -385,13 +385,11 @@ export function BeskrivelsesPdfDialog({
 
   const plan = useMemo(() => beregnBeskrivelsesSider(event, valg), [event, valg])
   const pakkingPerId = useMemo(
-    () =>
-      new Map(
-        plan.perLøype.map((p) => {
-          const match = nøkler.find((k) => k.navn === p.navn)
-          return [match?.nøkkel ?? p.løypeId ?? '', p] as const
-        }),
-      ),
+    () => {
+      const perNavn = new Map<string, string>()
+      for (const k of nøkler) if (!perNavn.has(k.navn)) perNavn.set(k.navn, k.nøkkel)
+      return new Map(plan.perLøype.map((p) => [perNavn.get(p.navn) ?? p.løypeId ?? '', p] as const))
+    },
     [plan, nøkler],
   )
 

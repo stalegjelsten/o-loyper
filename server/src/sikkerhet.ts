@@ -34,11 +34,15 @@ export const APP_CSP = [
  * i appen legger `/lop/<kode>?publikum` i en `<iframe>` på samme opprinnelse.
  * Sider som skal være enda strengere (som `/invitasjon`, `/personvern` og
  * `/kildekode`), overstyrer `referrer-policy` til `no-referrer` i `writeHead`.
+ *
+ * `strict-origin-when-cross-origin`, ikke `same-origin`: OpenStreetMap avviser
+ * kartfliser som hentes uten `Referer`. Andre får bare opphavet (domenet),
+ * aldri stien, som kan ha en kode i seg.
  */
 export const SIKKERHETSHODER: Readonly<Record<string, string>> = {
   'x-content-type-options': 'nosniff',
   'x-frame-options': 'SAMEORIGIN',
-  'referrer-policy': 'same-origin',
+  'referrer-policy': 'strict-origin-when-cross-origin',
   'content-security-policy': APP_CSP,
 }
 
@@ -124,6 +128,15 @@ const ÅPNE_STATISKE = new Set(['/favicon.png', '/apple-touch-icon.png', '/favic
 
 export function erÅpenStatiskFil(sti: string): boolean {
   return ÅPNE_STATISKE.has(sti)
+}
+
+/**
+ * En fil fra byggingen, med innholdshash i navnet. Finnes den ikke, er den fra en
+ * eldre versjon, og svaret skal være 404: fikk appen `index.html` i stedet, ble
+ * HTML forsøkt kjørt som kode («'text/html' is not a valid JavaScript MIME type»).
+ */
+export function erBygdFil(sti: string): boolean {
+  return /^\/?assets\//.test(sti)
 }
 
 /**

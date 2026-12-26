@@ -1,5 +1,6 @@
 import type { Affin, Forskjell } from './kartforskjell'
 import type { Forskjellsforespørsel, Forskjellssvar } from './kartforskjell.worker'
+import { vedArbeiderfeil } from './nyversjon'
 
 /** En kartfil arbeideren kan lese: id-en den huskes på, og bytene. */
 export interface Forskjellskilde {
@@ -36,6 +37,7 @@ export function nyForskjellsarbeider() {
     else v.ok('forskjeller' in d ? d.forskjeller : undefined)
   }
   worker.onerror = (ev) => {
+    vedArbeiderfeil(ev)
     stoppAlle(new Error(ev.message || 'Kartsammenligningen stoppet.'))
   }
   worker.onmessageerror = () => {

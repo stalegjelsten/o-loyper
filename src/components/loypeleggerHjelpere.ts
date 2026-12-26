@@ -168,54 +168,56 @@ export interface Verktøyinfo {
   id: Verktøy
   ikon: LucideIcon
   navn: string
+  /** Navnet under tegnet i verktøyarket på en telefon, der det er fem i bredden. */
+  kort?: string
   /** Hurtigtasten, slik den vises. */
   tast: string
 }
 
 export const VERKTØY: Verktøyinfo[] = [
-  { id: 'velg', ikon: MousePointer2, navn: 'Velg og flytt', tast: 'V' },
-  { id: 'post', ikon: IkonPost, navn: 'Sett post', tast: 'P' },
-  { id: 'start', ikon: IkonStart, navn: 'Sett start', tast: 'S' },
-  { id: 'mål', ikon: IkonMål, navn: 'Sett mål', tast: 'M' },
-  { id: 'kartutdeling', ikon: IkonKartutdeling, navn: 'Sett kartutdeling', tast: 'H' },
-  { id: 'kartbytte', ikon: IkonKartbytte, navn: 'Sett kartbyttepunkt', tast: 'Y' },
-  { id: 'kryssing', ikon: IkonKryssing, navn: 'Obligatorisk kryssingspunkt', tast: 'X' },
-  { id: 'knekk', ikon: IkonKnekk, navn: 'Knekk et strekk', tast: 'K' },
-  { id: 'bue', ikon: CircleDashed, navn: 'Bue rundt post', tast: 'A' },
+  { id: 'velg', ikon: MousePointer2, navn: 'Velg og flytt', kort: 'Velg', tast: 'V' },
+  { id: 'post', ikon: IkonPost, navn: 'Sett post', kort: 'Post', tast: 'P' },
+  { id: 'start', ikon: IkonStart, navn: 'Sett start', kort: 'Start', tast: 'S' },
+  { id: 'mål', ikon: IkonMål, navn: 'Sett mål', kort: 'Mål', tast: 'M' },
+  { id: 'kartutdeling', ikon: IkonKartutdeling, navn: 'Sett kartutdeling', kort: 'Kart\u00adutdeling', tast: 'H' },
+  { id: 'kartbytte', ikon: IkonKartbytte, navn: 'Sett kartbyttepunkt', kort: 'Kart\u00adbytte', tast: 'Y' },
+  { id: 'kryssing', ikon: IkonKryssing, navn: 'Obligatorisk kryssingspunkt', kort: 'Oblig. kryssing', tast: 'X' },
+  { id: 'knekk', ikon: IkonKnekk, navn: 'Knekk et strekk', kort: 'Knekk', tast: 'K' },
+  { id: 'bue', ikon: CircleDashed, navn: 'Bue rundt post', kort: 'Bue rundt post', tast: 'A' },
   { id: 'merk', ikon: IkonMerketLøype, navn: 'Merket løype', tast: 'N' },
-  { id: 'klipp', ikon: Scissors, navn: 'Klipp i ring eller strekk', tast: `${MOD}G` },
-  { id: 'klype', ikon: IkonKlype, navn: 'Klype-O: ekstrapost for den som tar en klype', tast: 'E' },
-  { id: 'linjal', ikon: Ruler, navn: 'Mål avstand og retning', tast: 'D' },
-  { id: 'areal', ikon: IkonMålAreal, navn: 'Mål overflate (areal)', tast: 'Q' },
+  { id: 'klipp', ikon: Scissors, navn: 'Klipp i ring eller strekk', kort: 'Klipp', tast: `${MOD}G` },
+  { id: 'klype', ikon: IkonKlype, navn: 'Klype-O: ekstrapost for den som tar en klype', kort: 'Klype-O', tast: 'E' },
+  { id: 'linjal', ikon: Ruler, navn: 'Mål avstand og retning', kort: 'Avstand', tast: 'D' },
+  { id: 'areal', ikon: IkonMålAreal, navn: 'Mål overflate (areal)', kort: 'Areal', tast: 'Q' },
 ]
 
 export const LAYOUT: (Verktøyinfo & { id: Layoutverktøy; hjelp: string })[] = [
   { id: 'whiteout', ikon: Eraser, navn: 'Hvitt felt', tast: 'W', hjelp: '' },
-  { id: 'kartform', ikon: Shapes, navn: 'Kartform (kartet synes bare inni en form)', tast: 'F', hjelp: '' },
-  { id: 'maskering', ikon: Lasso, navn: 'Masker kartet (tegn rundt det som skal synes)', tast: 'M', hjelp: '' },
-  { id: 'område', ikon: IkonForbudtOmråde, navn: 'Forbudt / farlig område', tast: 'F', hjelp: '' },
-  { id: 'stengt-område', ikon: IkonStengtOmråde, navn: 'Midlertidig stengt område', tast: '', hjelp: 'Trykk rundt det stengte området (fortau, kafé, telt) — trykk på første punkt, dobbeltklikk eller Enter for å lukke' },
-  { id: 'grense', ikon: Fence, navn: 'Grense som ikke skal krysses', tast: 'U', hjelp: 'Trykk punktene langs grensa — Enter eller dobbeltklikk når den er ferdig' },
-  { id: 'sperring', ikon: IkonSperring, navn: 'Sperring (sperret vegvalg)', tast: 'G', hjelp: 'Trykk punktene langs sperringa — skraveringa legges på høyre side i retningen du tegner. Enter eller dobbeltklikk når den er ferdig' },
+  { id: 'kartform', ikon: Shapes, navn: 'Kartform (kartet synes bare inni en form)', kort: 'Kartform', tast: 'F', hjelp: '' },
+  { id: 'maskering', ikon: Lasso, navn: 'Masker kartet (tegn rundt det som skal synes)', kort: 'Masker kartet', tast: 'M', hjelp: '' },
+  { id: 'område', ikon: IkonForbudtOmråde, navn: 'Forbudt / farlig område', kort: 'Forbudt område', tast: 'F', hjelp: '' },
+  { id: 'stengt-område', ikon: IkonStengtOmråde, navn: 'Midlertidig stengt område', kort: 'Stengt område', tast: '', hjelp: 'Trykk rundt det stengte området (fortau, kafé, telt) — trykk på første punkt, dobbeltklikk eller Enter for å lukke' },
+  { id: 'grense', ikon: Fence, navn: 'Grense som ikke skal krysses', kort: 'Grense', tast: 'U', hjelp: 'Trykk punktene langs grensa — Enter eller dobbeltklikk når den er ferdig' },
+  { id: 'sperring', ikon: IkonSperring, navn: 'Sperring (sperret vegvalg)', kort: 'Sperring', tast: 'G', hjelp: 'Trykk punktene langs sperringa — skraveringa legges på høyre side i retningen du tegner. Enter eller dobbeltklikk når den er ferdig' },
   { id: 'forbudt-rute', ikon: IkonForbudtRute, navn: 'Forbudt rute', tast: 'O', hjelp: '' },
-  { id: 'kutt', ikon: Split, navn: 'Kutting (kortere løype på samme kart)', tast: 'J', hjelp: 'Trykk i posten kuttingen går fra, eventuelle knekk, og posten den går til — Enter eller dobbeltklikk når den er ferdig. Linja blir blå' },
-  { id: 'kryssingsseksjon', ikon: IkonKryssingsseksjon, navn: 'Kryssingsseksjon', tast: '', hjelp: 'Trykk punktene langs kryssingsseksjonen — Enter eller dobbeltklikk når den er ferdig' },
-  { id: 'frivillig-kryssing', ikon: IkonKryssing, navn: 'Frivillig kryssingspunkt', tast: '', hjelp: 'Trykk der det frivillige kryssingspunktet skal stå' },
-  { id: 'drikke', ikon: IkonDrikke, navn: 'Drikkepost', tast: '', hjelp: 'Trykk der drikkeposten skal stå' },
-  { id: 'førstehjelp', ikon: IkonFørstehjelp, navn: 'Førstehjelp', tast: '', hjelp: 'Trykk der førstehjelpsposten skal stå' },
-  { id: 'parkering', ikon: IkonParkering, navn: 'Parkering (P)', tast: '', hjelp: 'Trykk der parkeringssymbolet skal stå' },
-  { id: 'informasjon', ikon: IkonInformasjon, navn: 'Informasjon (i)', tast: '', hjelp: 'Trykk der informasjonssymbolet skal stå' },
-  { id: 'toalett', ikon: IkonToalett, navn: 'Toalett (WC)', tast: '', hjelp: 'Trykk der toalettsymbolet skal stå' },
+  { id: 'kutt', ikon: Split, navn: 'Kutting (kortere løype på samme kart)', kort: 'Kutting', tast: 'J', hjelp: 'Trykk i posten kuttingen går fra, eventuelle knekk, og posten den går til — Enter eller dobbeltklikk når den er ferdig. Linja blir blå' },
+  { id: 'kryssingsseksjon', ikon: IkonKryssingsseksjon, navn: 'Kryssingsseksjon', kort: 'Kryssings\u00adseksjon', tast: '', hjelp: 'Trykk punktene langs kryssingsseksjonen — Enter eller dobbeltklikk når den er ferdig' },
+  { id: 'frivillig-kryssing', ikon: IkonKryssing, navn: 'Frivillig kryssingspunkt', kort: 'Frivillig kryssing', tast: '', hjelp: 'Trykk der det frivillige kryssingspunktet skal stå' },
+  { id: 'drikke', ikon: IkonDrikke, navn: 'Drikkepost', kort: 'Drikke', tast: '', hjelp: 'Trykk der drikkeposten skal stå' },
+  { id: 'førstehjelp', ikon: IkonFørstehjelp, navn: 'Førstehjelp', kort: 'Første\u00adhjelp', tast: '', hjelp: 'Trykk der førstehjelpsposten skal stå' },
+  { id: 'parkering', ikon: IkonParkering, navn: 'Parkering (P)', kort: 'Parkering', tast: '', hjelp: 'Trykk der parkeringssymbolet skal stå' },
+  { id: 'informasjon', ikon: IkonInformasjon, navn: 'Informasjon (i)', kort: 'Info', tast: '', hjelp: 'Trykk der informasjonssymbolet skal stå' },
+  { id: 'toalett', ikon: IkonToalett, navn: 'Toalett (WC)', kort: 'Toalett', tast: '', hjelp: 'Trykk der toalettsymbolet skal stå' },
   { id: 'korridor', ikon: IkonKorridor, navn: 'Korridor', tast: 'K', hjelp: 'Trykk punktene langs midten av korridoren — Enter eller dobbeltklikk når den er ferdig. Alt utenfor blir hvitt på arket' },
-  { id: 'pensel', ikon: Paintbrush, navn: 'Skrapepensel (forenklingskart)', tast: 'S', hjelp: 'Dra over kartet der det skal synes — det hvite skrapes bort. Hold Alt (⌥), eller velg «Visk ut», for å legge det hvite tilbake' },
-  { id: 'filterområde', ikon: Layers, navn: 'Område med eget kartinnhold', tast: 'A', hjelp: 'Trykk rundt området — trykk på første punkt, dobbeltklikk eller Enter for å lukke. Inni tegnes kartet med kartinnholdet du har valgt' },
+  { id: 'pensel', ikon: Paintbrush, navn: 'Skrapepensel (forenklingskart)', kort: 'Skrape\u00adpensel', tast: 'S', hjelp: 'Dra over kartet der det skal synes — det hvite skrapes bort. Hold Alt (⌥), eller velg «Visk ut», for å legge det hvite tilbake' },
+  { id: 'filterområde', ikon: Layers, navn: 'Område med eget kartinnhold', kort: 'Eget kart\u00adinnhold', tast: 'A', hjelp: 'Trykk rundt området — trykk på første punkt, dobbeltklikk eller Enter for å lukke. Inni tegnes kartet med kartinnholdet du har valgt' },
   { id: 'linje', ikon: Spline, navn: 'Linje', tast: 'L', hjelp: 'Trykk punktene i linja — Enter eller dobbeltklikk når den er ferdig' },
   { id: 'ramme', ikon: RectangleHorizontal, navn: 'Ramme', tast: 'R', hjelp: 'Trykk i to motstående hjørner' },
   { id: 'ellipse', ikon: Circle, navn: 'Ellipse', tast: 'E', hjelp: 'Trykk i to motstående hjørner' },
   { id: 'tekst', ikon: Type, navn: 'Tekst', tast: 'T', hjelp: 'Trykk der teksten skal stå' },
-  { id: 'linjetekst', ikon: IkonLinjetekst, navn: 'Tekst langs linje', tast: '⇧T', hjelp: 'Trykk punktene i linja teksten skal følge — Enter eller dobbeltklikk når den er ferdig. Skriv teksten i panelet' },
+  { id: 'linjetekst', ikon: IkonLinjetekst, navn: 'Tekst langs linje', kort: 'Tekst på linje', tast: '⇧T', hjelp: 'Trykk punktene i linja teksten skal følge — Enter eller dobbeltklikk når den er ferdig. Skriv teksten i panelet' },
   { id: 'bilde', ikon: ImageIcon, navn: 'Bilde', tast: 'I', hjelp: 'Velg en logo fra logobanken eller last opp, og trykk der den skal stå. SVG blir skarp på trykk' },
-  { id: 'beskrivelse', ikon: IkonPostbeskrivelse, navn: 'Postbeskrivelse', tast: 'B', hjelp: 'Trykk der øvre venstre hjørne skal stå' },
+  { id: 'beskrivelse', ikon: IkonPostbeskrivelse, navn: 'Postbeskrivelse', kort: 'Post\u00adbeskrivelse', tast: 'B', hjelp: 'Trykk der øvre venstre hjørne skal stå' },
 ]
 /** Verktøyene som hører til treningskart, og bare står framme når de er slått på. */
 export const TRENINGSVERKTØY = new Set<Verktøy>(['korridor', 'pensel', 'filterområde'])
@@ -252,7 +254,7 @@ export const LØYPE_VERKTØYLINJE_BRED: VerktøylinjePost[] = [
   {
     id: 'strekk',
     tittel: 'Strekk og klipp',
-    navn: 'Strekk: knekk, bue rundt post, merket løype, klipp, kutting og klype-O',
+    navn: 'Strekk: knekk, bue rundt post, merket løype, klipp og kutting',
     ikon: IkonKnekk,
     verktøy: ['knekk', 'bue', 'merk', 'klipp', 'kutt', 'klype'],
   },
@@ -293,7 +295,7 @@ export const LØYPE_VERKTØYLINJE_SMAL: VerktøylinjePost[] = [
   {
     id: 'strekk',
     tittel: 'Strekk og klipp',
-    navn: 'Strekk: knekk, bue rundt post, merket løype, klipp, kutting og klype-O',
+    navn: 'Strekk: knekk, bue rundt post, merket løype, klipp og kutting',
     ikon: IkonKnekk,
     verktøy: ['knekk', 'bue', 'merk', 'klipp', 'kutt', 'klype'],
   },
@@ -778,7 +780,7 @@ export const LØYPE_HURTIGTASTER: Tastegruppe[] = [
       ['N', 'Merket løype på et strekk'],
       [`${MOD}G`, 'Klipp i ring eller strekk'],
       ['J', 'Kutting: blå linje som hopper over poster, for en kortere løype'],
-      ['E', 'Klype-O: ekstrapost for den som tar en klype på en post'],
+      ['E', 'Klype-O: ekstrapost for den som tar en klype (når løypetypen er Klype-O)'],
     ],
   },
   {
@@ -1000,3 +1002,29 @@ export function strøkbane(
 
 export const STANDARD_KORRIDOR_MM = meterTilKartMm(STANDARD_KORRIDORBREDDE_M, 10000)
 export const BREDDER = [0.18, 0.25, 0.35, 0.5, 0.7, 1, 1.5]
+
+/** Luft mellom raden som rulles fram, og kanten av lista, i piksler. */
+const RULLELUFT = 6
+
+/**
+ * Ruller postlista så raden til den valgte posten synes, med merket «Neste post
+ * kommer her» når det står rett under. Uten en valgt post gjelder det merket
+ * alene. Synes de alt, står lista i ro: den skal ikke flytte seg under musa
+ * bare fordi noe ble valgt.
+ */
+export function rullTilValgt(liste: HTMLElement): void {
+  const merke = liste.querySelector<HTMLElement>('.treplass.her')
+  const rader = [...liste.querySelectorAll<HTMLElement>('[aria-current="true"]')]
+  // En post kan stå flere steder i en gaflet løype: raden foran merket er den som gjelder.
+  const rad = rader.find((r) => r.dataset.ledd && r.dataset.ledd === merke?.dataset.ledd) ?? rader[0] ?? merke
+  if (!rad) return
+  const flate = liste.getBoundingClientRect()
+  const r = rad.getBoundingClientRect()
+  const under = merke && rad.nextElementSibling === merke ? merke.getBoundingClientRect().bottom : r.bottom
+  // Hodet for løypa står fast øverst og dekker radene som ruller under det.
+  const hode = liste.querySelector<HTMLElement>('.løypehode')?.offsetHeight ?? 0
+  const topp = flate.top + hode + RULLELUFT
+  const bunn = flate.bottom - RULLELUFT
+  if (r.top < topp) liste.scrollTop -= topp - r.top
+  else if (under > bunn) liste.scrollTop += Math.min(under - bunn, r.top - topp)
+}

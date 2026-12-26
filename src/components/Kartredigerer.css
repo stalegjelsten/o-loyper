@@ -268,50 +268,142 @@
   padding: 0;
 }
 
-/* På en telefon står raden på to linjer: menyen, angre, «Mer» og «Lag
-   kartversjon» øverst, og verktøyene på en linje for seg under
-   (`kartred-linjeskift`). Før sto alt på én linje som måtte rulles sidelengs,
-   med det meste utenfor skjermen. Visningsvalgene står bak «Mer»
-   (`.kartred-mer`). Er skjermen for smal til alle verktøyene, brytes resten
-   til en linje til. */
-@media (max-width: 899px) {
-  .kartredigerer .toppbar.kartred-rad {
-    flex-wrap: wrap;
-    row-gap: var(--rom-1);
-  }
-
-  .kartredigerer .toppbar.kartred-rad > * {
-    flex-shrink: 0;
-  }
-
-  .kartredigerer .toppbar.kartred-rad > .kartred-linjeskift {
-    flex-basis: 100%;
-    height: 0;
-  }
-}
-
-/* Ruta bak «Mer» på telefon: visningsvalgene, under knappen. */
+/* Visningsvalgene i kortet på en telefon, med ord på knappene. */
 .kartred-mer {
-  position: fixed;
-  z-index: 30;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--rom-1);
-  max-width: calc(100vw - 16px);
-  box-sizing: border-box;
-  padding: var(--rom-2);
-  border: 1px solid var(--kant);
-  border-radius: 12px;
-  background: var(--bg-2);
-  box-shadow: var(--skygge);
+  gap: 6px;
 }
 
 .kartred-mer > button {
   position: relative;
   display: inline-flex;
+  flex: 1 1 auto;
   align-items: center;
-  gap: 2px;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 var(--rom-2);
+  font-size: 0.82rem;
+}
+
+.kartred-mer > button[aria-pressed='true'] {
+  border-color: var(--bla);
+  background: var(--bla);
+  color: #fff;
+}
+
+.kartred-mer > .kartred-bakgrunn {
+  flex: 1 1 60%;
+}
+
+.kartred-mer > .kartred-bakgrunn select {
+  flex: 1;
+  max-width: none;
+}
+
+.kartred-mer > .kartred-bakgrunn-juster {
+  flex: 0 0 var(--knapp);
+}
+
+/* Symbolet det tegnes med, først i meldingen i kartet på en telefon. */
+button.kartred-symbolvalg {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin: 0 auto 4px;
+  padding: 0 var(--rom-2);
+  font-size: 0.82rem;
+}
+
+.kartred-symbolvalg > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Symbolene i et ark: høyden er fast, så lista ikke hopper mens man søker. */
+.dialog.symbolark {
+  display: flex;
+  flex-direction: column;
+  height: 78%;
+  padding-right: 0;
+  padding-left: 0;
+}
+
+.symbolark > .ark-hank {
+  margin-right: 0;
+  margin-left: 0;
+}
+
+.symbolark .kartred-liste button {
+  min-height: 44px;
+}
+
+.symbolark .kartred-rutenett {
+  grid-template-columns: repeat(auto-fill, minmax(3rem, 1fr));
+}
+
+/* Det valgte objektet, rettingen og kommentarene, nederst i kartet. */
+.kartred-bunnpanel {
+  padding: 0;
+}
+
+.kartred-bunnpanel > .ark-hank {
+  margin: 0;
+}
+
+.kartred-bunnpanel > .panel-lukk {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 1;
+  min-width: 44px;
+  min-height: 44px;
+  border-color: transparent;
+  background: transparent;
+}
+
+/* Handlingene som fliser, fire i bredden: åtte knapper med ord ved siden av
+   tegnet ble fire rader, og «Slett» havnet utenfor panelet. */
+.kartred-bunnpanel .kartred-knapper {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(4.8rem, 1fr));
+  gap: 6px;
+}
+
+.kartred-bunnpanel .kartred-knapper button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  min-height: 58px;
+  padding: 5px 2px;
+  font-size: 0.72rem;
+  line-height: 1.15;
+}
+
+.kartred-bunnpanel .kartred-knapper button .lucide {
+  width: 1.3rem;
+  height: 1.3rem;
+}
+
+.kartred-bunnpanel .kartred-valgt .hjelp {
+  margin: 0;
+  font-size: 0.76rem;
+}
+
+.kartred-bunnpanel .kartred-valgt {
+  padding-top: 0;
+  border-bottom: 0;
+}
+
+.kartred-bunnpanel .kartred-valgt h3 {
+  padding-right: 2.4rem;
 }
 
 .kartred-skille {
@@ -464,40 +556,6 @@
 .kartred-feil {
   margin: 0;
   padding: 0.5rem 0.8rem;
-}
-
-.kartred-stablet {
-  display: flex;
-  flex-direction: column;
-}
-
-.kartred-stablet .kartred-arbeidsflate {
-  flex: 1;
-  min-height: 45%;
-}
-
-.kartred-stablet .kartflate {
-  flex: 1;
-  min-height: 45%;
-  position: relative;
-}
-
-/* På telefon ruller panelet samlet: et valgt objekt har mange knapper, og
-   uten rulling ble de tegnet oppå områdefanene nederst. Symbolboksen holder
-   en høyde den kan rulle i selv. */
-.kartred-stablet .kartred-panel {
-  max-height: 40%;
-  border-top: 1px solid var(--kant);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.kartred-stablet .kartred-valgt {
-  flex-shrink: 0;
-}
-
-.kartred-stablet .kartred-symboler {
-  min-height: 9rem;
 }
 
 .kartred-panel {

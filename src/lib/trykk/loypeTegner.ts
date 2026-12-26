@@ -43,7 +43,9 @@ import { alleVarianterVisning, GREINFARGER, greinfarger, harGafling, variantLøy
 import { oversiktsstrekk, PILARM_ANDEL, strekkpil } from '../gaflingsoversikt'
 import { kuttKryssinger, legNøkkel, legOppslag, strekkbiter } from '../legs'
 import {
+  delErMed,
   delvisning,
+  parIVisningen,
   effektivtStrekk,
   kartutdelingerPåStrekk,
   løypeStrekkGeometri,
@@ -56,7 +58,7 @@ import { bakgrunnFra, type Mørkekart } from '../kartmorke'
 import { målringklipp, SAMLET_GRENSE_MM, startVedMål } from '../startmaal'
 import { kryssluftKartMm, radiusKartMm, ringbuer, strekkuttKartMm } from '../postsymbol'
 import { kuttfarge, kuttlinje, visesUtenLøype } from '../kutting'
-import { KLYPEMELLOMROM_MM, KLYPESTREK_MM, klypevisning, parIRekken } from '../klypeo'
+import { KLYPEMELLOMROM_MM, KLYPESTREK_MM, klypevisning } from '../klypeo'
 import type {
   Control,
   Course,
@@ -65,6 +67,7 @@ import type {
   Kartsymbol,
   KartsymbolArt,
   Punkt,
+  Delvalg,
 } from '../types'
 import type { Bane } from './bane'
 import { FLYTT, KURVE, LINJE, LUKK, polylinje, sirkel, utdrag } from './bane'
@@ -101,7 +104,7 @@ export interface Løypevalg {
   /** Variantkode for en løype med gafling (f.eks. «AB»), eller `null`/utelatt for alle varianter. */
   variant?: string | null
   /** Del av en flerdelt løype (0 = Del 1), eller `null`/utelatt for hele løypa. */
-  del?: number | null
+  del?: Delvalg | null
   paatrykk: Paatrykk
   /** Der posten faktisk står, når den er flyttet i felt. Ellers plassen i løypefila. */
   posisjon?: (post: Control) => Punkt
@@ -427,6 +430,8 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
   // Karthusk: ett strekk av løypa. Numrene er de samme som i hele løypa.
   const poster = valg.strekk ? postene.slice(valg.strekk.fra, valg.strekk.til + 1) : postene
   const ekstraMål = valg.strekk ? undefined : visning?.ekstraMål
+  // Drag som ikke er med på arket, er hoppet over: der går ingen strek.
+  const hopp = visning?.hopp
   const kartbytteStartId = visning?.kartbytteStartId ?? null
   /**
    * Start- og stopp-postene i en intervalløype: retningen trekanten i ringen
@@ -434,11 +439,14 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
    * strekket som begynner på posten, som gir en.
    */
   const dragretninger = (postId: string): number[] => {
-    const fra = valg.strekk?.fra ?? 0
-    const plasser = (visning?.dragstarter.get(postId) ?? [])
-      .map((i) => i - fra)
-      .filter((i) => i >= 0 && i < poster.length - 1)
-    return trekantretninger(poster, plasser, legs, posisjon)
+    const mot = (alleVar ?? visning)?.dragstarter.get(postId) ?? []
+    return trekantretninger(
+      poster,
+      postId,
+      valg.strekk ? mot.filter((id) => poster[0]?.id === postId && poster[1]?.id === id) : mot,
+      legs,
+      posisjon,
+    )
   }
   const lagredeStrekk = legOppslag(event.legs ?? [], løype?.id)
   // Oversikten over alle gaflingene: strekk som går gjennom andre poster
@@ -454,6 +462,9 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
   const greiner = alleVar && løype ? greinfarger(løype) : null
   const greinnummer = (plass: number | undefined, ellers: number, øverstLag = false) =>
     plass === undefined ? ellers : kuttnummer(GREINFARGER[plass]!.cmyk, øverstLag)
+  const hovedstrekk: { fromId: string; toId: string }[] =
+    alleVar?.strekkPar ??
+    parIVisningen(poster, hopp).map(([fra, til]) => ({ fromId: fra.id, toId: til.id }))
   // Klype-O: ekstrapostene og de stiplede strekkene til dem. På et
   // karthusk-ark står bare strekket det gjelder.
   const klyper = valg.strekk
@@ -461,7 +472,7 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
     : klypevisning(
         løype,
         event.controls,
-        alleVar?.strekkPar ?? parIRekken(poster.map((c) => c.id)),
+        hovedstrekk,
       )
   const postfarge = (id: string, ellers = FARGE_LILLA, øverstLag = false) =>
     greinnummer(greiner?.poster.get(id), ellers, øverstLag)
@@ -483,8 +494,7 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
   const innPerPost = new Map<string, Punkt>()
   if (løype && !erPoeng && !alleVar) {
     const rekke = ekstraMål ? [...postene, ekstraMål] : postene
-    rekke.slice(1).forEach((til, i) => {
-      const fra = rekke[i]!
+    parIVisningen(rekke, hopp).forEach(([fra, til]) => {
       if (innPerPost.has(til.id)) return
       const knekk = legs.get(legNøkkel(fra.id, til.id))?.bends ?? []
       innPerPost.set(til.id, knekk[knekk.length - 1] ?? posisjon(fra))
@@ -637,7 +647,7 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
       ? alleVar.strekkPar
           .map(({ fromId, toId }) => [perPostId.get(fromId), perPostId.get(toId)] as const)
           .filter((p): p is readonly [Control, Control] => Boolean(p[0] && p[1]))
-      : poster.slice(1).map((til, i) => [poster[i]!, til] as const)
+      : parIVisningen(poster, hopp)
     // Strekkene til ekstrapostene kommer sist, så det er de som kuttes der de
     // krysser løypa.
     const strekkPar = [
@@ -781,9 +791,7 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
           legs,
           (kind) => strekkuttKartMm(kind, paatrykk),
           posisjon,
-          klyper
-            ? [...(alleVar?.strekkPar ?? parIRekken(poster.map((c) => c.id))), ...klyper.par]
-            : alleVar?.strekkPar,
+          klyper || hopp?.size ? [...hovedstrekk, ...(klyper?.par ?? [])] : alleVar?.strekkPar,
         )
       : null
   const allePoster = [
@@ -859,15 +867,7 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
   for (const symbol of valg.bareLayout ? [] : (event.symboler ?? [])) {
     if (!løype && !visesUtenLøype(symbol)) continue
     if (løype && symbol.løyper && !symbol.løyper.includes(løype.id)) continue
-    if (
-      løype &&
-      valg.del !== undefined &&
-      valg.del !== null &&
-      symbol.deler?.[løype.id]?.length &&
-      !symbol.deler[løype.id]!.includes(valg.del)
-    ) {
-      continue
-    }
+    if (løype && !delErMed(symbol.deler?.[løype.id], valg.del)) continue
     if (symbol.art === 'kutt') {
       // Kuttet stopper ved ringene, som strekkene, og har sin egen farge.
       const punkter = kuttlinje(symbol.punkter, poster, posisjon, (c) => strekkuttKartMm(c.kind, paatrykk))
@@ -964,12 +964,11 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
     )
   }
   if (maske?.slag === 'blinde' && løype && !erPoeng) {
-    const baner = poster.slice(1).map((til, i) => {
-      const fra = poster[i]!
+    const baner = parIVisningen(poster, hopp).map(([fra, til]) => {
       const leg = legs.get(legNøkkel(fra.id, til.id))
       return [posisjon(fra), ...(leg?.bends ?? []), posisjon(til)]
     })
-    const nøkler = poster.slice(1).map((til, i) => strekknøkkel(poster[i]!.id, til.id))
+    const nøkler = parIVisningen(poster, hopp).map(([fra, til]) => strekknøkkel(fra.id, til.id))
     fyllHvitt(blindebelter(maske, baner, paatrykk.kartmålestokk, nøkler))
   }
   if (maske?.slag === 'form') {
@@ -977,8 +976,7 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
     // utenfor en form med innhakk, gjør formen større.
     const punkter = medMål.filter((c) => c.kind !== 'crossing-point' && c.kind !== 'map-issue').map(posisjon)
     if (løype && !erPoeng) {
-      poster.slice(1).forEach((til, i) => {
-        const fra = poster[i]!
+      parIVisningen(poster, hopp).forEach(([fra, til]) => {
         const leg = legs.get(legNøkkel(fra.id, til.id))
         const bane = [posisjon(fra), ...(leg?.bends ?? []), posisjon(til)]
         bane.slice(1).forEach((b, k) => {

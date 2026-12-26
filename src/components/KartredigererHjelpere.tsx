@@ -1,3 +1,5 @@
+import type { Kortkobling } from './Omradekort'
+import type { Verktoy } from './VerktoyMeny'
 import type { FeatureCollection } from 'geojson'
 import type { LucideIcon } from 'lucide-react'
 import {
@@ -56,10 +58,12 @@ export interface Props {
   hode: ReactNode
   fot?: ReactNode
   /**
-   * Knappen først i verktøyraden, som åpner det som hører til området:
-   * kartversjonene, kalibreringen, beskjæringen og kartopplysningene.
+   * Kortet over fanen på en telefon (components/Omradekort.tsx). Der har
+   * redigereren ingen verktøyrad: det som sto i den, står i kortet.
    */
-  meny?: ReactNode
+  kort?: Kortkobling
+  /** Radene i kartmenyen, som på en telefon står i kortet. */
+  menyrader?: Verktoy[]
   /**
    * En dialog ligger over redigereren, eller den står skjult bak et annet
    * område. Da skal ikke hurtigtastene her gjøre noe med kartet.
@@ -522,7 +526,11 @@ export const Symbolvelger = memo(function Symbolvelger({
   onVelg: (s: Kartsymbol) => void
 }) {
   const [søk, setSøk] = useState('')
-  const [visning, setVisning] = useState(lestSymbolvisning)
+  // På en telefon er det ingen peker å holde over ikonet for å se navnet, så
+  // der står navnene til noe annet er valgt.
+  const [visning, setVisning] = useState<'ikoner' | 'liste'>(() =>
+    !bredSkjerm && lesStreng(SYMBOLVISNING) === null ? 'liste' : lestSymbolvisning(),
+  )
   const [pekSymbol, setPekSymbol] = useState<Kartsymbol | null>(null)
   const byttVisning = (v: 'ikoner' | 'liste') => {
     setVisning(v)

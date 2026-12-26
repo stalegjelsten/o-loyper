@@ -27,6 +27,12 @@ using Toybox.Time;
 // nærmeste posten som ikke er tatt, til «Vis vei», kartet og stempling for
 // hånd; når alle er tatt, målet.
 //
+// I en vanlig løype kan løperen velge det samme underveis («Fri rekkefølge» i
+// løpemenyen, `fri`): da stemples postene som i en poengløype, men uten poeng
+// og makstid. Er postene tatt i en annen rekkefølge enn løypa har, eller
+// mangler noen, får ikke resultatet noen plass (`iRekkefolge`, og
+// `resultatstatus` i src/lib/klokkelop.ts).
+//
 // Løpet lever ved siden av koblingen til et arrangement (Modell) og tar over
 // skjermen så lenge det varer. Alt lagres, så et løp overlever at appen
 // lukkes og åpnes igjen.
@@ -66,6 +72,14 @@ module Lop {
     var hjelpApen as Lang.Boolean = false;
     // Posten klokka venter på.
     var neste as Lang.Number = 0;
+    // Løperen tar postene i den rekkefølgen hen vil, i en vanlig løype.
+    var fri as Lang.Boolean = false;
+    // Hjelpen er brukt siden forrige stempling, når rekkefølgen er fri: da
+    // vites det først ved stemplingen hvilket strekk den gjaldt.
+    var hjelpBrukt as Lang.Boolean = false;
+    // Koden til posten som sist ble stemplet, til løperen har forlatt den:
+    // står den flere ganger i løypa, skal ikke alle gangene stemples i ett.
+    var staarVed as Lang.Array or Null = null;
     // Poengene til hver post i `poster` i en poengløype, eller `null` i en
     // vanlig løype. Makstida (sekunder), trekket per påbegynte minutt over,
     // og minuttene over før resultatet ikke teller (-1: ingen grense).
@@ -228,6 +242,10 @@ module Lop {
         forlotMaal = (fm instanceof Lang.Boolean) ? fm : false;
         var ne = d["ne"];
         neste = (ne instanceof Lang.Number) ? ne : 0;
+        var fr = d["fr"];
+        fri = (fr instanceof Lang.Boolean) ? fr : false;
+        var hb = d["hb"];
+        hjelpBrukt = (hb instanceof Lang.Boolean) ? hb : false;
         var pg = d["pg"];
         poeng = (pg instanceof Lang.Array) ? (pg as Lang.Array<Lang.Number>) : null;
         var pr = d["pr"];
@@ -282,6 +300,8 @@ module Lop {
             d.put("h", hjelp as Application.Storage.ValueType);
             d.put("ht", hjelpTillatt);
             d.put("ne", neste);
+            d.put("fr", fri);
+            d.put("hb", hjelpBrukt);
             if (poeng != null) {
                 d.put("pg", poeng as Application.Storage.ValueType);
                 var pr = [ makstid, trekk, grense ] as Lang.Array<Lang.Number>;
@@ -305,7 +325,13 @@ module Lop {
             if (nv.length() > 0) {
                 d.put("nv", nv);
             }
-            Application.Storage.setValue("lop", d);
+            try {
+                Application.Storage.setValue("lop", d);
+            } catch (e) {
+                // Fullt: løpet går foran kartet (Kartlager.mc).
+                slippKart();
+                Application.Storage.setValue("lop", d);
+            }
         } catch (e) {
             // Lagringen er full: løpet lever i minnet til appen lukkes.
         }
@@ -392,6 +418,7 @@ module Lop {
         tider = [] as Lang.Array<Lang.Number>;
         manuelle = [] as Lang.Array<Lang.Number>;
         hjelp = [] as Lang.Array<Lang.Number>;
+        nullstillFri();
         neste = 0;
         ferdig = false;
         plass = null;
@@ -484,6 +511,7 @@ module Lop {
         }
         manuelle = [] as Lang.Array<Lang.Number>;
         hjelp = [] as Lang.Array<Lang.Number>;
+        nullstillFri();
         // Sikrer at aktiviteten går når løpet starter, med en ny runde så
         // oppvarmingen står for seg i Garmin Connect.
         Opptak.startMed("O-løp");
@@ -617,8 +645,8 @@ module Lop {
         if (p.size() == 0) {
             return false;
         }
-        if (erPoeng()) {
-            if (sjekkPoeng(p)) {
+        if (friRekke()) {
+            if (sjekkFritt(p)) {
                 return true;
             }
         } else if (neste >= 0 && neste < p.size()) {
@@ -633,7 +661,7 @@ module Lop {
         // stemplet og du har vært et stykke unna, så oppvarming gjennom start
         // og mål ikke avslutter løpet.
         var mi = p.size() - 1;
-        if ((mi > neste || erPoeng()) && "m".equals(p[mi][ART] as Lang.String)) {
+        if ((mi > neste || friRekke()) && "m".equals(p[mi][ART] as Lang.String)) {
             var dm = avstand(p[mi]);
             if (dm != null) {
                 var unna = radius * 2 > 50 ? radius * 2 : 50;
@@ -657,15 +685,113 @@ module Lop {
         return poeng != null;
     }
 
-    // I en poengløype: stempler en post som ikke er tatt, når du er
+    // Om postene kan tas i hvilken som helst rekkefølge.
+    function friRekke() as Lang.Boolean {
+        return fri || erPoeng();
+    }
+
+    function nullstillFri() as Void {
+        fri = false;
+        hjelpBrukt = false;
+        staarVed = null;
+    }
+
+    // Bytter mellom fri rekkefølge og rekkefølgen i løypa, midt i løpet.
+    // Tilbake i rekkefølgen venter klokka på den første posten som mangler
+    // etter den som sist ble stemplet, ellers på den siste i løypa (målet).
+    function settFri(paa as Lang.Boolean) as Void {
+        var p = poster;
+        if (p == null || !iGang() || erPoeng() || paa == fri) {
+            return;
+        }
+        fri = paa;
+        klarTil = 0;
+        if (paa) {
+            // Hjelp som alt er merket på strekket klokka ventet, hører til
+            // posten som faktisk blir den neste.
+            if (hjelp.remove(neste)) {
+                hjelpBrukt = true;
+            }
+            staarVed = sistPost;
+        } else {
+            var sist = -1;
+            for (var i = 0; i < tider.size(); i++) {
+                if (tider[i] >= 0 && (sist < 0 || tider[i] >= tider[sist])) {
+                    sist = i;
+                }
+            }
+            neste = etter(sist);
+            if (neste >= p.size()) {
+                neste = etter(-1);
+            }
+            if (hjelpBrukt) {
+                hjelpBrukt = false;
+                hjelp.add(neste);
+            }
+        }
+        lagre();
+    }
+
+    // Den første posten etter `i` som ikke er stemplet, eller antallet.
+    function etter(i as Lang.Number) as Lang.Number {
+        i++;
+        while (i < tider.size() && tider[i] >= 0) {
+            i++;
+        }
+        return i;
+    }
+
+    // Hvor mange poster (uten målet) som er tatt, og hvor mange det er.
+    function antallTatt() as Lang.Array<Lang.Number> {
+        var p = poster;
+        var tatt = 0;
+        var av = 0;
+        for (var i = 0; p != null && i < p.size(); i++) {
+            if (!"m".equals(p[i][ART] as Lang.String)) {
+                av++;
+                if (tider[i] >= 0) {
+                    tatt++;
+                }
+            }
+        }
+        return [ tatt, av ] as Lang.Array<Lang.Number>;
+    }
+
+    // Om postene som er stemplet, ble tatt i rekkefølgen løypa har.
+    function iRekkefolge() as Lang.Boolean {
+        var sist = 0;
+        for (var i = 0; i < tider.size(); i++) {
+            if (tider[i] >= 0) {
+                if (tider[i] < sist) {
+                    return false;
+                }
+                sist = tider[i];
+            }
+        }
+        return true;
+    }
+
+    // Med fri rekkefølge: stempler en post som ikke er tatt, når du er
     // innenfor (målet stemples i `sjekk`, som i en vanlig løype). `neste`
     // blir den nærmeste posten som er igjen, eller målet når alle er tatt.
-    function sjekkPoeng(p as Lang.Array<Lang.Array>) as Lang.Boolean {
+    function sjekkFritt(p as Lang.Array<Lang.Array>) as Lang.Boolean {
         var mi = p.size() - 1;
         var best = mi;
         var bestD = -1.0d;
+        var ved = staarVed;
+        if (ved != null) {
+            var dv = avstand(ved);
+            if (dv != null && dv > radius) {
+                staarVed = null;
+                ved = null;
+            }
+        }
         for (var i = 0; i <= mi; i++) {
             if (tider[i] >= 0 || "m".equals(p[i][ART] as Lang.String)) {
+                continue;
+            }
+            if (ved != null && (ved[KODE] as Lang.String).equals(p[i][KODE] as Lang.String)) {
+                // Den samme posten står flere ganger i løypa.
                 continue;
             }
             var d = avstand(p[i]);
@@ -793,11 +919,19 @@ module Lop {
         sistPost = p[neste];
         sistManuell = manuell;
         sistVisTil = System.getTimer() + VIS_MANUELL_MS;
-        // I en poengløype velges neste ustemplede post med en gang (også uten
+        staarVed = sistPost;
+        // Med fri rekkefølge velges neste ustemplede post med en gang (også uten
         // GPS), så løperen ikke blir stående fast på samme post ved manuell stempling.
         var poengLop = erPoeng();
-        if (!poengLop) {
-            neste++;
+        var friLop = friRekke();
+        if (friLop && (hjelpBrukt || hjelpApen)) {
+            if (hjelp.indexOf(neste) < 0) {
+                hjelp.add(neste);
+            }
+            hjelpBrukt = false;
+        }
+        if (!friLop) {
+            neste = etter(neste);
             // Står hjelpen fortsatt åpen, er det neste strekket også hjulpet.
             if (hjelpApen && neste < p.size() && hjelp.indexOf(neste) < 0) {
                 hjelp.add(neste);
@@ -814,7 +948,7 @@ module Lop {
         }
         Opptak.runde();
         var ps = poengLop ? poengstatus() : null;
-        if (poengLop ? (maal || antallMangler() == 0) : neste >= p.size()) {
+        if (friLop ? (maal || antallMangler() == 0) : neste >= p.size()) {
             ferdig = true;
             Modell.visBeskjed((maal ? "I mål " : "Ferdig ") + (ps != null ? ps[2] + " p" : tidTekst(t)));
             dirrMaal();
@@ -875,7 +1009,7 @@ module Lop {
         if (p == null || !iGang()) {
             return;
         }
-        neste++;
+        neste = etter(neste);
         if (neste >= p.size()) {
             ferdig = true;
         }
@@ -910,6 +1044,13 @@ module Lop {
     // som stemples mens den står åpen. Før start merkes ingenting.
     function hjelpVises(apen as Lang.Boolean) as Void {
         hjelpApen = apen;
+        if (friRekke()) {
+            if (apen && iGang() && !hjelpBrukt) {
+                hjelpBrukt = true;
+                lagre();
+            }
+            return;
+        }
         if (apen && iGang() && hjelp.indexOf(neste) < 0) {
             hjelp.add(neste);
             endret();
@@ -1126,6 +1267,8 @@ module Lop {
         hjelp = [] as Lang.Array<Lang.Number>;
         hjelpTillatt = true;
         hjelpApen = false;
+        nullstillFri();
+        glemKart();
         neste = 0;
         poeng = null;
         makstid = 0;

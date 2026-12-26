@@ -1,5 +1,7 @@
-import { ArkHank } from './Ark'
+import { useEffect } from 'react'
 import type { LucideIcon } from 'lucide-react'
+import { ArkHank } from './Ark'
+import type { Kortflis } from './Omradekort'
 /**
  * Radene med verktøy: i områdene i appen, og i menyen bak tittelen.
  *
@@ -23,6 +25,8 @@ export interface Verktoy {
   id: string
   /** Hva raden heter i menyen. */
   navn: string
+  /** Kortere navn på flisa på en telefon, der det trengs. */
+  kort?: string
   /** Ikonet foran navnet: det man skal kjenne raden igjen på uten å lese. */
   ikon: LucideIcon
   /**
@@ -37,8 +41,24 @@ export interface Verktoy {
   hjelp: string
   /** Gult merke: noe her trenger et blikk. */
   varsel?: boolean
+  /** Raden kan ikke brukes nå, som «Lagre» når ingenting er endret. */
+  av?: boolean
   ariaLabel: string
   onClick: () => void
+}
+
+/** Radene som fliser, slik kortet over fanen på en telefon viser dem. */
+export function somFliser(verktoy: Verktoy[]): Kortflis[] {
+  return verktoy.map((v) => ({
+    id: v.id,
+    navn: v.kort ?? v.navn,
+    ikon: v.ikon,
+    merkelapp: v.merkelapp,
+    hjelp: v.hjelp,
+    varsel: v.varsel,
+    av: v.av,
+    onClick: v.onClick,
+  }))
 }
 
 /**
@@ -61,6 +81,7 @@ export function Verktoyliste({
           <button
             role={onValgt ? 'menuitem' : undefined}
             aria-label={v.ariaLabel}
+            disabled={v.av}
             onClick={() => {
               onValgt?.()
               v.onClick()
@@ -95,6 +116,18 @@ export function VerktoyMeny({
   verktoy: Verktoy[]
   onClose: () => void
 }) {
+  // Escape lukker menyen, som de andre dialogene.
+  useEffect(() => {
+    const tast = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopPropagation()
+      onClose()
+    }
+    window.addEventListener('keydown', tast, true)
+    return () => window.removeEventListener('keydown', tast, true)
+  }, [onClose])
+
   return (
     <div className="overlegg" onClick={onClose}>
       <div

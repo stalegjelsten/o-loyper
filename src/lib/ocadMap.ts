@@ -5,6 +5,7 @@ import type { Kartindeks } from './kartgjenkjenning'
 import type { Feature } from 'geojson'
 import type { Kartobjekt, Kartutkast } from './kartobjekt'
 import type { Strekmål } from './minstemal'
+import { vedArbeiderfeil } from './nyversjon'
 
 import type { Nordlinjegitter } from './nordlinjer'
 
@@ -226,6 +227,7 @@ export function åpneKartredigering(
       })
     }
     worker.onerror = (ev) => {
+      vedArbeiderfeil(ev)
       const feil = new Error(ev.message || 'Klarte ikke å lese kartfila.')
       stoppAlle(feil)
       worker.terminate()
@@ -267,6 +269,7 @@ export function loadOcadMap(
       else reject(new Error(ev.data.error))
     }
     worker.onerror = (ev) => {
+      vedArbeiderfeil(ev)
       worker.terminate()
       reject(new Error(ev.message || 'Klarte ikke å lese kartfila.'))
     }

@@ -203,6 +203,8 @@ class KlokkeApp extends Application.AppBase {
         if (synk != null) {
             (synk as Synk).tikk();
         }
+        // Kartet til klokkeløpet, når en flis feilet eller telefonen kom tilbake.
+        fyllKart();
     }
 
     (:typecheck(disableBackgroundCheck))

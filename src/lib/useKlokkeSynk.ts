@@ -21,7 +21,10 @@ export function useKlokkeSynk(valg: {
   /** Delingsnøkkelen, når arrangementet er delt. */
   delingskode: string | undefined
   eventId: string | undefined
-  /** Om en klokke er koblet herfra (`StoredEvent.klokke`). */
+  /**
+   * Om en klokke er koblet herfra (`StoredEvent.klokke`), eller et klokkeløp
+   * trenger kartet (`StoredEvent.klokkeløpskart`).
+   */
   koblet: boolean
   georef: Georef | null
   alleControls: Control[]

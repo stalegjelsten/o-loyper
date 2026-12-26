@@ -534,12 +534,14 @@ export function klokkelopruter(k: Rutekontekst) {
     const innlogget = !somPublikum && erInnlogget(req)
     let side: string
     if (kode === null) {
-      // Arkivet over alle løpene i klubben, for den som er logget inn.
+      // Arkivet: alle løpene i klubben for den som er logget inn, ellers de åpne.
       side = løpsarkiv(
         klokkeløp
           .alle()
           // Et løp som ikke er offentlig, står bare i arkivet for innloggede.
-          .filter((l) => innlogget || erOffentlig(l))
+          // Et offentlig løp står der først når kartet og sporene er åpne:
+          // koden i lenka gir postene til hvem som helst med en klokke.
+          .filter((l) => innlogget || (erOffentlig(l) && klokkeløp.kanSes(l)))
           .map((l) => ({
               kode: l.kode,
               tittel: l.tittel,

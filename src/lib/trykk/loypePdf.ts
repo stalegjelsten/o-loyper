@@ -8,11 +8,11 @@
 import type { Paatrykk } from '../kartnorm'
 import { allePostIderILøype, harGafling, variantLøype } from '../gafling'
 import { ekstraposterI } from '../klypeo'
-import { delNavn, delvisning, utskriftForDel } from '../loypedeler'
+import { delNavn, delvisning, dragnavn, utskriftForDel } from '../loypedeler'
 import { lesOcadFil } from '../ocadLes'
 import { GAMMEL_OMAP_FEIL, lesOmapFil, omapFormat, type OmapKart } from '../omapLes'
 import { rasterformat } from '../rasterkart'
-import type { Control, EventData, Kartobjekt, Punkt, Rasterplassering } from '../types'
+import type { Control, EventData, Kartobjekt, Punkt, Rasterplassering, Delvalg } from '../types'
 import type { Lilla } from './loypeTegner'
 import { tegnLøype, tilBytes } from './loypeTegner'
 import { lesPng, type PngPiksler } from './png'
@@ -49,8 +49,8 @@ export interface LøypePdfValg {
   løypeId: string | null
   /** Variantkode for en gaflet løype (f.eks. «AB»), eller `null`/utelatt for alle varianter. */
   variant?: string | null
-  /** Del av en flerdelt løype (0 = Del 1), eller `null`/utelatt for hele løypa. */
-  del?: number | null
+  /** Del av en flerdelt løype (0 = Del 1), eller dragene som er med på arket. `null`/utelatt er hele løypa. */
+  del?: Delvalg | null
   /** Med felles ark: løypa står alene på et ark med sin egen størrelse (`Utskriftsvalg.egetArk`). */
   egetArk?: boolean
   /**
@@ -428,7 +428,9 @@ export async function løypetegning(
   const løypeTittel =
     baseNavn && visning?.delInfo && visning.antallDeler > 1
       ? delNavn(baseNavn, visning.delInfo.del, visning.antallDeler, visning.delInfo.drag)
-      : baseNavn
+      : baseNavn && visning?.dragvalg
+        ? `${baseNavn} – ${dragnavn(visning.dragvalg.map((d) => d.del))}`
+        : baseNavn
   const side: Sideoppsett = {
     bredde: papir.bredde,
     høyde: papir.høyde,

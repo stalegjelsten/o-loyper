@@ -8,6 +8,7 @@
  * flere spalter så den aldri klippes av nederst.
  */
 import { beskrivelsesark, type Beskrivelsesark } from '../beskrivelsesark'
+import { variantLøype } from '../gafling'
 import { delNavn, løypedeler } from '../loypedeler'
 import type { Beskrivelsesmodus, Course, EventData } from '../types'
 import { FLYTT, LINJE } from './bane'
@@ -140,7 +141,7 @@ export function beregnBeskrivelsesSider(
       oppføring.kopier === 'fyll' ? perSide : Math.max(0, Math.floor(oppføring.kopier))
     if (kopier === 0) continue
 
-    const deler = løype ? løypedeler(event, løype) : []
+    const deler = løype ? løypedeler(event, variantLøype(event, løype, oppføring.variant)) : []
     const antallDeler = deler.length || 1
     const baseNavn = løype && oppføring.variant ? `${løype.name} ${oppføring.variant}` : løype?.name
     const navn = !baseNavn

@@ -346,7 +346,7 @@ export function usePostlag(
         skjermretning(map, pos, v, mapData.crs) + papirnord(mapData.crs) - map.getBearing()
       // Start- og stopp-post i en intervalløype: en trekant for hvert drag ut.
       const dragretninger = (
-        erEkstra ? [] : trekantretninger(controls, dragstarter?.get(control.id) ?? [], legs, positionOf)
+        erEkstra ? [] : trekantretninger(controls, control.id, dragstarter?.get(control.id) ?? [], legs, positionOf)
       ).map(påSkjermen)
       const skjulSymbol =
         (!erEkstra && samletStart.has(control.id)) ||
@@ -567,7 +567,7 @@ export function usePostlag(
         } else if (control.kind !== 'crossing-point' && control.kind !== 'map-issue') {
           const r = radiusKartMm(control.kind, paatrykk)
           ring(pos, r, ringklipp.get(control.id) ?? control.ringklipp)
-          for (const v of trekantretninger(controls, dragstarter?.get(control.id) ?? [], legs, positionOf)) {
+          for (const v of trekantretninger(controls, control.id, dragstarter?.get(control.id) ?? [], legs, positionOf)) {
             trekant(pos, r - kartMm(norm.strek * 0.6, paatrykk), v)
           }
         }

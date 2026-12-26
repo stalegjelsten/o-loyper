@@ -27,3 +27,10 @@ export function settKildedata(
   map.triggerRepaint()
   return true
 }
+
+/** Viser eller skjuler lag med en gang, uten å vente på at dataene er regnet om. */
+export function visLag(map: MapLibreMap, lag: readonly string[], synlig: boolean): void {
+  for (const id of lag) {
+    if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', synlig ? 'visible' : 'none')
+  }
+}

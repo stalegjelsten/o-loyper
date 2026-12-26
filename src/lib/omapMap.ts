@@ -1,3 +1,4 @@
+import { vedArbeiderfeil } from './nyversjon'
 import type { ClipBox, OcadMapResult } from './ocadMap'
 import type { OmapWorkerRequest } from './omapMap.worker'
 
@@ -25,6 +26,7 @@ export function loadOmapMap(
       else reject(new Error(ev.data.error))
     }
     worker.onerror = (ev) => {
+      vedArbeiderfeil(ev)
       worker.terminate()
       reject(new Error(ev.message || 'Klarte ikke å lese kartfila.'))
     }

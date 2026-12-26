@@ -4,6 +4,7 @@ import {
   effektivNummereringsstil,
   erPoengløype,
   førsteNummer,
+  nummerIListe,
   poengsum,
   postEtikettPåKart,
 } from './etikett'
@@ -62,6 +63,13 @@ describe('nummereringsstiler (label-kind) og første postnummer', () => {
     expect(postEtikettPåKart(post, { ...base, nummereringsstil: 'kode-poeng' }, [3])).toBe('31(20)')
     expect(postEtikettPåKart(post, { ...base, nummereringsstil: 'poeng' }, [3])).toBe('20')
     expect(postEtikettPåKart(post, null)).toBe('31')
+  })
+
+  it('viser høyst to numre på en rad i postlista, ellers fra og til', () => {
+    expect(nummerIListe(undefined)).toBe('')
+    expect(nummerIListe([6])).toBe('6')
+    expect(nummerIListe([6, 7])).toBe('6/7')
+    expect(nummerIListe([3, 5, 7])).toBe('3–7')
   })
 
   it('starter postnummerering på egendefinert first-control-ordinal i kart og beskrivelse', () => {

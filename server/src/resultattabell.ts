@@ -76,7 +76,7 @@ export function klasseseksjon(gruppe: Resultatgruppe, g: number, kanSes: boolean
       ? ''
       : `<dl class="fliser">
       <div><dt>Løpere</dt><dd>${tabell.length}<small>${iMål} i mål${ute ? ` · ${ute} ute` : ''}${
-        tabell.length - iMål - ute ? ` · ${tabell.length - iMål - ute} mangler post` : ''
+        tabell.length - iMål - ute ? ` · ${tabell.length - iMål - ute} uten plass` : ''
       }</small></dd></div>
       ${
         vinner && vinner.tid !== null
@@ -236,7 +236,9 @@ function plassmerke(s: Sammenlignet): string {
     ? '<span class="plass ute" title="Er ute i løypa">ute</span>'
     : s.poeng
       ? `<span class="plass mp" title="${s.poeng.forSent ? 'For sent i mål' : 'Ikke i mål'}">${s.poeng.forSent ? 'sent' : 'ut'}</span>`
-      : '<span class="plass mp" title="Mangler en eller flere poster">mp</span>'
+      : s.resultat.tider.some((t) => t === null)
+        ? '<span class="plass mp" title="Mangler en eller flere poster">mp</span>'
+        : '<span class="plass mp" title="Postene er tatt i en annen rekkefølge enn løypa har">fri</span>'
 }
 
 /**

@@ -45,8 +45,9 @@ const dag = (ms: number) =>
 
 /**
  * Løpsarkivet, `/lop`: alle løpene klubben har hatt med klokka, det nyeste
- * først, med et søk. Åpent for alle, som resultatene; den som ikke er logget
- * inn, får en lenke til innloggingen for å laste opp spor.
+ * først, med et søk. Sida er åpen, men den som ikke er logget inn, får bare de
+ * offentlige løpene der kartet og sporene er åpne (`kanSes`, silt i
+ * `ruter/klokkelop.ts`): lenka har koden, og koden gir postene på klokka.
  */
 export function løpsarkiv(løp: Arkivløp[], innlogget = false): string {
   const kodeskjema = `<form id="skjema" class="kode">
@@ -85,13 +86,15 @@ export function løpsarkiv(løp: Arkivløp[], innlogget = false): string {
   return ramme(
     'Løpene i klubben',
     `<h1>Løpene i klubben</h1>
-    <p>Alle løpene som er laget med klokka. Velg et løp for å se resultatene og strekktidene, spille av sporene
+    <p>Løpene som er laget med klokka. Velg et løp for å se resultatene og strekktidene, spille av sporene
     eller laste opp et spor. Har du en kode fra klokka, kan du også taste den her.</p>
     ${kodeskjema}
-    ${innlogget ? '' : '<p><a href="/?til=%2Flop">Logg inn</a> for å laste opp spor.</p>'}
+    ${innlogget ? '' : '<p><a href="/?til=%2Flop">Logg inn</a> for å laste opp spor og se alle løpene. Uten innlogging står et løp her først når kartet og sporene er åpne.</p>'}
     ${
       løp.length === 0
-        ? '<section><p>Ingen løp ennå. Et løp lages under «Løp med klokka» i menyen bak tittelen i appen.</p></section>'
+        ? innlogget
+          ? '<section><p>Ingen løp ennå. Et løp lages under «Løp med klokka» i menyen bak tittelen i appen.</p></section>'
+          : '<section><p>Ingen åpne løp nå.</p></section>'
         : `<input id="sok" type="search" class="sok" placeholder="Søk etter løp, løype eller dato" aria-label="Søk" />
     ${lister}
     <p id="ingen" hidden>Ingen løp passer søket.</p>

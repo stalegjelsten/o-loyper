@@ -11,8 +11,8 @@ import { kartinfoBlokk, kartinfoMakroer, kartinfoFot, kartmålLinje, type Kartin
 import { målestokkTekst } from './kartnorm'
 import { LAYOUTFARGER } from './kartsymboler'
 import { kuttlengdeTekst } from './kutting'
-import { løypedeler } from './loypedeler'
-import type { Boks, Course, EventData, Kartobjekt, KartobjektArt, Punkt } from './types'
+import { delErMed, dragnavn, løypedeler, valgteDrag } from './loypedeler'
+import type { Boks, Course, EventData, Kartobjekt, KartobjektArt, Punkt, Delvalg } from './types'
 export type { Boks }
 
 /** Fargene som ligger klare i paletten. Navnet er det brukeren ser. */
@@ -75,16 +75,12 @@ export const ALLE_POSTER = '0'
 export function iVisningen(
   løyper: string[] | undefined,
   løypeId: string | null,
-  del?: number | null,
+  del?: Delvalg | null,
   deler?: Record<string, number[]>,
 ): boolean {
   if (!løyper || løyper.length === 0) return true
   if (!løyper.includes(løypeId ?? ALLE_POSTER)) return false
-  if (løypeId !== null && del !== undefined && del !== null) {
-    const forLøypa = deler?.[løypeId]
-    if (forLøypa && forLøypa.length > 0) return forLøypa.includes(del)
-  }
-  return true
+  return løypeId === null || delErMed(deler?.[løypeId], del)
 }
 
 /**
@@ -95,7 +91,7 @@ export function iVisningen(
  */
 export function objekterIVisningen<
   T extends { art: KartobjektArt; løyper?: string[]; deler?: Record<string, number[]> },
->(objekter: readonly T[] | undefined, løypeId: string | null, del?: number | null): T[] {
+>(objekter: readonly T[] | undefined, løypeId: string | null, del?: Delvalg | null): T[] {
   const synlige = (objekter ?? []).filter((o) => iVisningen(o.løyper, løypeId, del, o.deler))
   const overalt = (o: T) => !o.løyper || o.løyper.length === 0
   const egenBeskrivelse = synlige.some((o) => o.art === 'beskrivelse' && !overalt(o))
@@ -118,7 +114,7 @@ export function iKartvinduet<
     løyper?: string[]
     deler?: Record<string, number[]>
   },
->(objekter: readonly T[] | undefined, løypeId: string | null, del?: number | null): T[] {
+>(objekter: readonly T[] | undefined, løypeId: string | null, del?: Delvalg | null): T[] {
   const vises = objekterIVisningen(objekter, løypeId, del)
   const påKartet = kartfaste(vises, løypeId)
   return vises.filter((o) => o.art === 'beskrivelse' || påKartet.has(o.id))
@@ -774,7 +770,7 @@ export function erstattTekstmakroer(
     event: EventData
     løype: Course | null
     utskriftsmålestokk: number
-    del?: number | null
+    del?: Delvalg | null
     antallDeler?: number
     variant?: string | null
     /** Opplysningene om bakgrunnskartet, se lib/kartinfo.ts. */
@@ -788,13 +784,21 @@ export function erstattTekstmakroer(
   const { event, løype, utskriftsmålestokk, del, antallDeler, variant, kartinfo, løpsdato } = kontekst
   // Et drag i en intervalløype som skrives ut for seg, har sin egen lengde.
   const delen =
-    løype && del !== undefined && del !== null && antallDeler && antallDeler > 1
+    løype && typeof del === 'number' && antallDeler && antallDeler > 1
       ? løypedeler(event, løype)[del]
       : undefined
-  const delTekst =
-    del !== undefined && del !== null && antallDeler && antallDeler > 1
+  // Noen av dragene på samme ark: «Drag 1–2 av 4», og lengden på dem til sammen.
+  const drag = løype ? valgteDrag(event, løype, del) : null
+  const delTekst = drag
+    ? `${dragnavn(drag.map((d) => d.del))} av ${drag[0]!.antall}`
+    : typeof del === 'number' && antallDeler && antallDeler > 1
       ? `${delen?.drag ? 'Drag' : 'Del'} ${del + 1} av ${antallDeler}`
       : ''
+  const lengdeM = drag
+    ? drag.reduce((sum, d) => sum + d.lengdeM, 0)
+    : delen?.drag
+      ? delen.lengdeM
+      : (løype?.lengthM ?? 0)
   const km = (m: number) => (m / 1000).toFixed(1).replace('.', ',')
   const verdier: Record<string, string> = {
     EventTitle: event.title,
@@ -803,7 +807,7 @@ export function erstattTekstmakroer(
     Variation: variant ?? '',
     CoursePart: delTekst,
     PrintScale: målestokkTekst(utskriftsmålestokk),
-    CourseLength: løype ? km(delen?.drag ? delen.lengdeM : løype.lengthM) : '',
+    CourseLength: løype ? km(lengdeM) : '',
     CourseClimb: løype?.climbM ? String(Math.round(løype.climbM)) : '',
     ClassList: løype?.klasser?.join(', ') ?? løype?.undertittel ?? '',
     ...kartinfoMakroer(kartinfo),

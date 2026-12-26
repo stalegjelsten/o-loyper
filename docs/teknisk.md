@@ -38,7 +38,8 @@ hvilken som helst statisk vert. Tre ting må stemme:
   service worker, og appen mister både kartposisjon og offline-støtte.
 - **`index.html` for ukjente adresser.** Appen har ingen ruter i dag, men
   service workeren serverer app-skallet fra cache, og verten bør gjøre det
-  samme.
+  samme. Unntaket er `assets/`: en fil som ikke finnes der, er fra en eldre
+  versjon og skal gi 404, ikke `index.html`.
 - **Ingen cache på `index.html`.** Filnavnene til skript og stilark får ny hash
   ved hver bygging. Ligger `index.html` lenge i en mellomtjener, kan den peke på
   filer som ikke finnes lenger, og appen blir blank uten feilmelding.
@@ -48,6 +49,22 @@ Inneholder adressen `ø`, `æ` eller `å`, blir den punycode i DNS og
 sertifikater (`løyper.klubb.no` er `xn--lyper-vua.klubb.no`); nettleseren
 viser den lesbare formen. Lenker som skrives av for hånd, bør derfor helst
 kopieres framfor å tastes.
+
+### Ny versjon på enhetene
+
+Service workeren serverer appen fra lageret på enheten, så en ny versjon tas i
+bruk ved at sida lastes på nytt. Det skjer før appen åpner noe
+(`klarTilStart` i `src/lib/oppdatering.ts`): etterpå ville kartet blitt lest to
+ganger, og en iPhone spør om posisjonen for hver sidelasting. Oppslaget får
+høyst 1,5 sekunder og nedlastingen 8; uten svar starter appen med det den har.
+En versjon som blir ferdig senere, venter til neste oppstart, eller til appen
+hentes fram etter minst ti minutter i bakgrunnen.
+
+En app som står åpen, laster seg på nytt når en annen fane tar i bruk den nye
+versjonen. Får den ikke det med seg, som når telefonen sov, mangler filene den
+ber om. Da ser `lib/nyversjon.ts` etter en ny versjon og laster appen på nytt,
+én gang per versjon. Uten dekning, eller når versjonen er den samme, vises
+feilen som før.
 
 ## Ikonet
 
@@ -714,8 +731,14 @@ Begrensninger:
   `layout-interval` på `<course-control>` til start- og stopp-posten:
   `exchange`, `text` eller `none`, etter hva postbeskrivelsen viser der.
   Leddet har ikke `map-exchange`, så Purple Pen viser én hel løype, uten
-  trekanten i ringen. I en OCAD-løypefil finnes de ikke, så løypene gjøres om
+  trekanten i ringen. I en gaflet løype står attributtet på hvert av leddene
+  posten har, ett per grein der en gafling går fra den. I en OCAD-løypefil finnes de ikke, så løypene gjøres om
   til Purple Pen-format.
+- **Løypetypen** (`Course.løypetype`, `lib/loypetype.ts`) sier bare hvilke
+  valg løypeleggeren viser, og står i `layout-course-type` på `<course>`
+  (`forked`, `intervals`, `clothespins`, `czech-relay`), med
+  `layout-map-exchanges="true"` når løypa skal ha kartbytte. En OCAD-løypefil
+  har ikke plass til dem; der leses typen av det løypa har i seg.
 - **Ekstrapostene i klype-O** (`lib/klypeo.ts`) har ikke noe
   `<course-control>` og står i attributtet `layout-clothespins` på `<course>`:
   Purple Pen viser posten, men ikke strekkene til den. I en OCAD-løypefil
@@ -1773,6 +1796,9 @@ som er ansvarlig og hvor man spør (`PERSONVERN_ANSVARLIG`,
 Et nytt klokkeløp er **privat**: resultatene og sporene ses bare av dem som er
 logget inn, til verten gjør løpet offentlig (`lesNyttløp` i
 `lib/klokkelop.ts`; løp fra før valget fantes, beholder det de hadde).
+Et offentlig løp står i løpsarkivet (`/lop`) uten innlogging først når kartet
+og sporene er åpne (`kanSes`): lenka har koden, og den som har koden, kan
+hente postene som en klokke (`/api/klokke/koble`).
 Klokka får vite det (`o` i oversikten) og sier «Del med klubben» i stedet
 for «Offentlig».
 

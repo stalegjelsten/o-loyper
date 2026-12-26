@@ -7,9 +7,10 @@ import { bildetype } from '../lib/svgVektor'
 import { merkeMedÅr } from '../lib/godkjenningsmerke'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { spredKnotter, type Knott } from '../lib/knottspredning'
+import { dekketAvLinjene, luftRundt } from '../lib/helskjerm'
 import { useMellomrom } from '../lib/skjerm'
 import { kobleMidtknappPan } from './editorHooks'
-import { settKildedata } from './kartkilde'
+import { settKildedata, visLag } from './kartkilde'
 import {
   glemPosisjonsmarkører,
   ingenPosisjonsmarkører,
@@ -369,7 +370,7 @@ export interface MapViewProps {
   /** Post-id som tegnes som kartbytte-start (trekant inni postring) i denne delen. */
   kartbytteStartId?: string | null
   /** Start- og stopp-postene i en intervalløype, med plassene i `controls` et drag begynner på (`Delvisning`). */
-  dragstarter?: ReadonlyMap<string, number[]>
+  dragstarter?: ReadonlyMap<string, string[]>
   /** Ekstra målpost som vises i en tidligere del uten strekk inn til den. */
   ekstraMål?: Control | null
   /** Ekstrapostene i en klype-O-løype og strekkene til dem, se lib/klypeo.ts. */
@@ -604,6 +605,13 @@ export interface MapViewProps {
    */
   fokusZoom?: number
   /**
+   * Kartet står i ro når posten som velges, alt er synlig, og flyttes bare til
+   * poster utenfor kartflata eller bak panelet. Løypeleggeren har den på: der
+   * velges hver post som settes ut, og kartet flyttet seg ellers under musa
+   * mellom hver.
+   */
+  valgtIRo?: boolean
+  /**
    * Om målestokken nederst til venstre vises. Brukeren slår den av og på, og
    * valget huskes på enheten. Se lib/maling.ts for hvorfor den ikke er
    * MapLibres egen.
@@ -721,6 +729,7 @@ export const MapView = memo(function MapView({
   valgtePoster,
   panelHøyde = 0,
   fokusZoom,
+  valgtIRo = false,
   kropp = null,
   kroppDempet = false,
   visHele = false,
@@ -974,7 +983,10 @@ export const MapView = memo(function MapView({
               bounds: kroppRef.current
                 ? kroppBounds(kroppRef.current, mapData.crs)
                 : mapData.bounds,
-              fitBoundsOptions: { padding: 24, bearing: papirnord(mapData.crs) },
+              fitBoundsOptions: {
+                padding: luftRundt(containerRef.current),
+                bearing: papirnord(mapData.crs),
+              },
             }),
         maxZoom: 22,
         // Orienteringskart leses alltid rettvinklet og slik de er tegnet, med
@@ -1416,7 +1428,11 @@ export const MapView = memo(function MapView({
   useEffect(() => {
     const map = mapRef.current
     if (!map || !visHele) return
-    map.fitBounds(mapData.bounds, { padding: 24, duration: 450, bearing: map.getBearing() })
+    map.fitBounds(mapData.bounds, {
+      padding: luftRundt(map.getContainer()),
+      duration: 450,
+      bearing: map.getBearing(),
+    })
   }, [visHele, mapData])
 
   // --- Et område som skal fram, som strekket i avspillingen ---
@@ -1424,7 +1440,7 @@ export const MapView = memo(function MapView({
     const map = mapRef.current
     if (!map || !fokus || fokus.punkter.length === 0) return
     const beholder = map.getContainer()
-    const dekket = dekketAvAvspillingen()
+    const dekket = dekketAvKartet(map.getContainer())
     // Luft rundt, og ikke mer dekket enn at det er kart igjen å se.
     const kant = Math.min(48, Math.round(beholder.clientHeight / 10))
     const bredde = Math.max(80, beholder.clientWidth - 2 * kant - dekket.høyre)
@@ -1755,6 +1771,7 @@ export const MapView = memo(function MapView({
         type: 'FeatureCollection',
         features: nordlinjer,
       })
+      visLag(map, ['objekt-flater', 'objekt-linjer', 'objekt-nordlinjer'], objekter.length > 0)
       return a && b && c
     }
     if (apply()) return
@@ -1777,6 +1794,10 @@ export const MapView = memo(function MapView({
         type: 'FeatureCollection',
         features: linjer,
       })
+      // Dataene regnes om i en arbeider, og det kan ta et halvt sekund. På en
+      // telefon flyttes kartet fra Løyper til Poster, og da skal det som bare
+      // hører til Løyper, bort med en gang.
+      visLag(map, ['skisse-flater', 'skisse-linjer'], skisse.length > 0)
       return a && b
     }
     if (apply()) return
@@ -2025,6 +2046,7 @@ export const MapView = memo(function MapView({
     if (!control) return
 
     const p = positionOf(control)
+    if (valgtIRo && synesIKartet(map, mmToSynth(p.x, p.y, mapData.crs))) return
     map.easeTo({
       center: mmToSynth(p.x, p.y, mapData.crs),
       offset: fokusZoom ? [0, 0] : panelForskyvning(map.getContainer()),
@@ -2645,8 +2667,14 @@ export const MapView = memo(function MapView({
           role="menu"
           style={{
             // Holdes inne i kartet når det trykkes nær kanten.
+            // Kartet kan gå bak linjene på en telefon; menyen står i ruta mellom dem.
             left: Math.max(4, Math.min(kartmeny.left, (containerRef.current?.clientWidth ?? Infinity) - 230)),
-            top: Math.max(4, Math.min(kartmeny.top, (containerRef.current?.clientHeight ?? Infinity) - 110)),
+            top: (() => {
+              const kart = containerRef.current
+              if (!kart) return kartmeny.top
+              const { topp, bunn } = dekketAvLinjene(kart)
+              return Math.max(4, Math.min(kartmeny.top - topp, kart.clientHeight - topp - bunn - 110))
+            })(),
           }}
           onContextMenu={(e) => e.preventDefault()}
         >
@@ -2744,34 +2772,67 @@ export const MapView = memo(function MapView({
 })
 
 /**
- * Hvor mye kartet må forskyves for at valgt post skal havne midt i det
- * panelet ikke dekker.
+ * Hvor mye av kartet som er dekket, målt fra hver kant: av linjene på en
+ * telefon, og av panelet for det som er valgt.
  *
  * Panelet er et bunnpanel på en telefon og et sidekort på en større skjerm.
  * Framfor å få det fortalt, måler vi hvor det ligger: dekker det nesten hele
  * bredden, er det et bunnpanel, ellers ligger det langs en side.
  */
-function panelForskyvning(container: HTMLElement): [number, number] {
+function dekketAvPanelet(container: HTMLElement) {
+  // På en telefon går kartet bak linjene øverst og nederst.
+  const dekket = { ...dekketAvLinjene(container), venstre: 0, høyre: 0 }
   const panel = document.querySelector('.panel')
-  if (!panel) return [0, 0]
+  if (!panel) return dekket
 
   const kart = container.getBoundingClientRect()
   const p = panel.getBoundingClientRect()
-  if (kart.width === 0 || kart.height === 0) return [0, 0]
+  if (kart.width === 0 || kart.height === 0) return { topp: 0, bunn: 0, venstre: 0, høyre: 0 }
   // Panelet i sidespalta ligger ved siden av kartet og dekker ingenting av det.
-  if (p.left >= kart.right || p.right <= kart.left) return [0, 0]
+  if (p.left >= kart.right || p.right <= kart.left) return dekket
 
   if (p.width > kart.width * 0.8) {
     // Bunnpanel: løft posten opp over det, men aldri mer enn at det er kart
     // igjen å se den i.
-    const skjult = Math.min(p.height, kart.height * 0.7)
-    return [0, -skjult / 2]
+    return { ...dekket, bunn: Math.min(Math.max(p.height, kart.bottom - p.top), kart.height * 0.7) }
   }
 
   // Sidekort: skyv posten mot den siden panelet ikke er på.
   const skjult = Math.min(p.width, kart.width * 0.7)
-  const påHøyre = p.left - kart.left > kart.width / 2
-  return [påHøyre ? -skjult / 2 : skjult / 2, 0]
+  return p.left - kart.left > kart.width / 2 ? { ...dekket, høyre: skjult } : { ...dekket, venstre: skjult }
+}
+
+/** Hvor mye kartet må forskyves for at valgt post skal havne midt i det som ikke er dekket. */
+function panelForskyvning(container: HTMLElement): [number, number] {
+  const { topp, bunn, venstre, høyre } = dekketAvPanelet(container)
+  return [(venstre - høyre) / 2, (topp - bunn) / 2]
+}
+
+/** Plassen en post skal ha til kanten for å regnes som synlig, i piksler: ringen og nummeret. */
+const SYNLIG_LUFT = 48
+
+/** Om stedet synes i kartet nå, med litt luft til kantene og til det som dekker kartet. */
+function synesIKartet(map: MapLibreMap, sted: [number, number]): boolean {
+  const container = map.getContainer()
+  const { topp, bunn, venstre, høyre } = dekketAvPanelet(container)
+  const p = map.project(sted)
+  return (
+    p.x >= venstre + SYNLIG_LUFT &&
+    p.x <= container.clientWidth - høyre - SYNLIG_LUFT &&
+    p.y >= topp + SYNLIG_LUFT &&
+    p.y <= container.clientHeight - bunn - SYNLIG_LUFT
+  )
+}
+
+/** Det avspillingen og linjene på en telefon dekker av kartet, målt fra kanten av kartet. */
+function dekketAvKartet(container: HTMLElement) {
+  const linjer = dekketAvLinjene(container)
+  const avspilling = dekketAvAvspillingen()
+  return {
+    topp: avspilling.topp + linjer.topp,
+    bunn: avspilling.bunn + linjer.bunn,
+    høyre: avspilling.høyre,
+  }
 }
 
 const INGEN_SYMBOLER: Kartsymbol[] = []

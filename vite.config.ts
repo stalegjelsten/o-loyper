@@ -46,11 +46,11 @@ export default defineConfig({
     // kontekst. På en LAN-adresse betyr det HTTPS, også når man bare tester.
     basicSsl(),
     VitePWA({
-      // En ny versjon tar over med en gang og laster sida på nytt (sammen med
-      // `skipWaiting` under), uten å spørre: se UpdatePrompt.tsx.
-      registerType: 'autoUpdate',
-      // Vi registrerer selv i main.tsx, så en feilet registrering (typisk med
-      // selvsignert sertifikat under testing) ikke blir en ubehandlet feil.
+      // Appen sier selv når en ny versjon skal ta over (`skipWaiting` under), så
+      // den ikke laster sida på nytt midt i arbeidet: se src/lib/oppdatering.ts.
+      registerType: 'prompt',
+      // Vi registrerer selv i UpdatePrompt.tsx, så en feilet registrering (typisk
+      // med selvsignert sertifikat under testing) ikke blir en ubehandlet feil.
       injectRegister: null,
       workbox: {
         // Kartdata kan bli store; hev grensa så app-shellet caches i sin helhet.
@@ -61,7 +61,8 @@ export default defineConfig({
         // lenger, og appen blir helt blank uten feilmelding — en felle som er
         // særlig vond på mobil, der cachen er vanskelig å tømme manuelt.
         cleanupOutdatedCaches: true,
-        skipWaiting: true,
+        // Uten den venter en ny service worker til appen sender `SKIP_WAITING`.
+        skipWaiting: false,
         clientsClaim: true,
         // Ukjente adresser skal ikke besvares fra cache med app-skallet. Det
         // gjelder også sidene serveren lager selv (resultatsida til et

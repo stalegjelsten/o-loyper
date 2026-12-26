@@ -2,13 +2,6 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
-// `UpdatePrompt` henter service worker-registreringen fra `virtual:pwa-register`,
-// et modul Vite-pluginen lager under bygging. Det finnes ikke under testing, og
-// har ingenting med importskjermen å gjøre.
-vi.mock('./UpdatePrompt', () => ({
-  seEtterOppdatering: vi.fn().mockResolvedValue(false),
-}))
-
 // Løypefila leses av `readCourseFile`, som drar med seg hele OCAD-parseren.
 // Importskjermen skal bare vise fram det parseren fant, så her mates den rett.
 vi.mock('../lib/courseFile', () => ({ readCourseFile: vi.fn() }))

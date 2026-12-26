@@ -11,8 +11,8 @@ import { vindusark, type Kartoppsett } from '../kartoppsett'
 import { boks as boksRundt, hvittUtenfor, kartfaste, nøkkelhull, objekterIVisningen } from '../layoutverktoy'
 import { allePostIderILøype, harGafling, variantLøype } from '../gafling'
 import { ekstraposterI } from '../klypeo'
-import { delNavn, delvisning, løypedeler, utskriftForDel } from '../loypedeler'
-import type { Boks, Course, EventData, Kartobjekt, Utskrift } from '../types'
+import { delErMed, delNavn, delvisning, dragnavn, løypedeler, utskriftForDel, valgteDrag } from '../loypedeler'
+import type { Boks, Course, EventData, Kartobjekt, Utskrift, Delvalg } from '../types'
 export type { Boks }
 import { midtlinje } from '../korridor'
 import type { Kartfilter } from './kartfilter'
@@ -32,8 +32,8 @@ export interface Utskriftsvalg {
   løypeId: string | null
   /** Variantkode for en gaflet løype (f.eks. «AB»), eller `null`/utelatt. */
   variant?: string | null
-  /** Del av en flerdelt løype (0 = Del 1), eller `null`/utelatt for hele løypa. */
-  del?: number | null
+  /** Del av en flerdelt løype (0 = Del 1), eller dragene som er med på arket. `null`/utelatt er hele løypa. */
+  del?: Delvalg | null
   målestokk: number
   papir: Papirvalg
   lilla: Lilla
@@ -305,7 +305,7 @@ function løypa(event: EventData, løypeId: string | null): Course | null {
 }
 
 /** Utskriftsoppsettet løypefila har for løypa (eller delen), eller for alle postene. */
-function fraFil(event: EventData, løypeId: string | null, del?: number | null) {
+function fraFil(event: EventData, løypeId: string | null, del?: Delvalg | null) {
   return utskriftForDel(event, løypeId, del)
 }
 
@@ -313,7 +313,7 @@ function fraFil(event: EventData, løypeId: string | null, del?: number | null) 
 export function papirvalg(
   event: EventData,
   løypeId: string | null,
-  del?: number | null,
+  del?: Delvalg | null,
 ): Papirvalg[] {
   const faste: Papirvalg[] = ['a4-liggende', 'a4-stående', 'a3-liggende', 'a3-stående', 'utsnitt']
   return fraFil(event, løypeId, del)?.område ? ['fil', ...faste] : faste
@@ -327,7 +327,7 @@ export function standardvalg(
   event: EventData,
   løypeId: string | null,
   paatrykk: Paatrykk,
-  del?: number | null,
+  del?: Delvalg | null,
 ): Utskriftsvalg {
   const fil = fraFil(event, løypeId, del)
   const målestokk = fil?.målestokk ?? paatrykk.utskriftsmålestokk
@@ -353,7 +353,7 @@ export function standardvalg(
 export function omPåtrykket(
   event: EventData,
   løypeId: string | null,
-  del?: number | null,
+  del?: Delvalg | null,
   variant?: string | null,
 ): Boks | null {
   return samlet([omLøypa(event, løypeId, del, variant), omLayouten(event, løypeId, del)])
@@ -369,7 +369,7 @@ export function omPåtrykket(
 export function standardArkmidt(
   event: EventData,
   løypeId: string | null,
-  del?: number | null,
+  del?: Delvalg | null,
   variant?: string | null,
 ): { x: number; y: number } | null {
   const fast = event.objekter?.some((o) => o.arkmidt)
@@ -389,7 +389,7 @@ export function standardArkmidt(
 export function omLøypa(
   event: EventData,
   løypeId: string | null,
-  del?: number | null,
+  del?: Delvalg | null,
   variant?: string | null,
 ): Boks | null {
   const punkter = løypepunkter(event, løypeId, del, variant)
@@ -400,7 +400,7 @@ export function omLøypa(
 export function løypepunkter(
   event: EventData,
   løypeId: string | null,
-  del?: number | null,
+  del?: Delvalg | null,
   variant?: string | null,
 ): { x: number; y: number }[] {
   const løype = løypa(event, løypeId)
@@ -420,10 +420,7 @@ export function løypepunkter(
   const gjelderSymbol = (løyper?: string[], deler?: Record<string, number[]>) => {
     if (!løype) return true
     if (løyper && !løyper.includes(løype.id)) return false
-    if (del !== undefined && del !== null && deler?.[løype.id]?.length) {
-      return deler[løype.id]!.includes(del)
-    }
-    return true
+    return delErMed(deler?.[løype.id], del)
   }
 
   const punkter: { x: number; y: number }[] = []
@@ -455,7 +452,7 @@ export function løypepunkter(
 export function omLayouten(
   event: EventData,
   løypeId: string | null,
-  del?: number | null,
+  del?: Delvalg | null,
   utenHvitt = false,
 ): Boks | null {
   const punkter: { x: number; y: number }[] = []
@@ -481,7 +478,7 @@ export function omLayouten(
  * utenfor et område. Med flere slike felt er det bare der hullene overlapper
  * at kartet synes. `null` uten slike felt.
  */
-export function kartvinduet(event: EventData, løypeId: string | null, del?: number | null): Boks | null {
+export function kartvinduet(event: EventData, løypeId: string | null, del?: Delvalg | null): Boks | null {
   let ut: Boks | null = null
   for (const o of objekterIVisningen(event.objekter, løypeId, del)) {
     const hull = o.art === 'whiteout' ? nøkkelhull(o.punkter)?.indre : undefined
@@ -741,7 +738,7 @@ function utenFellesSymboler(event: EventData, valg: Utskriftsvalg): EventData {
     (s) =>
       s.løyper?.includes(id) &&
       (event.courses.length === 1 || s.løyper.length < event.courses.length) &&
-      (valg.del == null || s.deler?.[id]?.includes(valg.del)),
+      (valg.del == null || (Boolean(s.deler?.[id]?.length) && delErMed(s.deler?.[id], valg.del))),
   )
   return { ...event, symboler: egne }
 }
@@ -761,7 +758,10 @@ function stårBedreMidtPåLøypa(
 ): boolean {
   if (!valg.felt || !kjerne) return false
   const l = løypa(event, valg.løypeId)
-  if (l && valg.del != null && !l.delUtskrift?.[valg.del] && løypedeler(event, l)[valg.del]?.drag) return true
+  if (l && Array.isArray(valg.del)) return Boolean(valgteDrag(event, variantLøype(event, l, valg.variant), valg.del))
+  if (l && typeof valg.del === 'number' && !l.delUtskrift?.[valg.del]) {
+    if (løypedeler(event, variantLøype(event, l, valg.variant))[valg.del]?.drag) return true
+  }
   const kant = skriverkant(forstørrelse)
   const iRuta = (midt: { x: number; y: number }) => innenfor(kjerne, arkutsnitt(midt, valg.felt!, forstørrelse), kant)
   return !iRuta(midten(område)) && iRuta(midten(kjerne))
@@ -834,7 +834,7 @@ function papirFor(
   til: string | null,
   fraPapir: Papirvalg,
   størrelse: { bredde: number; høyde: number },
-  del?: number | null,
+  del?: Delvalg | null,
 ): Papirvalg {
   const mulige = papirvalg(event, til, del)
   if (fraPapir !== 'fil' && mulige.includes(fraPapir)) return fraPapir
@@ -980,7 +980,7 @@ export function gjeldendeArkplass(
   løypeId: string | null,
   paatrykk: Paatrykk,
   valg?: Utskriftsvalg,
-  del?: number | null,
+  del?: Delvalg | null,
 ): Arkplass | null {
   if (!omPåtrykket(event, løypeId, del) && !fraFil(event, løypeId, del)?.område) return null
   const v =
@@ -999,7 +999,7 @@ function gjeldendeValg(
   løypeId: string | null,
   paatrykk: Paatrykk,
   valg?: Utskriftsvalg,
-  del?: number | null,
+  del?: Delvalg | null,
 ): Utskriftsvalg {
   return valg && papirvalg(event, løypeId, del).includes(valg.papir)
     ? valg
@@ -1018,7 +1018,7 @@ export function arkMedMidt(
   paatrykk: Paatrykk,
   midt: { x: number; y: number },
   valg?: Utskriftsvalg,
-  del?: number | null,
+  del?: Delvalg | null,
 ): { utskrift: Utskrift; dx: number; dy: number } | null {
   if (!omPåtrykket(event, løypeId, del) && !fraFil(event, løypeId, del)?.område) return null
   const v = gjeldendeValg(event, løypeId, paatrykk, valg, del)
@@ -1048,7 +1048,7 @@ export function midtPåLøypa(
   løypeId: string | null,
   paatrykk: Paatrykk,
   valg?: Utskriftsvalg,
-  del?: number | null,
+  del?: Delvalg | null,
 ): { x: number; y: number } | null {
   const løypa = omLøypa(event, løypeId, del)
   if (!løypa) return null
@@ -1100,7 +1100,7 @@ export function gjeldendeArk(
   paatrykk: Paatrykk,
   /** Valgene fra utskriften, når de er endret der. */
   valg?: Utskriftsvalg,
-  del?: number | null,
+  del?: Delvalg | null,
 ): Boks | null {
   if (!omPåtrykket(event, løypeId, del) && !fraFil(event, løypeId, del)?.område) return null
   const v =
@@ -1120,7 +1120,7 @@ export function gjeldendeArkramme(
   løypeId: string | null,
   paatrykk: Paatrykk,
   valg?: Utskriftsvalg,
-  del?: number | null,
+  del?: Delvalg | null,
 ): { ark: Boks; tilKartMm: number } | null {
   if (!omPåtrykket(event, løypeId, del) && !fraFil(event, løypeId, del)?.område) return null
   const v =
@@ -1165,11 +1165,13 @@ export function pdfFilnavn(tittel: string, event: EventData, valg: Utskriftsvalg
   const løype = løypa(event, valg.løypeId)
   const base =
     løype && harGafling(løype) ? `${løype.name} ${valg.variant || 'alle gaflinger'}` : løype?.name
-  const deler = løype ? løypedeler(event, løype) : []
+  const deler = løype ? løypedeler(event, variantLøype(event, løype, valg.variant)) : []
   const antall = deler.length || 1
   const løypeNavn = !base
     ? 'Alle poster'
-    : valg.del !== undefined && valg.del !== null && antall > 1
+    : Array.isArray(valg.del)
+      ? `${base} – ${dragnavn(valg.del)}`
+    : typeof valg.del === 'number' && antall > 1
       ? delNavn(base, valg.del, antall, deler[0]?.drag)
       : base
   const navn = `${tittel} ${løypeNavn} 1-${valg.målestokk}`
