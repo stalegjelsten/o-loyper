@@ -23,6 +23,9 @@ export default defineConfig({
     // for den i jsdom. Uten den er testene like på alle Node-versjoner, også CI.
     execArgv: ['--no-experimental-webstorage'],
     globals: true,
+    // Dekningsmålingen gjør regnetunge tester rundt ti ganger tregere, og på CI er
+    // maskinen treg i tillegg. En test som henger, stopper fortsatt.
+    testTimeout: 20_000,
     setupFiles: ['./src/test/setup.ts'],
     // Serveren testes i samme kjøring. Den er ren Node og setter sitt eget
     // miljø per fil der den trenger disk og database.
