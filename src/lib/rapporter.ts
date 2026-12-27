@@ -13,6 +13,7 @@ import { erPoengløype, førsteNummer, poengForPost } from './etikett'
 import { allePostIderILøype, alleVarianter, harGafling } from './gafling'
 import { filnorm, normForMålestokk, normmål, postringYtreMm } from './kartnorm'
 import { legNøkkel, legOppslag, strekklengdeMm } from './legs'
+import { strekkmål } from './strekkmal'
 import { løypedeler } from './loypedeler'
 import { beskrivPost } from './merking'
 import type { Control, Course, EventData, Kartsymbol, Leg, Punkt } from './types'
@@ -1064,7 +1065,7 @@ export function løypeoversikt(event: EventData): LøypeoversiktRapport {
   let totaltPostbesøk = 0
 
   const rader: LøypeoversiktRad[] = event.courses.map((løype) => {
-    const legs = legOppslag(event.legs ?? [], løype.id)
+    const mål = strekkmål(event, løype)
     const gafling = harGafling(løype)
     const varianter = gafling ? alleVarianter(event, løype) : []
     const sekvenser =
@@ -1089,7 +1090,7 @@ export function løypeoversikt(event: EventData): LøypeoversiktRapport {
           const til = byId.get(seq[i]!)
           if (!fra || !til || fra.id === til.id) continue
           if (fra.kind === 'map-issue' || til.kind === 'map-issue') continue
-          strekkLengder.push(strekkLengdeMeter(fra, til, legs.get(legNøkkel(fra.id, til.id)), mPerMm))
+          strekkLengder.push(mål(fra, til) * mPerMm)
         }
       }
     }

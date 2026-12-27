@@ -1,0 +1,253 @@
+/* Løperlista: hvem som løper hvilken gafling (Loperliste.tsx). */
+.løperliste-dialog {
+  max-width: min(56rem, 100%);
+}
+
+.løperliste {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-3);
+}
+
+.løperliste > *,
+.løperinnliming > * {
+  margin: 0;
+}
+
+.løperliste .knapperad {
+  flex-wrap: wrap;
+}
+
+/* Mellomrommet settes av rekka, ikke av knappene selv. */
+.løperliste > .knapperad:not(:last-child),
+.løperinnliming > .knapperad:not(:last-child) {
+  margin: 0;
+}
+
+.løperliste + .knapperad {
+  margin-top: var(--rom-4);
+}
+
+.løperliste-nye {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rom-2);
+}
+
+.ny-løper {
+  display: flex;
+  flex: 1 1 22rem;
+  flex-wrap: wrap;
+  gap: var(--rom-2);
+}
+
+.ny-løper .navn {
+  flex: 3 1 9rem;
+  width: auto;
+  min-width: 0;
+}
+
+.ny-løper .lag {
+  flex: 2 1 7rem;
+  width: auto;
+  min-width: 0;
+}
+
+.ny-løper .nr,
+.ny-løper .etappe {
+  flex: 0 0 5.5rem;
+  width: 5.5rem;
+}
+
+/* Det som limes inn, med hva kolonnene er lest som over. */
+.løperinnliming {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-2);
+  padding: var(--rom-3);
+  border: 1px solid var(--kant);
+  border-radius: 10px;
+}
+
+.løperinnliming textarea {
+  white-space: pre;
+  overflow-x: auto;
+}
+
+.løperliste-rull {
+  overflow-x: auto;
+}
+
+.innlimt {
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.innlimt th {
+  padding: 0 var(--rom-1) var(--rom-1) 0;
+}
+
+.innlimt select {
+  min-width: 8.5rem;
+}
+
+.innlimt td {
+  padding: var(--rom-1) var(--rom-3);
+  border-bottom: 1px solid var(--kant);
+  white-space: nowrap;
+}
+
+.innlimt td.utelatt {
+  color: var(--tekst-svak);
+  text-decoration: line-through;
+}
+
+/* Hvor mange som har hver gafling. En brikke som er slått av, deles ikke ut. */
+.gaflingsantall {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-2);
+}
+
+.gaflingsantall label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rom-2);
+}
+
+.gaflingsantall label input {
+  width: 5.5rem;
+}
+
+.gaflingsbrikke {
+  min-width: 0;
+  min-height: var(--knapp-lav);
+  padding: var(--rom-1) var(--rom-3);
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
+.gaflingsbrikke[aria-pressed='false'] {
+  border-style: dashed;
+  background: none;
+  color: var(--tekst-svak);
+}
+
+.løpermerknader {
+  padding: 0;
+  list-style: none;
+  font-size: 0.9rem;
+}
+
+.løpermerknader li {
+  padding: var(--rom-0) 0;
+  border: 0;
+}
+
+/* Lista ruller for seg, med overskriftene stående, og så lav at resten av
+   dialogen får plass uten at den også må rulles. */
+.løpertabell-rull {
+  max-height: max(14rem, calc(88dvh - 26rem));
+  overflow-y: auto;
+  border: 1px solid var(--kant);
+  border-radius: 10px;
+}
+
+.løpertabell {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.løpertabell th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--rom-2);
+  background: var(--bg-2);
+  font-size: 0.82rem;
+  text-align: left;
+}
+
+.løpertabell td {
+  padding: 0;
+  border-top: 1px solid var(--kant);
+}
+
+.løpertabell :is(input, select) {
+  min-height: 2.4rem;
+  padding: var(--rom-1) var(--rom-2);
+  border-color: transparent;
+  border-radius: 0;
+  background: none;
+}
+
+.løpertabell :is(input, select):hover {
+  border-color: var(--kant);
+}
+
+.løpertabell tr.merket {
+  background: color-mix(in srgb, var(--gul) 14%, transparent);
+}
+
+.løpertabell .nr,
+.løpertabell .etappe {
+  width: 5rem;
+}
+
+/* Hele koden skal synes, også når den er på sju bokstaver, med pila ved siden av. */
+.løpertabell .gafling {
+  width: max(7rem, calc(3rem + var(--kodelengde, 1) * 0.82rem));
+}
+
+.løpertabell .bort {
+  width: 2.75rem;
+}
+
+.løpertabell .bort button {
+  min-height: 2.4rem;
+  border: 0;
+  background: none;
+  color: var(--tekst-svak);
+}
+
+.løperliste-flere[open] > :not(summary) {
+  margin-top: var(--rom-3);
+}
+
+.løperliste-linje {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-2);
+}
+
+.løperliste-linje input {
+  width: 5rem;
+}
+
+@media (max-width: 899px) {
+  .løpertabell.med-lag .nr,
+  .løpertabell.med-lag .etappe {
+    width: 4rem;
+  }
+
+  /* Bredere enn skjermen med lag og etappe: da rulles det, framfor at navnet kuttes. */
+  .løpertabell.med-lag {
+    min-width: 34rem;
+  }
+
+  /* Gaflingen er det lista er til for, og synes uansett hvor langt det er rullet. */
+  .løpertabell.med-lag .gafling {
+    position: sticky;
+    right: 0;
+    width: max(5.5rem, calc(2.6rem + var(--kodelengde, 1) * 0.82rem));
+    background: var(--bg);
+    box-shadow: -1px 0 var(--kant);
+  }
+
+  .løpertabell.med-lag th.gafling {
+    z-index: 2;
+    background: var(--bg-2);
+  }
+}

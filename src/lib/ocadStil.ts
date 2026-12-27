@@ -1,6 +1,8 @@
 import type { LayerSpecification, StyleSpecification } from 'maplibre-gl'
 import { LAZY_RASTER_TERSKEL } from './kartdeler'
+import { KARTPLASS } from './karttegnelag'
 import type { OcadMapResult } from './ocadMap'
+import { erBareUtkast } from './utkastlag'
 
 /**
  * Tekstlagene krever en glyph-tjeneste over nett, og appen skal virke uten
@@ -28,7 +30,7 @@ export function kartgrunnlag(mapData: OcadMapResult): {
 } {
   // Når kartet er delt i ruter (`deler`), starter kilden tom og fylles ut
   // utsnittsstyrt av `kobleKartdeler` — da lastes bare de synlige rutene.
-  const dataUrl = mapData.deler ? null : URL.createObjectURL(mapData.data)
+  const dataUrl = mapData.deler || mapData.geometri ? null : URL.createObjectURL(mapData.data)
   const bilder = mapData.bilder ?? []
   const lazyRaster = bilder.length > LAZY_RASTER_TERSKEL
   const bildeUrler = lazyRaster ? [] : bilder.map((b) => URL.createObjectURL(b.blob))
@@ -66,9 +68,14 @@ export function kartgrunnlag(mapData: OcadMapResult): {
   }
   layers.push(
     ...mapData.style
-      .filter((layer) => !needsGlyphs(layer))
+      .filter((layer) => !needsGlyphs(layer) && !erBareUtkast(layer))
       .map((layer) => ({ ...layer, source: 'kart' }) as LayerSpecification),
   )
+  // Den raske tegneren har sitt eget lag, som ikke kan stå i en stil. Den får
+  // en plass her, og `kobleKartdeler` legger laget der når stilen er lest.
+  if (mapData.geometri) {
+    layers.push({ id: KARTPLASS, type: 'background', layout: { visibility: 'none' } })
+  }
   return {
     sources,
     layers,

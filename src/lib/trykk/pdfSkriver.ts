@@ -82,6 +82,10 @@ export async function skrivPdfSider(sider: Pdfside[], tittel: string): Promise<U
  * siden av hverandre — to løyper på et A4, eller begge delene ved et kartbytte.
  * Hver tegneliste klippes til sitt eget utsnitt, så feltene går ikke inn i
  * hverandre.
+ *
+ * Det som er likt på flere sider, står i fila én gang: hvert fargelag er en
+ * innholdsstrøm for seg, og sidene viser til den. Ett kart til hver løper ble
+ * ellers like mange kopier av kartet som det er løpere.
  */
 export async function skrivPdfArk(sider: Pdfark[], tittel: string): Promise<Uint8Array> {
   if (sider.length === 0 || sider.some((a) => a.felt.length === 0)) {
@@ -99,24 +103,73 @@ export async function skrivPdfArk(sider: Pdfark[], tittel: string): Promise<Uint
   const sidenumre: number[] = []
   const bildeObjektNr = new Map<Uint8Array, number>()
   const pakkJobber: Promise<void>[] = []
+  const flereSider = sider.length > 1
+  const lagminne: Lagminne = new Map()
+  /** Strømmene som alt står i fila, på innholdet. Bare med flere sider. */
+  const skrevet = new Map<string, number>()
+  const skrevetBiter = new Map<readonly string[], number>()
+  /** Nummeret til en strøm: den som finnes, eller en ny. */
+  const strømnummer = (biter: readonly string[], ordbok: string, nytt: () => number): number => {
+    const legg = (nr: number) => {
+      const bytes = tekstbytes(biter)
+      pakkJobber.push(pakk(bytes).then((pakket) => sett(nr, strøm(ordbok, pakket))))
+      return nr
+    }
+    if (!flereSider) return legg(nytt())
+    let nr = skrevetBiter.get(biter)
+    if (nr === undefined) {
+      const nøkkel = `${ordbok}|${biter.join('')}`
+      nr = skrevet.get(nøkkel)
+      if (nr === undefined) {
+        nr = legg(nytt())
+        skrevet.set(nøkkel, nr)
+      }
+      skrevetBiter.set(biter, nr)
+    }
+    return nr
+  }
 
   for (const [i, side] of sider.entries()) {
     // Feltene deler arkets navnerom for grupper og bilder.
-    const deler: { side: string[]; grupper: { innhold: string[]; u: Sideoppsett['utsnitt'] }[]; bilder: Bilde[] } = {
-      side: [],
-      grupper: [],
-      bilder: [],
-    }
+    const deler: {
+      segmenter: (readonly string[])[]
+      grupper: { innhold: string[]; u: Sideoppsett['utsnitt'] }[]
+      bilder: Bilde[]
+    } = { segmenter: [], grupper: [], bilder: [] }
+    // Dekningene arket trenger, hver med sin grafikktilstand.
+    const dekninger = [
+      ...new Set(side.felt.flatMap((f) => f.farger.flatMap((c) => (delvis(c) ? [dekningsnavn(c.dekning!)] : [])))),
+    ]
     for (const f of side.felt) {
-      const d = sidedeler(f.liste, f.farger, f.side, { gruppe: deler.grupper.length, bilder: deler.bilder })
-      for (const bit of d.side) deler.side.push(bit)
+      const d = sidesegmenter(
+        f.liste,
+        f.farger,
+        f.side,
+        { gruppe: deler.grupper.length, bilder: deler.bilder },
+        flereSider ? lagminne : undefined,
+      )
+      deler.segmenter.push(...d.segmenter)
       for (const innhold of d.grupper) deler.grupper.push({ innhold, u: f.side.utsnitt })
     }
     const sideNr = i === 0 ? 3 : neste++
-    const innholdNr = i === 0 ? 4 : neste++
     sidenumre.push(sideNr)
-    const førsteGruppe = neste
-    neste += deler.grupper.length
+    // Den første strømmen i fila har nummer 4; resten følger etter tur.
+    let første = i === 0
+    const innholdsnumre = strømmer(deler.segmenter, flereSider).map((biter) =>
+      strømnummer(biter, '', () => {
+        if (!første) return neste++
+        første = false
+        return 4
+      }),
+    )
+    const gruppenumre = deler.grupper.map(({ innhold, u }) =>
+      strømnummer(
+        innhold,
+        `/Type /XObject /Subtype /Form /BBox [${tall(u.minX)} ${tall(u.minY)} ${tall(u.maxX)} ${tall(u.maxY)}]` +
+          ` /Group << /S /Transparency /CS /DeviceCMYK /I true >> /Resources << ${SKRIFTER} >> `,
+        () => neste++,
+      ),
+    )
 
     const bildeNumre: number[] = []
     for (const b of deler.bilder) {
@@ -170,7 +223,7 @@ export async function skrivPdfArk(sider: Pdfark[], tittel: string): Promise<Uint
     }
 
     const grupper = [
-      ...deler.grupper.map((_, j) => `/G${j} ${førsteGruppe + j} 0 R`),
+      ...gruppenumre.map((nr, j) => `/G${j} ${nr} 0 R`),
       ...bildeNumre.map((nr, j) => `/B${j} ${nr} 0 R`),
     ].join(' ')
 
@@ -182,29 +235,14 @@ export async function skrivPdfArk(sider: Pdfark[], tittel: string): Promise<Uint
           // blandingen i RGB, og lilla over gult blir en annen farge enn på trykk.
           ` /Group << /S /Transparency /CS /DeviceCMYK >>` +
           ` /Resources << ${SKRIFTER}` +
-          ` /ExtGState << /Bland << /Type /ExtGState /BM /Multiply >> >>` +
-          ` /XObject << ${grupper} >> >> /Contents ${innholdNr} 0 R >>`,
+          ` /ExtGState << /Bland << /Type /ExtGState /BM /Multiply >>` +
+          dekninger.map((n) => ` /${n} << /Type /ExtGState /ca ${Number(n.slice(1)) / 100} /CA ${Number(n.slice(1)) / 100} >>`).join('') +
+          ' >>' +
+          ` /XObject << ${grupper} >> >> /Contents ${
+            innholdsnumre.length === 1 ? `${innholdsnumre[0]} 0 R` : `[${innholdsnumre.map((nr) => `${nr} 0 R`).join(' ')}]`
+          } >>`,
       ),
     )
-    const sideBytes = tekstbytes(deler.side)
-    pakkJobber.push(pakk(sideBytes).then((pakket) => sett(innholdNr, strøm('', pakket))))
-    for (const [j, gruppe] of deler.grupper.entries()) {
-      const gruppeNr = førsteGruppe + j
-      const gruppeBytes = tekstbytes(gruppe.innhold)
-      const u = gruppe.u
-      pakkJobber.push(
-        pakk(gruppeBytes).then((pakket) =>
-          sett(
-            gruppeNr,
-            strøm(
-              `/Type /XObject /Subtype /Form /BBox [${tall(u.minX)} ${tall(u.minY)} ${tall(u.maxX)} ${tall(u.maxY)}]` +
-                ` /Group << /S /Transparency /CS /DeviceCMYK /I true >> /Resources << ${SKRIFTER} >> `,
-              pakket,
-            ),
-          ),
-        ),
-      )
-    }
   }
 
   await Promise.all(pakkJobber)
@@ -232,10 +270,52 @@ function strøm(ordbok: string, innhold: { data: Uint8Array; pakket: boolean }):
   ])
 }
 
+/** Om fargen bare dekker delvis, se `Farge.dekning`. */
+const delvis = (f: Farge): boolean => f.dekning !== undefined && f.dekning < 1
+
+/** Navnet på grafikktilstanden med en dekning, i hele prosent: `D45`. */
+const dekningsnavn = (dekning: number): string => `D${Math.round(Math.max(0, dekning) * 100)}`
+
 /** Tegneoperasjonene for sida, som tekst. Se `sidedeler`. */
 export function sideinnhold(liste: Tegneliste, farger: Farge[], side: Sideoppsett): string[] {
   return sidedeler(liste, farger, side).side
 }
+
+/** Minste lag som får sin egen strøm når sidene skal dele det, i tegn. */
+const MINSTE_STRØM = 4000
+
+/**
+ * Segmentene til en side som strømmer: alle i én når det bare er én side,
+ * ellers hvert store lag for seg, så andre sider kan vise til det samme. De
+ * små slås sammen med dem ved siden av.
+ */
+function strømmer(segmenter: readonly (readonly string[])[], delt: boolean): (readonly string[])[] {
+  if (!delt) return [segmenter.flat()]
+  const ut: (readonly string[])[] = []
+  let små: string[] = []
+  const avslutt = () => {
+    if (små.length > 0) ut.push(små)
+    små = []
+  }
+  for (const s of segmenter) {
+    let lengde = 0
+    for (const b of s) if ((lengde += b.length) >= MINSTE_STRØM) break
+    if (lengde < MINSTE_STRØM) {
+      for (const b of s) små.push(b)
+      continue
+    }
+    avslutt()
+    ut.push(s)
+  }
+  avslutt()
+  return ut
+}
+
+/**
+ * Lagene som alt er skrevet ut, på den første formen i dem. Kartet under hver
+ * løype kopieres fra det samme mellomlageret, så formene er de samme.
+ */
+type Lagminne = Map<Primitiv, { lag: readonly Primitiv[]; farge: string; biter: string[] }[]>
 
 /**
  * Tegneoperasjonene for sida, og for hver gruppe av farger som blandes.
@@ -258,7 +338,23 @@ export function sidedeler(
    */
   fra?: { gruppe: number; bilder: Bilde[] },
 ): { side: string[]; grupper: string[][]; bilder: Bilde[] } {
-  const ut: string[] = []
+  const { segmenter, grupper, bilder } = sidesegmenter(liste, farger, side, fra)
+  return { side: segmenter.flat(), grupper, bilder }
+}
+
+/**
+ * Som `sidedeler`, med tegneoperasjonene delt der en ny farge begynner. Et lag
+ * som er likt et i `minne`, er den samme rekka med biter.
+ */
+function sidesegmenter(
+  liste: Tegneliste,
+  farger: Farge[],
+  side: Sideoppsett,
+  fra?: { gruppe: number; bilder: Bilde[] },
+  minne?: Lagminne,
+): { segmenter: string[][]; grupper: string[][]; bilder: Bilde[] } {
+  let ut: string[] = []
+  const segmenter: string[][] = [ut]
   const grupper: string[][] = []
   const bilder: Bilde[] = fra?.bilder ?? []
   const k = side.forstørrelse * PT
@@ -283,21 +379,39 @@ export function sidedeler(
     // Gråtoner, hvitt og svart er trykkfarger uansett.
     const somRgb = farge.skjermfarge && (c > 0 || m > 0 || y > 0)
     const rgb = [c, m, y].map((v) => tall((1 - v) * (1 - s))).join(' ')
-    if (farge.blandes) {
+    if (farge.blandes || delvis(farge)) {
       const gruppe = [`${GJÆRINGSGRENSE} M\n`, `${cmyk} k ${cmyk} K\n`]
       skrivLag(lag, gruppe, bilder)
       // Multiplisering er det trykkfarge gjør: fargen legger seg til det som
       // er der, og kan bare gjøre det mørkere.
-      ut.push(`q /Bland gs /G${(fra?.gruppe ?? 0) + grupper.length} Do Q\n`)
+      const tilstand = `${farge.blandes ? '/Bland gs ' : ''}${delvis(farge) ? `/${dekningsnavn(farge.dekning!)} gs ` : ''}`
+      ut.push(`q ${tilstand}/G${(fra?.gruppe ?? 0) + grupper.length} Do Q\n`)
       grupper.push(gruppe)
     } else {
-      ut.push(somRgb ? `${rgb} rg ${rgb} RG\n` : `${cmyk} k ${cmyk} K\n`)
-      skrivLag(lag, ut, bilder)
+      const fargevalg = somRgb ? `${rgb} rg ${rgb} RG\n` : `${cmyk} k ${cmyk} K\n`
+      const kjente = minne?.get(lag[0]!)
+      const kjent = kjente?.find(
+        (k) => k.farge === fargevalg && k.lag.length === lag.length && k.lag.every((p, i) => p === lag[i]),
+      )
+      if (kjent) {
+        segmenter.push(kjent.biter, (ut = []))
+        continue
+      }
+      const biter = [fargevalg]
+      const før = bilder.length
+      skrivLag(lag, biter, bilder)
+      segmenter.push(biter, (ut = []))
+      // Bildene har numre på sida, så et lag med dem er sidas eget.
+      if (minne && bilder.length === før) {
+        const nytt = { lag: [...lag], farge: fargevalg, biter }
+        if (kjente) kjente.push(nytt)
+        else minne.set(lag[0]!, [nytt])
+      }
     }
   }
 
   ut.push('Q\n')
-  return { side: ut, grupper, bilder }
+  return { segmenter, grupper, bilder }
 }
 
 /** Strekstilen leseren står i, så den bare settes når den endrer seg. */
@@ -484,7 +598,7 @@ function ascii(innhold: string): Uint8Array {
   return ut
 }
 
-function tekstbytes(biter: string[]): Uint8Array {
+function tekstbytes(biter: readonly string[]): Uint8Array {
   let lengde = 0
   for (const b of biter) lengde += b.length
   const ut = new Uint8Array(lengde)

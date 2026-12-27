@@ -76,6 +76,23 @@ describe('tegnPåSkjerm', () => {
     expect(logg.indexOf('f.drawImage(obj,0,0)')).toBeGreaterThan(logg.indexOf('g.stroke()'))
   })
 
+  it('legger en farge som bare dekker delvis, på samlet med dekningen', () => {
+    const liste = new Tegneliste()
+    liste.strek(LILLA.nummer, [FLYTT, 0, 0, LINJE, 10, 0], 0.35, ENDE_RUND, HJØRNE_RUNDT)
+    const logg: string[] = []
+    tegnPåSkjerm(
+      opptaker('f', logg),
+      liste,
+      [{ ...LILLA, blandes: false, dekning: 0.5 }],
+      { område: { minX: 0, minY: 0, maxX: 20, maxY: 10 }, skala: 10 },
+      new Map(),
+      () => opptaker('g', logg),
+    )
+    expect(logg).toContain('g.stroke()')
+    expect(logg).toContain('f.globalAlpha=0.5')
+    expect(logg).not.toContain('f.globalCompositeOperation=multiply')
+  })
+
   it('finner bildene i lista', () => {
     const liste = new Tegneliste()
     liste.bilde(1, {

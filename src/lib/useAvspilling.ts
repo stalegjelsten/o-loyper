@@ -11,6 +11,7 @@ import {
   fartsskala,
   fraPunkt,
   gjeldendeFarge,
+  iDrag,
   iStrekk,
   klasserIUtvalget,
   medFart,
@@ -22,8 +23,11 @@ import {
   type Avspillingsvalg,
   type Klasseutvalg,
   type Strekkvalg,
+  løypaTil,
 } from './avspilling'
 import { RADIUS_STANDARD, byggLøpsløype, type Løpsløype } from './klokkelop'
+import { gaflingskoder, løpsløyper, MAKS_GAFLINGER } from './klokkelopgafling'
+import { finnVariant } from './gafling'
 import { haversineM, mmToWgs84, wgs84ToMm } from './geo'
 import {
   giLøpssporNavn,
@@ -151,7 +155,10 @@ export function useAvspilling(valg: {
     if (avspillingsvalg === null || !georef || !event) return []
     return event.courses.flatMap((løype) => {
       try {
-        return byggLøpsløype(løype, event.controls, statuses, (x, y) => mmToWgs84(georef, x, y)) ?? []
+        // Hver gafling for seg, så strekkene er de løperen løp.
+        return løpsløyper(event, løype, gaflingskoder(event, løype).slice(0, MAKS_GAFLINGER), (l) =>
+          byggLøpsløype(l, event.controls, statuses, (x, y) => mmToWgs84(georef, x, y)),
+        )
       } catch {
         return []
       }
@@ -162,21 +169,18 @@ export function useAvspilling(valg: {
    * rekkefølge som tidene i passeringene (`byggLøpsløype`). Med dem kjennes
    * like løyper og felles strekk igjen når klasser slås sammen.
    */
-  const løypeposter = useMemo(() => {
-    const ut = new Map<string, string[]>()
-    if (!event) return ut
-    const slag = new Map(event.controls.map((c) => [c.id, c.kind]))
-    for (const c of event.courses) {
-      ut.set(
-        c.id,
-        c.controlIds.filter((id) => {
-          const k = slag.get(id)
-          return k === 'start' || k === 'normal' || k === 'finish'
-        }),
-      )
-    }
-    return ut
+  const stemplede = useMemo(() => {
+    const slag = new Map((event?.controls ?? []).map((c) => [c.id, c.kind]))
+    return (ider: readonly string[]) =>
+      ider.filter((id) => {
+        const k = slag.get(id)
+        return k === 'start' || k === 'normal' || k === 'finish'
+      })
   }, [event])
+  const løypeposter = useMemo(
+    () => new Map((event?.courses ?? []).map((c) => [c.id, stemplede(c.controlIds)])),
+    [event, stemplede],
+  )
   const alleAvspillingsspor = useMemo((): Avspillingsspor[] => {
     if (!avspillingsvalg || !georef) return []
     const iLista = new Set(sporliste.map((v) => v.enhet))
@@ -200,14 +204,16 @@ export function useAvspilling(valg: {
         // Klokkas stemplinger (der den kom innenfor radiusen) flyttes dit
         // sporet var nærmest posten, som for spor fra fil.
         const fraKlokka = passeringer.get(s.enhet) ?? null
-        const løypa = fraKlokka ? stemplingsløyper.find((l) => l.id === fraKlokka.løype) : undefined
+        const løypa = fraKlokka ? stemplingsløyper.find((l) => l.id === løypaTil(fraKlokka)) : undefined
         const fraServeren =
           fraKlokka && løypa ? medNærmestePasseringer(fraKlokka, løypa, s.punkter, RADIUS_STANDARD) : fraKlokka
         const beregnet = fraServeren
           ? null
           : finnPasseringer(stemplingsløyper, RADIUS_STANDARD, s.punkter)
         const pass = fraServeren ?? beregnet
-        const poster = pass ? løypeposter.get(pass.løype) : undefined
+        const løypeIFila = pass?.gafling ? event?.courses.find((c) => c.id === pass.løype) : undefined
+        const variant = løypeIFila ? finnVariant(event!, løypeIFila, pass!.gafling) : null
+        const poster = variant ? stemplede(variant.controlIds) : pass ? løypeposter.get(pass.løype) : undefined
         return {
           id: s.enhet,
           navn: s.navn,
@@ -283,22 +289,30 @@ export function useAvspilling(valg: {
   const visUtvalg: Klasseutvalg = synligUtvalg === 'lik' && utvalgsstørrelse.lik <= 1 ? 'klasse' : synligUtvalg
   /** Med et strekk valgt: sporene kuttet til strekket, og alle starter der samtidig. */
   const valgtStrekk = avspillingsvalg?.strekk ?? null
+  /** Med et drag i en intervalløype valgt: sporene kuttet til det, uten pausene, og alle starter samtidig. */
+  const valgtDrag = valgtStrekk ? null : (avspillingsvalg?.drag ?? null)
   /** Uten strekk, med et punkt pekt ut i kartet: sporene derfra, med felles start. */
-  const startpunkt = valgtStrekk ? null : (avspillingsvalg?.startpunkt ?? null)
+  const startpunkt = valgtStrekk || valgtDrag ? null : (avspillingsvalg?.startpunkt ?? null)
   const kuttetTilStrekk = useMemo(
     () =>
-      valgtStrekk ? iStrekk(sporILøypa, valgtStrekk) : startpunkt ? fraPunkt(sporILøypa, startpunkt) : sporILøypa,
-    [sporILøypa, valgtStrekk, startpunkt],
+      valgtStrekk
+        ? iStrekk(sporILøypa, valgtStrekk)
+        : valgtDrag
+          ? iDrag(sporILøypa, valgtDrag)
+          : startpunkt
+            ? fraPunkt(sporILøypa, startpunkt)
+            : sporILøypa,
+    [sporILøypa, valgtStrekk, valgtDrag, startpunkt],
   )
   // Kartet viser strekket som velges: alt løperne løp på det, dreid så
-  // strekket peker opp (se `fokus` i MapView). Tilbake i hele løpet står
-  // nord opp igjen, med alle sporene. Bare når strekket byttes, ikke når nye
-  // spor kommer inn.
+  // strekket peker opp (se `fokus` i MapView). Et drag vises helt, med nord
+  // opp. Tilbake i hele løpet står nord opp igjen, med alle sporene. Bare når
+  // strekket eller draget byttes, ikke når nye spor kommer inn.
   const [avspillingsfokus, setAvspillingsfokus] = useState<Kartfokus | null>(null)
   const haddeStrekk = useRef(false)
   useEffect(() => {
-    if (!valgtStrekk && !haddeStrekk.current) return
-    haddeStrekk.current = valgtStrekk !== null
+    if (!valgtStrekk && !valgtDrag && !haddeStrekk.current) return
+    haddeStrekk.current = valgtStrekk !== null || valgtDrag !== null
     const punkter = kuttetTilStrekk.flatMap((s) => s.punkter.map((p) => ({ x: p.x, y: p.y })))
     if (punkter.length === 0) return
     // Retningen er fra posten til posten, slik løperne løp: snittet av der
@@ -317,7 +331,7 @@ export function useAvspilling(valg: {
         : null,
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [valgtStrekk])
+  }, [valgtStrekk, valgtDrag])
   /** Vegvalgene på strekket som er valgt: sporene gruppert etter veien de tok. */
   const vegvalgene = useMemo(
     () => (valgtStrekk ? vegvalg(kuttetTilStrekk) : []),
@@ -326,9 +340,10 @@ export function useAvspilling(valg: {
   /**
    * Strekk for strekk får løperne fargen etter tiden på strekket (grønt for
    * den raskeste, mot rødt), med «Vegvalg» fargen til vegvalget sitt, og
-   * med «Løper» sin egen. Fargene står også mens strekket spilles av.
+   * med «Løper» sin egen. Fargene står også mens strekket spilles av. På et
+   * drag har de sin egen, til «Tid» er valgt.
    */
-  const strekkfarge = avspillingsvalg && valgtStrekk ? gjeldendeFarge(avspillingsvalg) : 'løper'
+  const strekkfarge = avspillingsvalg && (valgtStrekk || valgtDrag) ? gjeldendeFarge(avspillingsvalg) : 'løper'
   const avspillingsspor = useMemo(() => {
     const farge =
       strekkfarge === 'vegvalg'
@@ -339,7 +354,8 @@ export function useAvspilling(valg: {
     if (!farge) return kuttetTilStrekk
     return kuttetTilStrekk.map((s) => ({ ...s, farge: farge.get(s.id) ?? s.farge }))
   }, [kuttetTilStrekk, vegvalgene, strekkfarge])
-  const felles = (avspillingsvalg?.felles ?? false) || valgtStrekk !== null || startpunkt !== null
+  const felles =
+    (avspillingsvalg?.felles ?? false) || valgtStrekk !== null || valgtDrag !== null || startpunkt !== null
   /**
    * Valgene slik kartet og linja tegner dem: et strekk har alltid felles
    * start, og sporet bak løperen er hele strekket.
@@ -407,9 +423,16 @@ export function useAvspilling(valg: {
       fartFørStrekk.current = null
     }
   }, [valgtStrekk, startpunkt, avspillingsklokke])
+  // Et nytt drag begynner forfra, og fortsetter å gå når avspillingen gikk.
+  const forrigeDrag = useRef(valgtDrag)
+  useEffect(() => {
+    if (forrigeDrag.current === valgtDrag) return
+    forrigeDrag.current = valgtDrag
+    if (!valgtStrekk) avspillingsklokke.sett(avspillingsklokke.fra)
+  }, [valgtDrag, valgtStrekk, avspillingsklokke])
   const settStartpunkt = useCallback((punkt: { x: number; y: number } | null) => {
     setAvspillingsvalg((v) =>
-      v ? { ...v, live: false, startpunkt: punkt, strekk: punkt ? null : v.strekk } : v,
+      v ? { ...v, live: false, startpunkt: punkt, ...(punkt ? { strekk: null, drag: null } : {}) } : v,
     )
   }, [])
   const følgLøper = useCallback((id: string | null) => {
@@ -514,7 +537,7 @@ export function useAvspilling(valg: {
         // Løperne startet hver for seg, så felles start er det som gir noe å
         // se på med en gang: alle ute samtidig, og tiden er løpstid.
         if (liste.length === 0) return
-        const strekk = startstrekk && liste.some((s) => s.passeringer?.løype === startstrekk.løype)
+        const strekk = startstrekk && liste.some((s) => s.passeringer && løypaTil(s.passeringer) === startstrekk.løype)
           ? startstrekk
           : null
         setAvspillingsvalg((v) => v ?? { felles: true, hale: HALE_STANDARD, strekk })
@@ -526,18 +549,29 @@ export function useAvspilling(valg: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [avspillingsside, delingskode, server])
 
+  // Et drag hører til én løype, og kartet viser den, med draget framhevet.
+  const dragløype = valgtDrag?.løype ?? null
+  useEffect(() => {
+    if (dragløype && event?.courses.some((c) => c.id === dragløype)) setCourseId(dragløype)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dragløype])
+
   // I avspillingsvisningen følger løypa i kartet strekket som er valgt, og
   // har løpet bare én løype, står den framme med en gang.
   useEffect(() => {
     if (!publikumsvisning || !event) return
+    // Et strekk i en gafling hører til løypa den er en variant av.
+    const strekkløype = valgtStrekk
+      ? (stemplingsløyper.find((l) => l.id === valgtStrekk.løype)?.gafling?.løype ?? valgtStrekk.løype)
+      : null
     const ønsket =
-      valgtStrekk && event.courses.some((c) => c.id === valgtStrekk.løype)
-        ? valgtStrekk.løype
+      strekkløype && event.courses.some((c) => c.id === strekkløype)
+        ? strekkløype
         : event.courses.length === 1
           ? event.courses[0].id
           : null
     if (ønsket) setCourseId(ønsket)
-  }, [publikumsvisning, event, valgtStrekk])
+  }, [publikumsvisning, event, valgtStrekk, stemplingsløyper])
 
   // Har løpet flere klasser, åpner avspillingen i klassen den innloggede
   // løp, når hen har løpt, og ellers i den flest har løpt — framfor alle
@@ -572,7 +606,7 @@ export function useAvspilling(valg: {
     (nøkkel: string, u: Klasseutvalg) => {
       const k = klasseliste.find((x) => x.nøkkel === nøkkel)
       if (!k) return null
-      return new Set(sporIUtvalget(avspillingsgrunnlag, k, løypeposter, u).flatMap((s) => s.passeringer?.løype ?? []))
+      return new Set(sporIUtvalget(avspillingsgrunnlag, k, løypeposter, u).flatMap((s) => (s.passeringer ? [løypaTil(s.passeringer)] : [])))
     },
     [klasseliste, avspillingsgrunnlag, løypeposter],
   )
@@ -581,6 +615,9 @@ export function useAvspilling(valg: {
       klasseValgt.current = 'selv'
       const med = løyperIUtvalget(nøkkel, klasseutvalg)
       setAvspillingsvalg((v) => (v?.strekk && med && !med.has(v.strekk.løype) ? { ...v, strekk: null } : v))
+      // Draget i en annen løype enn klassens slippes.
+      const løype = klasseliste.find((k) => k.nøkkel === nøkkel)?.løype
+      setAvspillingsvalg((v) => (v?.drag && løype && v.drag.løype !== løype ? { ...v, drag: null } : v))
       setAvspillingsklasse(nøkkel)
       setCourseId(klasseliste.find((k) => k.nøkkel === nøkkel)?.løype ?? 'alle')
     },
@@ -729,6 +766,7 @@ export function useAvspilling(valg: {
     klasseliste,
     vegvalgene,
     valgtStrekk,
+    valgtDrag,
     avspillingsklokke,
     avspillingsfokus,
     visUtvalg,

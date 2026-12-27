@@ -3,10 +3,12 @@ import { filnorm, normForMålestokk } from './kartnorm'
 import { medNyeIder } from './klypeo'
 import { medAndreIder } from './tsjekkiskOppsett'
 import { hvorforIkkeOcad9 } from './ocadSkrivbar'
+import { PPEN_SYMBOL } from './kartsymboler'
 import { skrivLøyperPpen } from './ppen'
 import { filId, postId } from './postid'
 import { byggUtkastPpen } from './utkast'
-import type { Control, EventData, Leg, Postendring } from './types'
+import type { Control, EventData, Kartsymbol, Leg, Postendring, Punkt } from './types'
+import { medVeivalgIder } from './veivalg'
 
 /**
  * OCAD-løypefiler i løypeleggeren, og veien over til Purple Pen-formatet.
@@ -109,8 +111,12 @@ export function medPurplePenIder(event: EventData): EventData {
   return purplePenIder(event).event
 }
 
-/** Som `medPurplePenIder`, og med hvilken id hver post fikk: gammel → ny. */
-export function purplePenIder(event: EventData): { event: EventData; nyId: Map<string, string> } {
+/** Som `medPurplePenIder`, og med hvilken id hver post og hver løype fikk: gammel → ny. */
+export function purplePenIder(event: EventData): {
+  event: EventData
+  nyId: Map<string, string>
+  nyLøypeId: Map<string, string>
+} {
   const post = new Map(event.controls.map((c, i) => [c.id, postId('ppen', String(i + 1))]))
   const løype = new Map(event.courses.map((c, i) => [c.id, String(i + 1)]))
   const p = (id: string) => post.get(id) ?? id
@@ -154,15 +160,50 @@ export function purplePenIder(event: EventData): { event: EventData; nyId: Map<s
   const iLøyper = <T extends { løyper?: string[]; deler?: Record<string, number[]> }>(o: T): T =>
     utenTomme({ ...o, løyper: o.løyper?.map(l), deler: nøkler(o.deler, l) })
 
+  // Påtrykket i en OCAD-fil har ingen id, og Purple Pen-skriveren går på den.
+  // Nummerrekka er felles med layoutobjektene.
+  let nummer = Math.max(
+    0,
+    ...[...(event.symboler ?? []), ...(event.objekter ?? [])].map((o) => Number(o.id) || 0),
+  )
+
   const ut = utenTomme({
     ...event,
     controls,
     courses,
     legs,
-    symboler: event.symboler?.map(iLøyper),
+    veivalg: event.veivalg && medVeivalgIder(event.veivalg, p, l),
+    symboler: event.symboler?.map((s) => ({ ...iLøyper(s), id: s.id ?? String(++nummer) })),
     objekter: event.objekter?.map(iLøyper),
   })
-  return { event: ut, nyId: post }
+  return { event: ut, nyId: post, nyLøypeId: løype }
+}
+
+/**
+ * Et område med hull som én ring: Purple Pen har ikke hull i påtrykket. Ringen
+ * går inn til hvert hull der det er kortest, rundt det motsatt vei, og ut igjen.
+ */
+export function utenHull(s: Kartsymbol): Kartsymbol {
+  if (!s.hull?.length) return s
+  const { hull, ...resten } = s
+  const areal = (r: readonly Punkt[]) =>
+    r.reduce((sum, p, i) => sum + p.x * r[(i + 1) % r.length]!.y - r[(i + 1) % r.length]!.x * p.y, 0)
+  let ring = [...s.punkter]
+  const vei = Math.sign(areal(ring))
+  for (const h of hull) {
+    if (h.length < 3) continue
+    const inne = Math.sign(areal(h)) === vei ? [...h].reverse() : h
+    let best = { i: 0, j: 0, d: Infinity }
+    ring.forEach((p, i) =>
+      inne.forEach((q, j) => {
+        const d = Math.hypot(p.x - q.x, p.y - q.y)
+        if (d < best.d) best = { i, j, d }
+      }),
+    )
+    const rundt = [...inne.slice(best.j), ...inne.slice(0, best.j + 1)]
+    ring = [...ring.slice(0, best.i + 1), ...rundt, ...ring.slice(best.i)]
+  }
+  return { ...resten, punkter: ring }
 }
 
 /**
@@ -178,8 +219,17 @@ export function tilPurplePen(
   event: EventData,
   /** Kartfila det nye arrangementet skal vise til, når den er kjent. */
   kartfil?: string,
-): { text: string; event: EventData; merknader: string[]; nyId: Map<string, string> } {
-  const { event: mål, nyId } = purplePenIder(event)
+): {
+  text: string
+  event: EventData
+  merknader: string[]
+  nyId: Map<string, string>
+  nyLøypeId: Map<string, string>
+} {
+  const { event: medIder, nyId, nyLøypeId } = purplePenIder(event)
+  const mål = medIder.symboler ? { ...medIder, symboler: medIder.symboler.map(utenHull) } : medIder
+  const kjent = new Set<string>([...Object.values(PPEN_SYMBOL), 'kutt'])
+  const ukjent = [...new Set((mål.symboler ?? []).filter((s) => !kjent.has(s.art)).map((s) => s.art))]
   const tom = byggUtkastPpen(
     event.title || 'Løyper',
     {
@@ -191,5 +241,14 @@ export function tilPurplePen(
     null,
     bareFilnavn(kartfil || event.mapFile || '') || undefined,
   )
-  return { ...skrivLøyperPpen(tom, mål), nyId }
+  const ut = skrivLøyperPpen(tom, mål)
+  return {
+    ...ut,
+    merknader: [
+      ...ut.merknader,
+      ...ukjent.map((art) => `Påtrykket «${art}» er ikke med: Purple Pen har ikke noe slag for det.`),
+    ],
+    nyId,
+    nyLøypeId,
+  }
 }

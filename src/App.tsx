@@ -55,14 +55,15 @@ UsersRound,
 Watch,
 Waypoints,
 X,
-type LucideIcon
+type LucideIcon,
+  Zap,
 } from 'lucide-react'
 import { delvisning } from './lib/loypedeler'
 import { klypearbeid, klypevisning, parIRekken } from './lib/klypeo'
 import { lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState,type ReactNode } from 'react'
 import { AnnotationList } from './components/AnnotationList'
 import { AnnotationSheet,nyttSvar } from './components/AnnotationSheet'
-import { clipFor,kartdiagonalM,Kartfeillinje,kartMelding,lasterVisning,lesKart,lesKartbuffer,lesKartfil,MINSTE_KROPP_MM,sammeBoks,sjekkKart,vertsnavn,type Kartfeil } from './components/AppHjelpere'
+import { clipFor,helKartstørrelseM,kartdiagonalM,Kartfeillinje,kartMelding,lasterVisning,lesKart,lesKartbuffer,lesKartfil,MINSTE_KROPP_MM,sammeBoks,sjekkKart,vertsnavn,type Kartfeil } from './components/AppHjelpere'
 import { Avspilling } from './components/Avspilling'
 import { ControlList } from './components/ControlList'
 import { ControlSheet } from './components/ControlSheet'
@@ -70,6 +71,7 @@ import { ForlatDialog } from './components/ForlatDialog'
 import { HjelpDialog,Omvisning } from './components/Hjelp'
 import { IkonPostbeskrivelse } from './components/ikoner'
 import { ImportView } from './components/ImportView'
+import type { Liveloxeksportvalg,Løypebildeeksportvalg } from './components/Eksportpanel'
 import type { InnstillingerFane } from './components/InnstillingerDialog'
 import type { JusterPost } from './components/JusteringDialog'
 import type { KartpaatrykkKilde } from './components/Kartpaatrykkvalg'
@@ -91,6 +93,7 @@ import {
 type Avspillingsvalg,
 type Klasseutvalg,
 } from './lib/avspilling'
+import { framhevetGafling, gafletVisning, utenforDraget } from './lib/gafletvisning'
 import {
 bakgrunnskart,
 lesVisning,
@@ -110,6 +113,7 @@ delArrangement,
 hentAvspilling,
 hentDeltArrangement,
 hentFilTilRevisjon,
+taImotNavn,
 TomtDeltArrangement,
 type DelingsFramdrift,
 type MeldFramdrift,
@@ -143,6 +147,10 @@ import { medKartetSomUtsnitt } from './lib/kartprosjekt'
 import { kartId,originaler,type Kartrapport } from './lib/kartrapport'
 import { byggLøpsløype } from './lib/klokkelop'
 import { harFlereStarter } from './lib/flereStarter'
+import { alleVarianter, harGafling, variantLøype } from './lib/gafling'
+import { gaflingerILista, gaflingskoder, jevneGaflinger, standardGaflinger } from './lib/klokkelopgafling'
+import { medLøpere, medNyeLøypeIder, type Listeløper } from './lib/loperliste'
+import { skrevneVarianter } from './lib/variantvalg'
 import {
 finnKlokkemerke,
 merkeFraLenke,
@@ -186,6 +194,7 @@ import { kartIMinnet,useMørkekart } from './lib/morkekartHenter'
 import { georefFromMap } from './lib/ocadGeoref'
 import * as konvertering from './lib/ocadKonvertering'
 import { loadOcadMap,type OcadMapResult } from './lib/ocadMap'
+import { brukRaskTegner,settRaskTegner } from './lib/karttegner'
 import { GAMMEL_OMAP_FEIL,omapFormat } from './lib/omapLes'
 import { loadOmapMap } from './lib/omapMap'
 import {
@@ -274,6 +283,7 @@ sistNedlastetKart,
 } from './lib/sikkerhetskopi'
 import {
 lesSisteVisning,
+områdeVedÅpning,
 utsnittFor,
 type Kartutsnitt,
 type SisteVisning,
@@ -315,6 +325,8 @@ type Person,
 import { useSync } from './lib/useSync'
 import { nyttVedlegg,nyVedleggId } from './lib/vedlegg'
 import { bildeFilnavn,tilProjeksjon } from './lib/worldfil'
+import type { Veivalgskart } from './components/veivalgHook'
+import { kartmerke } from './lib/veivalg'
 import { relieffEpsg, type Relieffstyrke } from './lib/trykk/relieff'
 
 // Tunge sekundærvisninger og dialoger lastes først når de åpnes, så
@@ -465,6 +477,30 @@ function erSkrivbart(mål: EventTarget | null): boolean {
 /** Id-ene til postene i en løypeversjon på enheten, til statuslinja på startsida. */
 async function hentPostIder(courseRevId: string): Promise<string[] | undefined> {
   return (await db.getCourseRevision(courseRevId))?.event.controls.map((c) => c.id)
+}
+
+/** Trykket som gjelder i Utskrift, til bildene ut av appen. */
+function trykketIUtskrift(stored: StoredEvent, raster: boolean) {
+  return {
+    ...(stored.utskriftsutgaver?.trykk ? { trykk: stored.utskriftsutgaver.trykk } : {}),
+    ...(stored.kartfarger ? { fargejustering: stored.kartfarger } : {}),
+    raster,
+  }
+}
+
+/** Hvor mange varianter de gaflede løypene har, og hvor mange som er valgt i Utskrift. Null uten gaflinger. */
+function gaflingsantall(event: EventData, id: string): { alle: number; valgte: number } | null {
+  const gaflede = event.courses.filter(harGafling)
+  if (gaflede.length === 0) return null
+  let alle = 0
+  let valgte = 0
+  for (const c of gaflede) {
+    const varianter = alleVarianter(event, c)
+    const koder = new Set(skrevneVarianter(id, c.id))
+    alle += varianter.length
+    valgte += varianter.filter((v) => koder.has(v.kode)).length || varianter.length
+  }
+  return { alle, valgte }
 }
 
 export default function App() {
@@ -768,6 +804,8 @@ export default function App() {
    * først, og der er det sløsing å skjule den ene bak den andre.
    */
   const bredSkjerm = useBredSkjerm()
+  const bredSkjermRef = useRef(bredSkjerm)
+  bredSkjermRef.current = bredSkjerm
   const appRef = useRef<HTMLDivElement>(null)
   /** Redigereren som er framme på en telefon, har noe å lagre: fanen får en prikk. */
   const [ulagretHer, setUlagretHer] = useState(false)
@@ -1070,6 +1108,7 @@ export default function App() {
         // ikke gi brukeren en feilmelding om noe hen ikke har bedt om.
         console.warn('[opprydding] gikk ikke', feil)
       }
+      void db.ryddFerdigkartene().catch((feil: unknown) => console.warn('[ferdigkart] ryddet ikke:', feil))
     })()
     return () => {
       avbrutt = true
@@ -1107,21 +1146,25 @@ export default function App() {
    * lib/sistevisning.ts. Skrives for hver endring: iOS sier ikke fra før det
    * kaster appen ut av minnet.
    */
-  const lagreSisteVisning = useCallback(() => {
+  const lesVisningNå = useCallback((): SisteVisning | null => {
     const id = åpentId.current
     const mapRevId = lastetKartRev.current
     // Avspillingen fra «Se sporene» ligger bare i minnet, se `åpneAvspilling`.
-    if (!id || !mapRevId || loadedRef.current?.stored.avspilling) return
-    const sist: SisteVisning = {
+    if (!id || !mapRevId || loadedRef.current?.stored.avspilling) return null
+    return {
       eventId: id,
       view: visningNå.current.view,
       listefane: visningNå.current.listefane === 'kommentarer' ? 'kommentarer' : 'poster',
       courseId: visningNå.current.courseId,
-      ...(visningNå.current.område === 'spor' ? { område: 'spor' as const } : {}),
+      ...(visningNå.current.område === 'felt' ? {} : { område: visningNå.current.område }),
+      ...(løypeIRedigerer.current ? { redigererløype: løypeIRedigerer.current } : {}),
       utsnitt: utsnitt.current ? { ...utsnitt.current, mapRevId } : null,
     }
-    void db.setMeta(SIST_ÅPNET, sist)
   }, [])
+  const lagreSisteVisning = useCallback(() => {
+    const sist = lesVisningNå()
+    if (sist) void db.setMeta(SIST_ÅPNET, sist)
+  }, [lesVisningNå])
 
   const nyttUtsnitt = useCallback(
     (u: Kartutsnitt) => {
@@ -1186,6 +1229,9 @@ export default function App() {
   )
 
   const lukkArrangement = useCallback(() => {
+    // Åpnes det igjen fra lista, står brukeren der hen gikk ut, se `åpneFraLista`.
+    const visning = lesVisningNå()
+    if (visning) void db.lagreVisning(visning)
     åpning.current++
     åpentId.current = null
     setLoaded(null)
@@ -1213,7 +1259,7 @@ export default function App() {
     // Vakta i historikken har gjort jobben sin. Den tas bort, så nettleserens
     // tilbake fra lista går dit brukeren var før appen, ikke til en tom vakt.
     slippVakt()
-  }, [slippVakt])
+  }, [slippVakt, lesVisningNå])
 
   // Backspace og Delete sletter det som er valgt i redigererne. Utenfor et
   // skrivefelt skal tastene aldri nå nettleseren, som i noen nettlesere går
@@ -1325,12 +1371,14 @@ export default function App() {
       // Utsetting handler om alle postene, ikke om én løype. Løypene finnes
       // i velgeren for den som vil inspisere hvordan de henger sammen.
       //
-      // Unntaket er når appen gjenåpner arrangementet etter å ha blitt kastet
-      // ut av minnet: da skal alt være slik brukeren forlot det.
+      // Unntaket er når arrangementet åpnes igjen, fra lista eller etter at
+      // appen er kastet ut av minnet: da skal alt være slik brukeren forlot det.
+      const igjenI = områdeVedÅpning(gjenopprett, bredSkjermRef.current)
       if (gjenopprett) {
         setView(gjenopprett.view)
         setListefane(gjenopprett.listefane)
-        if (gjenopprett.område === 'spor') setOmråde('spor')
+        if (igjenI !== 'felt') setOmråde(igjenI)
+        løypeIRedigerer.current = gjenopprett.redigererløype
         setCourseId(
           courseRev.event.courses.some((c) => c.id === gjenopprett.courseId)
             ? gjenopprett.courseId
@@ -1338,10 +1386,16 @@ export default function App() {
         )
       } else {
         setCourseId('alle')
-      setVeiviser(null)
-      setVeiviserRetur(null)
-      setSjekketOverlegg(false)
       }
+      // Det samme arrangementet leses inn på nytt når en ny versjon tas i bruk,
+      // også mens oppsettveiviseren står framme (løypene den lager, og «Bytt
+      // kartfil»). Den lukkes bare når et annet arrangement åpnes.
+      if (åpentId.current !== id) {
+        setVeiviser(null)
+        setVeiviserRetur(null)
+      }
+      // Kontrollen mot flyfoto gjelder kartet som sto der.
+      if (åpentId.current !== id || lastetKartRev.current !== stored.mapRevId) setSjekketOverlegg(false)
       utsnitt.current = gjenopprett ? utsnittFor(gjenopprett, stored.mapRevId) : null
       // Arkene som er dratt på plass i utskriften, også før siden ble lastet på nytt.
       if (åpentId.current !== id) {
@@ -1361,7 +1415,7 @@ export default function App() {
       setFollowGps(false)
       åpentId.current = id
       // Et kart uten løp har bare Kart (og Eksport), og åpnes der.
-      if (stored.kartprosjekt) setOmråde('kart')
+      if (stored.kartprosjekt && igjenI !== 'layout' && igjenI !== 'eksport') setOmråde('kart')
       setLoaded({
         stored,
         courseRev,
@@ -1416,6 +1470,15 @@ export default function App() {
       nedlastbare: new Set(),
     })
   }, [server])
+
+  /** Åpner et arrangement fra lista, der brukeren sto da hen gikk ut av det (`lukkArrangement`). */
+  const åpneFraLista = useCallback(
+    async (id: string) => {
+      const visning = await db.hentVisning(id).catch(() => null)
+      await openEvent(id, visning ?? undefined)
+    },
+    [openEvent],
+  )
 
   // --- Gjenåpne arrangementet som var åpent da appen sist ble lukket ---
   //
@@ -1605,7 +1668,9 @@ export default function App() {
         // Et kart uten løp deles ikke (serveren vil ha en dato), og har ingen
         // løyper å sette opp: det åpnes rett i Kart, se `openEvent`.
       } else if (fields.åpneVeiviser) {
-        setVeiviser({ steg: 'georef', nyttLøp: true })
+        // Kartet og navnet er nettopp valgt, så «Kart» er alt gjort. Steget
+        // «Løpet» avgjør trinnene og utskriften, og skal alltid spørres om.
+        setVeiviser({ steg: 'lopstype', nyttLøp: true })
       } else if (!venter && innlogget) {
         // Et nytt arrangement hos en innlogget bruker: spør om det skal ligge på
         // serveren også. Et som venter fra arrangørsystemet, er der alt.
@@ -1841,8 +1906,9 @@ export default function App() {
           console.warn('Layouten ble ikke lagt ut løype for løype', e)
         }
       }
+      const { ppenMedOppgittLengde } = await import('./lib/ppenLengde')
       const { ppenTilPurplePen } = await import('./lib/ppenBilder')
-      return ppenTilPurplePen(ut)
+      return ppenTilPurplePen(ppenMedOppgittLengde(ut))
     },
     [loaded?.stored.kartinfo, loaded?.stored.eventDate],
   )
@@ -2208,7 +2274,6 @@ export default function App() {
         event,
       )
       await db.flyttFeltdata(loaded.stored.id, flyttet)
-
       if (løsKommentarer) {
         const nå = new Date().toISOString()
         // Bare kommentarene. Et notat er ingen oppgave, og har ingenting å bli
@@ -2601,19 +2666,21 @@ export default function App() {
   }, [loaded])
 
   /** OCAD-løypefila som Purple Pen-fil, med kartet i bruk som bakgrunn. */
-  const lastNedSomPurplePen = useCallback(async () => {
-    if (!loaded) return
+  const løyperSomPurplePen = useCallback(async () => {
+    if (!loaded) throw new Error('Arrangementet er ikke åpnet.')
     const kart = loaded.revisions.find((k) => k.id === loaded.stored.mapRevId && k.kind === 'kart')
     const kartnavn = kart
       ? revisionFileName(kart, loaded.stored, extensionOf(kart.fileName) || '.ocd')
       : undefined
     const ppen = konvertering.tilPurplePen(medArrangementsnavn(loaded.courseRev.event, loaded.stored.title), kartnavn)
-    lastNedFil(
-      new Blob([await ppenForPurplePen(ppen.text)], { type: 'application/xml' }),
-      revisionFileName(loaded.courseRev, loaded.stored, '.ppen'),
-    )
-    return ppen.merknader
+    return { blob: new Blob([await ppenForPurplePen(ppen.text)], { type: 'application/xml' }), merknader: ppen.merknader }
   }, [loaded, ppenForPurplePen])
+  const lastNedSomPurplePen = useCallback(async () => {
+    if (!loaded) return
+    const ppen = await løyperSomPurplePen()
+    lastNedFil(ppen.blob, revisionFileName(loaded.courseRev, loaded.stored, '.ppen'))
+    return ppen.merknader
+  }, [loaded, løyperSomPurplePen])
 
   /**
    * Løypefila og kartfila som er i bruk nå, i den rekkefølgen de skal stå i
@@ -2923,6 +2990,17 @@ export default function App() {
   )
   const synkMapRev = loaded?.stored.mapRevId ?? null
 
+  /**
+   * Størrelsen på hele kartet, til oppsettveiviseren. `loaded.mapData` er
+   * klippet til arbeidsområdet eller postene det meste av tiden, og da er
+   * utstrekningen den har, ikke kartets.
+   */
+  const helKartstørrelse = useRef<{ mapRevId: string; størrelse: { bredde: number; høyde: number } } | null>(null)
+  useEffect(() => {
+    const størrelse = loaded && helKartstørrelseM(loaded)
+    if (størrelse) helKartstørrelse.current = { mapRevId: loaded.stored.mapRevId, størrelse }
+  }, [loaded])
+
   // Arrangementet som er åpent, for synken: kommer det en georeferering fra en
   // annen enhet, regnes den om med kartet og målestokken herfra. Som ref, så
   // synken ikke lages på nytt ved hver endring i `loaded`.
@@ -2965,6 +3043,15 @@ export default function App() {
       // Et kart uten løp som får en dato, blir et vanlig løp: med løyper,
       // utskrift, utsetting og deling.
       const blirLøp = Boolean(loaded.stored.kartprosjekt && eventDate)
+      // Navnet og datoen også, hver for seg, se `synkNavn`.
+      const nyTittel = title !== loaded.stored.title
+      const nyDato = eventDate !== loaded.stored.eventDate
+      const medNavn = {
+        title,
+        eventDate,
+        ...(nyTittel ? { tittelUsendt: true } : {}),
+        ...(nyDato ? { datoUsendt: true } : {}),
+      }
       await endreArrangement(loaded.stored.id, (lagret) => {
         // Et løp har løyper og poster; modulene kartet hadde, kommer i tillegg.
         const medLøp = lagret.moduler
@@ -2975,13 +3062,12 @@ export default function App() {
             kartprosjekt: undefined,
             lagring: undefined,
             ...(medLøp ? { moduler: medLøp } : {}),
-            title,
-            eventDate,
+            ...medNavn,
           })
         }
-        return medSerie({ title, eventDate })
+        return medSerie(medNavn)
       })
-      if (serieEndret && loaded.stored.shareCode) void kjørSynk()
+      if ((serieEndret || nyTittel || nyDato) && loaded.stored.shareCode) void kjørSynk()
       // Leses inn på nytt, så utsnittet over hele kartet (som bare et kart
       // uten løp får, i minnet) ikke følger med inn i løpet.
       if (blirLøp) await openEvent(loaded.stored.id)
@@ -3091,8 +3177,13 @@ export default function App() {
     if (!klar || arrangementÅpent || !innlogget) return
     let avbrutt = false
     hentMineArrangementer(server)
-      .then((svar) => {
+      .then(async (svar) => {
         if (!avbrutt) setPåServeren(svar.arrangementer)
+        // Et løp som ligger på enheten, står med enhetens navn i lista. Er det
+        // byttet fra en annen enhet, skal det nye stå der uten at løpet åpnes.
+        if ((await taImotNavn(svar.arrangementer)) && !avbrutt) {
+          setEvents(await db.listEvents())
+        }
       })
       .catch(() => {
         // Uten dekning er lista på enheten det som finnes. Ingen feilmelding:
@@ -3389,22 +3480,29 @@ export default function App() {
     [event, courseId],
   )
 
+  /** Alle gaflingene når løypa er gaflet (`course.controlIds` er bare den første), ellers `null`. */
+  const gaflet = useMemo(() => (event && course ? gafletVisning(event, course) : null), [event, course])
+
+  /** Postene i løypa, i rekkefølge. En post løypa er innom flere ganger, står flere ganger i en løype uten gafling. */
   const controls = useMemo<Control[]>(() => {
     if (!event) return []
     if (!course) return usedControls(event)
+    if (gaflet) return gaflet.poster
     const byId = new Map(event.controls.map((c) => [c.id, c]))
     return course.controlIds
       .map((id) => byId.get(id))
       .filter((c): c is Control => Boolean(c))
-  }, [event, course])
+  }, [event, course, gaflet])
 
   /** Start- og stopp-postene når løypa er en intervalløype: trekant i ringen (lib/loypedeler.ts). */
   const dragstarter = useMemo(
     () =>
-      event && course?.kartbytter?.some((k) => k.drag)
-        ? delvisning(event, course, null).dragstarter
-        : undefined,
-    [event, course],
+      gaflet
+        ? gaflet.dragstarter
+        : event && course?.kartbytter?.some((k) => k.drag)
+          ? delvisning(event, course, null).dragstarter
+          : undefined,
+    [event, course, gaflet],
   )
 
   /**
@@ -3444,25 +3542,33 @@ export default function App() {
     [skriverUt, beskrivelser, rapporter, event, statuses],
   )
 
-  /** Løpenummer i løypa. Start og mål teller ikke med. */
-  const sequence = useMemo(() => {
-    const map = new Map<string, number>()
+  /**
+   * Løpenumrene i løypa: flere når løypa er innom posten flere ganger, eller
+   * gaflingene har ulikt. Start og mål teller ikke med.
+   */
+  const sequence = useMemo<ReadonlyMap<string, readonly number[]>>(() => {
+    if (gaflet) return gaflet.sekvens
+    const map = new Map<string, number[]>()
     if (!course) return map
     let n = 0
     for (const c of controls) {
-      if (c.kind === 'normal') map.set(c.id, ++n)
+      if (c.kind === 'normal') map.set(c.id, [...(map.get(c.id) ?? []), ++n])
     }
     return map
-  }, [course, controls])
+  }, [course, controls, gaflet])
 
   /** Ekstrapostene i en klype-O-løype og strekkene til dem (lib/klypeo.ts). */
   const klyper = useMemo(
-    () => klypevisning(course, event?.controls ?? [], parIRekken(controls.map((c) => c.id)), true),
-    [course, event, controls],
+    () =>
+      klypevisning(course, event?.controls ?? [], gaflet?.strekkPar ?? parIRekken(controls.map((c) => c.id)), true),
+    [course, event, controls, gaflet],
   )
-  /** Postene i lista: ekstrapostene settes ut og hentes inn som de andre. */
+  /**
+   * Postene i lista, én gang hver, også når løypa er innom en post flere
+   * ganger. Ekstrapostene settes ut og hentes inn som de andre.
+   */
   const listeposter = useMemo(
-    () => (klyper ? [...controls, ...klyper.poster] : controls),
+    () => [...new Map([...controls, ...(klyper?.poster ?? [])].map((c) => [c.id, c])).values()],
     [controls, klyper],
   )
 
@@ -3704,6 +3810,16 @@ export default function App() {
     [lagreInnstilling],
   )
 
+  /** Løperne og gaflingene deres i én løype, se lib/loperliste.ts. Deles med laget. */
+  const lagreLøpere = useCallback(
+    (løypeId: string, løpere: Listeløper[]) =>
+      void lagreInnstilling((lagret) => ({
+        løperlister: medLøpere(lagret.løperlister, løypeId, løpere),
+        løperlisterUsendt: true,
+      })),
+    [lagreInnstilling],
+  )
+
   /**
    * Kartpåtrykket fra utskriftsinnstillinger som tas i bruk for alle løypene. Standardmålestokken
    * hører ikke til oppsettet, og blir stående.
@@ -3875,6 +3991,8 @@ export default function App() {
       let fileName = loaded.courseRev.fileName
       /** Postene som får ny id i den nye fila: gammel → ny. */
       let flyttet = new Map<string, string>()
+      /** Løypene som får ny id, som løperlistene følger. */
+      let flyttedeLøyper = new Map<string, string>()
       if (!isOcad(original.buffer)) {
         skrevet = skrivLøyper(original.buffer, medPåtrykk)
       } else if (
@@ -3905,6 +4023,7 @@ export default function App() {
         }
         fileName = konvertering.ppenFilnavn(loaded.courseRev.fileName)
         flyttet = new Map([...ppen.nyId].filter(([a, b]) => a !== b))
+        flyttedeLøyper = ppen.nyLøypeId
       }
       const { buffer, merknader, event } = skrevet
       const rev = await db.addCourseRevision(loaded.stored.id, {
@@ -3942,6 +4061,13 @@ export default function App() {
       // Feltarbeidet følger posten over på den nye id-en. Byttet av versjon
       // under prøver det samme på avstand, men da er det alt gjort.
       await db.flyttFeltdata(loaded.stored.id, flyttet)
+      if (loaded.stored.løperlister && [...flyttedeLøyper].some(([a, b]) => a !== b)) {
+        await lagreInnstilling((e) =>
+          e.løperlister
+            ? { løperlister: medNyeLøypeIder(e.løperlister, flyttedeLøyper), løperlisterUsendt: true }
+            : {},
+        )
+      }
 
       if (lagret) {
         // Bare det fila faktisk tok imot, slippes. Det den ikke kunne bære,
@@ -4556,7 +4682,7 @@ export default function App() {
         )
         const navn = bildeFilnavn(loaded.stored.title)
         await lastNedFiler(
-          georeferertBilde(navn, format, b.data, proj, { minX: b.område.minX, maxY: b.område.maxY, skala: b.skala }),
+          georeferertBilde(navn, format, b.data, proj, { minX: b.område.minX, maxY: b.område.maxY, skala: b.skala }, b),
           somZip,
           `${navn} ${format.toUpperCase()}.zip`,
         )
@@ -4654,18 +4780,27 @@ export default function App() {
   }
 
   /**
-   * Løypene til Livelox: løypetrykket uten kart per løype, IOF XML med
-   * GPS-posisjon og kartet uten løyper som georeferert PNG, i én ZIP, se
-   * lib/trykk/livelox.ts. Postene står der
-   * feltarbeidet har satt dem, slik utskriften viser dem.
+   * Løypene til Livelox: løypetrykket uten kart per løype, løypene som IOF XML
+   * med GPS-posisjon (eller Purple Pen-fil) og kartet uten løyper som
+   * georeferert PNG, i én ZIP, se lib/trykk/livelox.ts. Postene står der
+   * feltarbeidet har satt dem, slik utskriften viser dem — bortsett fra i
+   * Purple Pen-fila, som er løypefila.
    */
-  const lastNedLivelox = useCallback(async (valg: { relieff: Relieffstyrke | null; utenNordlinjer: boolean }) => {
+  const lastNedLivelox = useCallback(async (valg: Liveloxeksportvalg) => {
     if (!loaded || !event || !kartRevId) throw new Error('Fant ikke kartfila for arrangementet.')
     const [{ workerMotor }, { liveloxFiler }, { RELIEFFSTYRKE }] = await Promise.all([
       import('./lib/trykk/utskriftMotor'),
       import('./lib/trykk/livelox'),
       import('./lib/trykk/relieff'),
     ])
+    let ppen: Uint8Array | undefined
+    if (valg.løypefil === 'ppen') {
+      const fil = loaded.courseRev.fileName.toLowerCase().endsWith('.ppen')
+        ? await filTilNedlasting(loaded.courseRev)
+        : await løyperSomPurplePen()
+      if (!fil) throw new Error('Løypefila ligger ikke på denne enheten.')
+      ppen = new Uint8Array(await fil.blob.arrayBuffer())
+    }
     const motor = workerMotor(async () => {
       const kart = await db.getMap(kartRevId)
       if (!kart) throw new Error('Fant ikke kartfila for arrangementet.')
@@ -4682,16 +4817,30 @@ export default function App() {
         husket: medUtgaveark(husket, loaded.stored.utskriftsutgaver),
         ...(eksportutsnitt.valgt === 'eget' ? { eget: eksportutsnitt.eget } : { ark: eksportutsnitt.valgt.ark }),
         utenNordlinjer: valg.utenNordlinjer,
+        utenLayout: valg.utenLayout,
+        anbefaltOppløsning: valg.anbefaltOppløsning,
+        løypetrykk: valg.løypetrykk,
+        løypefil: valg.løypefil,
+        ...(ppen ? { ppen } : {}),
+        ...trykketIUtskrift(loaded.stored, Boolean(kartRaster)),
         kartinfo: loaded.stored.kartinfo,
         løpsdato: loaded.stored.eventDate,
       })
       const navn = `${loaded.stored.title} Livelox`.replace(/[\\/:*?"<>|]+/g, '-').trim()
       await lastNedFiler(r.filer, true, `${navn}.zip`)
-      return { løyper: r.løyper, advarsler: r.advarsler }
+      const flyttet = ppen && feltendringer(event, statuses).length > 0
+      return {
+        løyper: r.løyper,
+        målestokk: r.målestokk,
+        advarsler: [
+          ...r.advarsler,
+          ...(flyttet ? ['Purple Pen-fila har postene slik de står i løypefila, uten rettelsene fra felt.'] : []),
+        ],
+      }
     } finally {
       motor.avslutt()
     }
-  }, [loaded, event, kartRevId, kartRaster, statuses, paatrykk, georef, eksportutsnitt])
+  }, [loaded, event, kartRevId, kartRaster, statuses, paatrykk, georef, eksportutsnitt, filTilNedlasting, løyperSomPurplePen])
 
   /**
    * Løypene som georefererte bilder med kartet under, ett per løype, i én
@@ -4699,13 +4848,7 @@ export default function App() {
    * der feltarbeidet har satt dem, som i Livelox-filene.
    */
   const lastNedLøypebilder = useCallback(
-    async (valg: {
-      format: 'png' | 'jpeg'
-      dpi: number
-      relieff: Relieffstyrke | null
-      utenNordlinjer: boolean
-      egetUtsnitt: boolean
-    }) => {
+    async (valg: Løypebildeeksportvalg) => {
       if (!loaded || !event || !kartRevId) throw new Error('Fant ikke kartfila for arrangementet.')
       const [{ workerMotor }, { løypebildeFiler }, { RELIEFFSTYRKE }] = await Promise.all([
         import('./lib/trykk/utskriftMotor'),
@@ -4727,13 +4870,31 @@ export default function App() {
           ...(valg.relieff ? { relieff: { styrke: RELIEFFSTYRKE[valg.relieff] } } : {}),
           ...(husket ? { husket } : {}),
           utenNordlinjer: valg.utenNordlinjer,
+          utenBeskrivelse: valg.utenBeskrivelse,
+          medUtenLøype: valg.medUtenLøype,
+          ...(valg.gaflinger
+            ? {
+                gafling: {
+                  slag: valg.gaflinger.slag,
+                  medSamlet: valg.gaflinger.medSamlet,
+                  ...(valg.gaflinger.bareValgte
+                    ? {
+                        varianter: Object.fromEntries(
+                          event.courses.filter(harGafling).map((c) => [c.id, skrevneVarianter(loaded.stored.id, c.id)]),
+                        ),
+                      }
+                    : {}),
+                },
+              }
+            : {}),
           ...(valg.egetUtsnitt ? { eget: eksportutsnitt.eget } : {}),
+          ...trykketIUtskrift(loaded.stored, Boolean(kartRaster)),
           kartinfo: loaded.stored.kartinfo,
           løpsdato: loaded.stored.eventDate,
         })
         const navn = `${bildeFilnavn(loaded.stored.title)} løyper ${valg.format.toUpperCase()}`
         await lastNedFiler(r.filer, true, `${navn}.zip`)
-        return { løyper: r.løyper, advarsler: r.advarsler }
+        return { bilder: r.bilder, advarsler: r.advarsler }
       } finally {
         motor.avslutt()
       }
@@ -5237,6 +5398,7 @@ export default function App() {
     klasseliste,
     vegvalgene,
     valgtStrekk,
+    valgtDrag,
     avspillingsklokke,
     avspillingsfokus,
     visUtvalg,
@@ -5284,6 +5446,27 @@ export default function App() {
     setSporFeil,
     setSporDialog,
   })
+
+  /**
+   * Den gaflede løypa i kartet. I avspillingen står gaflingen til løperen som
+   * følges, eller til strekket som er valgt, fram.
+   */
+  const framhevet =
+    course && (område === 'spor' || avspillingsside)
+      ? framhevetGafling(course, avspillingsvalg, alleAvspillingsspor)
+      : null
+  const gafletIKartet = useMemo(
+    () => (event && course && framhevet ? gafletVisning(event, course, framhevet) : gaflet),
+    [event, course, framhevet, gaflet],
+  )
+  /** Det som står svakt i kartet: de andre gaflingene, og i avspillingen av ett drag også de andre dragene. */
+  const svakt = useMemo(
+    () =>
+      event && course && valgtDrag?.løype === course.id
+        ? utenforDraget(event, course, valgtDrag.nr, framhevet)
+        : gafletIKartet?.svakt,
+    [event, course, valgtDrag, framhevet, gafletIKartet],
+  )
 
   /** De andre i laget, i kartkoordinater, klare til å tegnes. */
   const lagIKartet = useMemo(() => {
@@ -5619,6 +5802,21 @@ export default function App() {
     if (!kart) throw new Error('Fant ikke kartfila for arrangementet.')
     return kart.buffer
   }, [loaded])
+  /**
+   * Kartet slik veivalgene i løypeleggeren regnes av det, se `kartmerke`.
+   */
+  const veivalgskart = useMemo<Veivalgskart>(
+    () => ({
+      merke: gjeldendeKartversjon?.kind === 'kart' ? kartmerke(gjeldendeKartversjon) : '',
+      hvorforIkke: loaded?.mapData.bilder
+        ? 'Kartet er et bilde, og da kan ikke appen finne hva som er lovlig å passere.'
+        : gjeldendeKartversjon?.kind === 'kart'
+          ? null
+          : 'Kartfila er ikke på denne enheten.',
+      projeksjon: georef ? tilProjeksjon(georef) : null,
+    }),
+    [gjeldendeKartversjon, loaded?.mapData.bilder, georef],
+  )
   const huskUtskrift = useCallback(
     (valg: Record<string, Utskriftsvalg>) => {
       if (!loaded) return
@@ -5636,9 +5834,13 @@ export default function App() {
     settPaatrykkStartløype(løypeId ?? null)
     setInnstillinger('paatrykk')
   }, [])
-  const husLøypeIRedigerer = useCallback((id: string) => {
-    løypeIRedigerer.current = id
-  }, [])
+  const husLøypeIRedigerer = useCallback(
+    (id: string) => {
+      løypeIRedigerer.current = id
+      lagreSisteVisning()
+    },
+    [lagreSisteVisning],
+  )
   const forkastLøypelegger = useCallback(() => {
     setLøypelegger(null)
     setÅpneOppsett(0)
@@ -5792,7 +5994,7 @@ export default function App() {
                 onEditName={() =>
                   innlogget ? setInnlogging(true) : setRedigererNavn(true)
                 }
-                onOpen={(id) => void openEvent(id)}
+                onOpen={(id) => void åpneFraLista(id)}
                 onDelete={slettArrangement}
                 eierPåServeren={eierPåServeren}
                 onImport={importEvent}
@@ -5957,7 +6159,9 @@ export default function App() {
         ? 'synker'
         : sync.pending > 0
           ? `${sync.pending} venter`
-          : 'delt'
+          : tilgang?.privat
+            ? 'privat'
+            : 'delt'
   /** Tilstanden som ikon, til knappen i toppbaren når arrangementet er delt. */
   const delingsikon =
     sync.phase === 'feil' ? (
@@ -6175,6 +6379,24 @@ export default function App() {
       ariaLabel: 'Arbeidsområde og beskjæring av kartet',
       onClick: () => startBeskjæring(null),
     },
+    // Et kart som er et bilde, tegnes ikke av noen av tegnerne.
+    ...(loaded.mapData.format === 'raster' || loaded.mapData.bilder
+      ? []
+      : [
+          {
+            id: 'rask-tegning',
+            ikon: Zap,
+            navn: 'Rask karttegning',
+            merkelapp: brukRaskTegner() ? 'på' : 'av',
+            hjelp:
+              'Slå den av hvis kartet ser feil ut. Gjelder bare denne enheten, og appen lastes på nytt',
+            ariaLabel: brukRaskTegner() ? 'Slå av rask karttegning' : 'Slå på rask karttegning',
+            onClick: () => {
+              settRaskTegner(!brukRaskTegner())
+              location.reload()
+            },
+          } satisfies Verktoy,
+        ]),
   ]
 
   const løypeverktoy: Verktoy[] = [
@@ -6355,7 +6577,9 @@ export default function App() {
       hjelp: delt
         ? sync.pending > 0
           ? `${sync.pending} endringer venter på å bli sendt`
-          : 'Delt — endringer synkes med klubben'
+          : tilgang?.privat
+            ? 'Lagret på serveren, ikke delt — bare du kommer inn'
+            : 'Delt — endringer synkes med klubben'
         : 'Gi de andre en nøkkel inn i arrangementet',
       varsel: delingVarsel,
       ariaLabel: 'Del med klubben',
@@ -6538,7 +6762,10 @@ export default function App() {
       innhold: (
         <span>
           <o.ikon className="områdeikon" aria-hidden="true" />
-          {o.navn}
+          {/* Bredden er den navnet har i fet skrift, valgt eller ikke, se `.fanenavn`. */}
+          <span className="fanenavn" data-navn={o.navn}>
+            {o.navn}
+          </span>
           {varsel && <span className="varselprikk" aria-hidden="true" />}
         </span>
       ),
@@ -6608,7 +6835,8 @@ export default function App() {
     return (
       <span
         key={o.id}
-        className={åpen ? 'fane åpen' : 'fane'}
+        // Kart har en meny når den er valgt, og fanen har plass til pila hele tiden.
+        className={`fane${o.id === 'kart' ? ' med-pil' : ''}${åpen ? ' åpen' : ''}`}
         ref={åpen ? fanemenyRef : undefined}
       >
         {knapp}
@@ -6776,6 +7004,7 @@ export default function App() {
         statuses={statuses}
         annotations={annotations}
         naming={loaded.stored}
+        løperlister={loaded.stored.løperlister}
         løypenavn={course?.name}
         onEksportGpx={georef ? eksporterGpx : undefined}
         tilWgs84={georef ? (x, y) => mmToWgs84(georef, x, y) : undefined}
@@ -6791,6 +7020,7 @@ export default function App() {
         kanRelieff={relieffEpsg(georefBilde?.epsg) !== null}
         onKartbilde={georefBilde && kartRevId ? lastNedKartbilde : undefined}
         onLøypebilder={kartRevId ? lastNedLøypebilder : undefined}
+        gaflinger={gaflingsantall(event, loaded.stored.id)}
         georeferert={Boolean(georefBilde)}
         gpxAntall={listeposter.length}
         gjeldendeFiler={gjeldendeFiler}
@@ -6857,7 +7087,7 @@ export default function App() {
       control={selected}
       klyper={klypearbeid(event, selected.id)}
       status={statuses.get(selected.id)}
-      sequenceNumber={sequence.get(selected.id)}
+      numre={sequence.get(selected.id)}
       steg={steg}
       oppgaver={oppgaver}
       annotations={forPost(annotations, selected.id)}
@@ -7151,8 +7381,10 @@ export default function App() {
   /*
    * Toppbaren er felles for alle områdene: veien ut, arrangementet, delingen
    * og områdene står på samme sted uansett hva man holder på med. Det som
-   * hører til ett område — løypevelgeren og kart/liste-vekslingen under
-   * feltarbeidet — legges inn mellom dem.
+   * hører til ett område (`midt`: løypevelgeren, knappene i Spor, sidepanelet)
+   * står sist i den venstre delen. Fanene, Eksport og «?» er festet til høyre,
+   * og ingenting som kommer og går, skal stå til høyre for dem eller gjøre dem
+   * bredere: da må man lete etter fanen på nytt for hvert bytte.
    */
   /** Andre som kan komme i veien for det som gjøres i området. Se lib/tilstede.ts. */
   const iVeien = iVeienTekst(andreInne, område)
@@ -7182,57 +7414,58 @@ export default function App() {
   )
   /** Bare på bred skjerm. På en telefon er linja nederst den eneste, og det som
       står her, ligger i kortene over fanene, se components/Omradekort.tsx. */
-  const toppbar = (midt: ReactNode, sist: ReactNode) => !bredSkjerm ? null : (
-    <div className="toppbar">
-        {tilbakeknapp}
-        {/* Tittelen er også veien til det som gjelder arrangementet selv: navn
-            og dato, deling, og hvem du er. Det er ikke noe man gjør med kartet
-            eller løypene, og hører derfor ikke hjemme i noe område. */}
-        <button
-          className={`tittelknapp${arrangementVarsel ? ' har-venting' : ''}`}
-          data-omvisning="arrangement"
-          onClick={() => setArrangementsmeny(true)}
-          aria-haspopup="menu"
-          aria-label={
-            arrangementVarsel
-              ? `${loaded.stored.title} — arrangementet, noe trenger et blikk`
-              : `${loaded.stored.title} — arrangementet`
-          }
-          title="Navn og dato, deling og hvem du er"
-        >
-          <span className="tittel">{loaded.stored.title}</span>
-          <ChevronDown className="tittelpil" aria-hidden="true" />
-        </button>
-        <TilstedeKnapp andre={andreInne} />
-        {innsynsmerke}
-{midt}
-        {/* Delingen står for seg i toppbaren, ikke bare i menyen bak tittelen:
-            det er den ene tingen ved arrangementet man leter etter uten å vite
-            hvor den bor, og tilstanden — delt, venter, feil — skal være å lese
-            uten å åpne noe. */}
-        {!kartprosjekt && !engangs && (
+  const toppbar = (midt: ReactNode) => !bredSkjerm ? null : (
+    <div className="toppbar hovedbar">
+        <div className="hovedbar-venstre">
+          {tilbakeknapp}
+          {/* Tittelen er også veien til det som gjelder arrangementet selv: navn
+              og dato, deling, og hvem du er. Det er ikke noe man gjør med kartet
+              eller løypene, og hører derfor ikke hjemme i noe område. */}
           <button
-            className={`delknapp${delingVarsel ? ' har-venting' : ''}`}
-            data-omvisning="deling"
-            onClick={() => setDeling(true)}
-            aria-label={delt ? `Del med klubben — ${delingMerke}` : 'Del med klubben'}
-            title={delt ? `Del med klubben — ${delingMerke}` : 'Del med klubben og del posisjon'}
+            className={`tittelknapp${arrangementVarsel ? ' har-venting' : ''}`}
+            data-omvisning="arrangement"
+            onClick={() => setArrangementsmeny(true)}
+            aria-haspopup="menu"
+            aria-label={
+              arrangementVarsel
+                ? `${loaded.stored.title} — arrangementet, noe trenger et blikk`
+                : `${loaded.stored.title} — arrangementet`
+            }
+            title="Navn og dato, deling og hvem du er"
           >
-            {/* Før arrangementet er delt, står ordet: det er det man leter etter.
-                Etterpå holder et tegn — tilstanden er det eneste som er nytt. */}
-            {delt ? (
-              delingsikon
-            ) : (
-              <>
-                <Share2 aria-hidden="true" />
-                <span className="del-tekst">Del</span>
-              </>
-            )}
+            <span className="tittel">{loaded.stored.title}</span>
+            <ChevronDown className="tittelpil" aria-hidden="true" />
           </button>
-        )}
+          <TilstedeKnapp andre={andreInne} />
+          {innsynsmerke}
+          {/* Delingen står for seg i toppbaren, ikke bare i menyen bak tittelen:
+              det er den ene tingen ved arrangementet man leter etter uten å vite
+              hvor den bor, og tilstanden — delt, venter, feil — skal være å lese
+              uten å åpne noe. */}
+          {!kartprosjekt && !engangs && (
+            <button
+              className={`delknapp${delingVarsel ? ' har-venting' : ''}`}
+              data-omvisning="deling"
+              onClick={() => setDeling(true)}
+              aria-label={delt ? `Del med klubben — ${delingMerke}` : 'Del med klubben'}
+              title={delt ? `Del med klubben — ${delingMerke}` : 'Del med klubben og del posisjon'}
+            >
+              {/* Før arrangementet er delt, står ordet: det er det man leter etter.
+                  Etterpå holder et tegn — tilstanden er det eneste som er nytt. */}
+              {delt ? (
+                delingsikon
+              ) : (
+                <>
+                  <Share2 aria-hidden="true" />
+                  <span className="del-tekst">Del</span>
+                </>
+              )}
+            </button>
+          )}
+          {midt}
+        </div>
 
         {områdevelger}
-{sist}
         {hjelpeknapp(område === 'spor' ? 'avspilling' : område)}
     </div>
   )
@@ -7421,7 +7654,7 @@ export default function App() {
   )
   const redigererhode = (
     <>
-      {toppbar(null, null)}
+      {toppbar(null)}
       {bannere}
     </>
   )
@@ -7568,10 +7801,12 @@ export default function App() {
               mapData={loaded.mapData}
               mørkekart={mørkekart}
               kropp={loaded.stored.kartkropp}
-              controls={controls}
+              controls={gafletIKartet?.poster ?? controls}
               positionOf={positionOf}
-              sequence={sequence}
-              dragstarter={dragstarter}
+              sequence={gafletIKartet?.sekvens ?? sequence}
+              strekkPar={gafletIKartet?.strekkPar}
+              svakt={svakt}
+              dragstarter={gafletIKartet?.dragstarter ?? dragstarter}
               showLegs={Boolean(course)}
               legs={legs}
               nummerplass={course?.nummerplass}
@@ -7657,7 +7892,7 @@ export default function App() {
           og kartet i dem måler seg ikke mot en flate uten bredde. */}
       {kartredigerer && (
         <div className={iKartredigerer ? 'modus' : 'modus skjult'}>
-        <Suspense fallback={lasterVisning}>
+        <Suspense fallback={lasterVisning(iKartredigerer ? redigererhode : null)}>
           <Kartredigerer
             hode={iKartredigerer ? redigererhode : null}
             fot={iKartredigerer && !bredSkjerm ? områdevelger : undefined}
@@ -7685,7 +7920,7 @@ export default function App() {
       )}
       {løypelegger && (
         <div className={iLøypelegger ? 'modus' : 'modus skjult'}>
-        <Suspense fallback={lasterVisning}>
+        <Suspense fallback={lasterVisning(iLøypelegger ? redigererhode : null)}>
           <Loypelegger
             modus={område === 'layout' ? 'layout' : 'løyper'}
             onGåTilLayout={() => gåTilOmråde('layout')}
@@ -7719,6 +7954,8 @@ export default function App() {
             utskriftsprofiler={loaded.stored.utskriftsprofiler}
             utskriftsutgaver={loaded.stored.utskriftsutgaver}
             onUtskriftsutgaver={lagreUtskriftsutgaver}
+            løperlister={loaded.stored.løperlister}
+            onLøpere={lagreLøpere}
             treningskart={treningskart}
             onTreningskart={onTreningskart}
             skjulTreningskart={skjulTreningskart}
@@ -7740,6 +7977,7 @@ export default function App() {
             hentKart={hentKart}
             raster={raster}
             georef={georef}
+            veivalgskart={veivalgskart}
             kropp={loaded.stored.kartkropp ?? null}
             onForkastet={forkastLøypelegger}
             startløype={
@@ -7770,7 +8008,7 @@ export default function App() {
         <>
           {redigererhode}
           {bredSkjerm || område === 'kart' ? (
-            lasterVisning
+            lasterVisning()
           ) : (
             // Kartet blir stående mens løypene åpnes: det er det samme kartet.
             <div className="innhold">
@@ -7795,11 +8033,10 @@ export default function App() {
       ) : (
         <>
       {toppbar(
-        // Løypevalget gjelder postene som vises, sporavspillingen, eksporten og utskrift uten redigerer.
-        (område === 'felt' || område === 'spor' || område === 'eksport' || (område === 'layout' && !løypelegger)) && (
-        løypevelger
-        ),
         <>
+        {/* Løypevalget gjelder postene som vises, sporavspillingen, eksporten og utskrift uten redigerer. */}
+        {(område === 'felt' || område === 'spor' || område === 'eksport' || (område === 'layout' && !løypelegger)) &&
+          løypevelger}
         {område === 'spor' && (
           <>
             <button
@@ -7812,6 +8049,7 @@ export default function App() {
             </button>
             {delingskode && kan('styre') && (
               <button
+                className="kan-kortes"
                 onClick={() => setKlokkeløp(true)}
                 title="Lag klokkeløp, se kode og resultater"
                 aria-label="Klokkeløp"
@@ -7822,6 +8060,7 @@ export default function App() {
             )}
             {delingskode && (
               <button
+                className="kan-kortes"
                 onClick={() => vekslPublikum(true)}
                 title="Se avspillingen slik publikum som ikke er logget inn, ser den fra «Se sporene»"
                 aria-label="Som publikum"
@@ -7871,12 +8110,14 @@ export default function App() {
               // Det utenfor utsnittet skal synes, dempet, mens det beskjæres.
               kroppDempet={beskjærer || utsnittsramme !== null}
               visHele={kalibrererHele || beskjærer}
-              controls={controls}
+              controls={gafletIKartet?.poster ?? controls}
               minePoster={minePoster}
               positionOf={positionOf}
               statuses={statuses}
-              sequence={sequence}
-              dragstarter={dragstarter}
+              sequence={gafletIKartet?.sekvens ?? sequence}
+              strekkPar={gafletIKartet?.strekkPar}
+              svakt={svakt}
+              dragstarter={gafletIKartet?.dragstarter ?? dragstarter}
               showLegs={Boolean(course)}
               legs={legs}
               // Numrene løypeleggeren har flyttet for hånd, skal stå på samme
@@ -7924,7 +8165,7 @@ export default function App() {
 
             {/* Et strekk ingen har tider på, er tomt, men linja står, så man
                 kan bla videre (eller tilbake til hele løpet). */}
-            {avspillingsvalg && område === 'spor' && !forhåndsvisPublikum && (avspillingsspor.length > 0 || (valgtStrekk && alleAvspillingsspor.length > 0)) && (
+            {avspillingsvalg && område === 'spor' && !forhåndsvisPublikum && (avspillingsspor.length > 0 || ((valgtStrekk || valgtDrag) && alleAvspillingsspor.length > 0)) && (
               <Avspilling
                 klokke={avspillingsklokke}
                 spor={avspillingsspor}
@@ -7939,7 +8180,7 @@ export default function App() {
                 navngi={navngiLøper}
               />
             )}
-            {område === 'spor' && (!avspillingsvalg || (avspillingsspor.length === 0 && !(valgtStrekk && alleAvspillingsspor.length > 0))) && (
+            {område === 'spor' && (!avspillingsvalg || (avspillingsspor.length === 0 && !((valgtStrekk || valgtDrag) && alleAvspillingsspor.length > 0))) && (
               <div className="kart-melding spor-tom" role="status">
                 <span>
                   {sporOppdaterer || sporLaster
@@ -8353,7 +8594,13 @@ export default function App() {
         </Områdekort>
       )}
 
-      {forlater && <ForlatDialog onBekreft={lukkArrangement} onAvbryt={() => setForlater(false)} />}
+      {forlater && (
+        <ForlatDialog
+          tilbakeHit={områdeVedÅpning({ område }, bredSkjerm) === område}
+          onBekreft={lukkArrangement}
+          onAvbryt={() => setForlater(false)}
+        />
+      )}
       {ocadVarsel && loaded && (
         <OcadVarselDialog
           onFortsett={() => setOcadVarsel(null)}
@@ -8509,15 +8756,12 @@ export default function App() {
                 : 'ocad'
           }
           bildeFra={loaded.mapData.bilder ? raster?.kilde : undefined}
-          kartStørrelseM={(() => {
-            const [v, sør, ø, n] = loaded.mapData.bounds
-            const [x0, y0] = synthToMm(v, sør, loaded.mapData.crs)
-            const [x1, y1] = synthToMm(ø, n, loaded.mapData.crs)
-            const s = (loaded.mapData.crs.scale || event.mapScale) / 1000
-            const bredde = Math.abs(x1 - x0) * s
-            const høyde = Math.abs(y1 - y0) * s
-            return bredde > 0 && høyde > 0 ? { bredde, høyde } : null
-          })()}
+          kartStørrelseM={
+            helKartstørrelseM(loaded) ??
+            (helKartstørrelse.current?.mapRevId === loaded.stored.mapRevId
+              ? helKartstørrelse.current.størrelse
+              : null)
+          }
           kartkropp={kartkropp}
           kroppStørrelseM={
             kartkropp
@@ -8705,7 +8949,7 @@ export default function App() {
                 hent:
                   r.id === loaded.stored.mapRevId
                     ? async () => loaded.mapData
-                    : () => lesKart(r.id, undefined),
+                    : () => lesKart(r.id, undefined, false),
                 fil: async () => {
                   const rad = await db.getMap(r.id)
                   if (!rad) throw new Error(`Kartfila for v${r.n} ligger ikke på denne enheten.`)
@@ -9212,7 +9456,10 @@ export default function App() {
           config={server}
           kode={loaded.stored.shareCode}
           løyper={event?.courses ?? []}
-          onClose={() => setGjestelenker(false)}
+          onClose={() => {
+            setGjestelenker(false)
+            hentTilgangPåNytt()
+          }}
         />
       )}
 
@@ -9224,14 +9471,28 @@ export default function App() {
           // Klokka stempler én start og ett mål, så løypene i en tsjekkisk
           // stafett kan ikke løpes med den.
           løyper={(event?.courses ?? []).filter((l) => !harFlereStarter(l, event!.controls))}
-          lagLøype={(løype) => {
+          gaflinger={(løype) => {
+            if (!event || !harGafling(løype)) return null
+            return {
+              alle: gaflingskoder(event, løype),
+              standard: standardGaflinger(
+                event,
+                løype,
+                skrevneVarianter(loaded.stored.id, løype.id),
+                gaflingerILista(loaded.stored.løperlister?.[løype.id]),
+              ),
+              jevne: (antall) => jevneGaflinger(event, løype, antall),
+            }
+          }}
+          lagLøype={(løype, variant) => {
             if (!georef || !event) return null
             try {
-              return byggLøpsløype(løype, event.controls, statuses, (x, y) => mmToWgs84(georef, x, y))
+              return byggLøpsløype(variantLøype(event, løype, variant), event.controls, statuses, (x, y) => mmToWgs84(georef, x, y))
             } catch {
               return null
             }
           }}
+          løperlister={loaded.stored.løperlister}
           onTrengerKart={() => {
             if (loaded.stored.klokkeløpskart || !kanFøreForLaget) return
             void endreArrangement(loaded.stored.id, { klokkeløpskart: true })
@@ -9302,7 +9563,11 @@ export default function App() {
             endreArrangement(loaded.stored.id, { shareCode: undefined })
           }
           onSyncNow={() => void kjørSynk()}
-          onClose={() => setDeling(false)}
+          onClose={() => {
+            setDeling(false)
+            // Løpet kan være delt nå, og da er det ikke privat lenger.
+            hentTilgangPåNytt()
+          }}
           delerPosisjon={delerPosisjon}
           // Innsyn deler ikke posisjon; da vises ikke bryteren heller.
           onDelPosisjon={kanFøreForLaget ? (på) => void slåPosisjonsdeling(på) : undefined}

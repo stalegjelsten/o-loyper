@@ -15,6 +15,7 @@ import {
   type Løypeutkast,
 } from '../lib/loypelegging'
 import type { EventData } from '../lib/types'
+import { testveimotor } from '../test/veimotor'
 import { rullTilValgt } from './loypeleggerHjelpere'
 import { Løypeskjema } from './LoypeleggerPostPaneler'
 
@@ -69,6 +70,14 @@ function Skjema({ start, onIntervaller = vi.fn() }: { start: Løypeutkast; onInt
       onLeggIGrein={vi.fn()}
       onDupliser={vi.fn()}
       onSlett={vi.fn()}
+      veimotor={testveimotor()}
+      sprint={false}
+      onVeivalg={vi.fn()}
+      visVeivalg
+      onVisVeivalg={vi.fn()}
+      visLovlig
+      onVisLovlig={vi.fn()}
+      onStrekk={vi.fn()}
     />
   )
 }
@@ -123,6 +132,39 @@ describe('Løypeskjema', () => {
       ['33', '3/4'],
       ['34', '4/5'],
     ])
+  })
+
+  describe('greinene i en gafling', () => {
+    /** Gaflet fra 31, med post 34 i grein B, i en liste på `bredde` piksler. */
+    function gaflet(bredde: number) {
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(bredde)
+      const { u, id } = løp(3)
+      const g = lagGafling(u, id, 1, 'gafling', 2)
+      const gafling = løypestruktur(g.event.courses[0]!).find((l) => l.slag === 'gafling')
+      if (gafling?.slag !== 'gafling') throw new Error('ingen gafling')
+      const ny = leggTilPost(g, 'normal', { x: 50, y: 20 })
+      render(
+        <Skjema
+          start={settInnVedInnsettingspunkt(ny.utkast, id, { slag: 'etter', ledd: gafling.greiner[1]!.hode }, ny.id).utkast}
+        />,
+      )
+    }
+    afterEach(() => vi.restoreAllMocks())
+
+    it('står ved siden av hverandre når lista er bred nok', () => {
+      gaflet(340)
+      const greiner = document.querySelector<HTMLElement>('.gaffel.spalter > .gaffel-greiner')!
+      expect(greiner.style.gridTemplateColumns.match(/minmax/g)).toHaveLength(2)
+      expect(screen.getByRole('group', { name: 'Grein A: 31 – 32' })).toBeTruthy()
+      expect(screen.getByRole('group', { name: 'Grein B: 31 – 34 – 32' }).querySelector('.postrad.i-spalte')).toBeTruthy()
+    })
+
+    it('står under hverandre når den er for smal', () => {
+      gaflet(140)
+      expect(document.querySelector('.gaffel')).toBeTruthy()
+      expect(document.querySelector('.gaffel.spalter')).toBeNull()
+      expect(screen.getByRole('group', { name: 'Grein B: 31 – 34 – 32' })).toBeTruthy()
+    })
   })
 
   it('har dragene på rad, og «Intervaller …» bak dem', () => {

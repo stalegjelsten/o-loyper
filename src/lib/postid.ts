@@ -1,6 +1,7 @@
 import type { EventData } from './types'
 import { medNyeIder } from './klypeo'
 import { medAndreIder } from './tsjekkiskOppsett'
+import { medVeivalgIder } from './veivalg'
 
 /**
  * Post-id-er som bærer med seg hvilket program de kom fra.
@@ -128,6 +129,7 @@ export function medPostId(event: EventData, format: Kildeformat): EventData {
       toId: ny(l.toId),
     }))
   }
+  if (event.veivalg) ut.veivalg = medVeivalgIder(event.veivalg, ny)
   return ut
 }
 

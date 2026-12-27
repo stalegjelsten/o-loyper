@@ -28,6 +28,17 @@ export interface ClipRect {
   maxY: number
 }
 
+/** Løypeområdet med margen rundt, i kartmillimeter. */
+export function klippboksMm(clip: ClipRect & { marginM: number }, crs: { scale: number }): ClipRect {
+  const marg = (clip.marginM * 1000) / crs.scale
+  return {
+    minX: clip.minX - marg,
+    minY: clip.minY - marg,
+    maxX: clip.maxX + marg,
+    maxY: clip.maxY + marg,
+  }
+}
+
 /**
  * Klipper alle objektene i samlingen mot rektangelet, på plass.
  *

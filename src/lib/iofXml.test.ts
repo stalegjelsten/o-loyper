@@ -79,7 +79,7 @@ describe('IOF XML', () => {
     ).toEqual(['Start', 'Control', 'Control', 'Finish'])
   })
 
-  it('måler posisjonene fra øvre venstre hjørne, med y nedover', () => {
+  it('gir posisjonene i kartets millimeter med y oppover, som Purple Pen og Livelox', () => {
     const dok = les(byggIofXml(løp(), META))
     const punkt = (id: string) => {
       const p = [...dok.querySelectorAll('RaceCourseData > Control')]
@@ -88,15 +88,16 @@ describe('IOF XML', () => {
       return [p.getAttribute('x'), p.getAttribute('y'), p.getAttribute('unit')]
     }
 
-    // Starten står øverst til venstre; i fila ligger y=50 øverst og y=10 nederst.
-    expect(punkt('S1')).toEqual(['0', '0', 'mm'])
-    expect(punkt('32')).toEqual(['30', '40', 'mm'])
+    // Livelox leser y oppover, og legger ellers løypetrykket speilvendt.
+    expect(punkt('S1')).toEqual(['0', '50', 'mm'])
+    expect(punkt('32')).toEqual(['30', '10', 'mm'])
 
-    const hjørne = dok.querySelector('Map > MapPositionBottomRight')!
-    expect([hjørne.getAttribute('x'), hjørne.getAttribute('y')]).toEqual([
-      '100',
-      '40',
-    ])
+    const hjørne = (navn: string) => {
+      const h = dok.querySelector(`Map > ${navn}`)!
+      return [h.getAttribute('x'), h.getAttribute('y')]
+    }
+    expect(hjørne('MapPositionTopLeft')).toEqual(['0', '50'])
+    expect(hjørne('MapPositionBottomRight')).toEqual(['100', '10'])
     expect(tekster(dok, 'Map > Scale')).toEqual(['10000'])
   })
 

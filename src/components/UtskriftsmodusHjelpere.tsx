@@ -1,3 +1,4 @@
+import type { Løperlister } from '../lib/loperliste'
 import { TriangleExclamationPoint } from 'lucide-react'
 import { memo,useState,type ReactNode } from 'react'
 import {
@@ -138,6 +139,10 @@ export interface UtskriftsmodusProps {
    */
   utgaver?: Utskriftsutgaver
   onUtgaver?: (utgaver: Utskriftsutgaver) => void
+  /** Løperne i hver gaflet løype og gaflingen de har, til ett kart til hver. */
+  løperlister?: Løperlister
+  /** Åpner løperlista til løypa. */
+  onLøperliste?: (løypeId: string) => void
   /** De gamle utskriftsoppsettene, som gjøres om til utgaver og innstillinger når `utgaver` mangler. */
   profiler?: Utskriftsprofiler
   /**
@@ -278,6 +283,12 @@ export function arkoppsettene(): Kartoppsett[] {
 export const KLIPP_MM_PÅ_ARKET = 1.5
 
 export const OMGIVELSER = 0.18
+/**
+ * Hvor mye av det som synes rundt arket, i andeler av den lengste sida. Mindre
+ * enn det som tegnes: arket får plassen, og kartet utenfor er klart når det dras
+ * inn under ramma.
+ */
+export const SYNLIG_RUNDT = 0.04
 
 /** Forhåndsvisningen tegnes på nytt så lenge etter siste endring, i ms. */
 export const VENT_MS = 200

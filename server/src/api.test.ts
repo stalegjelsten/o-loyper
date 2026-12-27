@@ -1264,6 +1264,36 @@ describe('trinnoppsettet', () => {
   })
 })
 
+describe('løperlistene', () => {
+  const KARI = { id: 'r1', navn: 'Kari Nordmann', startnr: '12', lag: 'Heimby 1', etappe: 1, gafling: 'AB' }
+  const lag = () => be('POST', '/api/events', { id: 'ev-loper', shareCode: KODE, title: 'Stafetten', eventDate: '2026-08-04' })
+
+  it('tas vare på fra appen, blir stående ved en vanlig synk, og null tar dem bort', async () => {
+    await lag()
+    expect((await be('GET', `/api/events/${KODE}`)).body.løperlister).toBeNull()
+    const satt = await be('PUT', `/api/events/${KODE}`, { løperlister: { '1': [KARI, { id: 'r2', navn: '' }], '2': [] } })
+    expect(satt.status).toBe(200)
+    expect(satt.body.løperlister).toEqual({ '1': [KARI] })
+    expect((await be('PUT', `/api/events/${KODE}`, { title: 'Stafetten' })).body.løperlister).toEqual({ '1': [KARI] })
+    expect((await be('PUT', `/api/events/${KODE}`, { løperlister: ['Kari'] })).status).toBe(400)
+    expect((await be('PUT', `/api/events/${KODE}`, { løperlister: null })).body.løperlister).toBeNull()
+  })
+
+  it('finnes, gis ut og slettes for én løper (personvern)', async () => {
+    await lag()
+    await be('PUT', `/api/events/${KODE}`, { løperlister: { '1': [KARI, { id: 'r2', navn: 'Ola Hansen' }] } })
+    const { treff } = (await be('GET', '/api/personvern/sok?q=nordmann')).body
+    expect(treff).toMatchObject([{ slag: 'løper', eventId: 'ev-loper', arrangement: 'Stafetten', id: 'r1', navn: 'Kari Nordmann', startnr: '12' }])
+    const utvalg = { løpere: [{ eventId: 'ev-loper', id: 'r1' }] }
+    expect((await be('POST', '/api/personvern/utdrag', utvalg)).body.løpere).toMatchObject([
+      { arrangement: 'Stafetten', navn: 'Kari Nordmann', lag: 'Heimby 1', gafling: 'AB' },
+    ])
+    expect((await be('POST', '/api/personvern/slett', utvalg)).body).toMatchObject({ løpere: 1 })
+    expect((await be('GET', `/api/events/${KODE}`)).body.løperlister).toEqual({ '1': [{ id: 'r2', navn: 'Ola Hansen' }] })
+    expect((await be('GET', '/api/personvern/sok?q=nordmann')).body.treff).toEqual([])
+  })
+})
+
 describe('serien', () => {
   it('tas vare på fra appen, vaskes, blir stående ved en vanlig synk, og null tar den bort', async () => {
     await be('POST', '/api/events', { id: 'ev-serie', shareCode: KODE, title: 'Tirsdag 1', eventDate: '2026-08-04' })
@@ -2179,6 +2209,46 @@ describe('ytelse: ETag, strømming og gzip', () => {
     expect(uendret.status).toBe(304)
   })
 
+  it('komprimerer kartfila når den som henter tar imot det, men ikke et bildekart', async () => {
+    await lagArrangement()
+    const last = async (revId: string, fileName: string) => {
+      const data = new Uint8Array(20_000).fill(7)
+      await be('POST', `/api/events/${KODE}/revisions`, {
+        id: revId, eventId: EVENT_ID, kind: 'kart', n: 1, fileName, at: '2026-07-01T10:00:00.000Z', byteLength: data.length,
+      })
+      const adresse = `${base}/api/events/${KODE}/revisions/${revId}/file`
+      await fetch(adresse, {
+        method: 'PUT',
+        headers: { cookie: GODKJENT, 'content-type': 'application/octet-stream' },
+        body: data,
+      })
+      const hent = (hoder: Record<string, string>) => fetch(adresse, { headers: { cookie: GODKJENT, ...hoder } })
+      return { data, hent }
+    }
+
+    const ocad = await last('dddddddd-dddd-4ddd-8ddd-ddddddddddd1', 'kart.ocd')
+    const pakket = await ocad.hent({ 'accept-encoding': 'gzip' })
+    expect(pakket.headers.get('content-encoding')).toBe('gzip')
+    expect(pakket.headers.get('content-length')).toBeNull()
+    expect(pakket.headers.get('x-filstorrelse')).toBe('20000')
+    expect(pakket.headers.get('vary')).toBe('accept-encoding')
+    expect(new Uint8Array(await pakket.arrayBuffer())).toEqual(ocad.data)
+
+    const rå = await ocad.hent({ 'accept-encoding': 'identity' })
+    expect(rå.headers.get('content-encoding')).toBeNull()
+    expect(rå.headers.get('content-length')).toBe('20000')
+    expect(new Uint8Array(await rå.arrayBuffer())).toEqual(ocad.data)
+    // Merkene står for hver sine byte.
+    const merke = pakket.headers.get('etag')!
+    expect(merke).not.toBe(rå.headers.get('etag'))
+    expect((await ocad.hent({ 'accept-encoding': 'gzip', 'if-none-match': merke })).status).toBe(304)
+
+    const bilde = await last('dddddddd-dddd-4ddd-8ddd-ddddddddddd2', 'kart.png')
+    const svar = await bilde.hent({ 'accept-encoding': 'gzip' })
+    expect(svar.headers.get('content-encoding')).toBeNull()
+    expect(new Uint8Array(await svar.arrayBuffer())).toEqual(bilde.data)
+  })
+
   it('svarer 304 på slank revisjonsliste og gir nytt merke når en fil lastes opp', async () => {
     await lagArrangement()
     const revId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
@@ -2562,6 +2632,335 @@ describe('klokkeløp', () => {
     // Sporet går med løpet.
     await be('DELETE', `/api/events/${KODE}/klokkelop/${løp.id}`)
     expect((await be('GET', `/api/events/${KODE}/lopsspor`)).body).toEqual([])
+  })
+
+  it('finner postene klokka ikke stemplet, i sporet, og merker dem', async () => {
+    const { kodKlokkebit } = await import('../../src/lib/lopsspor.ts')
+    const løp = await lagLøp()
+    const kari = await løper(løp.kode, 'Kari')
+    const t = 1_800_000_000
+    // Et punkt i sekundet gjennom postene, 25 m øst for den første.
+    const [, p1, p2, m] = LØYPE.poster as [string, number, number, string][]
+    const steder: [number, number][] = [
+      [LØYPE.poster[0][1] as number, LØYPE.poster[0][2] as number],
+      [p1[1], p1[2] + 25 / (111_195 * Math.cos((p1[1] * Math.PI) / 180))],
+      [p2[1], p2[2]],
+      [m[1], m[2]],
+    ]
+    const punkter = steder.slice(1).flatMap((til, i) =>
+      Array.from({ length: 100 }, (_, k): [number, number, number] => {
+        const s = (k + 1) / 100
+        const fra = steder[i]
+        return [fra[0] + (til[0] - fra[0]) * s, fra[1] + (til[1] - fra[1]) * s, (t + i * 100 + k + 1) * 1000]
+      }),
+    )
+    // Klokka ventet på den første posten til målet kom.
+    await fraKlokke('POST', '/api/klokke/lop', kari, { n: 1, l: 0, st: t, t: [-1, -1, 300], m: [], h: [0], f: true })
+    const før = (await be('GET', `/api/events/${KODE}/klokkelop`)).body[0].resultater[0]
+    expect(før.tider).toEqual([null, null, 300])
+
+    // I to biter: det regnes om når den andre kommer.
+    await fraKlokke('POST', '/api/klokke/lop/spor', kari, kodKlokkebit(1, punkter.slice(0, 150)))
+    await fraKlokke('POST', '/api/klokke/lop/spor', kari, kodKlokkebit(1, punkter.slice(150)))
+    const etter = (await be('GET', `/api/events/${KODE}/klokkelop`)).body[0].resultater[0]
+    expect(etter.fraSpor).toEqual([0, 1])
+    expect(etter.tider[0]).toBeGreaterThan(90)
+    expect(etter.tider[0]).toBeLessThan(110)
+    expect(etter.tider[1]).toBeGreaterThan(190)
+    expect(etter.tider[2]).toBe(300)
+    // Hjelpen klokka førte på posten den ventet på, kan ha gjeldt alle strekkene.
+    expect(etter.hjelp).toEqual([0, 1, 2])
+    expect(await (await fetch(`${base}/lop/${løp.kode}`)).text()).toContain('Funnet i sporet')
+    expect((await fraKlokke('GET', '/api/klokke/lop/strekk/1', kari)).body).toMatchObject({ t: etter.tider, pl: 1 })
+
+    // Sender klokka det samme på nytt, eller får løperen nytt navn, står det.
+    await fraKlokke('POST', '/api/klokke/lop', kari, { n: 1, l: 0, st: t, t: [-1, -1, 300], m: [], h: [0], f: true })
+    const [spor] = (await be('GET', `/api/events/${KODE}/lopsspor`)).body
+    await be('PUT', `/api/events/${KODE}/lopsspor/${spor.id}/navn`, { navn: 'Kari Nordmann' })
+    const sist = (await be('GET', `/api/events/${KODE}/klokkelop`)).body[0].resultater[0]
+    expect(sist).toMatchObject({ navn: 'Kari Nordmann', tider: etter.tider, fraSpor: [0, 1] })
+  })
+
+  it('tar nye plasser for postene inn i løpet, og leser sporene om igjen', async () => {
+    const { kodKlokkebit } = await import('../../src/lib/lopsspor.ts')
+    const løp = await lagLøp()
+    const sti = `/api/events/${KODE}/klokkelop/${løp.id}`
+    const kari = await løper(løp.kode, 'Kari')
+    const t = 1_800_000_000
+    // Post 31 henger 55 m øst for der den sto i løpet. Kari var ved den.
+    const riktig: [string, number, number, string] = ['31', 59.901, 10.701, 'p']
+    const steder = [LØYPE.poster[0], riktig, LØYPE.poster[2], LØYPE.poster[3]] as [string, number, number, string][]
+    const punkter = steder.slice(1).flatMap((til, i) =>
+      Array.from({ length: 100 }, (_, k): [number, number, number] => {
+        const s = (k + 1) / 100
+        const fra = steder[i]
+        return [fra[1] + (til[1] - fra[1]) * s, fra[2] + (til[2] - fra[2]) * s, (t + i * 100 + k + 1) * 1000]
+      }),
+    )
+    await fraKlokke('POST', '/api/klokke/lop', kari, { n: 1, l: 0, st: t, t: [-1, -1, 300], m: [], f: true })
+    await fraKlokke('POST', '/api/klokke/lop/spor', kari, kodKlokkebit(1, punkter))
+    const tidene = async () => (await be('GET', `/api/events/${KODE}/klokkelop`)).body[0].resultater.map((r: any) => r.tider)
+    expect((await tidene())[0]).toContain(null)
+
+    expect((await be('PATCH', sti, { løyper: 'alle' })).status).toBe(400)
+    expect((await be('PATCH', sti, { løyper: [{ id: 'A' }] })).status).toBe(400)
+    // En løype med andre poster enn løpet har, tas ikke inn.
+    const kortere = await be('PATCH', sti, { løyper: [{ ...LØYPE, poster: LØYPE.poster.slice(0, 3) }] })
+    expect(kortere.body.løyper[0].poster).toHaveLength(4)
+
+    const svar = await be('PATCH', sti, { løyper: [{ ...LØYPE, poster: [LØYPE.poster[0], riktig, ...LØYPE.poster.slice(2)] }] })
+    expect(svar.status).toBe(200)
+    expect(svar.body.kode).toBe(løp.kode)
+    expect(svar.body.løyper.map((l: any) => l.poster[1])).toEqual([riktig, LØYPE.poster[1]])
+    const [tider] = await tidene()
+    expect(tider.every((x: number | null) => x !== null)).toBe(true)
+    expect(tider[2]).toBe(300)
+    // Klokka som velger løypa nå, får den nye plassen.
+    expect((await fraKlokke('GET', '/api/klokke/lop/0', kari)).body.p[1]).toEqual(riktig)
+  })
+
+  it('endrer navnet, radiusen, hjelpen og når koden går ut', async () => {
+    const løp = await lagLøp()
+    const sti = `/api/events/${KODE}/klokkelop/${løp.id}`
+    const kari = await løper(løp.kode, 'Kari')
+    const før = (await be('GET', `/api/events/${KODE}/klokkelop`)).body[0]
+    const ugyldige = [{}, { tittel: ' ' }, { radius: 'stor' }, { hjelp: 'ja' }, { utløper: Date.now() + 90 * 86_400_000 }]
+    for (const kropp of ugyldige) expect((await be('PATCH', sti, kropp)).status).toBe(400)
+    // Ett ugyldig felt, og ingenting er endret.
+    expect((await be('PATCH', sti, { tittel: 'Nytt', opplasting: 'ingen' })).status).toBe(400)
+    expect((await be('GET', `/api/events/${KODE}/klokkelop`)).body[0]).toEqual(før)
+
+    const svar = await be('PATCH', sti, { tittel: 'Nattløp', radius: 15, hjelp: false })
+    expect(svar.body).toMatchObject({ tittel: 'Nattløp', radius: 15, hjelp: false, kode: løp.kode, utløper: før.utløper })
+    expect((await fraKlokke('GET', '/api/klokke/lop', kari)).body).toMatchObject({ t: 'Nattløp', r: 15, h: 0 })
+
+    // Stengt: ingen nye, men den som er ute, får sendt tidene. Så åpnet igjen med den samme koden.
+    await be('PATCH', sti, { utløper: Date.now() - 1000 })
+    expect((await fraKlokke('POST', '/api/klokke/koble', undefined, { kode: Number(løp.kode), navn: 'Ola' })).status).not.toBe(200)
+    expect((await fraKlokke('POST', '/api/klokke/lop', kari, { n: 1, l: 0, st: 1_800_000_000, t: [1, 2, 3], m: [], f: true })).body.ok).toBe(1)
+    await be('PATCH', sti, { utløper: Date.now() + 86_400_000 })
+    await løper(løp.kode, 'Ola')
+  })
+
+  it('leser sporene om igjen med en ny radius', async () => {
+    const { kodKlokkebit } = await import('../../src/lib/lopsspor.ts')
+    const løp = await lagLøp()
+    const sti = `/api/events/${KODE}/klokkelop/${løp.id}`
+    const kari = await løper(løp.kode, 'Kari')
+    const t = 1_800_000_000
+    // Kari snur omtrent 45 m foran post 32: for langt unna med 20 m, men ikke med 40.
+    const spor = Array.from({ length: 300 }, (_, k): [number, number, number] => [59.9 + (k < 150 ? k : 300 - k) * (0.0016 / 150), 10.7, (t + k + 1) * 1000])
+    await fraKlokke('POST', '/api/klokke/lop', kari, { n: 1, l: 0, st: t, t: [94, -1, 300], m: [], f: true })
+    await fraKlokke('POST', '/api/klokke/lop/spor', kari, kodKlokkebit(1, spor))
+    const tidene = async () => (await be('GET', `/api/events/${KODE}/klokkelop`)).body[0].resultater[0].tider
+    expect(await tidene()).toEqual([94, null, 300])
+    await be('PATCH', sti, { radius: 40 })
+    const [første, andre, mål] = await tidene()
+    expect([første, mål]).toEqual([94, 300])
+    expect(andre).toBeGreaterThan(130)
+    expect(andre).toBeLessThan(170)
+    await be('PATCH', sti, { radius: 20 })
+    expect(await tidene()).toEqual([94, null, 300])
+  })
+
+  describe('verten retter resultatene', () => {
+    const B = { ...LØYPE, id: 'B', navn: 'B', klasser: ['D21', 'H21'], poster: [LØYPE.poster[0], LØYPE.poster[2], LØYPE.poster[3]] }
+    async function medResultat(tider: number[]) {
+      await lagArrangement()
+      const løp = (await be('POST', `/api/events/${KODE}/klokkelop`, { tittel: 'T', radius: 20, dager: 7, løyper: [LØYPE, B], offentlig: true })).body
+      const nøkkel = await løper(løp.kode, 'Løper')
+      const melding = (t: number[], f = true) => ({ n: 1, l: 0, st: 1_800_000_000, t, m: [], f })
+      await fraKlokke('POST', '/api/klokke/lop', nøkkel, melding(tider))
+      const [r] = (await be('GET', `/api/events/${KODE}/klokkelop`)).body[0].resultater
+      const sti = `/api/events/${KODE}/klokkelop/${løp.id}/resultater/${r.id}`
+      return { løp, nøkkel, melding, sti, r }
+    }
+    const første = (svar: { body: any }) => svar.body.resultater[0]
+
+    it('godkjenner en post og setter navnet, og det står når klokka sender på nytt', async () => {
+      const { løp, nøkkel, melding, sti } = await medResultat([120, -1, 360])
+      expect((await be('PATCH', sti, {})).status).toBe(400)
+      expect((await be('PATCH', `${sti}x`, { navn: 'Kari' })).status).toBe(404)
+      const svar = await be('PATCH', sti, { navn: 'Kari Nordmann', tider: [120, null, 360], godkjent: [1] })
+      expect(første(svar)).toMatchObject({ navn: 'Kari Nordmann', tider: [120, null, 360], godkjent: [1], rettelse: true })
+      const side = await (await fetch(`${base}/lop/${løp.kode}`)).text()
+      expect(side).toContain('Godkjent av arrangøren, uten tid')
+      expect(side).toContain('1 i mål')
+
+      const igjen = await fraKlokke('POST', '/api/klokke/lop', nøkkel, melding([120, -1, 360]))
+      expect(igjen.body).toMatchObject({ pl: 1, av: 1 })
+      const nå = (await be('GET', `/api/events/${KODE}/klokkelop`)).body[0].resultater[0]
+      expect(nå).toMatchObject({ navn: 'Kari Nordmann', godkjent: [1] })
+      const uten = første(await be('PATCH', sti, { nullstill: true }))
+      expect(uten).toMatchObject({ navn: 'Kari Nordmann', tider: [120, null, 360] })
+      expect(uten.godkjent).toBeUndefined()
+    })
+
+    it('fører resultatet i en annen løype og klasse', async () => {
+      const { sti, nøkkel } = await medResultat([120, 240, 360])
+      expect((await be('PATCH', sti, { løype: 'X' })).status).toBe(400)
+      expect((await be('PATCH', sti, { klasse: 'H21' })).status).toBe(400)
+      const ny = første(await be('PATCH', sti, { løype: 'B', klasse: 'H21' }))
+      expect(ny).toMatchObject({ løype: 'B', klasse: 'H21', tider: [240, 360], valgtLøype: 'A' })
+      // Klokka har postene i den gamle løypa, og viser sine egne strekktider.
+      expect((await fraKlokke('GET', '/api/klokke/lop/strekk/1', nøkkel)).status).toBe(404)
+      // Tilbake igjen er alt som klokka sendte det.
+      const gammel = første(await be('PATCH', sti, { løype: 'A' }))
+      expect(gammel).toMatchObject({ løype: 'A', tider: [120, 240, 360] })
+      expect(gammel.valgtLøype).toBeUndefined()
+    })
+
+    it('leser sporet for den nye løypa', async () => {
+      const { kodKlokkebit } = await import('../../src/lib/lopsspor.ts')
+      const { sti, nøkkel } = await medResultat([-1, -1, 300])
+      const t = 1_800_000_000
+      // Fra start nord til 32 (59.902) og tilbake til mål.
+      const spor = Array.from({ length: 300 }, (_, k): [number, number, number] => [59.9 + (k < 150 ? k : 300 - k) * (0.002 / 150), 10.7, (t + k + 1) * 1000])
+      await fraKlokke('POST', '/api/klokke/lop/spor', nøkkel, kodKlokkebit(1, spor))
+      const ny = første(await be('PATCH', sti, { løype: 'B' }))
+      expect(ny.tider[0]).toBeGreaterThan(140)
+      expect(ny.tider[0]).toBeLessThan(160)
+      expect(ny).toMatchObject({ løype: 'B', fraSpor: [0] })
+    })
+
+    it('regner tidene fra en fil om for den nye løypa, og skriver ikke rettelsene inn i dem', async () => {
+      const { løp } = await medResultat([120, 240, 360])
+      const t0 = Date.UTC(2026, 11, 1, 10)
+      await fetch(`${base}/api/lop/${løp.kode}/spor?l=0&navn=Per&filnavn=per.gpx`, {
+        method: 'POST',
+        body: gpxGjennomLøypa(t0),
+        headers: { cookie: GODKJENT },
+      })
+      const per = async () => (await be('GET', `/api/events/${KODE}/klokkelop`)).body[0].resultater.find((r: any) => r.navn === 'Per')
+      const før = await per()
+      const sti = `/api/events/${KODE}/klokkelop/${løp.id}/resultater/${før.id}`
+      await be('PATCH', sti, { tider: [før.tider[0] + 7, før.tider[1], før.tider[2]] })
+      expect(await per()).toMatchObject({ rettet: [0] })
+      // Postene leses om igjen: rettelsen ligger fortsatt utenpå, og kan tas bort.
+      await be('PATCH', `/api/events/${KODE}/klokkelop/${løp.id}`, { løyper: [LØYPE] })
+      expect((await per()).tider[0]).toBe(før.tider[0] + 7)
+      await be('PATCH', sti, { nullstill: true })
+      expect((await per()).tider).toEqual(før.tider)
+      await be('PATCH', sti, { løype: 'B' })
+      expect(await per()).toMatchObject({ løype: 'B', tider: [før.tider[1], før.tider[2]], start: før.start })
+    })
+
+    it('sletter et resultat for godt, også når klokka har mer å sende', async () => {
+      const { sti, nøkkel, melding } = await medResultat([120, -1, -1])
+      expect((await be('DELETE', sti)).body.resultater).toEqual([])
+      expect((await fraKlokke('POST', '/api/klokke/lop', nøkkel, melding([120, 240, 360]))).body).toEqual({ ok: 1 })
+      const { kodKlokkebit } = await import('../../src/lib/lopsspor.ts')
+      await fraKlokke('POST', '/api/klokke/lop/spor', nøkkel, kodKlokkebit(1, [[59.9, 10.7, 1_800_000_000_000], [59.9001, 10.7, 1_800_000_001_000]]))
+      expect((await be('GET', `/api/events/${KODE}/klokkelop`)).body[0].resultater).toEqual([])
+      expect((await be('GET', `/api/events/${KODE}/lopsspor`)).body).toEqual([])
+      expect((await be('DELETE', sti)).status).toBe(404)
+      // Et nytt forsøk på den samme klokka er et nytt resultat.
+      await fraKlokke('POST', '/api/klokke/lop', nøkkel, { ...melding([100, 200, 300]), n: 2 })
+      expect((await be('GET', `/api/events/${KODE}/klokkelop`)).body[0].resultater).toHaveLength(1)
+    })
+  })
+
+  it('oppdaterer resultatsida uten å laste den på nytt, også for den som er logget inn', async () => {
+    const løp = await lagLøp()
+    for (const hode of [{}, { cookie: GODKJENT }] as Record<string, string>[]) {
+      const side = await (await fetch(`${base}/lop/${løp.kode}`, { headers: hode })).text()
+      expect(side).toContain('<div id="resultater">')
+      expect(side).toContain('setInterval(oppdater, 30000)')
+      expect(side).not.toContain('http-equiv="refresh"')
+    }
+  })
+
+  describe('gaflede løyper', () => {
+    const gafling = (kode: string, øst: number) => ({
+      id: `3_${kode}`,
+      navn: `Stafett ${kode}`,
+      lengde: 2300,
+      gafling: { løype: '3', navn: 'Stafett', kode },
+      poster: [LØYPE.poster[0], [kode === 'A' ? '41' : '42', 59.901, 10.7 + øst, 'p'], LØYPE.poster[2], LØYPE.poster[3]],
+    })
+    async function lagGaflet() {
+      await lagArrangement()
+      const svar = await be('POST', `/api/events/${KODE}/klokkelop`, {
+        tittel: 'Stafett',
+        radius: 20,
+        dager: 7,
+        løyper: [LØYPE, gafling('A', -0.001), gafling('B', 0.001)],
+        offentlig: true,
+      })
+      expect(svar.status).toBe(201)
+      return svar.body as { id: string; kode: string }
+    }
+    const resultatene = async () => (await be('GET', `/api/events/${KODE}/klokkelop`)).body[0].resultater as any[]
+
+    it('gir klokka hver gafling som en løype, og den tildelte først', async () => {
+      const løp = await lagGaflet()
+      const sti = `/api/events/${KODE}/klokkelop/${løp.id}`
+      expect((await be('PATCH', sti, { tildeling: 'alle' })).status).toBe(400)
+      const tildelt = await be('PATCH', sti, { tildeling: [{ navn: 'Kari Nordmann', løype: '3_B' }] })
+      expect(tildelt.body.tildeling).toEqual([{ navn: 'Kari Nordmann', løype: '3_B' }])
+
+      const ola = await løper(løp.kode, 'Ola')
+      expect((await fraKlokke('GET', '/api/klokke/lop', ola)).body.l.map((l: any) => l[0])).toEqual(['A', 'Stafett A', 'Stafett B'])
+
+      const kari = await løper(løp.kode, 'kari nordmann')
+      expect((await fraKlokke('GET', '/api/klokke/lop', kari)).body.l.map((l: any) => l[0])).toEqual(['Din: Stafett B', 'A', 'Stafett A'])
+      // Tas tildelingen bort etterpå, er løype 0 på klokka til Kari fortsatt den samme.
+      await be('PATCH', sti, { tildeling: [] })
+      expect((await fraKlokke('GET', '/api/klokke/lop/0', kari)).body.p[1][0]).toBe('42')
+      await fraKlokke('POST', '/api/klokke/lop', kari, { n: 1, l: 0, st: 1_800_000_000, t: [120, 300, 360], m: [], f: true })
+      const olas = await fraKlokke('POST', '/api/klokke/lop', ola, { n: 1, l: 1, st: 1_800_000_000, t: [110, 310, 380], m: [], f: true })
+      // Gaflingene er samme klasse.
+      expect(olas.body).toEqual({ ok: 1, pl: 2, av: 2, bak: 20 })
+      expect((await fraKlokke('GET', '/api/klokke/lop/strekk/1', ola)).body).toMatchObject({ p: [1, 1, 2], pl: 2, av: 2 })
+      const [k] = (await resultatene()).filter((r) => r.navn === 'kari nordmann')
+      expect(k).toMatchObject({ løype: '3_B', løypenavn: 'Stafett B', gafling: { løype: '3', kode: 'B' } })
+
+      const side = await (await fetch(`${base}/lop/${løp.kode}`)).text()
+      expect(side).toContain('2 gaflinger')
+      expect(side).toContain('Løypa er gaflet')
+      expect(side.match(/<section id="g/g)).toHaveLength(2)
+      // Arkivet og innloggingen til sporene har løypa én gang.
+      expect(await (await fetch(`${base}/lop`, { headers: { cookie: GODKJENT } })).text()).toContain('A, Stafett<')
+    })
+
+    it('finner gaflingen til et spor som lastes opp, og finner og sletter tildelingen (personvern)', async () => {
+      const løp = await lagGaflet()
+      const t0 = Date.UTC(2026, 11, 1, 10)
+      const steder = gafling('B', 0.001).poster as [string, number, number, string][]
+      const punkter = steder.slice(1).flatMap((til, i) =>
+        Array.from({ length: 60 }, (_, k) => {
+          const s = (k + 1) / 60
+          const fra = steder[i]
+          return `<trkpt lat="${fra[1] + (til[1] - fra[1]) * s}" lon="${fra[2] + (til[2] - fra[2]) * s}"><time>${new Date(t0 + (i * 60 + k) * 1000).toISOString()}</time></trkpt>`
+        }),
+      )
+      const gpx = `<?xml version="1.0"?><gpx version="1.1"><trk><trkseg>${punkter.join('')}</trkseg></trk></gpx>`
+      const svar = await fetch(`${base}/api/lop/${løp.kode}/spor?l=1&navn=Per&filnavn=per.gpx`, {
+        method: 'POST',
+        body: gpx,
+        headers: { cookie: GODKJENT },
+      })
+      const { resultat } = (await svar.json()) as any
+      expect(resultat).toMatchObject({ løype: '3_B', gafling: { kode: 'B' } })
+      // Fører verten det i en annen gafling, står den når sporene leses om igjen.
+      const sti = `/api/events/${KODE}/klokkelop/${løp.id}`
+      await be('PATCH', `${sti}/resultater/${resultat.id}`, { løype: '3_A' })
+      await be('PATCH', sti, { radius: 25 })
+      expect((await resultatene())[0]).toMatchObject({ løype: '3_A', gafling: { kode: 'A' } })
+      await be('PATCH', `${sti}/resultater/${resultat.id}`, { løype: '3_B' })
+      await be('PATCH', sti, { radius: 20 })
+      expect((await resultatene())[0]).toMatchObject({ løype: '3_B', tider: resultat.tider })
+      const [spor] = (await be('GET', `/api/events/${KODE}/lopsspor`)).body
+      expect(spor.passeringer).toMatchObject({ løype: '3', gafling: 'B' })
+
+      await be('PATCH', `/api/events/${KODE}/klokkelop/${løp.id}`, { tildeling: [{ navn: 'Kari Nordmann', løype: '3_B' }] })
+      const { treff } = (await be('GET', '/api/personvern/sok?q=kari')).body
+      expect(treff).toMatchObject([{ slag: 'tildeling', løpId: løp.id, navn: 'Kari Nordmann' }])
+      const utvalg = { tildelinger: [{ løpId: løp.id, navn: 'Kari Nordmann' }] }
+      expect((await be('POST', '/api/personvern/utdrag', utvalg)).body.tildelinger).toMatchObject([{ løype: 'Stafett B' }])
+      expect((await be('POST', '/api/personvern/slett', utvalg)).body).toEqual({ resultater: 0, spor: 0, tildelinger: 1, løpere: 0 })
+      expect((await be('GET', '/api/personvern/sok?q=kari')).body.treff).toEqual([])
+    })
   })
 
   it('tar vare på klubben og person-id-en i Eventor fra klokka, og viser klubben', async () => {
@@ -2996,7 +3395,7 @@ describe('klokkeløp', () => {
     expect(utdrag.body.resultater[0].gpx).toContain('<trkpt')
     expect((await be('POST', '/api/personvern/utdrag', { resultater: 'alle' })).status).toBe(400)
 
-    expect((await be('POST', '/api/personvern/slett', utvalg)).body).toEqual({ resultater: 1, spor: 1 })
+    expect((await be('POST', '/api/personvern/slett', utvalg)).body).toEqual({ resultater: 1, spor: 1, tildelinger: 0, løpere: 0 })
     expect((await be('GET', '/api/personvern/sok?q=kari')).body.treff).toEqual([])
     const liste = await be('GET', `/api/events/${KODE}/klokkelop`)
     expect(liste.body[0].resultater.map((r: any) => r.navn)).toEqual(['Ola'])

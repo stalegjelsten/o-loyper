@@ -8,6 +8,8 @@
  */
 import { useEffect, useState } from 'react'
 import * as db from './db'
+import { finnFerdigMørke, huskFerdigMørke } from './ferdigkart'
+import { erLåst } from './kartfilrett'
 import type { Mørkekart } from './kartmorke'
 
 /** Så lenge ventes det etter at kartet er åpnet, så åpningen ikke må dele maskinen. */
@@ -33,6 +35,15 @@ function hentMørkekart(kartRevId: string): Promise<Mørkekart | null> {
   let p = bufret.get(kartRevId)
   if (p) return p
   p = (async () => {
+    // Mørket er husket fra forrige gang (lib/ferdigkart.ts), så kartfila
+    // slipper å leses en gang til. Ikke for en låst kartfil: det er et bilde av kartet.
+    const kanHuskes = async () => {
+      if (iMinnet.has(kartRevId)) return false
+      const rev = await db.getRevision(kartRevId)
+      return Boolean(rev) && !erLåst(rev!)
+    }
+    const ferdig = (await kanHuskes()) ? await finnFerdigMørke(kartRevId) : null
+    if (ferdig) return ferdig
     const { workerMotor } = await import('./trykk/utskriftMotor')
     const motor = workerMotor(async () => {
       const minne = iMinnet.get(kartRevId)
@@ -42,7 +53,9 @@ function hentMørkekart(kartRevId: string): Promise<Mørkekart | null> {
       return kart.buffer
     })
     try {
-      return (await motor.mørkekart?.()) ?? null
+      const mørke = (await motor.mørkekart?.()) ?? null
+      if (mørke) void huskFerdigMørke(kartRevId, mørke, kanHuskes)
+      return mørke
     } finally {
       motor.avslutt()
     }

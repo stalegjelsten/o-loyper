@@ -30,7 +30,8 @@ Appen er delt i fem arbeidsområder:
   Garmin-klokke.
 
 **Løp med klokka:** lag et løp av løypene, gi løperne en kode, og de løper
-med Garmin-klokka (klokkeappen ligger i [`klokke/`](klokke/)). Tidene og
+med Garmin-klokka (klokkeappen ligger i [`klokke/`](klokke/)). Et oppslag til
+samlingsplassen med koden og fremgangsmåten skrives ut fra appen. Tidene og
 GPS-sporene kommer til serveren, med resultatliste, strekktider og
 avspilling av sporene. Brikketider kan hentes fra Eventor.
 

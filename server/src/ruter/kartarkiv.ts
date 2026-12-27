@@ -1,5 +1,4 @@
 import { erAdmin } from '../../../src/lib/tilgang.ts'
-import { createReadStream } from 'node:fs'
 import { lesKartinfo, type Kartinfo } from '../../../src/lib/kartinfo.ts'
 import { HttpFeil, lesJson, MAKS_KROPP, send } from '../http.ts'
 import { anbefaltFor } from '../../../src/lib/klubbfarger.ts'
@@ -23,7 +22,7 @@ import {
 } from '../../../src/lib/kartarkiv.ts'
 import type { Rutekontekst } from '../api.ts'
 import { lesGrunneiere } from '../../../src/lib/grunneiere.ts'
-import { MAKS_KROPP_KARTINFO, harMerke, vedlegg } from './felles.ts'
+import { MAKS_KROPP_KARTINFO, strømFil } from './felles.ts'
 
 /** Kartarkivet, se `kartarkiv.ts`. */
 /**
@@ -478,34 +477,6 @@ export function kartarkivruter(k: Rutekontekst) {
     // appen, som tegner kartet av den, men uten at nettleseren tar vare på
     // den og uten et filnavn å lagre den under. Det samme den som bare får
     // kartet til en engangsløype.
-    if (!ser || !harKartfiler(req)) {
-      res.writeHead(200, {
-        'content-type': 'application/octet-stream',
-        'content-length': info.size,
-        'cache-control': 'private, no-store',
-      })
-    } else {
-      const etag = `"${info.size}-${Math.trunc(info.mtimeMs)}"`
-      if (harMerke(req.headers['if-none-match'], etag)) {
-        res.writeHead(304, { etag, 'cache-control': 'private, no-cache' }).end()
-        return
-      }
-      res.writeHead(200, {
-        'content-type': 'application/octet-stream',
-        'content-length': info.size,
-        etag,
-        'cache-control': 'private, no-cache',
-        'content-disposition': vedlegg(kart.filnavn),
-      })
-    }
-    const strøm = createReadStream(info.sti)
-    strøm.on('error', (feil) => {
-      console.error('[api] kunne ikke lese kart i kartarkivet', kart.id, feil)
-      res.destroy()
-    })
-    res.on('close', () => {
-      if (!res.writableEnded) strøm.destroy()
-    })
-    strøm.pipe(res)
+    strømFil(req, res, { ...info, navn: kart.filnavn }, ser && harKartfiler(req))
   })
 }

@@ -47,6 +47,12 @@ export interface Farge {
    * RGB: skrevet som CMYK ville klubbgrønt blitt blågrønt på arket.
    */
   skjermfarge?: boolean
+  /**
+   * Hvor mye fargen dekker det som ligger under, fra 0 til 1. Laget tegnes for
+   * seg og legges på samlet, så streker som krysser hverandre i det, ikke blir
+   * mørkere der. Uten er den 1.
+   */
+  dekning?: number
 }
 
 /** Hvordan en strek avsluttes. Verdiene er PDF-ens egne. */
@@ -58,8 +64,13 @@ export const HJØRNE_GJÆRET = 0
 export const HJØRNE_RUNDT = 1
 export const HJØRNE_SKÅRET = 2
 
+/**
+ * Formene kan ha nøkkelen til kartobjektet de kommer fra (`o`), når kartet
+ * tegnes for redigering (`medObjekter` i ocadTegner.ts).
+ */
 export interface Strek {
   t: 'strek'
+  o?: number
   bane: Bane
   /** Strekbredde i kart-millimeter. */
   bredde: number
@@ -69,6 +80,7 @@ export interface Strek {
 
 export interface Fyll {
   t: 'fyll'
+  o?: number
   bane: Bane
   /**
    * Hull i flata: et område som er omsluttet to ganger, er utenfor. Uten
@@ -83,6 +95,7 @@ export interface Fyll {
  */
 export interface Klipp {
   t: 'klipp'
+  o?: number
   klipp: Bane
   innhold: Primitiv[]
 }
@@ -160,6 +173,13 @@ export class Tegneliste {
    * oppå feltet, der de skulle stått.
    */
   nordlinjegitter: Nordlinjegitter | null = null
+  /** Objektet formene som legges til nå, hører til. */
+  objekt: number | undefined
+
+  private merket<T extends Strek | Fyll | Klipp>(p: T): T {
+    if (this.objekt !== undefined) p.o = this.objekt
+    return p
+  }
 
   private laget(farge: number): Primitiv[] {
     let lag = this.lag.get(farge)
@@ -172,17 +192,17 @@ export class Tegneliste {
 
   strek(farge: number, bane: Bane, bredde: number, ende: number, hjørne: number): void {
     if (bane.length === 0 || bredde <= 0) return
-    this.laget(farge).push({ t: 'strek', bane, bredde, ende, hjørne })
+    this.laget(farge).push(this.merket({ t: 'strek', bane, bredde, ende, hjørne }))
   }
 
   fyll(farge: number, bane: Bane, jevnOdde = false): void {
     if (bane.length === 0) return
-    this.laget(farge).push({ t: 'fyll', bane, jevnOdde })
+    this.laget(farge).push(this.merket({ t: 'fyll', bane, jevnOdde }))
   }
 
   klipp(farge: number, klipp: Bane, innhold: Primitiv[]): void {
     if (innhold.length === 0) return
-    this.laget(farge).push({ t: 'klipp', klipp, innhold })
+    this.laget(farge).push(this.merket({ t: 'klipp', klipp, innhold }))
   }
 
   tekst(farge: number, tekst: Omit<Tekst, 't'>): void {

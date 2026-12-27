@@ -1,13 +1,14 @@
 /// <reference lib="webworker" />
 import type { Feature, FeatureCollection } from 'geojson'
-import { clipFeatures, type ClipRect } from './clipGeoJson'
-import { mmBoksTilWorld, worldToSynth, type MapCrs } from './geo'
+import { clipFeatures, klippboksMm, type ClipRect } from './clipGeoJson'
+import { mmBoksTilWorld, mmToSynth, worldToSynth, type MapCrs } from './geo'
 import { DELING_TERSKEL, forenkleGeometri, serialiserDel, type Kartrute } from './kartdeler'
 import { indeksBuffere } from './kartgjenkjenning'
 import type { ClipBox, OcadMapResult } from './ocadMap'
 import { byggOmapIndeks, byggOmapStil, omapObjekterTilGeoJson } from './omapGeoJson'
 import { lesOmapFil, type OmapObjekt } from './omapLes'
-import { omapNordlinjegitter } from './trykk/omapTegner'
+import { omapNordlinjegitter, tegnOmap } from './trykk/omapTegner'
+import { byggKartgeometri, geometriutstrekning, type Kartgeometri } from './karttrekanter'
 
 const OBJEKTER_PER_RUTE = 1_800
 const FORENKLING_MM = 0.035
@@ -15,6 +16,8 @@ const FORENKLING_MM = 0.035
 export interface OmapWorkerRequest {
   buffer: ArrayBuffer
   clip?: ClipBox
+  /** Se `OcadWorkerRequest.trekanter`. */
+  trekanter?: { kanter: boolean } | null
 }
 
 type WorkerReply =
@@ -42,6 +45,48 @@ self.onmessage = async (ev: MessageEvent<OmapWorkerRequest>) => {
 
     // Bygg detaljindeks til automatiske postbeskrivelsesforslag.
     const indeks = byggOmapIndeks(kart)
+
+    let geometri: Kartgeometri | null = null
+    if (ev.data.trekanter) {
+      try {
+        const tegnet = tegnOmap(kart)
+        const rgb = new Map(kart.farger.map((f) => [f.prioritet, f.rgb]))
+        geometri = byggKartgeometri(
+          tegnet.liste,
+          tegnet.farger,
+          (nr) => [...(rgb.get(nr) ?? [0, 0, 0])] as [number, number, number],
+          tegnet.utstrekning,
+          {
+            kanter: ev.data.trekanter.kanter,
+            utsnitt: ev.data.clip ? klippboksMm(ev.data.clip, mapCrs) : null,
+          },
+        )
+      } catch (err) {
+        // Heller kartet med MapLibres lag enn ikke noe kart.
+        console.error('[karttegner]', err)
+      }
+    }
+    if (geometri) {
+      const dataBounds = geometriutstrekning(geometri, (x, y) => mmToSynth(x, y, mapCrs))
+      const result: OcadMapResult = {
+        data: new Blob([]),
+        geometri,
+        style: [],
+        crs: mapCrs,
+        ...(nordlinjer ? { nordlinjer } : {}),
+        bounds: box ? clampBounds(dataBounds, box, mapCrs) : dataBounds,
+        objectCount,
+        keptCount: kart.objekter.length,
+        format: 'omap',
+        ...(indeks ? { indeks } : {}),
+      }
+      self.postMessage({ ok: true, result } satisfies WorkerReply, [
+        geometri.hjørner,
+        geometri.indekser,
+        ...(indeks ? indeksBuffere(indeks) : []),
+      ])
+      return
+    }
 
     const toleranseM = FORENKLING_MM * (mapCrs.scale / 1000)
 
@@ -173,11 +218,7 @@ function objektBoks(o: OmapObjekt): [number, number, number, number] | null {
 }
 
 function clipObjekter(objekter: OmapObjekt[], clip: ClipBox, crs: MapCrs): ClipRect {
-  const marginMm = (clip.marginM * 1000) / crs.scale
-  const minX = clip.minX - marginMm
-  const minY = clip.minY - marginMm
-  const maxX = clip.maxX + marginMm
-  const maxY = clip.maxY + marginMm
+  const { minX, minY, maxX, maxY } = klippboksMm(clip, crs)
 
   let skriv = 0
   for (let les = 0; les < objekter.length; les++) {

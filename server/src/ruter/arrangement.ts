@@ -3,6 +3,7 @@ import { lesKartinfo, type Kartinfo } from '../../../src/lib/kartinfo.ts'
 import { lesFargejustering, type Fargejustering } from '../../../src/lib/fargejustering.ts'
 import { lesModuler, type Modul } from '../../../src/lib/moduler.ts'
 import { lesSerie } from '../../../src/lib/serie.ts'
+import { lesLøperlister, type Løperlister } from '../../../src/lib/loperliste.ts'
 import { lesTrinnoppsett, type Trinnoppsett } from '../../../src/lib/trinnoppsett.ts'
 import { lesDelteUtgaver, type DelteUtgaver } from '../../../src/lib/trykk/delteUtgaver.ts'
 import { lesKartkropp, type Kartkropp } from '../../../src/lib/kartkropp.ts'
@@ -34,6 +35,7 @@ const FELTRETT = {
   trinnoppsett: 'løyper',
   utskriftsutgaver: 'løyper',
   serie: 'løyper',
+  løperlister: 'løyper',
   mapRevId: 'kart',
   kartinfo: 'kart',
   kartkropp: 'kart',
@@ -45,6 +47,15 @@ function serieFra(verdi: unknown): string | null {
     return lesSerie(verdi)
   } catch (err) {
     throw new HttpFeil(400, err instanceof Error ? err.message : 'Ugyldig serie.')
+  }
+}
+
+/** Løperlistene fra kroppen, eller 400 med en tekst som sier hva som var galt. */
+function løperlisterFra(verdi: unknown): Løperlister | null {
+  try {
+    return lesLøperlister(verdi)
+  } catch (err) {
+    throw new HttpFeil(400, err instanceof Error ? err.message : 'Ugyldig løperliste.')
   }
 }
 
@@ -347,6 +358,8 @@ export function arrangementsruter(k: Rutekontekst) {
       ...(kropp.kartkropp !== undefined ? { kartkropp: kartkroppFra(kropp.kartkropp) } : {}),
       // Serien også: `null` er ingen serie, se src/lib/serie.ts.
       ...(kropp.serie !== undefined ? { serie: serieFra(kropp.serie) } : {}),
+      // Løperlistene også: `null` er ingen løpere.
+      ...(kropp.løperlister !== undefined ? { løperlister: løperlisterFra(kropp.løperlister) } : {}),
     }
     const etter =
       Object.keys(oppdatering).length > 0

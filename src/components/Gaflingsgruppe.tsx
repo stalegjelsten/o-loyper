@@ -1,7 +1,7 @@
-import { ChevronDown, ChevronRight, TriangleExclamationPoint } from 'lucide-react'
-import { memo, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { ChevronDown, ChevronRight, TriangleExclamationPoint, UsersRound } from 'lucide-react'
+import { memo, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { antallForAlleGreinene, greinerIBruk, jevntUtvalg, medGrein, type Greinsted } from '../lib/gaflingsvalg'
-import type { Variant } from '../lib/gafling'
+import { lengsteKode, type Variant } from '../lib/gafling'
 
 /** Et kart hver variant kan skrives ut med: hele løypa, en del, et drag eller en utgave. */
 export interface Variantkart {
@@ -41,6 +41,40 @@ export interface GaflingsgruppeProps {
   onVelgKart: (løypeId: string, id: string) => void
   /** Raden for kartet med alle gaflingene, og utgavene av det. */
   oversikt: ReactNode
+  /** Løperlista: hvem som løper hvilken variant. */
+  løpere?: ReactNode
+}
+
+/** Løperlista til løypa, i raden for den i Utskrift: hvor mange, og veien dit. */
+export function Gaflingsløpere({
+  antall,
+  medKart,
+  navnetStår,
+  onÅpne,
+}: {
+  antall: number
+  /** Så mange av dem har en gafling, og får et kart. */
+  medKart: number
+  /** En tekst på arket skriver navnet eller nummeret til løperen. */
+  navnetStår: boolean
+  onÅpne: () => void
+}) {
+  return (
+    <div className="gaflingsløpere">
+      <button onClick={onÅpne}>
+        <UsersRound aria-hidden="true" />{' '}
+        {antall === 0 ? 'Legg inn løpere …' : antall === 1 ? '1 løper …' : `${antall} løpere …`}
+      </button>
+      <p className="hjelp">
+        {medKart === 0
+          ? 'Skriv eller lim inn løperne, så får hver sin variant og sitt eget kart.'
+          : '«Lag PDF til løperne» nederst gir ett kart til hver.'}
+        {medKart > 0 &&
+          !navnetStår &&
+          ' Navnet står ikke på arket ennå: sett det ut med «Løper på arket …» under «Innhold på arket».'}
+      </p>
+    </div>
+  )
 }
 
 /** En avkrysning som kan stå midt imellom, når bare noe av det den gjelder, er med. */
@@ -136,6 +170,7 @@ export function Gaflingsgruppe({
   onKart,
   onVelgKart,
   oversikt,
+  løpere,
 }: GaflingsgruppeProps) {
   // Åpen for løypa som vises, til brukeren folder den selv.
   const [foldet, setFoldet] = useState<boolean | null>(null)
@@ -174,6 +209,7 @@ export function Gaflingsgruppe({
       </div>
       {åpen && (
         <div className="gaflingsgruppe-innhold" id={id}>
+          {løpere}
           <Variantvelger
             løypeId={løypeId}
             navn={navn}
@@ -358,7 +394,13 @@ function Variantvelger({
           <span>{valgte.size === 1 ? 'Vis bare den ene som er valgt' : `Vis bare de ${valgte.size} som er valgt`}</span>
         </label>
       )}
-      <ul className="variantrutenett" ref={listeRef} aria-label={`Variantene av ${navn}`}>
+      <ul
+        className="variantrutenett"
+        ref={listeRef}
+        aria-label={`Variantene av ${navn}`}
+        // Rutene er så brede som den lengste koden: «ACEG…» sier ikke hvilken det er.
+        style={{ '--kodelengde': lengsteKode(varianter.map((v) => v.kode)) } as CSSProperties}
+      >
         {vist.map((v) => {
           const s = statusFor(v.kode)
           return (

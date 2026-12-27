@@ -270,6 +270,8 @@ export const KREVER: Record<string, Rett> = {
   'PATCH /api/events/:kode/klokkelop/:id': 'styre',
   // Henter brikketidene fra Eventor inn i løpet, og husker løpet der.
   'POST /api/events/:kode/klokkelop/:id/brikketider': 'styre',
+  'PATCH /api/events/:kode/klokkelop/:id/resultater/:resultat': 'styre',
+  'DELETE /api/events/:kode/klokkelop/:id/resultater/:resultat': 'styre',
 }
 
 /**
@@ -595,6 +597,8 @@ function byggKontekst(
     postregister: null,
     // Utgavene nevner alle løypene, også dem lenka ikke gir.
     utskriftsutgaver: null,
+    // Navnene på løperne er bare for laget.
+    løperlister: null,
     controlCount: gjesteposter(lenke, a).size,
   })
 

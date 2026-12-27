@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { LIVELOX_DPI, liveloxFiler, liveloxKartside, liveloxSider } from './livelox'
+import { ANDRE_GREINER_DEKNING, anbefaltDpi, LIVELOX_DPI, liveloxFiler, liveloxKartside, liveloxSider } from './livelox'
+import { løypetegning, type Kartkilde } from './loypePdf'
 import type { Paatrykk } from '../kartnorm'
-import type { Control, ControlKind, EventData } from '../types'
+import type { Control, ControlKind, EventData, Kartobjekt } from '../types'
 
 const post = (id: string, x: number, y: number, kind: ControlKind = 'normal'): Control => ({
   id,
@@ -36,23 +37,89 @@ describe('Livelox', () => {
     expect(side).not.toHaveProperty('sirkel')
   })
 
-  it('bruker målestokken som er husket for løypa i utskriften', () => {
+  it('står i målestokken til kartet, med symboler i målestokken løypa skrives ut i', () => {
     const [s] = liveloxSider(løp(), PAATRYKK, {
       husket: { a: { løypeId: 'a', målestokk: 7500, papir: 'a4-stående', lilla: 'under' } },
     })
+    // Symbolene følger utskriften, men trykket står i målestokken til kartet.
     expect(s!.side.paatrykk.utskriftsmålestokk).toBe(7500)
-    expect(s!.side.papir).toEqual({ bredde: 210, høyde: 297 })
+    expect(s!.side).toMatchObject({ feltmålestokk: 10000, lilla: 'over', utsnitt: { minX: -15, minY: -5, maxX: 115, maxY: 65 } })
+    expect(s!.side).not.toHaveProperty('papir')
+    const husket = { '': { løypeId: null, målestokk: 7500, papir: 'a4-stående' as const, lilla: 'under' as const } }
+    expect(liveloxKartside(løp(), PAATRYKK, { husket })!.paatrykk.utskriftsmålestokk).toBe(7500)
+    expect(liveloxSider(løp(), PAATRYKK, { husket })[0]!.side.feltmålestokk).toBe(7500)
+  })
+
+  it('gir et trykk så stort som målestokken sier', async () => {
+    const kilde = { t: 'raster', bilde: new ArrayBuffer(0), plassering: {} } as unknown as Kartkilde
+    const [s] = liveloxSider(løp(), PAATRYKK)
+    const t = await løypetegning(kilde, { ...s!.side, feltmålestokk: 5000 })
+    // Utsnittet er 130 × 70 mm i 1:10 000.
+    expect([t.side.bredde, t.side.høyde, t.side.forstørrelse]).toEqual([260, 140, 2])
+  })
+
+  it('har verken postbeskrivelse, ramme eller tekst i løypetrykket', () => {
+    const objekter: Kartobjekt[] = [
+      { id: 'b', art: 'beskrivelse', punkter: [{ x: 5, y: 5 }, { x: 20, y: 20 }] },
+      { id: 't', art: 'tekst', tekst: 'Tittel', punkter: [{ x: 0, y: 0 }, { x: 10, y: 5 }] },
+      { id: 'h', art: 'whiteout', løyper: ['a'], punkter: [{ x: 60, y: 30 }, { x: 70, y: 30 }, { x: 70, y: 40 }, { x: 60, y: 40 }] },
+    ]
+    const [s] = liveloxSider({ ...løp(), objekter }, PAATRYKK)
+    // Det hvite feltet dekker noe i terrenget, og hører til løypa.
+    expect(s!.side.event.objekter!.map((o) => o.id)).toEqual(['h'])
+  })
+
+  it('tar postbeskrivelsen og feltet bak den bort fra kartet, og ramma når den ikke skal være med', () => {
+    const objekter: Kartobjekt[] = [
+      { id: 'felt', art: 'whiteout', punkter: [{ x: 0, y: 0 }, { x: 30, y: 0 }, { x: 30, y: 30 }, { x: 0, y: 30 }] },
+      { id: 'b', art: 'beskrivelse', punkter: [{ x: 5, y: 5 }, { x: 20, y: 20 }] },
+      { id: 't', art: 'tekst', tekst: 'Tittel', punkter: [{ x: 50, y: 50 }, { x: 60, y: 55 }] },
+    ]
+    const event = { ...løp(), objekter }
+    expect(liveloxKartside(event, PAATRYKK)!.event.objekter!.map((o) => o.id)).toEqual(['t'])
+    expect(liveloxKartside(event, PAATRYKK, { utenLayout: true })!.event.objekter).toEqual([])
+    const bilde = (utenBeskrivelse: boolean) =>
+      liveloxSider(event, PAATRYKK, { medKart: true, utenBeskrivelse })[0]!.side.event.objekter!.map((o) => o.id)
+    expect(bilde(true)).toEqual(['t'])
+    expect(bilde(false)).toEqual(['felt', 'b', 't'])
+  })
+
+  it('regner oppløsningen Livelox anbefaler av terrenget', () => {
+    expect(anbefaltDpi({ ...PAATRYKK, kartmålestokk: 15000, utskriftsmålestokk: 15000 })).toBe(286)
+    expect(anbefaltDpi({ ...PAATRYKK, norm: 'issprom', kartmålestokk: 4000, utskriftsmålestokk: 4000 })).toBe(254)
+  })
+
+  it('gir en SVG per løype med løypenavnet, PDF eller ingen', async () => {
+    const lagPdf = vi.fn()
+    const lagSvg = vi.fn(async () => ({ svg: ['<svg/>'], advarsler: [[]] }))
+    const filer = async (løypetrykk?: 'svg' | 'uten') =>
+      (await liveloxFiler({ lagPdf, lagSvg }, løp(), PAATRYKK, { tittel: 'Sommercup', ...(løypetrykk ? { løypetrykk } : {}) })).filer
+    expect((await filer()).map((f) => f.navn)).toEqual(['Løyper/A-lang.svg', 'Løyper/Sommercup løyper.xml'])
+    expect((await filer('uten')).map((f) => f.navn)).toEqual(['Løyper/Sommercup løyper.xml'])
+    expect(lagSvg).toHaveBeenCalledTimes(1)
+    expect(lagPdf).not.toHaveBeenCalled()
+  })
+
+  it('gir postene som Purple Pen-fil, eller uten poster', async () => {
+    const motor = { lagPdf: vi.fn(), lagSvg: vi.fn(async () => ({ svg: ['<svg/>'], advarsler: [[]] })) }
+    const ppen = new Uint8Array([7])
+    const r = await liveloxFiler(motor, løp(), PAATRYKK, { tittel: 'Sommercup', løypefil: 'ppen', ppen })
+    expect(r.filer.at(-1)).toMatchObject({ navn: 'Løyper/Sommercup løyper.ppen', data: ppen })
+    await expect(liveloxFiler(motor, løp(), PAATRYKK, { tittel: 'S', løypefil: 'ppen' })).rejects.toThrow(/løypefila/)
+    const uten = await liveloxFiler(motor, løp(), PAATRYKK, { tittel: 'Sommercup', løypefil: 'uten' })
+    expect(uten.filer.map((f) => f.navn)).toEqual(['Løyper/A-lang.svg'])
   })
 
   it('gir en PDF per løype med løypenavnet og IOF XML med GPS-posisjon', async () => {
     const lagPdf = vi.fn(async () => ({ pdf: new Uint8Array([1]), advarsler: [['Skrift mangler']] }))
     const r = await liveloxFiler({ lagPdf }, løp(), PAATRYKK, {
       tittel: 'Sommercup',
+      løypetrykk: 'pdf',
       dato: '2026-07-29',
       tilWgs84: (x, y) => ({ lat: 60 + y / 1e6, lon: 10 + x / 1e6 }),
     })
     expect(lagPdf).toHaveBeenCalledTimes(1)
-    expect(r.filer.map((f) => f.navn)).toEqual(['A-lang.pdf', 'Sommercup løyper.xml'])
+    expect(r.filer.map((f) => f.navn)).toEqual(['Løyper/A-lang.pdf', 'Løyper/Sommercup løyper.xml'])
     expect(r.løyper).toBe(1)
     expect(r.advarsler).toEqual(['A/lang: Skrift mangler'])
     const xml = new TextDecoder().decode(r.filer[1]!.data)
@@ -109,15 +176,16 @@ describe('Livelox', () => {
     }))
     const r = await liveloxFiler({ lagPdf, arkbilder }, løp(), PAATRYKK, {
       tittel: 'Sommercup',
+      løypetrykk: 'pdf',
       projeksjon: { epsg: 25832, affin: [10, 0, 0, 10, 500000, 6600000] },
     })
     expect(arkbilder).toHaveBeenCalledWith([expect.objectContaining({ utenLøype: true })], 'png', LIVELOX_DPI)
     expect(r.filer.map((f) => f.navn)).toEqual([
-      'A-lang.pdf',
-      'Sommercup kart.png',
-      'Sommercup kart.pgw',
-      'Sommercup kart.prj',
-      'Sommercup løyper.xml',
+      'Kart/Sommercup kart.png',
+      'Kart/Sommercup kart.pgw',
+      'Kart/Sommercup kart.prj',
+      'Løyper/A-lang.pdf',
+      'Løyper/Sommercup løyper.xml',
     ])
     expect(r.advarsler).toEqual(['Kartet: oppløsningen er satt ned til 250 dpi, for arket er stort.'])
   })
@@ -133,6 +201,7 @@ describe('Livelox', () => {
     const projeksjon = { epsg: 25832, affin: [10, 0, 0, 10, 500000, 6600000] as const }
     const r = await liveloxFiler({ lagPdf, arkbilder }, løp(), PAATRYKK, {
       tittel: 'Sommercup',
+      løypetrykk: 'pdf',
       projeksjon: { ...projeksjon, affin: [...projeksjon.affin] },
       relieff: { styrke: 0.5, hent },
     })
@@ -147,6 +216,7 @@ describe('Livelox', () => {
     const feil = vi.fn(async () => new Response('nei', { status: 503 })) as unknown as typeof fetch
     const r2 = await liveloxFiler({ lagPdf, arkbilder }, løp(), PAATRYKK, {
       tittel: 'Sommercup',
+      løypetrykk: 'pdf',
       projeksjon: { ...projeksjon, affin: [...projeksjon.affin] },
       relieff: { styrke: 0.5, hent: feil },
     })
@@ -159,5 +229,62 @@ describe('Livelox', () => {
     await expect(
       liveloxFiler({ lagPdf: vi.fn() }, tom, PAATRYKK, { tittel: 'Sommercup' }),
     ).rejects.toThrow('ingen løyper')
+  })
+})
+
+describe('sidene av en gaflet løype', () => {
+  const gaflet = (): EventData => {
+    const gafling = { type: 'gafling' as const, sluttLedd: 'l5', greiner: ['l2', 'l2b'] }
+    return {
+      ...løp(),
+      controls: [
+        post('s', 0, 0, 'start'), post('a', 30, 0), post('b', 60, -20), post('c', 60, 20), post('d', 90, 0), post('m', 120, 0, 'finish'),
+      ],
+      courses: [{
+        id: 'g', name: 'Stafett', controlIds: ['s', 'a', 'b', 'd', 'm'], lengthM: 1800, førsteLedd: 'l1',
+        ledd: [
+          { id: 'l1', postId: 's', neste: 'l2' },
+          { id: 'l2', postId: 'a', neste: 'l3', gafling },
+          { id: 'l2b', postId: 'a', neste: 'l4', gafling },
+          { id: 'l3', postId: 'b', neste: 'l5' },
+          { id: 'l4', postId: 'c', neste: 'l5' },
+          { id: 'l5', postId: 'd', neste: 'l6' },
+          { id: 'l6', postId: 'm' },
+        ],
+      }],
+    }
+  }
+  const navn = (gafling?: Parameters<typeof liveloxSider>[2]) => liveloxSider(gaflet(), PAATRYKK, gafling).map((s) => s.navn)
+
+  it('gir Livelox hver variant, med navnet fra XML-fila', () => {
+    expect(navn()).toEqual(['Stafett A', 'Stafett B'])
+  })
+
+  it('toner ned postene i de andre greinene når det er valgt', () => {
+    const sider = liveloxSider(gaflet(), PAATRYKK, { medKart: true, gafling: { slag: 'tonet', medSamlet: true } })
+    expect(sider.map((s) => [s.navn, s.side.variant, s.side.andreGreiner])).toEqual([
+      ['Stafett A', 'A', ANDRE_GREINER_DEKNING],
+      ['Stafett B', 'B', ANDRE_GREINER_DEKNING],
+      ['Stafett alle gaflinger', undefined, undefined],
+    ])
+    expect(liveloxSider(gaflet(), PAATRYKK, { medKart: true, gafling: { slag: 'hver' } })[0]!.side).not.toHaveProperty('andreGreiner')
+  })
+
+  it('gir alle bildene av løypa det samme arket, rundt alle greinene', () => {
+    const med = (husket?: Parameters<typeof liveloxSider>[2]) =>
+      liveloxSider(gaflet(), PAATRYKK, { medKart: true, gafling: { slag: 'tonet', medSamlet: true }, ...husket })
+    expect(new Set(med().map((s) => JSON.stringify([s.side.utsnitt, s.side.papir]))).size).toBe(1)
+    // Arket en variant har fått i Utskrift, gjelder når løypa ikke har noe eget.
+    const valgt = { løypeId: 'g', variant: 'B', målestokk: 5000, papir: 'a3-liggende' as const, lilla: 'under' as const }
+    for (const s of med({ husket: { 'g@B': valgt } })) {
+      expect(s.side.papir).toEqual({ bredde: 420, høyde: 297 })
+      expect(s.side.paatrykk.utskriftsmålestokk).toBe(5000)
+    }
+  })
+
+  it('tar bare variantene som er valgt, og alle når ingen av dem finnes lenger', () => {
+    expect(navn({ gafling: { slag: 'hver', varianter: { g: ['B'] } } })).toEqual(['Stafett B'])
+    expect(navn({ gafling: { slag: 'hver', varianter: { g: ['X'] } } })).toEqual(['Stafett A', 'Stafett B'])
+    expect(navn({ gafling: { slag: 'samlet' } })).toEqual(['Stafett alle gaflinger'])
   })
 })

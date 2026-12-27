@@ -6,6 +6,8 @@ import type { Feature } from 'geojson'
 import type { Kartobjekt, Kartutkast } from './kartobjekt'
 import type { Strekmål } from './minstemal'
 import { vedArbeiderfeil } from './nyversjon'
+import { trekantvalg } from './karttegner'
+import type { Kartgeometri } from './karttrekanter'
 
 import type { Nordlinjegitter } from './nordlinjer'
 
@@ -32,6 +34,8 @@ export interface OcadWorkerRequest {
    * flere ganger større enn løypene, og alt utenfor koster bare minne.
    */
   clip?: ClipBox
+  /** Kartet som trekanter til den raske tegneren, i stedet for kartdata til MapLibre. */
+  trekanter?: { kanter: boolean } | null
 }
 
 /**
@@ -58,6 +62,11 @@ export interface OcadMapResult {
    * lastes inn i MapLibre om gangen — se `lib/kartdeler.ts`.
    */
   deler?: Kartdeler
+  /**
+   * Kartet som trekanter, når den raske tegneren er slått på (karttegner.ts).
+   * Da er `data`, `deler` og `style` tomme. Se karttegnelag.ts.
+   */
+  geometri?: Kartgeometri
   /** Ferdig genererte MapLibre-lag som gjengir OCAD-symbolene. */
   style: LayerSpecification[]
   crs: MapCrs
@@ -101,13 +110,19 @@ export interface Kartsymbol {
   streker?: Strekmål
 }
 
+/** Noen objekter tegnet for seg: kartdata til MapLibre, eller trekanter til den raske tegneren. */
+export interface TegnedeObjekter {
+  features: Feature[]
+  geometri: Kartgeometri | null
+}
+
 /** En åpen kartfil under redigering. */
 export interface Kartredigering {
   mapData: OcadMapResult
   objekter: Kartobjekt[]
   symboler: Kartsymbol[]
-  /** Tegner objektene slik kartet ville tegnet dem, som kartdata. */
-  tegn: (objekter: Kartobjekt[]) => Promise<Feature[]>
+  /** Tegner objektene slik kartet ville tegnet dem. */
+  tegn: (objekter: Kartobjekt[]) => Promise<TegnedeObjekter>
   /** Tegner symbolene som ikoner, `px` piksler i kvadrat, som PNG etter symbolnummer. */
   ikoner: (symboler: Kartsymbol[], px: number) => Promise<Record<number, Blob>>
   /** Skriver utkastet inn i en kopi av originalfila på arbeidertråden. */
@@ -137,7 +152,7 @@ export function åpneKartredigering(
     let neste = 1
     let lastet = false
     let avsluttet: Error | null = null
-    const venter = new Map<number, { ok: (f: Feature[]) => void; feil: (e: Error) => void }>()
+    const venter = new Map<number, { ok: (f: TegnedeObjekter) => void; feil: (e: Error) => void }>()
     const venterIkoner = new Map<
       number,
       { ok: (b: Record<number, Blob>) => void; feil: (e: Error) => void }
@@ -161,7 +176,7 @@ export function åpneKartredigering(
       ev: MessageEvent<
         | ({ ok: true } & RedigerSvar)
         | { ok: false; error: string }
-        | { tegnet: number; features: Feature[] }
+        | ({ tegnet: number } & TegnedeObjekter)
         | { ikonene: number; bilder: Record<number, Blob> }
         | { skrevet: number; ok: true; buffer: ArrayBuffer }
         | { skrevet: number; ok: false; error: string }
@@ -186,7 +201,7 @@ export function åpneKartredigering(
       if ('tegnet' in d) {
         const p = venter.get(d.tegnet)
         venter.delete(d.tegnet)
-        p?.ok(d.features)
+        p?.ok({ features: d.features, geometri: d.geometri })
         return
       }
       if (!d.ok) {
@@ -239,7 +254,10 @@ export function åpneKartredigering(
       worker.terminate()
       if (!lastet) reject(feil)
     }
-    worker.postMessage({ buffer, rediger: true, clip } satisfies OcadWorkerRequest, [buffer])
+    worker.postMessage(
+      { buffer, rediger: true, clip, trekanter: trekantvalg() } satisfies OcadWorkerRequest,
+      [buffer],
+    )
   })
 }
 
@@ -275,6 +293,9 @@ export function loadOcadMap(
     }
 
     // Bufferet overføres framfor å kopieres; det kan være mange megabyte.
-    worker.postMessage({ buffer, clip } satisfies OcadWorkerRequest, [buffer])
+    worker.postMessage(
+      { buffer, clip, trekanter: trekantvalg() } satisfies OcadWorkerRequest,
+      [buffer],
+    )
   })
 }

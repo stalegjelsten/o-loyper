@@ -65,11 +65,11 @@ const samlet = (a: Boks, b: Boks | null): Boks =>
  * Trykket løypa har i Utskrift — sitt eget, ellers det felles — uten det som
  * dekker eller flytter kartet (maskering, dreining, speiling, rundt kart).
  */
-function trykketIBildet(
+export function trykketIBildet(
   løypeId: string,
   v: Utskriftsvalg,
   paatrykk: Paatrykk,
-  valg: Engangsvalg,
+  valg: Pick<Engangsvalg, 'husket' | 'trykk' | 'fargejustering' | 'raster'>,
 ): Pick<Sidevalg, 'lilla' | 'løypefarge' | 'tynning' | 'filter' | 'symboler' | 'nordlinjer' | 'fargejustering'> {
   const t = valg.husket?.[løypeId]?.trykk ?? valg.trykk
   const løypefarge = rensLøypefarge(t?.løypefarge)

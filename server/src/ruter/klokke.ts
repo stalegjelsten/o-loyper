@@ -1,3 +1,4 @@
+import { rekkefølgeFor } from '../../../src/lib/klokkelop.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { lesKlokkeoppsett } from '../../../src/lib/klokke.ts'
 import {
@@ -154,6 +155,9 @@ export function klokkeruter(k: Rutekontekst) {
           ? kropp.navn.trim().slice(0, 60)
           : 'Løper'
       const løper = randomUUID().replace(/-/g, '').slice(0, 16)
+      // Har verten tildelt løperen en gafling, står den øverst på klokka.
+      const liste = rekkefølgeFor(løp, navn)
+      if (liste) klokkeløp.settRekkefølge(løp.id, løper, liste)
       const dato = new Date(løp.opprettet).toLocaleDateString('nb-NO', {
         timeZone: 'Europe/Oslo',
         day: 'numeric',

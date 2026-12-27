@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Avspilling } from './Avspilling'
@@ -84,6 +84,46 @@ describe('Avspilling', () => {
     const { onValg } = vis({ felles: true, hale: null }, medStrekk)
     await userEvent.click(screen.getByRole('button', { name: 'Strekk for strekk' }))
     expect(onValg).toHaveBeenLastCalledWith(expect.objectContaining({ strekk: { løype: 'l1', i: 0 } }))
+  })
+
+  it('viser ett drag om gangen i en intervalløype, med tidene uten omveien', async () => {
+    const intervall: Avspillingsspor[] = [
+      { ...medStrekk[0], passeringer: { ...medStrekk[0].passeringer!, drag: [[2, 45_000]] } },
+    ]
+    const hele = vis({ felles: false, hale: null, følg: 'a' }, intervall)
+    await userEvent.click(screen.getByRole('button', { name: 'Drag for drag' }))
+    // Løperen som følges, følges videre: et drag er mange strekk.
+    expect(hele.onValg).toHaveBeenLastCalledWith(
+      expect.objectContaining({ drag: { løype: 'l1', nr: 0 }, strekk: null, følg: 'a' }),
+    )
+    cleanup()
+
+    const { onValg } = vis({ felles: false, hale: null, drag: { løype: 'l1', nr: 0 } }, intervall)
+    expect(screen.getByText('Drag 1 av 2')).toBeTruthy()
+    expect(screen.getByText('Start → 32')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Dragtider/ })).toBeTruthy()
+    expect(screen.queryByText('Omvei')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Egen start' }).hasAttribute('disabled')).toBe(true)
+    fireEvent.keyDown(document.body, { key: 'ArrowRight' })
+    expect(onValg).toHaveBeenLastCalledWith(expect.objectContaining({ drag: { løype: 'l1', nr: 1 } }))
+    await userEvent.click(screen.getByRole('button', { name: 'Hele løpet' }))
+    expect(onValg).toHaveBeenLastCalledWith(expect.objectContaining({ drag: null, strekk: null }))
+  })
+
+  it('har ikke valget «Drag» når løypa ikke har noen', () => {
+    vis({ felles: true, hale: null }, medStrekk)
+    expect(screen.queryByRole('button', { name: 'Drag for drag' })).toBeNull()
+  })
+
+  it('bytter gafling i «Strekk for strekk»', async () => {
+    const gaflinger = ['A', 'B'].map((kode, n) => ({
+      ...medStrekk[0],
+      id: kode,
+      passeringer: { ...medStrekk[0].passeringer!, gafling: kode, løypenavn: `Lang ${kode}`, koder: [`3${n}`, '40', 'Mål'] },
+    }))
+    const { onValg } = vis({ felles: true, hale: null, strekk: { løype: 'l1_A', i: 1 } }, gaflinger)
+    await userEvent.selectOptions(screen.getByLabelText('Løype i avspillingen'), 'l1_B')
+    expect(onValg).toHaveBeenLastCalledWith(expect.objectContaining({ strekk: { løype: 'l1_B', i: 1 } }))
   })
 
   it('blar mellom strekkene med pilene på skjermen og ← og →', async () => {

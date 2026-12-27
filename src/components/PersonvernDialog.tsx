@@ -16,13 +16,21 @@ export interface PersonvernDialogProps {
 }
 
 const nøkkel = (t: Personverntreff) =>
-  t.slag === 'resultat' ? `r|${t.løpId}|${t.id}` : `s|${t.eventId}|${t.id}`
+  t.slag === 'resultat'
+    ? `r|${t.løpId}|${t.id}`
+    : t.slag === 'spor'
+      ? `s|${t.eventId}|${t.id}`
+      : t.slag === 'tildeling'
+        ? `t|${t.løpId}|${t.navn}`
+        : `l|${t.eventId}|${t.id}`
 
 function utvalgAv(treff: Personverntreff[], valgte: Set<string>): Personvernutvalg {
   const med = treff.filter((t) => valgte.has(nøkkel(t)))
   return {
     resultater: med.flatMap((t) => (t.slag === 'resultat' ? [{ løpId: t.løpId, id: t.id }] : [])),
     spor: med.flatMap((t) => (t.slag === 'spor' ? [{ eventId: t.eventId, id: t.id }] : [])),
+    tildelinger: med.flatMap((t) => (t.slag === 'tildeling' ? [{ løpId: t.løpId, navn: t.navn }] : [])),
+    løpere: med.flatMap((t) => (t.slag === 'løper' ? [{ eventId: t.eventId, id: t.id }] : [])),
   }
 }
 
@@ -39,6 +47,13 @@ function beskrivelse(t: Personverntreff): string {
   if (t.slag === 'resultat') {
     const hvor = [t.løpTittel || 'Klokkeløp', t.arrangement].filter(Boolean).join(', ')
     return `Resultat i ${hvor} · ${dato(t.start)} · ${KILDE[t.kilde]}${t.harSpor ? ' · med GPS-spor' : ''}`
+  }
+  if (t.slag === 'tildeling') {
+    return `Tildelt gafling i ${[t.løpTittel || 'Klokkeløp', t.arrangement].filter(Boolean).join(', ')} · ${dato(t.start)}`
+  }
+  if (t.slag === 'løper') {
+    const hvem = [t.startnr ? `startnummer ${t.startnr}` : null, t.lag].filter(Boolean).join(', ')
+    return `I løperlista${t.løype ? ` til ${t.løype}` : ''} i ${t.arrangement ?? 'et arrangement'}${t.start ? ` · ${dato(t.start)}` : ''}${hvem ? ` · ${hvem}` : ''}`
   }
   return `GPS-spor ${KILDE[t.kilde]} i ${t.arrangement ?? 'et arrangement'} · ${dato(t.start)} · ${t.antall} punkter`
 }
@@ -92,7 +107,9 @@ export function PersonvernDialog({ config, onClose }: PersonvernDialogProps) {
       setTreff((før) => (før ?? []).filter((t) => !valgte.has(nøkkel(t))))
       setValgte(new Set())
       setBekreft(false)
-      setMelding(`Slettet ${svar.resultater} resultater og ${svar.spor} GPS-spor.`)
+      setMelding(
+        `Slettet ${svar.resultater} resultater, ${svar.spor} GPS-spor, ${svar.tildelinger} tildelte gaflinger og ${svar.løpere} rader i løperlister.`,
+      )
     })
 
   const veksle = (k: string) =>
@@ -110,8 +127,8 @@ export function PersonvernDialog({ config, onClose }: PersonvernDialogProps) {
       <h2>Innsyn og sletting for en løper</h2>
         <p className="hjelp">
           Når en løper ber om å se eller slette det som er lagret om hen: søk på navnet eller
-          Eventor-ID-en. Du finner resultatene i klokkeløpene og GPS-sporene, i alle
-          arrangementene på serveren. Navnet ved status, kommentarer og versjoner hører til
+          Eventor-ID-en. Du finner resultatene i klokkeløpene, GPS-sporene, gaflinger
+          tildelt på forhånd og løperlistene til gaflede løyper, i alle arrangementene på serveren. Navnet ved status, kommentarer og versjoner hører til
           arbeidet i klubben, og står med arrangementet.
         </p>
 

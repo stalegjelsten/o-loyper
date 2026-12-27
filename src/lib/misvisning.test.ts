@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import proj4 from 'proj4'
 import {
   børRettes,
+  børVarsles,
   desimalår,
   graderTekst,
   kartnordGrader,
@@ -109,6 +110,17 @@ describe('misvisningFor', () => {
     const d = magnetiskNord(58.2, 9, desimalår(dato))
     expect(børRettes(misvisningFor(kart(58.2, 9, d - 1.9), { x: 0, y: 0 }, dato))).toBe(false)
     expect(børRettes(misvisningFor(kart(58.2, 9, d + 2.1), { x: 0, y: 0 }, dato))).toBe(true)
+  })
+
+  it('varsler først over fire grader, begge veier', () => {
+    const d = magnetiskNord(58.2, 9, desimalår(dato))
+    const varsler = (avvik: number) =>
+      børVarsles(misvisningFor(kart(58.2, 9, d + avvik), { x: 0, y: 0 }, dato))
+    expect(varsler(-2.5)).toBe(false)
+    expect(varsler(3.9)).toBe(false)
+    expect(varsler(-4.1)).toBe(true)
+    expect(varsler(4.1)).toBe(true)
+    expect(børVarsles(null)).toBe(false)
   })
 
   it('er null uten georeferering', () => {

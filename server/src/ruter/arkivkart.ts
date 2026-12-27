@@ -11,6 +11,7 @@ import {
 } from '../../../src/lib/arkivkart.ts'
 import {
   byggLøpsløype,
+  grunnløype,
   erPoengløp,
   type Løpspost,
   type Løpsresultat,
@@ -250,7 +251,7 @@ export function byggKlokkeløpseksport(
       poengloep: erPoengløp(l),
       poster: l.poster,
       stemplingsposter: stemplingsposter(l).map((p) => p[0]),
-      ...medBilde(felt.bilder, l.id),
+      ...medBilde(felt.bilder, grunnløype(l)),
     })),
     resultater: felt.resultater.map((r) => ({
       id: r.id,
@@ -478,7 +479,9 @@ export function arkivkartruter(k: Rutekontekst) {
   lukket('GET', '/api/klokkelop/:lopskode/eksport/loyper/:fil', ({ req, res, params }) => {
     const løp = løpForTjenesten(req, params.lopskode)
     const id = løypeIFil(params.fil)
-    const jpeg = id && løp.løyper.some((l) => l.id === id) ? store.hentLøypebilde(løp.eventId, id) : null
+    // En gafling har bildet av løypa den er en variant av.
+    const løype = løp.løyper.find((l) => l.id === id || grunnløype(l) === id)
+    const jpeg = løype ? store.hentLøypebilde(løp.eventId, grunnløype(løype)) : null
     if (!jpeg) throw new HttpFeil(404, 'Løypa har ikke noe bilde.', 'ukjent-bilde')
     sendJpeg(req, res, jpeg)
   })

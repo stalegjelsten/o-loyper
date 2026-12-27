@@ -24,10 +24,22 @@ function husket(eventId: string, kode: string, brukerId?: string | null): MinTil
     if (!rå) return null
     const lest = JSON.parse(rå) as Partial<MinTilgang>
     const nivå = lesNivå(lest.nivå)
-    return nivå ? medGjest({ nivå, styrt: lest.styrt === true, bruker: lest.bruker ?? null }, lest.gjest) : null
+    return nivå ? lesTilgang(lest, nivå) : null
   } catch {
     return null
   }
+}
+
+function lesTilgang(svar: Partial<MinTilgang>, nivå: MinTilgang['nivå']): MinTilgang {
+  return medGjest(
+    {
+      nivå,
+      styrt: svar.styrt === true,
+      bruker: svar.bruker ?? null,
+      ...(svar.privat === true ? { privat: true as const } : {}),
+    },
+    svar.gjest,
+  )
 }
 
 /** Tar med hva en gjestelenke gir, når svaret sier det. Se `lib/gjestelenke.ts`. */
@@ -89,7 +101,7 @@ export function useMinTilgang(
         if (avbrutt) return
         const nivå = lesNivå(svar?.nivå)
         if (!nivå) return
-        const ny = medGjest({ nivå, styrt: svar.styrt === true, bruker: svar.bruker ?? null }, svar.gjest)
+        const ny = lesTilgang(svar, nivå)
         husk(eventId, kode, brukerId, ny)
         setTilgang(ny)
       })

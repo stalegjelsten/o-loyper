@@ -107,6 +107,14 @@ describe('utvalg', () => {
     expect([...brukt.values()]).toEqual(Array(12).fill(4))
   })
 
+  it('tar ikke varianter som har nesten alt felles', () => {
+    const e = gaflet(6, 2)
+    const utvalg = [...jevntUtvalg(koder(e), greinsteder(e.løype), 8)]
+    const felles = (a: string, b: string) => [...a].filter((x) => b.includes(x)).length
+    // Med åtte av 64 går det an at ingen to deler mer enn halvparten av greinene.
+    for (const a of utvalg) for (const b of utvalg) if (a !== b) expect(felles(a, b)).toBeLessThanOrEqual(3)
+  })
+
   it('lar ikke alle begynne med den samme sløyfa i en sommerfugl', () => {
     const e = sommerfugl()
     const steder = greinsteder(e.løype)

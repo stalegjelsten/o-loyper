@@ -3,6 +3,7 @@ import {
   type Avspillingsspor,
   type Avspillingsvalg,
 } from '../lib/avspilling'
+import type { Svakt } from '../lib/gafletvisning'
 import { bildetype } from '../lib/svgVektor'
 import { merkeMedÅr } from '../lib/godkjenningsmerke'
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -25,6 +26,7 @@ import { dekketAvAvspillingen } from './Avspilling'
 import {
   Map as MapLibreMap,
   Marker,
+  type ExpressionSpecification,
   type LayerSpecification,
   type MapMouseEvent,
   type StyleSpecification,
@@ -67,6 +69,7 @@ import {
   objektfarge,
   parallellLinje,
   tegnelag,
+  tekstIKartet,
 } from '../lib/layoutverktoy'
 import { banelengde, kuttKryssinger, legNøkkel, strekkbiter, utsnitt } from '../lib/legs'
 import { PILARM_ANDEL, strekkpil } from '../lib/gaflingsoversikt'
@@ -164,6 +167,11 @@ const STREKK_OPP_PX_PER_MM = 6
 const STREKK_MAKS_PX_PER_MM = 12
 /** Ett trykk på knappene som dreier kartet. */
 const DREIESTEG = 15
+
+/** Hvor mye som er igjen av dekningen til det som står svakt (`svakt`). */
+const SVAKT_ANDEL = 0.35
+/** Dekningen `d`, eller en andel av den for det som står svakt. */
+const dekning = (d: number): ExpressionSpecification => ['case', ['==', ['get', 'svakt'], true], d * SVAKT_ANDEL, d]
 
 /** Sporet bak løperen i avspillingen: bredden (px), og hvor dekkende fargen og den mørke kanten er. */
 const SPOR_BREDDE = 6
@@ -367,6 +375,11 @@ export interface MapViewProps {
    * lineære `controls`-rekkefølgen — brukes i «Alle varianter» for gaflinger.
    */
   strekkPar?: { fromId: string; toId: string }[]
+  /**
+   * Poster og strekk som står svakt: greinene de andre løp, når avspillingen
+   * følger én løper i en gaflet løype. Bare lagene i kartet, ikke ringene over.
+   */
+  svakt?: Svakt
   /** Post-id som tegnes som kartbytte-start (trekant inni postring) i denne delen. */
   kartbytteStartId?: string | null
   /** Start- og stopp-postene i en intervalløype, med plassene i `controls` et drag begynner på (`Delvisning`). */
@@ -485,8 +498,11 @@ export interface MapViewProps {
     slutt: (p: { x: number; y: number }, dratt: boolean) => void
     /** Draget ble avbrutt — av en finger til, eller av nettleseren. */
     avbryt: () => void
-    /** Om et drag kan starte der musa står; da viser pekeren en hånd. */
-    over?: (p: { x: number; y: number }, piksel: number) => boolean
+    /**
+     * Om et drag kan starte der musa står; da viser pekeren en hånd. `trykk` er
+     * noe som bare kan trykkes på.
+     */
+    over?: (p: { x: number; y: number }, piksel: number) => boolean | 'trykk'
   }
   /**
    * Postnumre flyttet for hånd i løypa som vises: avstanden fra postens senter
@@ -674,6 +690,7 @@ export const MapView = memo(function MapView({
   etiketter,
   showLegs = false,
   strekkPar,
+  svakt,
   kartbytteStartId = null,
   dragstarter,
   ekstraMål = null,
@@ -1259,10 +1276,13 @@ export const MapView = memo(function MapView({
       const over = handlers.current.onStrøk?.over
       if (!over) {
         if (el.classList.contains('strøk-over')) el.classList.remove('strøk-over')
+        if (el.classList.contains('strøk-trykk')) el.classList.remove('strøk-trykk')
         return
       }
       const treff = tilKartOgPiksel(ev.clientX, ev.clientY)
-      el.classList.toggle('strøk-over', Boolean(treff && over(treff.p, treff.px)))
+      const her = treff ? over(treff.p, treff.px) : false
+      el.classList.toggle('strøk-over', her === true)
+      el.classList.toggle('strøk-trykk', her === 'trykk')
     }
     const klikk = (ev: MouseEvent) => {
       if (!svelgKlikk) return
@@ -1382,9 +1402,9 @@ export const MapView = memo(function MapView({
       // Oversikten over alle gaflingene (strekkPar) har en pil på hvert
       // strekk som viser hvilken vei det løpes, som på arket.
       const pilarm = strekkPar ? kartMm(normmål(paatrykk).postring, paatrykk) * PILARM_ANDEL : 0
-      const linje = (punkter: { x: number; y: number }[]): GeoJSON.Feature => ({
+      const linje = (punkter: { x: number; y: number }[], erSvakt: boolean): GeoJSON.Feature => ({
         type: 'Feature',
-        properties: {},
+        properties: { svakt: erSvakt },
         geometry: {
           type: 'LineString',
           coordinates: punkter.map((p) => mmToSynth(p.x, p.y, mapData.crs)),
@@ -1394,9 +1414,10 @@ export const MapView = memo(function MapView({
       for (const [nr, biter] of kuttKryssinger(alleStrekk, kryssluftKartMm(paatrykk)).entries()) {
         const vanlig = nr >= hovedpar.length ? klypede : hele
         const pil = pilarm > 0 ? strekkpil(biter.map((b) => b.punkter), pilarm) : null
-        if (pil) hele.push(linje(pil))
+        const erSvakt = svakt?.strekk.has(legNøkkel(par[nr]![0].id, par[nr]![1].id)) ?? false
+        if (pil) hele.push(linje(pil, erSvakt))
         for (const bit of biter) {
-          ;(bit.merket ? merkede : vanlig).push(linje(bit.punkter))
+          ;(bit.merket ? merkede : vanlig).push(linje(bit.punkter, erSvakt))
         }
       }
     }
@@ -1422,7 +1443,7 @@ export const MapView = memo(function MapView({
     return () => {
       map.off('load', apply)
     }
-  }, [controls, strekkPar, klyper, positionOf, showLegs, legs, mapData, paatrykk])
+  }, [controls, strekkPar, svakt, klyper, positionOf, showLegs, legs, mapData, paatrykk])
 
   // --- Hele kartet på skjermen ---
   useEffect(() => {
@@ -2030,6 +2051,7 @@ export const MapView = memo(function MapView({
     moveMode,
     minePoster,
     ekstraPoster,
+    svakt,
   })
 
   // --- Flytt kartet til posten som velges ---
@@ -2947,7 +2969,7 @@ function buildStyle(
       paint: {
         'line-color': '#b0009e',
         'line-width': normMmSomLinjebredde(normmål(paatrykk).strek, paatrykk),
-        'line-opacity': 0.9,
+        'line-opacity': dekning(0.9),
       },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
     },
@@ -2958,7 +2980,7 @@ function buildStyle(
       paint: {
         'line-color': '#b0009e',
         'line-width': normMmSomLinjebredde(normmål(paatrykk).strek, paatrykk),
-        'line-opacity': 0.9,
+        'line-opacity': dekning(0.9),
         // MapLibre måler stiplingen i linjebredder, ikke i piksler. Siden
         // bredden allerede følger kartet, holder mønsteret seg da i normens
         // mål ved enhver zoom — noe et pikselmål ikke ville gjort.
@@ -3049,7 +3071,7 @@ function buildStyle(
       paint: {
         'line-color': AVSPILLING_POSTFARGE,
         'line-width': normMmSomLinjebredde(normmål(paatrykk).strek, paatrykk),
-        'line-opacity': 0.7,
+        'line-opacity': dekning(0.7),
       },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
     },
@@ -3064,7 +3086,7 @@ function buildStyle(
         'icon-allow-overlap': true,
         'icon-ignore-placement': true,
       },
-      paint: { 'icon-opacity': 0.5 },
+      paint: { 'icon-opacity': dekning(0.5) },
     },
     // Loggsporene til laget: under målingen, over kartet og påtrykket. Hvit
     // kant så de synes i mørk skog, og litt gjennomsiktige så kartet under
@@ -3536,6 +3558,10 @@ function objektboks(
   }
 }
 
+/** Plassholderen for løperen, der kartet ikke er til noen, se `tekstIKartet`. */
+const SVAK_STIL = ';opacity:0.3'
+const SVAK_TITTEL = '<title>Kommer bare på kartene fra «Lag PDF til løperne»</title>'
+
 /**
  * Tekst langs linje i kartet: bokstavene som på arket (lib/linjetekst.ts),
  * og boksen rundt dem som elementet står i.
@@ -3544,8 +3570,9 @@ function linjetekstIKartet(
   o: Kartobjekt,
   tilKartMm: number,
   tekstmakro?: (tekst: string) => string,
-): { glyfer: Glyf[]; størrelse: number; boks: { x: number; y: number; b: number; h: number } } | null {
-  const tekst = (tekstmakro ? tekstmakro(o.tekst ?? '') : (o.tekst ?? '')).replace(/\s*\r?\n\s*/g, ' ')
+): { glyfer: Glyf[]; størrelse: number; svak: boolean; boks: { x: number; y: number; b: number; h: number } } | null {
+  const vist = tekstIKartet(o.tekst ?? '', tekstmakro)
+  const tekst = vist.tekst.replace(/\s*\r?\n\s*/g, ' ')
   const størrelse = linjetekststørrelse(o, tilKartMm)
   const fet = Boolean(o.skrift?.fet)
   const glyfer = glyferLangsLinje(o.punkter, tekst, størrelse, {
@@ -3557,13 +3584,13 @@ function linjetekstIKartet(
   const hjørner = linjetekstboks(glyfer, størrelse, fet, o.skrift?.navn)
   if (!hjørner) return null
   const [a, b] = hjørner
-  return { glyfer, størrelse, boks: { x: a.x, y: a.y, b: b.x - a.x, h: a.y - b.y } }
+  return { glyfer, størrelse, svak: vist.svak, boks: { x: a.x, y: a.y, b: b.x - a.x, h: a.y - b.y } }
 }
 
 function linjetekstHtml(o: Kartobjekt, tilKartMm: number, tekstmakro?: (tekst: string) => string): string {
   const g = linjetekstIKartet(o, tilKartMm, tekstmakro)
   if (!g) return ''
-  const { glyfer, størrelse, boks } = g
+  const { glyfer, størrelse, svak, boks } = g
   // Ti enheter per millimeter, som vanlig tekst; y nedover i SVG.
   const bokstaver = glyfer
     .map((t) => {
@@ -3576,7 +3603,8 @@ function linjetekstHtml(o: Kartobjekt, tilKartMm: number, tekstmakro?: (tekst: s
     })
     .join('')
   return (
-    `<svg width="100%" height="100%" style="display:block" viewBox="0 0 ${(boks.b * 10).toFixed(1)} ${(boks.h * 10).toFixed(1)}" overflow="visible">` +
+    `<svg width="100%" height="100%" style="display:block${svak ? SVAK_STIL : ''}" viewBox="0 0 ${(boks.b * 10).toFixed(1)} ${(boks.h * 10).toFixed(1)}" overflow="visible">` +
+    (svak ? SVAK_TITTEL : '') +
     `<g font-size="${(størrelse * 10).toFixed(1)}" font-family="${escapeHtml(o.skrift?.navn ?? 'Arial')}, Arial, sans-serif" ` +
     `font-weight="${o.skrift?.fet ? 700 : 400}" font-style="${o.skrift?.kursiv ? 'italic' : 'normal'}" ` +
     `fill="${objektfarge(o.farge)}">${bokstaver}</g></svg>`
@@ -3613,7 +3641,7 @@ function objektHtml(
   }
   // Tekst: ti enheter per millimeter, så skriftstørrelsen kan settes i de
   // samme målene som boksen.
-  const vistTekst = tekstmakro ? tekstmakro(o.tekst ?? '') : (o.tekst ?? '')
+  const { tekst: vistTekst, svak } = tekstIKartet(o.tekst ?? '', tekstmakro)
   const linjer = vistTekst.split(/\r?\n/)
   const b = boks.b * 10
   const h = boks.h * 10
@@ -3640,7 +3668,9 @@ function objektHtml(
         `width="${(Math.max(...synlige.map((l) => l.x + l.bredde)) - venstre + 2 * luft).toFixed(1)}" ` +
         `height="${(størrelse * ((linjer.length - 1) * 1.2 + 1.05) + 2 * luft).toFixed(1)}" fill="#fff"/>`
       : ''
-  const svg = `<svg ${fyll} viewBox="0 0 ${b.toFixed(1)} ${h.toFixed(1)}" preserveAspectRatio="xMinYMin meet" overflow="visible">${bunn}`
+  const svg =
+    `<svg width="100%" height="100%" style="display:block${svak ? SVAK_STIL : ''}" viewBox="0 0 ${b.toFixed(1)} ${h.toFixed(1)}" ` +
+    `preserveAspectRatio="xMinYMin meet" overflow="visible">${svak ? SVAK_TITTEL : ''}${bunn}`
   if (innebygd) return `${svg}${rader}</svg>`
   return (
     svg +

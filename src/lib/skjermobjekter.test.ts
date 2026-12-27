@@ -6,6 +6,7 @@ import {
   Skjermsymboler,
   flateringer,
   kantløp,
+  prøveobjekter,
   type Filsymbol,
   type Skjermobjekt,
 } from './skjermobjekter'
@@ -212,5 +213,27 @@ describe('Skjermsymboler', () => {
         laget.filter((l) => l.type === 1).map((l) => `${l.symNum}-element-0`),
       ),
     )
+  })
+})
+
+describe('prøveobjekter', () => {
+  it('har ett objekt av hvert synlige symbol som ikke er i bruk, med det det tegnes av', () => {
+    const vinge = { type: 1, color: 1, lineWidth: 10, coords: [p(0, 0), p(10, 0)] }
+    const sti: Filsymbol = { ...dobbel({ doubleLine: null }), symNum: 505000, endSymElements: [vinge] }
+    const symboler: Filsymbol[] = [
+      bygning,
+      kontur,
+      sti,
+      { symNum: 417000, type: 1, status: 0 },
+      { symNum: 602000, type: 4, status: 0 },
+      { symNum: 109000, type: 1, status: 2 },
+    ]
+    const prøver = prøveobjekter(symboler, new Set([417000]))
+    // Tekst, skjulte symboler og det som er i bruk, er ikke med.
+    expect(prøver.map((o) => [o.sym, o.coordinates.length])).toEqual([[521001, 3], [521002, 2], [505000, 2]])
+    const s = new Skjermsymboler(symboler, farger)
+    const ekstra = s.utvid(prøver)
+    // Kantlinja til flata, og symbolet i enden av linja.
+    expect(ekstra.map((o) => o.sym)).toEqual([521002, LAGET_SYMBOL_FRA])
   })
 })

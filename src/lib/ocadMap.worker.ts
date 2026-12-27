@@ -5,10 +5,10 @@ import { lesOcadFil } from './ocadLes'
 import { skrivKartendringer } from './ocadKartSkriv'
 import type { Kartobjekt, Kartutkast } from './kartobjekt'
 import type { Feature, FeatureCollection } from 'geojson'
-import { mmBoksTilWorld, worldToSynth } from './geo'
+import { mmBoksTilWorld, mmToSynth, worldToSynth } from './geo'
 import type { MapCrs } from './geo'
 import { mapCrsFraOcad } from './ocadGeoref'
-import { clipFeatures } from './clipGeoJson'
+import { clipFeatures, klippboksMm } from './clipGeoJson'
 import { leggUtKartstreker } from './kartstreker'
 import { rettDobbeltlinjer } from './dobbeltlinjer'
 import { fjernUsynligePrikker, rettRinger } from './usynligePrikker'
@@ -27,9 +27,11 @@ import {
   type Kartrute,
 } from './kartdeler'
 import { symbolikon } from './symbolikoner'
-import { Skjermsymboler, type Filsymbol, type Skjermobjekt } from './skjermobjekter'
+import { prøveobjekter, Skjermsymboler, type Filsymbol, type Skjermobjekt } from './skjermobjekter'
+import { merkBareUtkast } from './utkastlag'
 import { tilLerret } from './trykk/tilLerret'
-import { ocadNordlinjegitter, type OcadKart } from './trykk/ocadTegner'
+import { ocadNordlinjegitter, tegnOcad, type OcadKart } from './trykk/ocadTegner'
+import { byggKartgeometri, geometriutstrekning, type Kartgeometri } from './karttrekanter'
 import {
   byggKartindeks,
   indeksBuffere,
@@ -69,6 +71,8 @@ let økt: {
   toleranseM: number
   mapCrs: MapCrs
   skjermsymboler: Skjermsymboler
+  /** Satt når kartet tegnes av trekanter, se `OcadWorkerRequest.trekanter`. */
+  trekanter: { kanter: boolean } | null
 } | null = null
 
 /** Skriver objektnøkkelen på det ocad2geojson laget av objektene. */
@@ -93,9 +97,9 @@ const merkMønstre =
     for (let i = fra; i < features.length; i++) (features[i]!.properties ??= {}).o = nøkkel
   }
 
-function tegnObjekter(objekter: Kartobjekt[]): Feature[] {
-  if (!økt || objekter.length === 0) return []
-  const rå = objekter.map((k) => ({
+/** Kartobjektene slik filleseren gir dem. */
+const somIFila = (objekter: Kartobjekt[]) =>
+  objekter.map((k) => ({
     sym: k.sym,
     objType: k.type,
     otp: k.type,
@@ -103,6 +107,45 @@ function tegnObjekter(objekter: Kartobjekt[]): Feature[] {
     coordinates: k.punkter.map((p) => new TdPoly(p.x, p.y, p.xf, p.yf)),
     objIndex: { _index: k.nøkkel, status: 1 },
   }))
+
+/**
+ * Kartet, eller noen objekter i det, som trekanter til den raske tegneren
+ * (karttegnelag.ts), med fargene slik ocad2geojson regner dem, så kartet har
+ * de samme tonene som med MapLibres lag.
+ */
+function tilTrekanter(
+  kart: OcadKart,
+  valg: { medObjekter: boolean; kanter: boolean; utsnitt: ClipRect | null },
+): Kartgeometri {
+  const tegnet = tegnOcad(kart, undefined, { medObjekter: valg.medObjekter })
+  const rgb = new Map<number, ArrayLike<number>>()
+  for (const f of kart.colors as unknown as ({ number: number; rgbArray: ArrayLike<number> } | undefined)[]) {
+    if (f) rgb.set(f.number, f.rgbArray)
+  }
+  return byggKartgeometri(
+    tegnet.liste,
+    tegnet.farger,
+    (nr) => {
+      const f = rgb.get(nr)
+      return f ? [f[0]! / 255, f[1]! / 255, f[2]! / 255] : [0, 0, 0]
+    },
+    tegnet.utstrekning,
+    { kanter: valg.kanter, utsnitt: valg.utsnitt },
+  )
+}
+
+/** Endrede objekter som trekanter, eller `null` når kartet tegnes av MapLibre. */
+function tegnTrekanter(objekter: Kartobjekt[]): Kartgeometri | null {
+  if (!økt?.trekanter) return null
+  return tilTrekanter(
+    { ...(økt.ocad as unknown as OcadKart), objects: somIFila(objekter) as unknown as OcadKart['objects'] },
+    { medObjekter: false, kanter: økt.trekanter.kanter, utsnitt: null },
+  )
+}
+
+function tegnObjekter(objekter: Kartobjekt[]): Feature[] {
+  if (!økt || objekter.length === 0) return []
+  const rå = somIFila(objekter)
   // Flatenes kantlinjer, som når kartet ble lest inn.
   // Det ocad2geojson ikke tegner selv, som når kartet ble lest inn.
   rå.push(...(økt.skjermsymboler.utvid(rå as unknown as Skjermobjekt[]) as never[]))
@@ -265,12 +308,17 @@ self.onmessage = async (
   }
   if ('tegn' in ev.data) {
     let features: Feature[] = []
+    let geometri: Kartgeometri | null = null
     try {
-      features = tegnObjekter(ev.data.tegn)
+      if (økt?.trekanter) geometri = tegnTrekanter(ev.data.tegn)
+      else features = tegnObjekter(ev.data.tegn)
     } catch (err) {
       console.error('[kartredigering]', err)
     }
-    self.postMessage({ tegnet: ev.data.id, features })
+    self.postMessage(
+      { tegnet: ev.data.id, features, geometri },
+      geometri ? [geometri.hjørner, geometri.indekser] : [],
+    )
     return
   }
   const forespørsel = ev.data
@@ -301,6 +349,58 @@ self.onmessage = async (
       ocad.symbols as unknown as IndeksSymbol[],
     )
 
+    let geometri: Kartgeometri | null = null
+    if (forespørsel.trekanter) {
+      try {
+        geometri = tilTrekanter(ocad as unknown as OcadKart, {
+          medObjekter: rediger,
+          kanter: forespørsel.trekanter.kanter,
+          // Redigereren kan ha et bakgrunnskart under, og har sitt eget lag som
+          // dekker det som er beskåret bort.
+          utsnitt: forespørsel.clip && !rediger ? klippboksMm(forespørsel.clip, mapCrs) : null,
+        })
+      } catch (err) {
+        // Heller kartet med MapLibres lag enn ikke noe kart.
+        console.error('[karttegner]', err)
+      }
+    }
+    if (geometri) {
+      const dataBounds = geometriutstrekning(geometri, (x, y) => mmToSynth(x, y, mapCrs))
+      const result: OcadMapResult = {
+        data: new Blob([]),
+        geometri,
+        style: [],
+        crs: mapCrs,
+        ...(nordlinjer ? { nordlinjer } : {}),
+        bounds: box ? clampBounds(dataBounds, box, mapCrs) : dataBounds,
+        objectCount,
+        keptCount: ocad.objects.length,
+        ...(indeks ? { indeks } : {}),
+      }
+      if (rediger) {
+        // Symbolene og fargene trengs videre; objektene har redigereren selv.
+        ocad.objects.length = 0
+        økt = {
+          ocad,
+          original: forespørsel.buffer,
+          symboler: ocad.symbols as unknown as KartstrekSymbol[],
+          flatesymboler: ocad.symbols as unknown as KartflateSymbol[],
+          tilKart: (x, y) => ocad.getCrs().toProjectedCoord([x * 100, y * 100]),
+          toleranseM: FORENKLING_MM * (mapCrs.scale / 1000),
+          mapCrs,
+          skjermsymboler: new Skjermsymboler(ocad.symbols as unknown as Filsymbol[], ocad.colors),
+          trekanter: forespørsel.trekanter ?? null,
+        }
+      }
+      self.postMessage({ ok: true, result, ...redigering }, [
+        geometri.hjørner,
+        geometri.indekser,
+        ...(geometri.objekter ? [geometri.objekter] : []),
+        ...(indeks ? indeksBuffere(indeks) : []),
+      ])
+      return
+    }
+
     // Grafikkobjektene, flatenes kantlinjer, rammer, endesymboler og
     // avslåtte kanter, som ocad2geojson ellers ikke tegner. Etter redigeringsdataene og indeksen, som skal ha fila slik den
     // er. Se skjermobjekter.ts.
@@ -311,9 +411,19 @@ self.onmessage = async (
     ocad.objects.push(
       ...(skjermsymboler.utvid(ocad.objects as unknown as Skjermobjekt[]) as never[]),
     )
+    // I redigereren kan det tegnes med symboler kartet ikke bruker, og de trenger
+    // også lag. De brukes bare til utkastet. Se utkastlag.ts.
+    const iBruk = new Set((ocad.objects as unknown as { sym: number }[]).map((o) => o.sym))
+    const prøver = rediger ? prøveobjekter(ocad.symbols as unknown as Filsymbol[], iBruk) : []
+    prøver.push(...skjermsymboler.utvid(prøver))
     ocad.symbols.push(...(skjermsymboler.tømNye() as never[]))
 
-    const style = ocadToMapboxGlStyle(ocad, {})
+    const style = ocadToMapboxGlStyle(
+      prøver.length > 0
+        ? (Object.create(ocad, { objects: { value: [...ocad.objects, ...prøver] } }) as typeof ocad)
+        : ocad,
+      {},
+    )
     // Prikker uten størrelse — som de to ved avlang punkthøyde — tegnes ikke
     // i OCAD. Se usynligePrikker.ts.
     fjernUsynligePrikker(style, ocad.symbols as unknown as PrikkSymbol[])
@@ -337,6 +447,7 @@ self.onmessage = async (
       ocad.colors as unknown as DobbeltlinjeFarge[],
       ocad.getCrs().scale / 15000,
     )
+    if (prøver.length > 0) merkBareUtkast(style, iBruk)
 
     const crs = ocad.getCrs()
     const tilKart = (x: number, y: number) => crs.toProjectedCoord([x * 100, y * 100])
@@ -352,6 +463,7 @@ self.onmessage = async (
         toleranseM,
         mapCrs,
         skjermsymboler,
+        trekanter: null,
       }
     }
 
@@ -695,12 +807,12 @@ function clipObjects(
   crs: MapCrs,
 ): ClipRect {
   const toRaw = 100
-  const marginMm = (clip.marginM * 1000) / crs.scale
+  const boks = klippboksMm(clip, crs)
   const raw = {
-    minX: (clip.minX - marginMm) * toRaw,
-    minY: (clip.minY - marginMm) * toRaw,
-    maxX: (clip.maxX + marginMm) * toRaw,
-    maxY: (clip.maxY + marginMm) * toRaw,
+    minX: boks.minX * toRaw,
+    minY: boks.minY * toRaw,
+    maxX: boks.maxX * toRaw,
+    maxY: boks.maxY * toRaw,
   }
 
   let skriv = 0

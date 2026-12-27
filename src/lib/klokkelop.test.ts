@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
   byggLøpsløype,
+  flyttedePoster,
   iRekkefølge,
   iSammeKlasse,
   klasseI,
   lesLøpsløype,
   lesLøpsmelding,
+  lesLøpsendring,
   lesNyttløp,
+  type Løpsløype,
   type Løpsresultat,
+  medFlyttedePoster,
   plassering,
   resultatgrupper,
   resultatstatus,
@@ -15,6 +19,7 @@ import {
   strekktider,
   tiderIRekkefølge,
   tidTekst,
+  UTE_MAKS_MS,
 } from './klokkelop'
 import type { Control } from './types'
 
@@ -27,7 +32,7 @@ const r = (id: string, tider: (number | null)[], ferdig = true): Løpsresultat =
   tider,
   manuelle: [],
   ferdig,
-  oppdatert: 0,
+  oppdatert: Date.now(),
 })
 
 describe('sammenlign', () => {
@@ -121,6 +126,22 @@ describe('opplesing', () => {
     expect(lesNyttløp({ tittel: 'x', løyper: [{ id: 'A', poster: [['S1', 1, 1, 's']] }] })).toBeNull()
   })
 
+  it('leser en endring av løpet, og avviser hele når et felt er ugyldig', () => {
+    const nå = 1_800_000_000_000
+    const dag = 24 * 3600 * 1000
+    expect(lesLøpsendring({ tittel: ' Natt ', radius: 500, utløper: nå - dag, hjelp: false, kode: '1' }, nå)).toEqual({
+      tittel: 'Natt',
+      radius: 50,
+      utløper: nå - dag,
+      hjelp: false,
+    })
+    expect(lesLøpsendring({ offentlig: true }, nå)).toEqual({})
+    expect(lesLøpsendring({ utløper: nå + 60 * dag }, nå)).toEqual({ utløper: nå + 60 * dag })
+    for (const feil of [{ tittel: '  ' }, { radius: '20' }, { utløper: null }, { utløper: nå + 61 * dag }, { hjelp: 1 }]) {
+      expect(lesLøpsendring({ tittel: 'Natt', ...feil }, nå)).toBeNull()
+    }
+  })
+
   it('leser det klokka melder, med -1 som ikke stemplet', () => {
     const m = lesLøpsmelding({ n: 2, l: 0, st: 100, t: [5, -1], m: [1, 9], f: 1 }, () => 2)
     expect(m).toEqual({ n: 2, l: 0, st: 100, t: [5, null], m: [1], h: [], f: true })
@@ -189,5 +210,59 @@ describe('klasser', () => {
     ])
     expect(iSammeKlasse([ola, kari, per], ola).map((x) => x.id)).toEqual(['Ola'])
     expect(plassering(iSammeKlasse([ola, kari, per], ola), 'Ola')?.plass).toBe(1)
+  })
+})
+
+describe('løpere som ikke kommer i mål', () => {
+  it('er ute til det ikke er hørt noe fra klokka på fire timer', () => {
+    const ute = r('ute', [50, null, null], false)
+    expect(resultatstatus(ute)).toBe('underveis')
+    expect(resultatstatus(ute, null, ute.oppdatert + UTE_MAKS_MS + 1)).toBe('mangler')
+  })
+})
+
+describe('plassen på klokka når brikketidene er hentet', () => {
+  it('teller hver løper én gang, med brikketiden', () => {
+    const klokke = (id: string, navn: string, slutt: number) => ({ ...r(id, [10, slutt]), navn })
+    const brikke = (id: string, navn: string, slutt: number) => ({ ...klokke(`eventor-${id}`, navn, slutt), kilde: 'eventor' as const })
+    const alle = [brikke('1', 'Kari', 100), klokke('k1', 'Kari', 101), brikke('2', 'Ola', 110), klokke('k2', 'Ola', 111)]
+    expect(plassering(alle, 'k2')).toEqual({ plass: 2, av: 2, bak: 10 })
+    expect(plassering(alle, 'k1')).toEqual({ plass: 1, av: 2, bak: 0 })
+    // En som bare har klokka (og startet en annen gang), står blant dem med brikke.
+    expect(plassering([...alle, { ...klokke('k3', 'Per', 105), start: 5000 }], 'k3')).toEqual({ plass: 2, av: 3, bak: 5 })
+  })
+})
+
+describe('poster flyttet etter at løpet ble laget', () => {
+  const løype: Løpsløype = {
+    id: 'A',
+    navn: 'A',
+    lengde: 1000,
+    poster: [
+      ['S1', 59.9, 10.7, 's'],
+      ['31', 59.901, 10.7, 'p'],
+      ['32', 59.902, 10.7, 'p'],
+      ['F1', 59.9, 10.7, 'm'],
+    ],
+  }
+  const med = (poster: Løpsløype['poster']): Løpsløype => ({ ...løype, poster })
+  const flyttet = med([løype.poster[0], ['31', 59.9012, 10.7, 'p'], ['45', 59.902, 10.7, 'p'], løype.poster[3]])
+
+  it('sier hvilke som er flyttet eller har ny kode, og hvor langt', () => {
+    expect(flyttedePoster(løype, løype)).toEqual([])
+    // En meter er avrunding.
+    expect(flyttedePoster(løype, med([løype.poster[0], ['31', 59.90101, 10.7, 'p'], ...løype.poster.slice(2)]))).toEqual([])
+    expect(flyttedePoster(løype, flyttet)).toEqual([
+      { kode: '31', meter: 22 },
+      { kode: '45', het: '32', meter: 0 },
+    ])
+    expect(flyttedePoster(løype, med(løype.poster.slice(0, 3)))).toBeNull()
+  })
+
+  it('tar de nye plassene, men aldri andre løyper eller andre antall poster', () => {
+    const b = { ...løype, id: 'B', navn: 'B' }
+    const ut = medFlyttedePoster([løype, b], [{ ...flyttet, navn: 'Nytt navn', lengde: 1020 }, { ...b, poster: b.poster.slice(1) }])
+    expect(ut).toEqual([{ ...løype, poster: flyttet.poster, lengde: 1020 }, b])
+    expect(medFlyttedePoster([løype], [løype])).toBeNull()
   })
 })

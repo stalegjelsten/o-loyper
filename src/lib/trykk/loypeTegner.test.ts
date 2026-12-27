@@ -4,6 +4,7 @@ import type { Paatrykk } from '../kartnorm'
 import type { Control, Course, EventData, Kartobjekt } from '../types'
 import { FLYTT, KURVE, LINJE, LUKK, omriss } from './bane'
 import {
+  FARGE_ANDRE_GREINER,
   FARGE_ARKHVIT,
   FARGE_ARKSVART,
   FARGE_DEKKHVIT,
@@ -61,6 +62,8 @@ function tegn(
     bilder?: Løypevalg['bilder']
     kartinfo?: Løypevalg['kartinfo']
     nordvinkel?: number
+    variant?: string
+    andreGreiner?: number
   } = {},
 ) {
   const liste = valg.kart ?? new Tegneliste()
@@ -74,6 +77,8 @@ function tegn(
     ...(valg.kartinfo ? { kartinfo: valg.kartinfo } : {}),
     ...(valg.maske ? { maske: valg.maske } : {}),
     ...(valg.nordvinkel !== undefined ? { nordvinkel: valg.nordvinkel } : {}),
+    ...(valg.variant ? { variant: valg.variant } : {}),
+    ...(valg.andreGreiner ? { andreGreiner: valg.andreGreiner } : {}),
   })
   const lag = (nummer: number) => liste.lag.get(nummer) ?? []
   // Postnumrene står i øvre lilla, over kartets streker (704 i begge normene).
@@ -292,6 +297,55 @@ describe('tegnLøype: oversikten over alle gaflingene', () => {
       .flatMap((s) => delbaner(s.bane))
       .filter((d) => d.length === 9 && d[3] === LINJE && d[6] === LINJE)
     expect(piler).toHaveLength(6)
+  })
+})
+
+describe('tegnLøype: én variant med postene i de andre greinene', () => {
+  const poster = [
+    post('s', 'start', 0, 0),
+    post('a', 'normal', 30, 0, '31'),
+    post('b', 'normal', 60, -20, '32'),
+    post('c', 'normal', 60, 20, '33'),
+    post('d', 'normal', 90, 0, '34'),
+    post('m', 'finish', 120, 0),
+  ]
+  const gafling = { type: 'gafling' as const, sluttLedd: 'l5', greiner: ['l2', 'l2b'] }
+  const løype: Course = {
+    id: '1',
+    name: 'A',
+    controlIds: ['s', 'a', 'b', 'd', 'm'],
+    lengthM: 1800,
+    førsteLedd: 'l1',
+    ledd: [
+      { id: 'l1', postId: 's', neste: 'l2' },
+      { id: 'l2', postId: 'a', neste: 'l3', gafling },
+      { id: 'l2b', postId: 'a', neste: 'l4', gafling },
+      { id: 'l3', postId: 'b', neste: 'l5' },
+      { id: 'l4', postId: 'c', neste: 'l5' },
+      { id: 'l5', postId: 'd', neste: 'l6' },
+      { id: 'l6', postId: 'm' },
+    ],
+  }
+  const event = arrangement({ controls: poster, courses: [løype] })
+
+  it('tegner dem tonet ned i fargen til greina, med bokstaven, og lar løypa stå som den er', () => {
+    const uten = tegn(event, { løype, variant: 'A' })
+    const med = tegn(event, { løype, variant: 'A', andreGreiner: 0.5 })
+    const lag = med.liste.lag.get(FARGE_ANDRE_GREINER)!
+    // Bare post c, som bare grein B går: én ring og bokstaven, uten strekk.
+    expect(streker(lag)).toHaveLength(1)
+    expect(tekster(lag).map((t) => t.linjer)).toEqual([['B']])
+    const farge = med.farger.find((f) => f.nummer === FARGE_ANDRE_GREINER)!
+    expect(farge.dekning).toBe(0.5)
+    expect(farge.cmyk).toEqual([1, 0.85, 0, 0.2])
+    expect(farge.orden).toBeGreaterThan(med.farger.find((f) => f.nummer === FARGE_LILLA)!.orden)
+    // Løypa selv er tegnet likt.
+    for (const nummer of [FARGE_LILLA, FARGE_LILLA_OVRE]) expect(med.liste.lag.get(nummer)).toEqual(uten.liste.lag.get(nummer))
+    expect(uten.liste.lag.has(FARGE_ANDRE_GREINER)).toBe(false)
+  })
+
+  it('gjelder ikke når alle gaflingene tegnes', () => {
+    expect(tegn(event, { løype, andreGreiner: 0.5 }).liste.lag.has(FARGE_ANDRE_GREINER)).toBe(false)
   })
 })
 

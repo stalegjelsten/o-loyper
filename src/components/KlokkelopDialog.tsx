@@ -1,47 +1,78 @@
-import { Check, Link, RefreshCw, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Check, Link, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { Dialog } from './Dialog'
+import { FlyttedePoster } from './FlyttedePoster'
+import { Resultatretting } from './Resultatretting'
+import {
+  fraLokalTid,
+  Hjelpfelt,
+  KlokkelopInnstillinger,
+  Offentligfelt,
+  Opplastingsfelt,
+  Radiusfelt,
+} from './KlokkelopInnstillinger'
+import { KlokkelopOppslag } from './KlokkelopOppslag'
 import {
   besøksrekkefølge,
   DAGER_STANDARD,
+  dragliste,
+  type Dragresultat,
   erPoengløp,
+  postmerke,
   GRENSE_STANDARD_MIN,
+  grunnløype,
+  MAKS_TILDELTE,
   type Løpsløype,
+  type Løpsresultat,
   MAKSTID_STANDARD_MIN,
   minuttTekst,
   poengregler,
-  OPPLASTINGER,
   type Opplasting,
   RADIUS_STANDARD,
   medBrikketider,
+  somGafling,
   resultatgrupper,
   sammenlign,
   stemplingsposter,
   tidTekst,
   visesFra,
 } from '../lib/klokkelop'
+import { tildelingAvLista } from '../lib/klokkelopgafling'
+import type { Løperlister } from '../lib/loperliste'
 import {
   hentBrikketider,
   hentKlokkekartmerke,
   hentKlokkeløp,
   hentArrangørløp,
   type Arrangørløp,
+  type Klokkeløpendring,
   type KlokkeløpMedResultater,
   lagKlokkeløp,
   type ServerConfig,
   endreKlokkeløp,
-  settVisningFra,
+  rettResultat,
   slettKlokkeløp,
+  slettResultat,
 } from '../lib/server'
+import { lastNedFil, tabellBlob } from '../lib/eksport'
+import { resultattabell, resultatXml } from '../lib/klokkelopeksport'
 import { erPoengløype, poengsum } from '../lib/etikett'
+import { klubbprofil } from '../lib/klubbprofil'
+import { medNyVersjon } from '../lib/nyversjon'
+import { fileNameSafe } from '../lib/revisions'
+import { MAKS_GAFLINGER } from '../lib/klokkelopgafling'
+import { kolonneFor, strekkolonner } from '../lib/strekkanalyse'
+import type { Resultatendring } from '../lib/resultatretting'
 import type { Course } from '../lib/types'
-import {
-  type Bibliotekvalg,
-  iBiblioteket,
-  MAKS_BIBLIOTEKBESKRIVELSE,
-  sluttAvDagen,
-  somDato,
-} from '../lib/bibliotek'
+import { iBiblioteket } from '../lib/bibliotek'
+
+/** Det som kan vises av et løp i lista, én del om gangen. */
+type Løpsdel = 'resultater' | 'innstillinger' | 'oppslag'
+const DELER: { id: Løpsdel; navn: string }[] = [
+  { id: 'resultater', navn: 'Resultater' },
+  { id: 'innstillinger', navn: 'Innstillinger' },
+  { id: 'oppslag', navn: 'Oppslag' },
+]
 
 /** Reglene verten setter for en poengløype i løpet, i minutter. */
 interface Poengvalg {
@@ -50,6 +81,23 @@ interface Poengvalg {
   trekk: number | null
   /** `null`: ingen grense. */
   grense: number | null
+}
+
+/** Skjemaet for et nytt løp. */
+interface NyttSkjema {
+  tittel: string
+  valgte: Set<string>
+  radius: number
+  dager: number
+  hjelp: boolean
+  /** `datetime-local`; tomt: når koden går ut. */
+  visningFra: string
+  opplasting: Opplasting
+  offentlig: boolean
+  /** Reglene for hver poengløype, på løype-id. */
+  poeng: Record<string, Poengvalg>
+  /** Gaflingene som er med av hver gaflet løype, på løype-id. Uten: de som er standard. */
+  gaflinger: Record<string, string[]>
 }
 
 const POENGVALG_STANDARD: Poengvalg = { makstid: MAKSTID_STANDARD_MIN, trekk: null, grense: GRENSE_STANDARD_MIN }
@@ -65,42 +113,22 @@ export interface KlokkelopDialogProps {
   /**
    * Løypa med postene i grader, eller `null` når den ikke kan regnes ut
    * (kartet er ikke georeferert, eller løypa har ingen poster å stemple).
+   * `kode` er gaflingen, når løypa er gaflet.
    */
-  lagLøype: (løype: Course) => Løpsløype | null
+  lagLøype: (løype: Course, kode?: string) => Løpsløype | null
+  /**
+   * Gaflingene til en gaflet løype: alle kodene, de som er med til å begynne
+   * med, og `antall` jevnt fordelte. `null` for en løype uten gafling.
+   */
+  gaflinger?: (løype: Course) => { alle: string[]; standard: string[]; jevne: (antall: number) => string[] } | null
   /**
    * Arrangementet har et løp der løperne kan se kartet: appen skal tegne
    * kartflisene klokkene henter før start (`lib/useKlokkeSynk.ts`).
    */
   onTrengerKart?: () => void
+  /** Løperlistene i arrangementet: gaflingene der følger med inn i et nytt løp. */
+  løperlister?: Løperlister
   onClose: () => void
-}
-
-const RADIUSER = [10, 15, 20, 25, 30]
-
-const OFFENTLIGHJELP =
-  'Offentlige: resultatsida kan ses av alle med koden med en gang, og fra tidspunktet over sporene også. Først da står løpet i løpsarkivet for dem som ikke er logget inn, siden koden der gir postene. Ellers, som er standard for et nytt løp, bare av dem som er logget inn. Resultatene og sporene er personopplysninger om løperne: gjør løpet offentlig bare når de vet det. Løperne kan også holde sitt eget løp privat på klokka: da kommer verken tidene eller sporet hit.'
-
-/** Hva hvert valg for opplasting betyr, under velgeren. */
-const OPPLASTINGSHJELP: Record<Opplasting, string> = {
-  klubb:
-    'På resultatsida kan de som er logget inn i appen, laste opp spor (GPX eller FIT), for seg selv eller andre løpere.',
-  eventor:
-    'Også løpere fra andre klubber kan laste opp, med brukeren sin i Eventor. Gjelder når tjenesten har Eventor-innlogging.',
-  alle: 'Hvem som helst med koden kan laste opp spor på resultatsida, uten å logge inn.',
-}
-
-/** Et tidspunkt i ms som verdi i et `datetime-local`-felt, i lokal tid. */
-export function somLokalTid(ms: number): string {
-  const d = new Date(ms)
-  const to = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${to(d.getMonth() + 1)}-${to(d.getDate())}T${to(d.getHours())}:${to(d.getMinutes())}`
-}
-
-/** Verdien i et `datetime-local`-felt som ms, eller `null` når det er tomt eller ugyldig. */
-export function fraLokalTid(verdi: string): number | null {
-  if (!verdi) return null
-  const ms = new Date(verdi).getTime()
-  return Number.isFinite(ms) ? ms : null
 }
 
 const tidspunkt = (ms: number) =>
@@ -120,25 +148,36 @@ const OPPDATER_MS = 20_000
  * løper — uten innlogging. Klokka stempler postene selv, og resultatene kommer
  * hit og på resultatsida `/lop/<kode>`. Se lib/klokkelop.ts.
  */
-export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onTrengerKart, onClose }: KlokkelopDialogProps) {
+export function KlokkelopDialog({
+  config,
+  kode,
+  tittel,
+  løyper,
+  lagLøype,
+  gaflinger,
+  onTrengerKart,
+  løperlister,
+  onClose,
+}: KlokkelopDialogProps) {
   const [løp, setLøp] = useState<KlokkeløpMedResultater[] | null>(null)
-  const [nytt, setNytt] = useState<{
-    tittel: string
-    valgte: Set<string>
-    radius: number
-    dager: number
-    hjelp: boolean
-    /** `datetime-local`; tomt: når koden går ut. */
-    visningFra: string
-    opplasting: Opplasting
-    offentlig: boolean
-    /** Reglene for hver poengløype, på løype-id. */
-    poeng: Record<string, Poengvalg>
-  } | null>(null)
+  const [nytt, setNytt] = useState<NyttSkjema | null>(null)
+  const tomtLøp = (): NyttSkjema => ({
+    tittel,
+    valgte: new Set(løyper.map((l) => l.id)),
+    radius: RADIUS_STANDARD,
+    dager: DAGER_STANDARD,
+    hjelp: true,
+    visningFra: '',
+    opplasting: 'klubb',
+    offentlig: false,
+    poeng: {},
+    gaflinger: {},
+  })
   const [feil, setFeil] = useState<string | null>(null)
   const [jobber, setJobber] = useState(false)
   const [kopiert, setKopiert] = useState<string | null>(null)
-  const [åpen, setÅpen] = useState<string | null>(null)
+  /** Løpet som er åpent i lista, og hva av det som vises. */
+  const [åpen, setÅpen] = useState<{ id: string; del: Løpsdel } | null>(null)
   /** Løpet i Eventor fra arrangørsystemet: hentes første gang et løp åpnes. `undefined`: ikke spurt ennå. */
   const [arrangørløp, setArrangørløp] = useState<Arrangørløp | null | undefined>(undefined)
   useEffect(() => {
@@ -175,19 +214,9 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onTr
       .then((svar) => {
         if (avbrutt) return
         if (svar.length === 0) {
-          setNytt({
-            tittel,
-            valgte: new Set(løyper.map((l) => l.id)),
-            radius: RADIUS_STANDARD,
-            dager: DAGER_STANDARD,
-            hjelp: true,
-            visningFra: '',
-            opplasting: 'klubb',
-            offentlig: false,
-            poeng: {},
-          })
+          setNytt(tomtLøp())
         } else {
-          setÅpen(svar[0].id)
+          setÅpen({ id: svar[0].id, del: 'resultater' })
         }
       })
       .catch((err: unknown) => {
@@ -206,13 +235,16 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onTr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lesInn])
 
-  const jobb = async (arbeid: () => Promise<void>) => {
+  /** Gjør arbeidet, og svarer om det gikk. */
+  const jobb = async (arbeid: () => Promise<void>): Promise<boolean> => {
     setJobber(true)
     setFeil(null)
     try {
       await arbeid()
+      return true
     } catch (err) {
       setFeil(err instanceof Error ? err.message : String(err))
+      return false
     } finally {
       setJobber(false)
     }
@@ -222,16 +254,24 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onTr
     jobb(async () => {
       if (!nytt) return
       const valgte = løyper.filter((l) => nytt.valgte.has(l.id))
-      const bygget = valgte.map((l) => {
+      const bygget = valgte.flatMap((l): { navn: string; løype: Løpsløype | null }[] => {
+        // Hver gafling er en egen løype i løpet, så klokka kan velge den.
+        const g = gaflinger?.(l)
+        if (g) {
+          return (nytt.gaflinger[l.id] ?? g.standard).map((k) => {
+            const løype = lagLøype(l, k)
+            return { navn: `${l.name} ${k}`, løype: løype && somGafling(løype, l, k) }
+          })
+        }
         const løype = lagLøype(l)
-        if (!løype?.poeng) return { navn: l.name, løype }
+        if (!løype?.poeng) return [{ navn: l.name, løype }]
         const valg = nytt.poeng[l.id] ?? POENGVALG_STANDARD
         const regler = poengregler(løype.poeng.verdier, {
           makstid: valg.makstid * 60,
           ...(valg.trekk !== null ? { trekk: valg.trekk } : {}),
           grense: valg.grense,
         })
-        return { navn: l.name, løype: { ...løype, poeng: regler } }
+        return [{ navn: l.name, løype: { ...løype, poeng: regler } }]
       })
       const uten = bygget.filter((b) => !b.løype).map((b) => b.navn)
       const med = bygget.flatMap((b) => (b.løype ? [b.løype] : []))
@@ -248,10 +288,40 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onTr
         opplasting: nytt.opplasting,
         offentlig: nytt.offentlig,
       })
+      // De som har fått en gafling i løperlista, har den klar når de taster koden.
+      const tildeling = valgte
+        .flatMap((l) =>
+          tildelingAvLista(løperlister?.[l.id] ?? [], med.filter((x) => x.gafling && grunnløype(x) === l.id)),
+        )
+        .slice(0, MAKS_TILDELTE)
+      if (tildeling.length > 0) await endreKlokkeløp(config, kode, laget.id, { tildeling })
       await lesInn()
       setNytt(null)
-      setÅpen(laget.id)
+      // Gaflingene kan fordeles på løperne nå, før de taster koden.
+      setÅpen({ id: laget.id, del: med.some((l) => l.gafling) ? 'innstillinger' : 'resultater' })
       if (uten.length > 0) setFeil(`Ikke med (uten poster å stemple): ${uten.join(', ')}`)
+    })
+
+  /** Endrer valgene ved et løp som er laget. */
+  const endre = (l: KlokkeløpMedResultater, endring: Klokkeløpendring) =>
+    jobb(async () => {
+      const ny = await endreKlokkeløp(config, kode, l.id, endring)
+      setLøp((før) => (før ?? []).map((x) => (x.id === l.id ? { ...ny, resultater: x.resultater } : x)))
+      // Nye plasser eller en ny radius endrer resultatene, og hjelpen og hvor lenge
+      // koden virker, om klokkene trenger kartet.
+      if ('løyper' in endring || 'radius' in endring || 'hjelp' in endring || 'utløper' in endring) await lesInn()
+    })
+
+  /** Oppslaget til samlingsplassen, som PDF. */
+  const lagOppslag = (l: KlokkeløpMedResultater, gaflinger: boolean) =>
+    void jobb(async () => {
+      const { oppslagPdf } = await medNyVersjon(() => import('../lib/trykk/oppslagPdf'))
+      const pdf = await oppslagPdf(l, {
+        adresse: config.url.replace(/\/+$/, ''),
+        gaflinger,
+        farge: klubbprofil()?.farger[0],
+      })
+      lastNedFil(new Blob([pdf as BlobPart], { type: 'application/pdf' }), `${fileNameSafe(l.tittel)} oppslag ${l.kode}.pdf`)
     })
 
   const slett = (l: KlokkeløpMedResultater) => {
@@ -285,24 +355,30 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onTr
     >
       <h2>Løp med klokka</h2>
         <p className="hjelp">
-          Lag et løp, og gi løperne koden. De taster den i klokkeappen («Løp en løype» i menyen,
-          eller START før klokka er koblet), velger løype på klokka og løper. Tida starter i
-          starttrekanten og stopper i mål, og klokka stempler posten når den er innenfor
-          radiusen, i rekkefølgen løypa har (i en poengløype i den rekkefølgen løperen vil, innen
-          makstida). Vil ikke GPS-en, stempler løperen for hånd med LAP
-          og så START. Ingen trenger å logge
-          inn, og navnet på resultatet er det som står i klokkeappens innstillinger i Garmin
-          Connect.
+          Lag et løp, og gi løperne koden. De løper med klokka, uten å logge inn, og resultatene
+          kommer hit.
         </p>
-        <p className="hjelp">
-          Første gang i klokkeappen O-løyper skriver løperen{' '}
-          <strong>{config.url.replace(/\/+$/, '')}</strong> under «Serveradresse» i innstillingene
-          til appen i Connect IQ på telefonen. Alle løpene i klubben står i{' '}
-          <a href={`${config.url.replace(/\/+$/, '')}/lop`} target="_blank" rel="noreferrer">
-            løpsarkivet
-          </a>
-          .
-        </p>
+        {/* Åpen for den som ikke har laget noe løp ennå. */}
+        <details className="klokkelop-slik" open={løp?.length === 0}>
+          <summary>Slik løper de</summary>
+          <p className="hjelp">
+            Løperne taster koden i klokkeappen («Løp en løype» i menyen, eller START før klokka er
+            koblet), velger løype på klokka og løper. Tida starter i starttrekanten og stopper i mål,
+            og klokka stempler posten når den er innenfor radiusen, i rekkefølgen løypa har (i en
+            poengløype i den rekkefølgen løperen vil, innen makstida). Vil ikke GPS-en, stempler
+            løperen for hånd med LAP og så START. Navnet på resultatet er det som står i
+            klokkeappens innstillinger i Garmin Connect.
+          </p>
+          <p className="hjelp">
+            Første gang i klokkeappen O-løyper skriver løperen{' '}
+            <strong>{config.url.replace(/\/+$/, '')}</strong> under «Serveradresse» i innstillingene
+            til appen i Connect IQ på telefonen. Alle løpene i klubben står i{' '}
+            <a href={`${config.url.replace(/\/+$/, '')}/lop`} target="_blank" rel="noreferrer">
+              løpsarkivet
+            </a>
+            .
+          </p>
+        </details>
 
         {!løp && !feil && <p className="hjelp">Henter …</p>}
 
@@ -367,101 +443,77 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onTr
                         : 'Kartet til klokkene er ikke lastet opp ennå. La appen stå åpen, så tegner den det og sender det.'}
                     </p>
                   )}
-                  <button className="liten" onClick={() => setÅpen(åpen === l.id ? null : l.id)}>
-                    {åpen === l.id ? 'Skjul resultatene' : 'Vis resultatene'}
-                  </button>
-                  {åpen === l.id && (
-                    <Bibliotekfelt
+                  {(!over || åpen?.id === l.id) && (
+                    <FlyttedePoster
                       løp={l}
-                      jobber={jobber}
-                      onSett={(bibliotek) =>
-                        void jobb(async () => {
-                          const ny = await endreKlokkeløp(config, kode, l.id, { bibliotek })
-                          setLøp((før) =>
-                            (før ?? []).map((x) =>
-                              x.id === l.id ? { ...x, bibliotek: ny.bibliotek, offentlig: ny.offentlig } : x,
-                            ),
-                          )
-                        })
+                      åpent={!over}
+                      løyper={løyper}
+                      gjeldende={(løype, variant) =>
+                        variant && !gaflinger?.(løype)?.alle.includes(variant) ? null : lagLøype(løype, variant)
                       }
+                      jobber={jobber}
+                      onOppdater={(nye) => void endre(l, { løyper: nye })}
                     />
                   )}
-                  {åpen === l.id && (
-                    <Visningsfelt
+                  <div className="brikker klokkelop-deler" role="group" aria-label={`Vis for ${l.tittel}`}>
+                    {DELER.map((d) => {
+                      const valgt = åpen?.id === l.id && åpen.del === d.id
+                      return (
+                        <button
+                          key={d.id}
+                          aria-pressed={valgt}
+                          title={valgt ? `Skjul ${d.navn.toLowerCase()}` : undefined}
+                          onClick={() => setÅpen(valgt ? null : { id: l.id, del: d.id })}
+                        >
+                          {d.navn}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {åpen?.id === l.id && åpen.del === 'innstillinger' && (
+                    <KlokkelopInnstillinger
                       løp={l}
                       jobber={jobber}
-                      onSett={(visningFra) =>
-                        void jobb(async () => {
-                          const ny = await settVisningFra(config, kode, l.id, visningFra)
-                          setLøp((før) =>
-                            (før ?? []).map((x) => (x.id === l.id ? { ...x, visningFra: ny.visningFra } : x)),
-                          )
-                        })
-                      }
+                      løperlister={løperlister}
+                      onEndre={(endring) => endre(l, endring)}
                     />
                   )}
-                  {åpen === l.id && (
-                    <div className="felt">
-                      <label className="avkryss">
-                        <input
-                          type="checkbox"
-                          checked={l.offentlig !== false}
-                          disabled={jobber}
-                          onChange={(e) => {
-                            const offentlig = e.target.checked
-                            void jobb(async () => {
-                              const ny = await endreKlokkeløp(config, kode, l.id, { offentlig })
-                              setLøp((før) =>
-                                (før ?? []).map((x) => (x.id === l.id ? { ...x, offentlig: ny.offentlig } : x)),
-                              )
-                            })
-                          }}
-                        />
-                        Resultatene og sporene er offentlige
-                      </label>
-                      <p className="hjelp">{OFFENTLIGHJELP}</p>
-                    </div>
+                  {åpen?.id === l.id && åpen.del === 'oppslag' && (
+                    <KlokkelopOppslag
+                      løp={l}
+                      over={over}
+                      jobber={jobber}
+                      onLag={(gaflinger) => lagOppslag(l, gaflinger)}
+                    />
                   )}
-                  {åpen === l.id && (
-                    <div className="felt">
-                      <label htmlFor={`opplasting-${l.id}`}>Hvem kan laste opp spor</label>
-                      <select
-                        id={`opplasting-${l.id}`}
-                        value={l.opplasting ?? 'klubb'}
-                        disabled={jobber}
-                        onChange={(e) => {
-                          const verdi = e.target.value as Opplasting
+                  {åpen?.id === l.id && åpen.del === 'resultater' && (
+                    <>
+                      <Brikkefelt
+                        løp={l}
+                        arrangørløp={arrangørløp}
+                        jobber={jobber}
+                        onHent={(eventorId) =>
                           void jobb(async () => {
-                            const ny = await endreKlokkeløp(config, kode, l.id, { opplasting: verdi })
-                            setLøp((før) =>
-                              (før ?? []).map((x) => (x.id === l.id ? { ...x, opplasting: ny.opplasting } : x)),
-                            )
+                            const ny = await hentBrikketider(config, kode, l.id, eventorId)
+                            setLøp((før) => (før ?? []).map((x) => (x.id === l.id ? ny : x)))
                           })
-                        }}
-                      >
-                        {OPPLASTINGER.map((o) => (
-                          <option key={o.verdi} value={o.verdi}>
-                            {o.navn}
-                          </option>
-                        ))}
-                      </select>
-                      <p className="hjelp">{OPPLASTINGSHJELP[l.opplasting ?? 'klubb']}</p>
-                    </div>
+                        }
+                      />
+                      <Resultater
+                        løp={l}
+                        jobber={jobber}
+                        onRett={(resultat, endring) =>
+                          jobb(async () => {
+                            const ny =
+                              endring === 'slett'
+                                ? await slettResultat(config, kode, l.id, resultat)
+                                : await rettResultat(config, kode, l.id, resultat, endring)
+                            setLøp((før) => (før ?? []).map((x) => (x.id === l.id ? ny : x)))
+                          })
+                        }
+                      />
+                    </>
                   )}
-                  {åpen === l.id && (
-                    <Brikkefelt
-                      løp={l}
-                      arrangørløp={arrangørløp}
-                      jobber={jobber}
-                      onHent={(eventorId) =>
-                        void jobb(async () => {
-                          const ny = await hentBrikketider(config, kode, l.id, eventorId)
-                          setLøp((før) => (før ?? []).map((x) => (x.id === l.id ? ny : x)))
-                        })
-                      }
-                    />
-                  )}
-                  {åpen === l.id && <Resultater løp={l} />}
                 </li>
               )
             })}
@@ -500,6 +552,21 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onTr
                   {erPoengløype(l) && <span className="hjelp"> · poengløype, {poengsum(l)} p</span>}
                 </label>
               ))}
+              {løyper
+                .filter((l) => nytt.valgte.has(l.id))
+                .map((l) => {
+                  const g = gaflinger?.(l)
+                  if (!g) return null
+                  return (
+                    <Gaflingsvalg
+                      key={`gafling-${l.id}`}
+                      navn={l.name}
+                      gaflinger={g}
+                      valgte={nytt.gaflinger[l.id] ?? g.standard}
+                      onVelg={(koder) => setNytt({ ...nytt, gaflinger: { ...nytt.gaflinger, [l.id]: koder } })}
+                    />
+                  )
+                })}
               {løyper
                 .filter((l) => erPoengløype(l) && nytt.valgte.has(l.id))
                 .map((l) => {
@@ -557,24 +624,6 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onTr
               )}
             </fieldset>
             <div className="felt">
-              <label htmlFor="klokkelop-radius">Stempler innenfor</label>
-              <select
-                id="klokkelop-radius"
-                value={nytt.radius}
-                onChange={(e) => setNytt({ ...nytt, radius: Number(e.target.value) })}
-              >
-                {RADIUSER.map((r) => (
-                  <option key={r} value={r}>
-                    {r} meter
-                  </option>
-                ))}
-              </select>
-              <p className="hjelp">
-                GPS-en på klokka bommer gjerne 5–15 meter i skog. For tett gir poster som ikke
-                stempler; for vidt stempler før du er der.
-              </p>
-            </div>
-            <div className="felt">
               <label htmlFor="klokkelop-dager">Koden virker i</label>
               <select
                 id="klokkelop-dager"
@@ -588,59 +637,48 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onTr
                 ))}
               </select>
             </div>
-            <div className="felt">
-              <label className="avkryss">
-                <input
-                  type="checkbox"
-                  checked={nytt.hjelp}
-                  onChange={(e) => setNytt({ ...nytt, hjelp: e.target.checked })}
-                />
-                Løperne kan få hjelp på klokka
-              </label>
-              <p className="hjelp">
-                «Vis vei» (pil og avstand) og kartet i menyen på klokka. Strekkene der løperen så på
-                dem, merkes med † og teller ikke når beste strekk regnes ut.
-              </p>
-            </div>
-            <div className="felt">
-              <label htmlFor="klokkelop-visning">Kartet og sporene kan ses fra</label>
-              <input
-                id="klokkelop-visning"
-                type="datetime-local"
-                value={nytt.visningFra}
-                onChange={(e) => setNytt({ ...nytt, visningFra: e.target.value })}
+            <details className="klokkelop-flere">
+              <summary>
+                Flere valg{' '}
+                <span className="hjelp">
+                  · stempler innenfor {nytt.radius} m · {nytt.hjelp ? 'med' : 'uten'} hjelp på klokka ·{' '}
+                  {nytt.offentlig ? 'offentlig' : 'bare for innloggede'}
+                </span>
+              </summary>
+              <Radiusfelt
+                id="klokkelop-radius"
+                verdi={nytt.radius}
+                onVelg={(radius) => setNytt({ ...nytt, radius })}
               />
-              <p className="hjelp">
-                Da får resultatsida «Se sporene», som viser løypene i kartet og spiller av sporene.
-                Tomt: når koden går ut, så kartet ikke slipper ut mens noen ennå ikke har løpt.
-              </p>
-            </div>
-            <div className="felt">
-              <label className="avkryss">
+              <Hjelpfelt id="klokkelop-hjelp" verdi={nytt.hjelp} onVelg={(hjelp) => setNytt({ ...nytt, hjelp })} />
+              <Offentligfelt
+                id="klokkelop-offentlig"
+                verdi={nytt.offentlig}
+                onVelg={(offentlig) => setNytt({ ...nytt, offentlig })}
+              />
+              <div className="felt">
+                <label htmlFor="klokkelop-visning">Kartet og sporene kan ses fra</label>
                 <input
-                  type="checkbox"
-                  checked={nytt.offentlig}
-                  onChange={(e) => setNytt({ ...nytt, offentlig: e.target.checked })}
+                  id="klokkelop-visning"
+                  type="datetime-local"
+                  value={nytt.visningFra}
+                  onChange={(e) => setNytt({ ...nytt, visningFra: e.target.value })}
                 />
-                Resultatene og sporene er offentlige
-              </label>
-              <p className="hjelp">{OFFENTLIGHJELP}</p>
-            </div>
-            <div className="felt">
-              <label htmlFor="klokkelop-opplasting">Hvem kan laste opp spor</label>
-              <select
+                <p className="hjelp">
+                  Da får resultatsida «Se sporene», som viser løypene i kartet og spiller av sporene.
+                  Tomt: når koden går ut, så kartet ikke slipper ut mens noen ennå ikke har løpt.
+                </p>
+              </div>
+              <Opplastingsfelt
                 id="klokkelop-opplasting"
-                value={nytt.opplasting}
-                onChange={(e) => setNytt({ ...nytt, opplasting: e.target.value as Opplasting })}
-              >
-                {OPPLASTINGER.map((o) => (
-                  <option key={o.verdi} value={o.verdi}>
-                    {o.navn}
-                  </option>
-                ))}
-              </select>
-              <p className="hjelp">{OPPLASTINGSHJELP[nytt.opplasting]}</p>
-            </div>
+                verdi={nytt.opplasting}
+                onVelg={(opplasting) => setNytt({ ...nytt, opplasting })}
+              />
+            </details>
+            <p className="hjelp">
+              Hvilke løyper som er med, og poengreglene ligger fast når løpet er laget. Resten kan endres
+              etterpå, under «Innstillinger» ved løpet.
+            </p>
             <div className="knapperad">
               <button className="primar" disabled={!kanLage} onClick={() => void lag()}>
                 Lag løpet
@@ -655,21 +693,7 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onTr
         ) : (
           løp && (
             <div className="knapperad" style={{ marginTop: 'var(--rom-2)' }}>
-              <button
-                onClick={() =>
-                  setNytt({
-                    tittel,
-                    valgte: new Set(løyper.map((l) => l.id)),
-                    radius: RADIUS_STANDARD,
-                    dager: DAGER_STANDARD,
-                    hjelp: true,
-                    visningFra: '',
-                    opplasting: 'klubb',
-                    offentlig: false,
-                    poeng: {},
-                  })
-                }
-              >
+              <button onClick={() => setNytt(tomtLøp())}>
                 Nytt løp …
               </button>
             </div>
@@ -687,132 +711,57 @@ export function KlokkelopDialog({ config, kode, tittel, løyper, lagLøype, onTr
   )
 }
 
-/**
- * Treningsbiblioteket (lib/bibliotek.ts): å legge løpet ut for klubben, med
- * en beskrivelse, eller ta det ut igjen.
- */
-export function Bibliotekfelt({
-  løp,
-  jobber,
-  onSett,
+/** Hvilke gaflinger av en gaflet løype som er med i løpet. */
+function Gaflingsvalg({
+  navn,
+  gaflinger: { alle, jevne },
+  valgte,
+  onVelg,
 }: {
-  løp: Pick<KlokkeløpMedResultater, 'id' | 'bibliotek'>
-  jobber: boolean
-  onSett: (bibliotek: Bibliotekvalg | null) => void
+  navn: string
+  gaflinger: { alle: string[]; jevne: (antall: number) => string[] }
+  valgte: string[]
+  onVelg: (koder: string[]) => void
 }) {
-  const [tekst, setTekst] = useState(løp.bibliotek?.beskrivelse ?? '')
-  const [dato, setDato] = useState(somDato(løp.bibliotek?.til))
-  useEffect(() => setTekst(løp.bibliotek?.beskrivelse ?? ''), [løp.bibliotek?.beskrivelse])
-  useEffect(() => setDato(somDato(løp.bibliotek?.til)), [løp.bibliotek?.til])
-  const inne = Boolean(løp.bibliotek)
-  const til = sluttAvDagen(dato)
-  const passert = til !== null && til <= Date.now()
-  const uendret =
-    tekst.trim() === (løp.bibliotek?.beskrivelse ?? '') && (til ?? null) === (løp.bibliotek?.til ?? null)
-  const ute = inne && !iBiblioteket(løp.bibliotek, Date.now())
+  const maks = Math.min(alle.length, MAKS_GAFLINGER)
   return (
-    <div className="felt">
-      <label htmlFor={`bibliotek-${løp.id}`}>Treningsbiblioteket</label>
-      <textarea
-        id={`bibliotek-${løp.id}`}
-        rows={3}
-        maxLength={MAKS_BIBLIOTEKBESKRIVELSE}
-        value={tekst}
-        placeholder="Hvor starten er, hva treningen øver på, om noe i terrenget er verdt å vite …"
-        onChange={(e) => setTekst(e.target.value)}
-      />
-      <label htmlFor={`bibliotek-til-${løp.id}`}>Sluttdato (valgfritt)</label>
-      <div className="knapperad">
+    <div className="klokkelop-poeng" data-omvisning="klokkelop-gaflingsvalg">
+      <strong>{navn}</strong>
+      <label>
+        Gaflinger
         <input
-          id={`bibliotek-til-${løp.id}`}
-          type="date"
-          value={dato}
-          min={somDato(Date.now())}
-          onChange={(e) => setDato(e.target.value)}
+          type="number"
+          min={1}
+          max={maks}
+          value={valgte.length}
+          onChange={(e) => {
+            const n = Math.min(maks, Math.max(1, Math.round(Number(e.target.value)) || 1))
+            onVelg(n === alle.length ? alle : jevne(n))
+          }}
         />
-        {dato && (
-          <button type="button" disabled={jobber} onClick={() => setDato('')}>
-            Uten sluttdato
-          </button>
-        )}
-      </div>
-      <div className="knapperad">
-        {inne ? (
-          <>
-            <button
-              disabled={jobber || uendret || passert}
-              onClick={() => onSett({ beskrivelse: tekst, til })}
-            >
-              Lagre
-            </button>
-            <button disabled={jobber} onClick={() => onSett(null)}>
-              Ta ut av biblioteket
-            </button>
-          </>
-        ) : (
-          <button
-            className="primar"
-            disabled={jobber || passert}
-            onClick={() => onSett({ beskrivelse: tekst, til })}
-          >
-            Legg i treningsbiblioteket
-          </button>
-        )}
-      </div>
+        av {alle.length}
+      </label>
+      <details>
+        <summary>{valgte.length > 12 ? `${valgte.slice(0, 12).join(', ')} …` : valgte.join(', ')}</summary>
+        <div className="klokkelop-gaflingskoder">
+          {(alle.length > MAKS_GAFLINGER ? valgte : alle).map((k) => (
+            <label key={k} className="avkryss">
+              <input
+                type="checkbox"
+                checked={valgte.includes(k)}
+                disabled={valgte.length === 1 && valgte[0] === k}
+                onChange={(e) =>
+                  onVelg(alle.filter((x) => (x === k ? e.target.checked : valgte.includes(x))))
+                }
+              />
+              {k}
+            </label>
+          ))}
+        </div>
+      </details>
       <p className="hjelp">
-        {passert
-          ? 'Sluttdatoen er passert. Velg en senere dato, eller ingen.'
-          : ute
-            ? 'Sluttdatoen er passert: treningen står ikke lenger i biblioteket, og koden slipper ingen inn. Velg en ny dato og lagre for å legge den ut igjen.'
-            : inne
-              ? `Klubben ser treningen under «Treningsbiblioteket» på startsida, skriver ut løypene og løper med koden når det passer. Koden går ikke ut ${
-                  løp.bibliotek?.til ? `før sluttdatoen; etter den forsvinner treningen fra biblioteket` : 'så lenge treningen ligger der'
-                }.`
-              : 'Legg løpet ut for klubben: alle som er logget inn, ser det på startsida, skriver ut løypene og løper med koden når det passer. Koden går da ikke ut, og resultatene og sporene blir bare for innloggede. Med en sluttdato forsvinner treningen fra biblioteket og koden stenger etter den dagen; uten står den til du tar den ut.'}
-      </p>
-    </div>
-  )
-}
-
-/** Når kartet og sporene kan ses av alle med koden, og knapper for å flytte det. */
-function Visningsfelt({
-  løp,
-  jobber,
-  onSett,
-}: {
-  løp: KlokkeløpMedResultater
-  jobber: boolean
-  onSett: (visningFra: number | null) => void
-}) {
-  const [verdi, setVerdi] = useState(somLokalTid(visesFra(løp)))
-  useEffect(() => setVerdi(somLokalTid(visesFra(løp))), [løp.visningFra, løp.utløper, løp.bibliotek]) // eslint-disable-line react-hooks/exhaustive-deps
-  const åpent = visesFra(løp) <= Date.now()
-  return (
-    <div className="felt">
-      <label htmlFor={`visning-${løp.id}`}>Kartet og sporene kan ses fra</label>
-      <div className="knapperad">
-        <input
-          id={`visning-${løp.id}`}
-          type="datetime-local"
-          value={verdi}
-          onChange={(e) => setVerdi(e.target.value)}
-        />
-        <button
-          disabled={jobber || fraLokalTid(verdi) === null || fraLokalTid(verdi) === visesFra(løp)}
-          onClick={() => onSett(fraLokalTid(verdi))}
-        >
-          Lagre
-        </button>
-        {!åpent && (
-          <button disabled={jobber} onClick={() => onSett(Date.now())}>
-            Åpne nå
-          </button>
-        )}
-      </div>
-      <p className="hjelp">
-        {åpent
-          ? 'Åpent: «Se sporene» på resultatsida viser løypene i kartet og spiller av sporene. Flytt tidspunktet fram for å stenge igjen.'
-          : 'Før det viser resultatsida bare resultatlista.'}
+        Hver gafling står for seg på klokka. Har løperne utskrevne kart, må de samme gaflingene være
+        med her. Når løpet er laget, kan du gi hver løper sin.
       </p>
     </div>
   )
@@ -840,8 +789,12 @@ function Brikkefelt({
   const fraArrangørsystem = arrangørløp && 'eventorId' in arrangørløp ? arrangørløp : null
   const egen = verdi.trim() !== ''
   return (
-    <div className="felt">
-      <label htmlFor={`eventor-${løp.id}`}>Brikketider fra Eventor</label>
+    <details className="felt klokkelop-brikke">
+      <summary>
+        Brikketider fra Eventor
+        {h && <span className="hjelp"> · hentet {tidspunkt(h.hentet)}</span>}
+      </summary>
+      <label htmlFor={`eventor-${løp.id}`}>Lenka til løpet i Eventor</label>
       <div className="knapperad">
         <input
           id={`eventor-${løp.id}`}
@@ -878,21 +831,85 @@ function Brikkefelt({
         Løperne som stemplet med brikke, kommer i resultatlista med strekktidene derfra, og den som også har et spor,
         spilles av med brikketidene.
       </p>
-    </div>
+    </details>
   )
 }
 
 /** Resultatene og strekktidene for hver klasse i løpet (`resultatgrupper`). */
-function Resultater({ løp }: { løp: KlokkeløpMedResultater }) {
+function Resultater({
+  løp,
+  jobber,
+  onRett,
+}: {
+  løp: KlokkeløpMedResultater
+  jobber: boolean
+  /** Lagrer en rettelse, eller sletter resultatet. Svarer om det gikk. */
+  onRett: (resultat: string, endring: Resultatendring | 'slett') => Promise<boolean>
+}) {
+  const [rettes, setRettes] = useState<string | null>(null)
+  // Fra løpet, ikke tabellen: der er tidene uten pausene i en intervalløype.
+  const resultat = løp.resultater.find((r) => r.id === rettes) ?? null
+  const rettknapp = (r: Løpsresultat) => (
+    <button
+      className="klokkelop-rett"
+      aria-label={`Rett resultatet til ${r.navn}`}
+      title="Rett eller slett resultatet"
+      aria-expanded={rettes === r.id}
+      onClick={() => setRettes(rettes === r.id ? null : r.id)}
+    >
+      <Pencil aria-hidden="true" />
+    </button>
+  )
+  const lastNed = (format: 'csv' | 'xml') =>
+    lastNedFil(
+      format === 'csv'
+        ? tabellBlob(resultattabell(løp))
+        : new Blob([resultatXml(løp, new Date())], { type: 'application/xml' }),
+      `${fileNameSafe(løp.tittel)} resultater ${løp.kode}.${format}`,
+    )
+  const retting = (iTabellen: readonly { resultat: Løpsresultat }[]) =>
+    resultat &&
+    iTabellen.some((s) => s.resultat.id === resultat.id) && (
+      <Resultatretting
+        // Et nytt skjema når resultatet er et annet enn det som ble åpnet.
+        key={resultat.id}
+        resultat={resultat}
+        løyper={løp.løyper}
+        jobber={jobber}
+        // Gikk det ikke, står skjemaet med det som er skrevet.
+        onLagre={(endring) => void onRett(resultat.id, endring).then((ok) => ok && setRettes(null))}
+        onSlett={() => void onRett(resultat.id, 'slett').then((ok) => ok && setRettes(null))}
+        onLukk={() => setRettes(null)}
+      />
+    )
   return (
     <div className="klokkelop-resultater">
       <p className="hjelp">
-        * er stemplet for hånd, † er løpt med hjelp på klokka (pil eller kart), «fil» er tider
-        regnet av et spor lastet opp på resultatsida, og «brikke» er brikketidene fra Eventor.
+        Blyanten retter eller sletter et resultat. * er stemplet for hånd, ≈ er funnet i sporet når
+        klokka ikke stemplet posten, ‡ er rettet og ✓ godkjent uten tid av arrangøren, † er løpt med
+        hjelp på klokka (pil eller kart), «fil» er tider regnet av et spor lastet opp på
+        resultatsida, og «brikke» er brikketidene fra Eventor.
       </p>
-      {resultatgrupper(løp.løyper, medBrikketider(løp.resultater)).map(({ løype, klasse, navn, resultater }) => {
-        const tabell = sammenlign(resultater, løype)
-        const poster = stemplingsposter(løype)
+      {løp.resultater.length > 0 && (
+        <div className="klokkelop-filer" data-omvisning="klokkelop-filer">
+          <span>Last ned resultatene</span>
+          <button className="liten" onClick={() => lastNed('csv')} title="Én rad per løper med strekktidene, til Excel og andre regneark">
+            Regneark (CSV)
+          </button>
+          <button className="liten" onClick={() => lastNed('xml')} title="Resultatliste med strekktider, til Livelox og andre programmer for orientering">
+            IOF XML
+          </button>
+        </div>
+      )}
+      {resultatgrupper(løp.løyper, medBrikketider(løp.resultater)).map(({ løype, klasse, navn, resultater, varianter }) => {
+        const tabell = sammenlign(resultater, løype, varianter)
+        const lengst = varianter.reduce((a, b) => (b.poster.length > a.poster.length ? b : a), løype)
+        const poster = stemplingsposter(lengst)
+        // Er løypa gaflet, står koden til posten i ruta der gaflingene har ulike poster.
+        const kolonner = varianter.length > 1 ? strekkolonner(varianter) : null
+        const koder = new Map(varianter.map((l) => [l.id, stemplingsposter(l).map((p) => p[0])]))
+        const løypenavn = løype.gafling?.navn ?? løype.navn
+        const drag = dragliste(resultater, varianter)
         if (erPoengløp(løype)) {
           return (
             <Poengresultater
@@ -901,6 +918,8 @@ function Resultater({ løp }: { løp: KlokkeløpMedResultater }) {
               klasse={klasse}
               navn={navn}
               tabell={tabell}
+              rettknapp={rettknapp}
+              retting={retting(tabell)}
             />
           )
         }
@@ -909,10 +928,11 @@ function Resultater({ løp }: { løp: KlokkeløpMedResultater }) {
             <h4>
               {navn}{' '}
               <span className="hjelp">
-                · {klasse && klasse !== løype.navn ? `${løype.navn} · ` : ''}
-                {poster.length} poster
+                · {klasse && klasse !== løypenavn ? `${løypenavn} · ` : ''}
+                {poster.length} poster{varianter.length > 1 ? ` · ${varianter.length} gaflinger` : ''}
               </span>
             </h4>
+            {drag && drag.length > 0 && <Dragtabell rader={drag} />}
             {tabell.length === 0 ? (
               <p className="hjelp">Ingen har løpt den ennå.</p>
             ) : (
@@ -926,7 +946,7 @@ function Resultater({ løp }: { løp: KlokkeløpMedResultater }) {
                       {poster.map((p, n) => (
                         <th key={n} scope="col">
                           {p[3] === 'm' ? 'Mål' : n + 1}
-                          <small>{p[3] === 'm' ? '' : p[0]}</small>
+                          <small>{p[3] === 'm' ? '' : !kolonner || kolonner[n].sammePost ? p[0] : 'ulik'}</small>
                         </th>
                       ))}
                     </tr>
@@ -939,12 +959,29 @@ function Resultater({ løp }: { løp: KlokkeløpMedResultater }) {
                             ? `${s.plass}.`
                             : s.status === 'underveis'
                               ? 'ute'
-                              : s.poeng || s.resultat.tider.includes(null)
-                                ? 'mangler'
-                                : 'fri rekkefølge'}
+                              : !s.resultat.ferdig
+                                ? 'ikke i mål'
+                                : s.resultat.tider.includes(null)
+                                  ? 'mangler'
+                                  : 'fri rekkefølge'}
                         </td>
                         <th scope="row">
+                          {rettknapp(s.resultat)}
                           {s.resultat.navn}
+                          {s.resultat.gafling && (
+                            <span
+                              className="merke"
+                              title={
+                                s.resultat.valgtGafling
+                                  ? `Valgte ${s.resultat.valgtGafling} på klokka, men sporet viser ${s.resultat.gafling.kode}`
+                                  : 'Gaflingen løperen løp'
+                              }
+                            >
+                              {' '}
+                              {s.resultat.gafling.kode}
+                              {s.resultat.valgtGafling ? '≈' : ''}
+                            </span>
+                          )}
                           {s.resultat.kilde === 'fil' && (
                             <span className="merke" title="Tidene er regnet av et opplastet spor">
                               {' '}
@@ -966,34 +1003,84 @@ function Resultater({ løp }: { løp: KlokkeløpMedResultater }) {
                           {s.tid !== null ? tidTekst(s.tid) : s.status === 'underveis' ? '…' : '–'}
                           {s.bak ? <small>+{tidTekst(s.bak)}</small> : null}
                         </td>
-                        {s.strekk.map((st, n) => (
+                        {s.strekk.flatMap((st, n) => [
+                          // En gafling med færre poster har målet under de andres.
+                          ...(kolonner && n === s.strekk.length - 1
+                            ? Array.from({ length: kolonner.length - s.strekk.length }, (_, i) => (
+                                <td key={`tom-${i}`} className="tom" />
+                              ))
+                            : []),
                           <td
                             key={n}
                             className={st.tid === null ? 'tom' : st.plass === 1 ? 'best' : undefined}
                             title={
                               [
-                                s.resultat.manuelle.includes(n) ? 'Stemplet for hånd' : '',
+                                postmerke(s.resultat, n)?.tekst ?? '',
                                 st.hjelp ? 'Løpt med hjelp på klokka' : '',
                               ]
                                 .filter(Boolean)
                                 .join('. ') || undefined
                             }
                           >
-                            {st.tid === null ? '–' : tidTekst(st.tid)}
-                            {s.resultat.manuelle.includes(n) ? '*' : ''}
+                            {st.tid !== null ? tidTekst(st.tid) : s.resultat.godkjent?.includes(n) ? '' : '–'}
+                            {postmerke(s.resultat, n)?.tegn}
                             {st.hjelp ? '†' : ''}
                             {st.tid !== null && <small>{st.bak ? `+${tidTekst(st.bak)}` : 'beste'}</small>}
-                          </td>
-                        ))}
+                            {kolonner && !kolonner[kolonneFor(s.strekk.length, kolonner.length, n)].sammePost && (
+                              <small>{koder.get(s.resultat.løype)?.[n]}</small>
+                            )}
+                          </td>,
+                        ])}
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             )}
+            {retting(tabell)}
           </section>
         )
       })}
+    </div>
+  )
+}
+
+/** Tiden på hvert drag i en intervalløype, uten pausene, og dem lagt sammen. */
+function Dragtabell({ rader }: { rader: Dragresultat[] }) {
+  return (
+    <div className="klokkelop-rull">
+      <table className="klokkelop-tabell">
+        <thead>
+          <tr>
+            <th />
+            <th scope="col">Navn</th>
+            <th scope="col">Drag i alt</th>
+            {rader[0].drag.map((_, i) => (
+              <th key={i} scope="col">
+                Drag {i + 1}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rader.map((x) => (
+            <tr key={x.resultat.id}>
+              <td>{x.plass !== null ? `${x.plass}.` : ''}</td>
+              <th scope="row">
+                {x.resultat.navn}
+                {x.resultat.gafling && <span className="merke"> {x.resultat.gafling.kode}</span>}
+              </th>
+              <td className="sum">{x.sum !== null ? tidTekst(x.sum) : '–'}</td>
+              {x.drag.map((d, i) => (
+                <td key={i} className={d.tid === null ? 'tom' : d.plass === 1 ? 'best' : undefined}>
+                  {d.tid === null ? '–' : tidTekst(d.tid)}
+                  {d.tid !== null && <small>{d.bak ? `+${tidTekst(d.bak)}` : 'beste'}</small>}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   )
 }
@@ -1004,11 +1091,15 @@ function Poengresultater({
   klasse,
   navn,
   tabell,
+  rettknapp,
+  retting,
 }: {
   løype: Løpsløype & { poeng: NonNullable<Løpsløype['poeng']> }
   klasse: string | null
   navn: string
   tabell: ReturnType<typeof sammenlign>
+  rettknapp: (r: Løpsresultat) => ReactNode
+  retting: ReactNode
 }) {
   const poster = stemplingsposter(løype)
   const regler = løype.poeng
@@ -1057,6 +1148,7 @@ function Poengresultater({
                             : 'ikke i mål'}
                     </td>
                     <th scope="row">
+                      {rettknapp(s.resultat)}
                       {s.resultat.navn}
                       {s.resultat.klubb && <small>{s.resultat.klubb}</small>}
                     </th>
@@ -1070,8 +1162,8 @@ function Poengresultater({
                     </td>
                     {s.resultat.tider.map((t, k) => (
                       <td key={k} className={t === null ? 'tom' : undefined}>
-                        {t === null ? '–' : poster[k]?.[3] === 'm' ? '' : `${rekke.indexOf(k) + 1}.`}
-                        {s.resultat.manuelle.includes(k) ? '*' : ''}
+                        {t === null ? (s.resultat.godkjent?.includes(k) ? '' : '–') : poster[k]?.[3] === 'm' ? '' : `${rekke.indexOf(k) + 1}.`}
+                        {postmerke(s.resultat, k)?.tegn}
                         {s.strekk[k]?.hjelp ? '†' : ''}
                         {t !== null && <small>{tidTekst(t)}</small>}
                       </td>
@@ -1083,6 +1175,7 @@ function Poengresultater({
           </table>
         </div>
       )}
+      {retting}
     </section>
   )
 }

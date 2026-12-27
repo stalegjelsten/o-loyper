@@ -17,6 +17,7 @@ import type {
   KartsymbolArt,
   Klypepost,
   Leg,
+  Lengdemåling,
   Løypeledd,
   Merking,
   Nummereringsstil,
@@ -28,12 +29,21 @@ import type {
   StafettOppsett,
   Strekklipp,
   Tekstlinje,
+  Veivalg,
 } from './types'
 import { KOLONNE_NAVN, fra2004, til2004 } from './iof'
 import { allePostIderILøype } from './gafling'
 import { klyperFraAttributt, klyperTilAttributt } from './klypeo'
 import { medAndreIder, oppsettFraAttributt, oppsettTilAttributt } from './tsjekkiskOppsett'
 import { legNøkkel, strekklengdeMm } from './legs'
+import { strekkmål, type Strekkmål } from './strekkmal'
+import {
+  besteFraAttributt,
+  lovligFraAttributt,
+  ryddVeivalg,
+  veivalgPerStrekk,
+  veivalgtekst,
+} from './veivalg'
 import { filId, medPostId } from './postid'
 import { KUTTFARGE, PPEN_SYMBOL } from './kartsymboler'
 import { rensSkjul } from './filteromrade'
@@ -120,15 +130,14 @@ function parsePpenDoc(doc: Document): EventData {
   const mapScale = Number(mapEl?.getAttribute('scale')) || 10000
   const mapFile = mapEl?.textContent?.trim() || ''
 
-  const legs = [...doc.querySelectorAll('leg')]
-    .map(parseLeg)
-    .filter((leg): leg is Leg => Boolean(leg))
-  const bøyde = new Map(legs.map((leg) => [legNøkkel(leg.fromId, leg.toId), leg]))
+  const legElementer = [...doc.querySelectorAll('leg')]
+  const legs = legElementer.map(parseLeg).filter((leg): leg is Leg => Boolean(leg))
+  const veivalg = legElementer.flatMap(parseVeivalg)
 
   const courses = [...doc.querySelectorAll('course')]
     // <course course="3"/> inne i <special-object> er referanser, ikke løyper.
     .filter((el) => el.hasAttribute('id') && el.querySelector('name'))
-    .map((el) => parseCourse(el, links, byId, mapScale, bøyde))
+    .map((el) => parseCourse(el, links, byId, mapScale, { legs, ...(veivalg.length > 0 ? { veivalg } : {}) }))
     // Rekkefølgen er den løypeleggeren har satt i Purple Pen (`order`), og
     // ellers den løypene er lagt inn i. Se lib/loypeorden.ts.
     .sort(påLøypeorden)
@@ -148,6 +157,7 @@ function parsePpenDoc(doc: Document): EventData {
       controls,
       courses,
       legs,
+      ...(veivalg.length > 0 ? { veivalg } : {}),
       symboler: parseSymboler(doc),
       objekter: parseObjekter(doc),
       ...(event
@@ -223,6 +233,38 @@ function parseLeg(el: Element): Leg | null {
   if (kartutdelingPunkt) leg.kartutdelingPunkt = kartutdelingPunkt
   return leg
 }
+
+/**
+ * Veivalgene på et strekk (lib/veivalg.ts). De står på `<leg>` også når
+ * strekket er rett og umerket; Purple Pen lar attributtene være.
+ */
+function parseVeivalg(el: Element): Veivalg[] {
+  const fromId = el.getAttribute('start-control')
+  const toId = el.getAttribute('end-control')
+  if (!fromId || !toId) return []
+  const beste = besteFraAttributt(el.getAttribute('layout-best-route'))
+  const ut: Veivalg[] = lovligFraAttributt(el.getAttribute('layout-legal-route')).map(({ courseId, vei }) => ({
+    fromId,
+    toId,
+    ...(courseId ? { courseId } : {}),
+    lovlig: vei,
+  }))
+  if (!beste) return ut
+  const felles = ut.find((v) => !v.courseId)
+  if (felles) felles.beste = beste
+  else ut.unshift({ fromId, toId, beste })
+  return ut
+}
+
+/** Stigningen appen har regnet, i `layout-climb`: «meter:grunnlag». */
+function parseRegnetStigning(el: Element): Course['regnetStigning'] {
+  const m = /^(\d+(?:\.\d+)?):(\S+)$/.exec(el.getAttribute('layout-climb') ?? '')
+  return m ? { m: Number(m[1]), grunnlag: m[2]! } : undefined
+}
+
+/** Hvordan lengden på løypa måles, i `layout-length` på `<course>`. */
+const LENGDE_PPEN: Record<Lengdemåling, string> = { luftlinje: 'straight', lovlig: 'legal' }
+const LENGDEMÅLING: Record<string, Lengdemåling> = { straight: 'luftlinje', legal: 'lovlig' }
 
 function punkt(el: Element): Punkt {
   return { x: tall(el, 'x'), y: tall(el, 'y') }
@@ -590,7 +632,7 @@ function parseCourse(
   >,
   byId: Map<string, Control>,
   mapScale: number,
-  legs: Leg[] | ReadonlyMap<string, Leg>,
+  strekk: Pick<EventData, 'legs' | 'veivalg'>,
 ): Course {
   const controlIds: string[] = []
   const nummerplass: Record<string, Punkt> = {}
@@ -687,18 +729,24 @@ function parseCourse(
   const tekstlinjer = parseTekstlinjer(el)
   const delUtskrift = parseDelUtskrifter(el)
   const delValg = parseDelValg(el)
+  const id = el.getAttribute('id') ?? ''
+  const lengdemåling = LENGDEMÅLING[el.getAttribute('layout-length') ?? '']
+  const mål = strekkmål(strekk, { id, ...(lengdemåling ? { lengdemåling } : {}) })
+  const regnetStigning = parseRegnetStigning(el)
   return {
-    id: el.getAttribute('id') ?? '',
+    id,
     name: nameEl?.textContent?.trim() || 'Uten navn',
     ...(Number.isFinite(orden) && orden > 0 ? { orden } : {}),
     controlIds,
-    lengthM: erPoeng ? 0 : courseLength(controlIds, byId, mapScale, legs),
+    lengthM: erPoeng ? 0 : courseLength(controlIds, byId, mapScale, mål),
+    ...(lengdemåling ? { lengdemåling } : {}),
     // Purple Pen skriver stigningen som attributt på <options>. Elementet
     // <climb> leses fortsatt, for filer andre programmer har laget.
     climbM:
       Number(optionsEl?.getAttribute('climb')) ||
       Number(el.querySelector('climb')?.textContent) ||
       undefined,
+    ...(regnetStigning ? { regnetStigning } : {}),
     // Løypeleggerne bruker gjerne undertittelen til klassene («H21, D21»).
     undertittel:
       el.querySelector('secondary-title')?.textContent?.trim() || undefined,
@@ -729,6 +777,11 @@ function parseCourse(
 /** Oppsettet av en tsjekkisk stafett slik det står i `layout-czech-relay`, eller tom tekst. */
 function tsjekkisktekst(løype: Course): string {
   return løype.tsjekkisk ? oppsettTilAttributt(medAndreIder(løype.tsjekkisk, filId)) : ''
+}
+
+/** Stigningen appen har regnet, slik den står i `layout-climb`, eller tom tekst. */
+function stigningstekst(løype: Course): string {
+  return løype.regnetStigning ? `${løype.regnetStigning.m}:${løype.regnetStigning.grunnlag}` : ''
 }
 
 /** Klypene i løypa slik de står i `layout-clothespins`, eller tom tekst. */
@@ -989,26 +1042,31 @@ function parseDelValg(courseEl: Element): Record<number, { visMål?: boolean }> 
 /**
  * Løypelengde i meter. mm på kartet × målestokk / 1000.
  *
- * Lengden måles langs linja slik den er tegnet, altså om knekkene. Det er slik
- * løypeleggeren har oppgitt lengden, og et strekk lagt utenom et forbudt område
- * er lenger enn luftlinja mellom postene.
+ * Med strekkene måles lengden langs linja slik den er tegnet, altså om
+ * knekkene. Med `strekkmål` for løypa måles den slik løypa er satt til å måles,
+ * som kan være langs korteste lovlige vei — det er den lengden som skal vises.
  */
 export function courseLength(
   controlIds: string[],
   byId: Map<string, Control>,
   mapScale: number,
-  legs: Leg[] | ReadonlyMap<string, Leg>,
+  legs: Leg[] | ReadonlyMap<string, Leg> | Strekkmål,
 ): number {
-  const bøyde =
-    legs instanceof Map
-      ? legs
-      : new Map((legs as Leg[]).map((leg) => [legNøkkel(leg.fromId, leg.toId), leg]))
+  let mål: Strekkmål
+  if (typeof legs === 'function') mål = legs
+  else {
+    const bøyde =
+      legs instanceof Map
+        ? (legs as ReadonlyMap<string, Leg>)
+        : new Map((legs as Leg[]).map((leg) => [legNøkkel(leg.fromId, leg.toId), leg]))
+    mål = (a, b) => strekklengdeMm(a, b, bøyde.get(legNøkkel(a.id, b.id)))
+  }
   let mm = 0
   for (let i = 1; i < controlIds.length; i++) {
     const a = byId.get(controlIds[i - 1])
     const b = byId.get(controlIds[i])
     if (!a || !b) continue
-    mm += strekklengdeMm(a, b, bøyde.get(legNøkkel(a.id, b.id)))
+    mm += mål(a, b)
   }
   return Math.round((mm * mapScale) / 1000)
 }
@@ -1511,7 +1569,7 @@ export function skrivLøyperPpen(xmlText: string, ønsket: EventData): SkrevetL�
     throw new Error('Fila ser ikke ut til å være en Purple Pen-løypefil (.ppen).')
   }
   const før = parsePpenDoc(doc)
-  const mål = enLinjePerTekst(ønsket, barnAv(rot, 'special-object'))
+  const mål = ryddVeivalg(enLinjePerTekst(ønsket, barnAv(rot, 'special-object')))
   const førPost = new Map(før.controls.map((c) => [filId(c.id), c]))
   const merknader: string[] = []
   const urørt = new Map<string, DescriptionBox[]>()
@@ -1745,6 +1803,15 @@ export function skrivLøyperPpen(xmlText: string, ønsket: EventData): SkrevetL�
     if (gammel?.løypetype !== løype.løypetype) {
       if (løype.løypetype) el.setAttribute('layout-course-type', LØYPETYPE_PPEN[løype.løypetype])
       else el.removeAttribute('layout-course-type')
+    }
+    if (gammel?.lengdemåling !== løype.lengdemåling) {
+      if (løype.lengdemåling) el.setAttribute('layout-length', LENGDE_PPEN[løype.lengdemåling])
+      else el.removeAttribute('layout-length')
+    }
+    const stigning = stigningstekst(løype)
+    if ((gammel ? stigningstekst(gammel) : '') !== stigning) {
+      if (stigning) el.setAttribute('layout-climb', stigning)
+      else el.removeAttribute('layout-climb')
     }
     if (Boolean(gammel?.medKartbytte) !== Boolean(løype.medKartbytte)) {
       if (løype.medKartbytte) el.setAttribute('layout-map-exchanges', 'true')
@@ -2095,6 +2162,7 @@ export function skrivLøyperPpen(xmlText: string, ønsket: EventData): SkrevetL�
 
   skrivRingklipp(doc, postEl, før, mål)
   skrivStrekk(rot, før, mål)
+  skrivVeivalg(rot, mål)
   skrivObjekter(rot, før, mål)
   skrivSymboler(rot, før, mål)
   skrivUtskrifter(rot, før, mål)
@@ -2460,6 +2528,43 @@ function skrivStrekk(rot: Element, før: EventData, mål: EventData): void {
   }
 }
 
+/**
+ * Veivalgene på strekkene (lib/veivalg.ts), som attributter på `<leg>`. Et rett,
+ * umerket strekk får et `<leg>` bare for dem, og mister det igjen når de er
+ * borte. Purple Pen har ett `<leg>` per postpar, og leser forbi attributtene.
+ */
+function skrivVeivalg(rot: Element, mål: EventData): void {
+  const nøkkel = (fra: string | null, til: string | null) => `${fra ?? ''} ${til ?? ''}`
+  const ønsket = new Map(
+    [...veivalgPerStrekk(mål.veivalg).values()].map((v) => [nøkkel(filId(v.fromId), filId(v.toId)), v]),
+  )
+  const elementer = barnAv(rot, 'leg')
+  let nesteId = Math.max(0, ...elementer.map((el) => Number(el.getAttribute('id')) || 0))
+  const sett = (el: Element, navn: string, verdi: string) => {
+    if (verdi) el.setAttribute(navn, verdi)
+    else el.removeAttribute(navn)
+  }
+  for (const el of elementer) {
+    const n = nøkkel(el.getAttribute('start-control'), el.getAttribute('end-control'))
+    const v = ønsket.get(n)
+    const hadde = el.hasAttribute('layout-best-route') || el.hasAttribute('layout-legal-route')
+    if (!v && !hadde) continue
+    ønsket.delete(n)
+    sett(el, 'layout-best-route', v?.beste ?? '')
+    sett(el, 'layout-legal-route', v?.lovlig ?? '')
+    if (!v && el.children.length === 0) fjern(el)
+  }
+  for (const v of ønsket.values()) {
+    if (!v.beste && !v.lovlig) continue
+    const el = nyttBarn(rot, 'leg', ['leg', 'course-control', 'course', 'control', 'event'])
+    el.setAttribute('id', String(++nesteId))
+    el.setAttribute('start-control', filId(v.fromId))
+    el.setAttribute('end-control', filId(v.toId))
+    sett(el, 'layout-best-route', v.beste)
+    sett(el, 'layout-legal-route', v.lovlig)
+  }
+}
+
 /** Appens navn på merkinga, tilbake til Purple Pens `kind`. */
 const FLAGGING: Record<Exclude<Merking, 'ingen'>, string> = {
   hele: 'all',
@@ -2774,8 +2879,8 @@ SYMBOLSLAG.kutt = 'line'
  * Påtrykket: forbudte, farlige og stengte områder, ruter og grenser,
  * kryssingspunkter, førstehjelp og drikke. Samme regel som for
  * layoutobjektene: det som er endret, skrives om i sin helhet, det som ikke er
- * rørt, står. Symboler uten id eller uten et slag Purple Pen kjenner (de kommer
- * fra OCAD), hoppes over.
+ * rørt, står. Symboler uten et slag Purple Pen kjenner, hoppes over. Alle de
+ * andre må ha en id; en løype fra OCAD får dem i `purplePenIder`.
  */
 function skrivSymboler(rot: Element, før: EventData, mål: EventData): void {
   const iFila = new Map(
@@ -2900,6 +3005,9 @@ function kontrollerLøyper(
     if ((fikk.climbM ?? 0) !== (ønsket.climbM ?? 0)) {
       avvik.push(`løypa ${ønsket.name} fikk en annen stigning`)
     }
+    if (fikk.lengdemåling !== ønsket.lengdemåling) {
+      avvik.push(`løypa ${ønsket.name} måles på en annen måte`)
+    }
     if (ønsket.orden && fikk.orden !== ønsket.orden) {
       avvik.push(`løypa ${ønsket.name} fikk en annen plass i løypelista`)
     }
@@ -2955,6 +3063,7 @@ function kontrollerLøyper(
       .sort()
       .join(';')
   if (merking(etter) !== merking(mål)) avvik.push('merkinga på strekkene ble ikke som ventet')
+  if (veivalgtekst(etter) !== veivalgtekst(mål)) avvik.push('veivalgene på strekkene ble ikke som ventet')
 
   for (const ønsket of mål.controls) {
     const fikk = poster.get(ønsket.id)
@@ -2983,7 +3092,7 @@ function kontrollerLøyper(
   if (objekter(etter) !== objekter(mål)) avvik.push('layoutobjektene ble ikke som ventet')
   const symboler = (e: EventData) =>
     (e.symboler ?? [])
-      .filter((s) => s.id && SYMBOLSLAG[s.art])
+      .filter((s) => SYMBOLSLAG[s.art])
       .map((s) => `${s.id} ${s.art} ${s.punkter.length} ${(s.løyper ?? []).join(',')}`)
       .sort()
       .join(';')

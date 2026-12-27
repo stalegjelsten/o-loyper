@@ -842,6 +842,94 @@ describe('versjoner etter den første delingen', () => {
     expect(lagret.strengForAlle).toBe(true)
   })
 
+  it('deler navnet og datoen: det som er endret her sendes, ellers tas lagets inn', async () => {
+    const { db, fjern } = await bleMedOgFikkV2()
+    const { synkRevisjoner } = await import('./deltarrangement')
+    const lagret = async () => (await db.getEvent('ev-delt'))!
+    fjern.settArrangement({ navnEndret: '2026-07-02T10:00:00.000Z' })
+    await synkRevisjoner(CONFIG, NØKKEL, 'ev-delt')
+
+    // En annen enhet har byttet navn og dato.
+    fjern.settArrangement({ title: 'Nytt navn', eventDate: '2026-08-08' })
+    const før = (await lagret()).updatedAt
+    expect((await synkRevisjoner(CONFIG, NØKKEL, 'ev-delt')).register).toBe(true)
+    expect(await lagret()).toMatchObject({
+      title: 'Nytt navn',
+      eventDate: '2026-08-08',
+      updatedAt: før,
+    })
+    expect((await synkRevisjoner(CONFIG, NØKKEL, 'ev-delt')).register).toBe(false)
+
+    // Endret her: går foran serverens, og merket tas bort. Datoen er ikke rørt.
+    await db.saveEvent({ ...(await lagret()), title: 'Mitt navn', tittelUsendt: true })
+    await synkRevisjoner(CONFIG, NØKKEL, 'ev-delt')
+    expect(fjern.arrangement).toMatchObject({ title: 'Mitt navn', eventDate: '2026-08-08' })
+    expect((await lagret()).title).toBe('Mitt navn')
+    expect((await lagret()).tittelUsendt).toBeUndefined()
+  })
+
+  it('sender et navn som ble byttet før navnet ble synket, men aldri et gammelt navn tilbake', async () => {
+    const { db, fjern } = await bleMedOgFikkV2()
+    const { synkRevisjoner, taImotNavn } = await import('./deltarrangement')
+    const lagret = async () => (await db.getEvent('ev-delt'))!
+    const gammelt = (await lagret()).title
+
+    // En server fra før feltet fantes, sier ingenting: begge navnene står.
+    await db.saveEvent({ ...(await lagret()), title: 'Byttet her' })
+    await synkRevisjoner(CONFIG, NØKKEL, 'ev-delt')
+    expect(fjern.arrangement!.title).toBe(gammelt)
+    expect((await lagret()).title).toBe('Byttet her')
+
+    // Aldri endret på serveren: byttet uten merke sendes.
+    fjern.settArrangement({ navnEndret: null })
+    await synkRevisjoner(CONFIG, NØKKEL, 'ev-delt')
+    expect(fjern.arrangement!.title).toBe('Byttet her')
+    expect((await lagret()).title).toBe('Byttet her')
+
+    // En annen enhet står med det gamle navnet: den tar det nye.
+    fjern.settArrangement({ navnEndret: '2026-07-02T10:00:00.000Z' })
+    await db.saveEvent({ ...(await lagret()), title: gammelt })
+    await synkRevisjoner(CONFIG, NØKKEL, 'ev-delt')
+    expect(fjern.arrangement!.title).toBe('Byttet her')
+    expect((await lagret()).title).toBe('Byttet her')
+
+    // Startsida tar navnet fra lista, men ikke over et bytte som venter.
+    const fraLista = {
+      id: 'ev-delt',
+      title: 'Fra lista',
+      eventDate: (await lagret()).eventDate,
+      navnEndret: '2026-07-03T10:00:00.000Z',
+    }
+    expect(await taImotNavn([{ ...fraLista, navnEndret: undefined }])).toBe(false)
+    expect(await taImotNavn([fraLista, { ...fraLista, id: 'ukjent' }])).toBe(true)
+    expect((await lagret()).title).toBe('Fra lista')
+    await db.saveEvent({ ...(await lagret()), title: 'Venter', tittelUsendt: true })
+    expect(await taImotNavn([fraLista])).toBe(false)
+    expect((await lagret()).title).toBe('Venter')
+  })
+
+  it('tar lagets navn tilbake når serveren ikke tar imot byttet', async () => {
+    const { db, fjern } = await bleMedOgFikkV2()
+    const server = await import('./server')
+    const { synkRevisjoner } = await import('./deltarrangement')
+    const lagret = async () => (await db.getEvent('ev-delt'))!
+    fjern.settArrangement({ navnEndret: null })
+    await synkRevisjoner(CONFIG, NØKKEL, 'ev-delt')
+    const lagets = fjern.arrangement!.title as string
+
+    // Uten retten står feltet som det er, og svaret er fasiten.
+    const send = vi
+      .spyOn(server, 'oppdaterArrangement')
+      .mockImplementation(async () => fjern.arrangement as never)
+    await db.saveEvent({ ...(await lagret()), title: 'Uten rett' })
+    expect((await synkRevisjoner(CONFIG, NØKKEL, 'ev-delt')).register).toBe(true)
+    expect((await lagret()).title).toBe(lagets)
+    // Og det spørres ikke på nytt ved neste synk.
+    send.mockClear()
+    await synkRevisjoner(CONFIG, NØKKEL, 'ev-delt')
+    expect(send).not.toHaveBeenCalled()
+  })
+
   it('deler trinnoppsettet: enhetens står til noen sender, så har laget det samme', async () => {
     const { db, fjern } = await bleMedOgFikkV2()
     const { synkRevisjoner } = await import('./deltarrangement')
@@ -881,6 +969,29 @@ describe('versjoner etter den første delingen', () => {
       streng: false,
     })
     expect((await lagret()).trinnoppsettUsendt).toBeUndefined()
+  })
+
+  it('deler løperlistene med laget', async () => {
+    const { db, fjern } = await bleMedOgFikkV2()
+    const { synkRevisjoner } = await import('./deltarrangement')
+    const lagret = async () => (await db.getEvent('ev-delt'))!
+    await synkRevisjoner(CONFIG, NØKKEL, 'ev-delt')
+    const kari = { id: 'r1', navn: 'Kari', gafling: 'A' }
+
+    await db.saveEvent({ ...(await lagret()), løperlister: { '1': [kari] }, løperlisterUsendt: true })
+    await synkRevisjoner(CONFIG, NØKKEL, 'ev-delt')
+    expect(fjern.arrangement!.løperlister).toEqual({ '1': [kari] })
+    expect((await lagret()).løperlisterUsendt).toBeUndefined()
+
+    fjern.settArrangement({ løperlister: { '1': [{ ...kari, gafling: 'B' }] } })
+    expect((await synkRevisjoner(CONFIG, NØKKEL, 'ev-delt')).register).toBe(true)
+    expect((await lagret()).løperlister).toEqual({ '1': [{ ...kari, gafling: 'B' }] })
+    expect((await synkRevisjoner(CONFIG, NØKKEL, 'ev-delt')).register).toBe(false)
+
+    // En annen har tømt lista.
+    fjern.settArrangement({ løperlister: null })
+    await synkRevisjoner(CONFIG, NØKKEL, 'ev-delt')
+    expect(await lagret()).not.toHaveProperty('løperlister')
   })
 
   it('deler utgavene og utskriftsinnstillingene med klubben, og lar trykket på enheten stå', async () => {

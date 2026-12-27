@@ -1,5 +1,6 @@
 import { erEndret } from './loypelegging'
 import { filId } from './postid'
+import { veivalgtekst } from './veivalg'
 import type { Course, EventData, Leg } from './types'
 
 /**
@@ -17,6 +18,7 @@ const KINDS = new Set(['start', 'normal', 'finish'])
  */
 export function hvorforIkkeOcad9(før: EventData, etter: EventData): string | null {
   // Alt annet enn postene, løypene og strekkene må stå som før.
+  if (veivalgtekst(etter) !== veivalgtekst(før)) return 'veivalgene på strekkene er endret'
   const bare = { ...etter, controls: før.controls, courses: før.courses, legs: før.legs }
   if (erEndret(før, bare)) return 'påtrykk, layout eller utseende er endret'
 
@@ -78,6 +80,8 @@ function resten(l: Course): Record<string, unknown> {
     medKartbytte: _bytte,
     lengthM: _l,
     climbM: _cl,
+    // Tallet står i fila; merket for hva det er regnet av, trengs ikke der.
+    regnetStigning: _rs,
     nummerplass: _n,
     orden: _o,
     klasser: _k,

@@ -37,6 +37,8 @@ import {
   stegHale,
   kortnavnene,
   løpstid,
+  løypedrag,
+  løypaTil,
   løypestrekk,
   nesteFart,
   strekktabell,
@@ -136,7 +138,7 @@ export function dekketAvAvspillingen(): { bunn: number; høyre: number; topp: nu
 }
 
 /**
- * Avspillingen har to moduser, valgt i linja nederst:
+ * Avspillingen har to moduser, og tre i en intervalløype, valgt i linja nederst:
  *
  * - **Hele løpet**: alle sporene, med løperne i ruta ved siden av. Et trykk
  *   på en løper (eller på navnelappen i kartet) lar kartet følge hen.
@@ -144,6 +146,9 @@ export function dekketAvAvspillingen(): { bunn: number; høyre: number; topp: nu
  *   posten samtidig og kartet dreid etter strekket. Linja øverst blar med
  *   pilene (← og → på tastaturet) eller rett til et strekk, og ruta viser
  *   strekktidene og vegvalgene.
+ * - **Drag for drag** (`valg.drag`), bare når sporene er løpt i en
+ *   intervalløype: ett drag om gangen, uten pausene, med alle fra start
+ *   samtidig. Linja øverst blar som i strekkene, og ruta viser dragtidene.
  *
  * I linja står bare det man bruker hele tiden: spill, tidslinja, farten
  * (en knapp som åpner en glider med merkede hakk, `FARTSHAKK`), starten (egen, felles eller live, i
@@ -228,7 +233,13 @@ export function Avspilling({
 
   const løyper = useMemo(() => løypestrekk(alleSpor), [alleSpor])
   const strekk = valg.strekk ?? null
-  const tabell = useMemo(() => (strekk ? strekktabell(spor) : []), [strekk, spor])
+  /** Intervalløypene, og draget som er valgt i en av dem. */
+  const dragløyper = useMemo(() => løypedrag(alleSpor), [alleSpor])
+  const drag = strekk ? null : (valg.drag ?? null)
+  const iDragløypa = dragløyper.find((l) => l.løype === drag?.løype) ?? dragløyper[0]
+  /** Et strekk eller et drag er valgt: ruta viser tidene, og alle starter samtidig. */
+  const utsnitt = strekk !== null || drag !== null
+  const tabell = useMemo(() => (utsnitt ? strekktabell(spor) : []), [utsnitt, spor])
   const korte = useMemo(() => kortnavnene(spor), [spor])
   /** Vegvalget hver løper tok på strekket. */
   const vegvalgFor = useMemo(
@@ -242,26 +253,40 @@ export function Avspilling({
     [alleSpor],
   )
   const utenTider = alleSpor.filter((s) => !s.passeringer).length
-  /** Strekkene det blas i: i løypa som er valgt, ellers den første. */
-  const iLøypa = løyper.find((l) => l.løype === strekk?.løype) ?? løyper[0]
+  /** Strekkene det blas i: i løypa som er valgt, ellers den løperen som følges, løp, ellers den første. */
+  const fulgt = alleSpor.find((s) => s.id === valg.følg)?.passeringer
+  const iLøypa =
+    løyper.find((l) => l.løype === (strekk?.løype ?? (fulgt ? løypaTil(fulgt) : undefined))) ?? løyper[0]
   const antall = iLøypa?.strekk.length ?? 0
   const navnet = strekk ? (iLøypa?.strekk.find((st) => st.i === strekk.i)?.navn ?? '') : ''
-  const tilStrekk = (i: number) => {
-    if (!iLøypa || i < 0 || i >= antall) return
+  const tilDrag = (nr: number, løype = iDragløypa) => {
+    if (!løype || nr < 0 || nr >= løype.drag.length) return
+    onValg({
+      ...valg,
+      live: false,
+      strekk: null,
+      drag: { løype: løype.løype, nr },
+      startpunkt: null,
+      farge: valg.farge === 'vegvalg' ? undefined : valg.farge,
+    })
+  }
+  const tilStrekk = (i: number, løypa = iLøypa) => {
+    if (!løypa || i < 0 || i >= løypa.strekk.length) return
     // Fra hele løpet farges strekket etter tiden, med mindre farten er valgt.
     const farge = strekk ? valg.farge : valg.farge === 'fart' ? 'fart' : undefined
-    onValg({ ...valg, live: false, strekk: { løype: iLøypa.løype, i }, følg: null, startpunkt: null, farge })
+    onValg({ ...valg, live: false, strekk: { løype: løypa.løype, i }, drag: null, følg: null, startpunkt: null, farge })
   }
-  const bytt = (retning: -1 | 1) => tilStrekk(strekk ? strekk.i + retning : retning > 0 ? 0 : antall - 1)
+  const bytt = (retning: -1 | 1) =>
+    drag ? tilDrag(drag.nr + retning) : tilStrekk(strekk ? strekk.i + retning : retning > 0 ? 0 : antall - 1)
   const heleLøpet = () =>
-    onValg({ ...valg, strekk: null, farge: valg.farge === 'fart' ? 'fart' : undefined })
+    onValg({ ...valg, strekk: null, drag: null, farge: valg.farge === 'fart' ? 'fart' : undefined })
   const følg = (id: string) =>
     onValg({ ...valg, følg: valg.følg === id ? null : id, følgRetning: valg.følg === id ? valg.følgRetning : true })
   const vekslLive = () => {
     if (valg.live) {
       onValg({ ...valg, live: false })
     } else {
-      onValg({ ...valg, live: true, felles: false, strekk: null, startpunkt: null })
+      onValg({ ...valg, live: true, felles: false, strekk: null, drag: null, startpunkt: null })
     }
   }
   const skjulte = new Set(valg.skjult ?? [])
@@ -305,19 +330,19 @@ export function Avspilling({
       e.preventDefault()
       if (valg.live) onValg({ ...valg, live: false })
       klokke.settFart(nesteFart(klokke.fart, e.key === '+' || e.key === '=' ? 1 : -1))
-    } else if (side && strekk && !e.shiftKey) {
+    } else if (side && utsnitt && !e.shiftKey) {
       e.preventDefault()
       bytt(side)
     } else if (side) {
       e.preventDefault()
       if (valg.live) onValg({ ...valg, live: false })
-      klokke.sett(klokke.t + (e.shiftKey && !strekk ? 60_000 : 10_000) * side)
+      klokke.sett(klokke.t + (e.shiftKey && !utsnitt ? 60_000 : 10_000) * side)
     } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
       e.preventDefault()
       bytt(e.key === 'ArrowUp' ? -1 : 1)
     } else if (e.key === 'Escape') {
       if (visning) setVisning(false)
-      else if (strekk) heleLøpet()
+      else if (utsnitt) heleLøpet()
       else onLukk?.()
     }
   }
@@ -331,69 +356,120 @@ export function Avspilling({
   const valgtBrikke = useRef<HTMLButtonElement | null>(null)
   useEffect(() => {
     valgtBrikke.current?.scrollIntoView?.({ block: 'nearest', inline: 'center' })
-  }, [strekk?.løype, strekk?.i])
+  }, [strekk?.løype, strekk?.i, drag?.løype, drag?.nr])
 
-  const fraPunktet = !strekk && Boolean(valg.startpunkt)
-  const tidstekst = valg.felles || strekk || fraPunktet
+  const fraPunktet = !utsnitt && Boolean(valg.startpunkt)
+  const tidstekst = valg.felles || utsnitt || fraPunktet
     ? varighet(klokke.t - klokke.fra)
     : KLOKKESLETT.format(klokke.t)
   const farge = gjeldendeFarge(valg)
   const etterFart = farge === 'fart'
   /** Fargevalgene strekk for strekk: tiden, vegvalget og løperen. */
   const strekkfarger: { farge: Sporfarge; navn: string; tittel: string }[] = [
-    { farge: 'plass', navn: 'Tid', tittel: 'Grønt for den raskeste på strekket, mot rødt for den tregeste' },
+    {
+      farge: 'plass',
+      navn: 'Tid',
+      tittel: `Grønt for den raskeste på ${drag ? 'draget' : 'strekket'}, mot rødt for den tregeste`,
+    },
     ...(vegvalg.length > 1
       ? [{ farge: 'vegvalg' as const, navn: 'Vegvalg', tittel: 'Løperne som tok omtrent samme vei, får samme farge' }]
       : []),
     { farge: 'løper', navn: 'Løper', tittel: 'Hver løper i sin egen farge' },
   ]
 
+  /** Linja øverst, til å bla i strekkene eller dragene. */
+  const nav =
+    strekk && iLøypa
+      ? {
+          navn: 'Strekk for strekk',
+          slag: 'strekk',
+          tittel: navnet,
+          under: `Strekk ${strekk.i + 1} av ${antall}`,
+          i: strekk.i,
+          brikker: iLøypa.strekk.map((st) => st.navn),
+          løype: iLøypa.løype,
+          løyper,
+          byttLøype: (id: string) => {
+            const til = løyper.find((l) => l.løype === id)
+            if (til) tilStrekk(Math.min(strekk.i, til.strekk.length - 1), til)
+          },
+        }
+      : drag && iDragløypa
+        ? {
+            navn: 'Drag for drag',
+            slag: 'drag',
+            tittel: `Drag ${drag.nr + 1} av ${iDragløypa.drag.length}`,
+            under: iDragløypa.drag[drag.nr] ?? '',
+            i: drag.nr,
+            brikker: iDragløypa.drag,
+            løype: iDragløypa.løype,
+            løyper: dragløyper,
+            byttLøype: (id: string) => {
+              const til = dragløyper.find((l) => l.løype === id)
+              if (til) tilDrag(Math.min(drag.nr, til.drag.length - 1), til)
+            },
+          }
+        : null
+
   return (
     <div className="avspilling-ramme">
     <div className="avspilling-rutenett">
-    {strekk && iLøypa && (
-      <div className="avspilling-strekknav" role="group" aria-label="Strekk for strekk">
+    {nav && (
+      <div className="avspilling-strekknav" role="group" aria-label={nav.navn}>
         <div className="avspilling-strekkrad">
           <button
             className="avspilling-pil"
             onClick={() => bytt(-1)}
-            disabled={strekk.i <= 0}
-            aria-label="Forrige strekk"
-            title="Forrige strekk (←)"
+            disabled={nav.i <= 0}
+            aria-label={`Forrige ${nav.slag}`}
+            title={`Forrige ${nav.slag} (←)`}
           >
             <ChevronLeft aria-hidden="true" />
           </button>
           <div className="avspilling-strekktittel" aria-live="polite">
-            <strong>{navnet}</strong>
+            <strong>{nav.tittel}</strong>
             <small>
-              Strekk {strekk.i + 1} av {antall}
-              {løyper.length > 1 ? ` · ${iLøypa.navn}` : ''}
+              {nav.under}
+              {nav.løyper.length > 1 && (
+                <>
+                  {' · '}
+                  <select value={nav.løype} onChange={(e) => nav.byttLøype(e.target.value)} aria-label="Løype i avspillingen">
+                    {nav.løyper.map((l) => (
+                      <option key={l.løype} value={l.løype}>
+                        {l.navn}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
             </small>
-            {spor.length === 0 && <small className="avspilling-strekktom">Ingen har tider på dette strekket</small>}
+            {spor.length === 0 && (
+              <small className="avspilling-strekktom">Ingen har tider på dette {drag ? 'draget' : 'strekket'}</small>
+            )}
           </div>
           <button
             className="avspilling-pil"
             onClick={() => bytt(1)}
-            disabled={strekk.i >= antall - 1}
-            aria-label="Neste strekk"
-            title="Neste strekk (→)"
+            disabled={nav.i >= nav.brikker.length - 1}
+            aria-label={`Neste ${nav.slag}`}
+            title={`Neste ${nav.slag} (→)`}
           >
             <ChevronRight aria-hidden="true" />
           </button>
         </div>
-        <div className="avspilling-strekkbrikker" role="list" aria-label="Alle strekkene">
-          {iLøypa.strekk.map((st) => (
+        <div className="avspilling-strekkbrikker" role="list" aria-label={drag ? 'Alle dragene' : 'Alle strekkene'}>
+          {nav.brikker.map((navnet, i) => (
             <button
-              key={st.i}
+              key={i}
               role="listitem"
-              ref={st.i === strekk.i ? valgtBrikke : undefined}
-              className={st.i === strekk.i ? 'valgt' : undefined}
-              aria-current={st.i === strekk.i ? 'true' : undefined}
-              onClick={() => tilStrekk(st.i)}
-              title={st.navn}
-              aria-label={`Strekk ${st.i + 1}: ${st.navn}`}
+              ref={i === nav.i ? valgtBrikke : undefined}
+              className={i === nav.i ? 'valgt' : undefined}
+              aria-current={i === nav.i ? 'true' : undefined}
+              onClick={() => (drag ? tilDrag(i) : tilStrekk(i))}
+              title={navnet}
+              aria-label={`${drag ? 'Drag' : 'Strekk'} ${i + 1}: ${navnet}`}
             >
-              {st.i + 1}
+              {i + 1}
             </button>
           ))}
         </div>
@@ -503,8 +579,8 @@ export function Avspilling({
         </div>
         <div className="avspilling-modus avspilling-start" role="group" aria-label="Start">
           <button
-            aria-pressed={!valg.live && !valg.felles && !strekk && !fraPunktet}
-            disabled={strekk !== null}
+            aria-pressed={!valg.live && !valg.felles && !utsnitt && !fraPunktet}
+            disabled={utsnitt}
             onClick={() => onValg({ ...valg, felles: false, startpunkt: null, live: false })}
             aria-label="Egen start"
             title="Hver løper starter når hen faktisk startet, med klokkeslett"
@@ -512,13 +588,13 @@ export function Avspilling({
             Egen
           </button>
           <button
-            aria-pressed={!valg.live && (valg.felles || strekk !== null || fraPunktet)}
-            disabled={strekk !== null}
+            aria-pressed={!valg.live && (valg.felles || utsnitt || fraPunktet)}
+            disabled={utsnitt}
             aria-label={fraPunktet ? 'Fellesstart fra punktet' : 'Fellesstart'}
             onClick={() => onValg({ ...valg, felles: true, startpunkt: null, live: false })}
             title={
-              strekk
-                ? 'Et strekk spilles alltid med felles start ved posten'
+              utsnitt
+                ? `Et ${drag ? 'drag spilles alltid med felles start' : 'strekk spilles alltid med felles start ved posten'}`
                 : fraPunktet
                   ? 'Alle starter samtidig fra punktet du valgte i kartet. Trykk for å ta punktet bort.'
                   : 'Alle starter samtidig, framfor slik de faktisk løp. Høyreklikk eller hold fingeren i kartet (eller Alt og et trykk) for felles start fra et punkt.'
@@ -551,9 +627,19 @@ export function Avspilling({
         </div>
         {løyper.length > 0 && (
           <div className="avspilling-modus" role="group" aria-label="Hva som spilles">
-            <button aria-pressed={!strekk} onClick={heleLøpet} aria-label="Hele løpet" title="Hele løpet, med alle løperne">
+            <button aria-pressed={!utsnitt} onClick={heleLøpet} aria-label="Hele løpet" title="Hele løpet, med alle løperne">
               Hele
             </button>
+            {dragløyper.length > 0 && (
+              <button
+                aria-pressed={drag !== null}
+                onClick={() => !drag && tilDrag(0)}
+                aria-label="Drag for drag"
+                title="Ett drag om gangen, uten pausene, med alle fra start samtidig"
+              >
+                Drag
+              </button>
+            )}
             <button
               aria-pressed={strekk !== null}
               onClick={() => !strekk && tilStrekk(0)}
@@ -616,9 +702,9 @@ export function Avspilling({
       )}
       <p className="avspilling-taster" aria-hidden="true">
         <kbd>Mellomrom</kbd> spill · <kbd>+</kbd><kbd>−</kbd> fart ·{' '}
-        {strekk ? (
+        {nav ? (
           <>
-            <kbd>←</kbd><kbd>→</kbd> strekk (⇧ 10 s)
+            <kbd>←</kbd><kbd>→</kbd> {nav.slag} (⇧ 10 s)
           </>
         ) : (
           <>
@@ -643,7 +729,7 @@ export function Avspilling({
     <div
       className={listeSammen ? 'avspilling-liste sammen' : 'avspilling-liste'}
       role="region"
-      aria-label={strekk ? 'Strekktider' : 'Løperne'}
+      aria-label={strekk ? 'Strekktider' : drag ? 'Dragtider' : 'Løperne'}
     >
       <button
         className="avspilling-listehode"
@@ -652,15 +738,15 @@ export function Avspilling({
         title={listeSammen ? 'Vis løperne' : 'Skjul løperne, så kartet får plassen'}
       >
         <span>
-          {strekk
-            ? `Strekktider · ${tabell.length} ${tabell.length === 1 ? 'løper' : 'løpere'}`
+          {utsnitt
+            ? `${drag ? 'Dragtider' : 'Strekktider'} · ${tabell.length} ${tabell.length === 1 ? 'løper' : 'løpere'}`
             : `${spor.length} ${spor.length === 1 ? 'løper' : 'løpere'}`}
         </span>
         {listeSammen ? <ChevronDown aria-hidden="true" /> : <ChevronUp aria-hidden="true" />}
       </button>
       {!listeSammen && (
       <>
-      {strekk && tabell.length > 0 && (
+      {utsnitt && tabell.length > 0 && (
         <div className="avspilling-strekkfarge">
           <div className="avspilling-modus" role="group" aria-label="Farge på sporene">
             <span>Farge</span>
@@ -676,7 +762,7 @@ export function Avspilling({
             ))}
           </div>
           {farge === 'plass' && (
-            <span className="avspilling-fartsskala" aria-label="Fargene for tiden på strekket">
+            <span className="avspilling-fartsskala" aria-label={`Fargene for tiden på ${drag ? 'draget' : 'strekket'}`}>
               <span>Raskest</span>
               {[0, 0.25, 0.5, 0.75, 1].map((a) => (
                 <span key={a} className="sporfarge" style={{ background: plassfarge(a) }} aria-hidden="true" />
@@ -700,9 +786,13 @@ export function Avspilling({
           </ul>
         </>
       )}
-      {strekk ? (
+      {utsnitt ? (
         tabell.length === 0 ? (
-          <p className="avspilling-tom">Ingen av sporene har tider på begge postene i dette strekket.</p>
+          <p className="avspilling-tom">
+            {drag
+              ? 'Ingen av sporene har både starten og slutten på dette draget.'
+              : 'Ingen av sporene har tider på begge postene i dette strekket.'}
+          </p>
         ) : (
           <div className="avspilling-tabell-rull">
             <table className="avspilling-tabell">
@@ -714,8 +804,8 @@ export function Avspilling({
                   {vegvalg.length > 1 && (
                     <th scope="col" title="Løperne som tok omtrent samme vei, har samme bokstav">Vegvalg</th>
                   )}
-                  <th scope="col" title="Lengden løperen løp på strekket">Løpt</th>
-                  <th scope="col" title="Hvor mye lenger enn rett linje mellom postene">Omvei</th>
+                  <th scope="col" title={`Lengden løperen løp på ${drag ? 'draget' : 'strekket'}`}>Løpt</th>
+                  {!drag && <th scope="col" title="Hvor mye lenger enn rett linje mellom postene">Omvei</th>}
                   <th scope="col" title="Minutter per kilometer løpt">Tempo</th>
                 </tr>
               </thead>
@@ -749,7 +839,7 @@ export function Avspilling({
                       </td>
                       {vegvalg.length > 1 && <td>{vegvalgFor.get(r.id)?.navn ?? '–'}</td>}
                       <td>{r.lengde === null ? '–' : `${Math.round(r.lengde)} m`}</td>
-                      <td>{r.omvei === null ? '–' : `${Math.round(r.omvei * 100)} %`}</td>
+                      {!drag && <td>{r.omvei === null ? '–' : `${Math.round(r.omvei * 100)} %`}</td>}
                       <td>{r.tempo === null ? '–' : `${varighet(r.tempo * 1000)}/km`}</td>
                     </tr>
                   )

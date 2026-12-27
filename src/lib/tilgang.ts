@@ -208,6 +208,11 @@ export interface MinTilgang {
    * løypene i den.
    */
   gjest?: Gjestetilgang
+  /**
+   * Satt for eieren når ingen andre kommer inn: løpet er bare lagret på
+   * serveren, uten at det er delt. Nøkkelen (`shareCode`) finnes da likevel.
+   */
+  privat?: true
 }
 
 /** Tilgangslista slik eieren ser og endrer den. */
@@ -261,6 +266,11 @@ export interface MittArrangement {
   trening?: true
   /** Serien arrangementet hører til, se lib/serie.ts. */
   serie?: string
+  /**
+   * Når navnet eller datoen sist ble endret på serveren. Mangler når de står
+   * som da arrangementet ble lagt opp. Se `taImotNavn` i lib/deltarrangement.ts.
+   */
+  navnEndret?: string
   /**
    * Hvor langt utsettingen er kommet, og hva som står ute, regnet av statusene
    * på serveren (`lib/lopsstatus.ts`). Mangler når løpet ikke har poster eller

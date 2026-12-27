@@ -4,6 +4,7 @@
  * én. Her velges de etter greinene de løper, eller som et jevnt utvalg.
  */
 import { løypestruktur, type Strukturledd, type Variant } from './gafling'
+import { spredteGaflinger } from './gaflingsfordeling'
 import type { Course } from './types'
 
 /** Et sted løperne skilles: en gafling, eller en sommerfugl der sløyfene løpes i ulik rekkefølge. */
@@ -147,9 +148,19 @@ function utvalgsrekke(
   return ut
 }
 
-/** `antall` varianter der greinene kommer med så likt som mulig. */
+/**
+ * `antall` varianter så ulike hverandre som mulig (`spredteGaflinger`), når de
+ * har med minst like mange av greinene som rekka over; ellers den.
+ */
 export function jevntUtvalg(varianter: readonly Kode[], steder: readonly Greinsted[], antall: number): Set<string> {
-  return new Set(utvalgsrekke(varianter, steder, (n) => n >= antall))
+  const rekke = utvalgsrekke(varianter, steder, (n) => n >= antall)
+  if (antall >= varianter.length) return new Set(rekke)
+  const spredt = spredteGaflinger(
+    varianter.map((v) => v.kode),
+    antall,
+  )
+  const greiner = (koder: readonly string[]) => new Set(koder.join('')).size
+  return new Set(greiner(spredt) >= greiner(rekke) ? spredt : rekke)
 }
 
 /** Så få varianter som skal til for at alle greinene er med på minst ett kart. */

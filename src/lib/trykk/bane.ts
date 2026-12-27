@@ -394,6 +394,19 @@ export function sirkel(cx: number, cy: number, r: number, ut: Bane): void {
   )
 }
 
+/** Delbanene i en bane hver for seg, som egne baner. */
+export function enkeltbaner(bane: Bane): Bane[] {
+  const ut: Bane[] = []
+  for (let i = 0; i < bane.length; ) {
+    const op = bane[i]!
+    const tall = 1 + (op === KURVE ? 6 : op === LUKK ? 0 : 2)
+    if (op === FLYTT || ut.length === 0) ut.push([])
+    ut.at(-1)!.push(...bane.slice(i, i + tall))
+    i += tall
+  }
+  return ut
+}
+
 /** Omsluttende boks for en bane. Kontrollpunktene regnes med, så boksen kan være litt romslig. */
 export function omriss(bane: Bane): { minX: number; minY: number; maxX: number; maxY: number } {
   let minX = Infinity

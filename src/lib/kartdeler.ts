@@ -24,6 +24,8 @@
 import type { Feature, Geometry, Position } from 'geojson'
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
 import type { Kartbilde, OcadMapResult } from './ocadMap'
+import { KARTLAG, KARTPLASS, Karttegnelag } from './karttegnelag'
+import { girOppRaskTegner } from './karttegner'
 
 /** En komprimert samling GeoJSON-features (bare innholdet inni `features: [...]`). */
 export interface KomprimertDel {
@@ -343,6 +345,19 @@ export function kobleKartdeler(map: MapLibreMap, mapData: OcadMapResult): () => 
 
   if (mapData.deler) {
     rydde.push(kobleOcadDeler(map, mapData.deler))
+  }
+  if (mapData.geometri) {
+    const { geometri, crs } = mapData
+    rydde.push(
+      vedStilenLest(map, () => {
+        if (map.getLayer(KARTLAG) || !map.getLayer(KARTPLASS)) return
+        try {
+          map.addLayer(new Karttegnelag(geometri, crs), KARTPLASS)
+        } catch (feil) {
+          girOppRaskTegner(feil)
+        }
+      }),
+    )
   }
   if (mapData.bilder && mapData.bilder.length > LAZY_RASTER_TERSKEL) {
     rydde.push(kobleRasterDeler(map, mapData.bilder))

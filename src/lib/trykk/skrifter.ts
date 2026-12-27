@@ -22,12 +22,17 @@ interface Snitt {
   knip: Record<string, number>
 }
 
-let noto: { vanlig: Snitt; fet: Snitt } | null = null
+/** Bokstavformene i en skrift, fra en av filene i `skrifter/`. */
+export interface Skriftformer {
+  vanlig: Snitt
+  fet: Snitt
+}
 
-function snitt(navn: string | undefined, fet: boolean): Snitt | null {
-  if (navn !== NOTO) return null
-  noto ??= JSON.parse(NOTO_SANS) as { vanlig: Snitt; fet: Snitt }
-  return fet ? noto.fet : noto.vanlig
+let noto: Skriftformer | null = null
+
+function snitt(skrift: Skriftvalg | undefined): Snitt | null {
+  const former = skrift?.former ?? (skrift?.navn === NOTO ? (noto ??= JSON.parse(NOTO_SANS) as Skriftformer) : null)
+  return former && (skrift?.fet ? former.fet : former.vanlig)
 }
 
 export const erInnebygd = (navn: string | undefined): boolean => navn !== undefined && INNEBYGDE_SKRIFTER.includes(navn)
@@ -41,11 +46,13 @@ export interface Skriftvalg {
   navn?: string
   fet?: boolean
   kursiv?: boolean
+  /** Bokstavformene, når skriften ikke er en av dem brukeren kan velge. */
+  former?: Skriftformer
 }
 
 /** Bredden på en linje som andel av skriftstørrelsen, i skriften den tegnes med. */
 export function skriftbredde(tekst: string, skrift: Skriftvalg | undefined): number {
-  const s = snitt(skrift?.navn, Boolean(skrift?.fet))
+  const s = snitt(skrift)
   if (!s) return tekstbredde(tekst, Boolean(skrift?.fet))
   let sum = 0
   let forrige = ''
@@ -68,7 +75,7 @@ export function skriftbane(
   skrift: Skriftvalg | undefined,
   plass: { x: number; y: number; størrelse: number; vinkel?: number },
 ): Bane | null {
-  const s = snitt(skrift?.navn, Boolean(skrift?.fet))
+  const s = snitt(skrift)
   if (!s) return null
   const k = plass.størrelse / 1000
   const cos = Math.cos(plass.vinkel ?? 0) * k
@@ -86,13 +93,13 @@ export function skriftbane(
       return [plass.x + uu * cos - v * sin, plass.y + uu * sin + v * cos]
     }
     let her: [number, number] = [0, 0]
-    for (const [, op, tall] of omriss.matchAll(/([MLQZ])([^MLQZ]*)/g)) {
+    for (const [, op, tall] of omriss.matchAll(/([MLQCZ])([^MLQCZ]*)/g)) {
       const t = tall ? tall.trim().split(' ').map(Number) : []
       if (op === 'M' || op === 'L') {
         her = punkt(t[0]!, t[1]!)
         ut.push(op === 'M' ? FLYTT : LINJE, ...her)
       } else if (op === 'Q') {
-        // Fontens kurver har ett kontrollpunkt; banene har to.
+        // En TrueType-kurve har ett kontrollpunkt; banene har to.
         const c = punkt(t[0]!, t[1]!)
         const til = punkt(t[2]!, t[3]!)
         ut.push(
@@ -102,6 +109,9 @@ export function skriftbane(
           til[0], til[1],
         )
         her = til
+      } else if (op === 'C') {
+        her = punkt(t[4]!, t[5]!)
+        ut.push(KURVE, ...punkt(t[0]!, t[1]!), ...punkt(t[2]!, t[3]!), ...her)
       } else ut.push(LUKK)
     }
     fram += bredde

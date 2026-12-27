@@ -258,6 +258,17 @@ Eksport.
   tidene av et spor med reglene klokka bruker. Det regnes på strekene mellom
   punktene, så glisne filer stempler også. Starten er den siste utgangen fra
   starttrekanten før den første posten.
+- **Poster som mangler:** Klokka ser bare den neste posten, og bommer GPS-en på
+  én, blir ingen av dem etter stemplet. Med hele sporet koster en post bare seg
+  selv: `finnKjede` velger flest mulig poster i rekkefølge, og en post sporet
+  gikk høyst 15 m utenfor sirkelen til (`SLINGRING_M`), er med. For et resultat
+  fra klokka finner `finnManglende` postene som mangler, i sporet mellom dem
+  klokka stemplet, når løpet er ferdig og hver gang mer av sporet kommer
+  (`Klokkeløplager.finnISporet`). De lagres for seg i kolonnen `funnet`, så det
+  klokka sendte, står urørt, og legges til når resultatet leses (`medFunnet`,
+  `Løpsresultat.fraSpor`, merket ≈). Gjelder ikke poengløyper eller et løp der
+  postene ble tatt i en annen rekkefølge. Resultatene fra før sjekkes når
+  serveren starter.
 - **Opplasting på resultatsida:** `POST /api/lop/:kode/spor?l=&navn=&filnavn=`
   tar fila rå (10 MB, 300 per løp; fristen er senere tatt bort, og
   innlogging kreves, se «Løpsarkivet og opplasting»). Resultatet får `kilde: 'fil'` og merket «fil», og
@@ -274,8 +285,8 @@ Eksport.
   `sessionStorage`).
 
 **Avvik fra planen:**
-- Resultatet regnes ikke på nytt, for løypene i et løp er et øyeblikksbilde
-  og radiusen endres ikke.
+- Løypene i et løp er et øyeblikksbilde. Resultatene regnes på nytt bare når
+  verten tar inn flyttede poster eller endrer radiusen (`regnOm`).
 - Opplasting i «Loggspor» i appen havner ikke i resultatlista. Bare
   resultatsida gjør det.
 
@@ -308,6 +319,31 @@ Eksport.
   sammen (average linkage) så lenge avstanden er under en tidel av strekket,
   minst 20 og høyst 150 m. A er vegvalget med den raskeste løperen. «Farge»
   i linja velger løper, fart eller vegvalg (`Avspillingsvalg.farge`).
+
+- **Jevn bevegelse:** Et GPS-spor hopper i fart fra sekund til sekund, så en
+  løper som går rett fra punkt til punkt, rykker. Kartet tegner derfor en
+  utjevnet kopi (`jevntSpor` i `lib/jevnspor.ts`, etter `evenTrack` i
+  kartarkivet utenfor appen): linja jevnes litt, og så farten langs den, over
+  2,5 sekunder. Endene, hullene og tidene står. På et prøvespor med støy på
+  ±1,2 m ble rykkene 17 ganger mindre, og løperen var høyst 4 m unna der hen
+  var. Et bredere snitt ved høy fart ga nesten ikke mer, men flyttet løperen
+  opptil 10 m, så vinduet er det samme for alle farter. Tidene,
+  strekktabellen, vegvalgene og kameraet regnes av sporet slik det ble tatt
+  opp.
+
+- **Gaflede løyper:** Kartet viser alle gaflingene i løypa som er valgt
+  (`gafletVisning` i `lib/gafletvisning.ts`), med visningen
+  løypeleggeren har (`alleVarianterVisning`). Gaflingen til løperen som
+  følges, eller til strekket som er valgt, står fram med sine egne numre, og
+  de andre greinene svakt. I «Strekk for strekk» velges gaflingen i linja
+  øverst.
+- **Drag for drag:** I en intervalløype spilles ett drag om gangen
+  (`iDrag` i `lib/avspilling.ts`), fra løperen gikk ut på det til hen var ved
+  posten det slutter ved, så pausene er borte og alle starter samtidig.
+  Avgangene måler klokka selv (`LopDrag.mc`), ellers leses de av sporet.
+  Tiden ved en post løperen ble stående ved, er da hen kom (`kommet`): der
+  sporet var nærmest, kunne være hvor som helst i pausen, og ga i en prøve et
+  drag på 193 s 54 s for mye.
 
 **Løpsarkivet og opplasting** (desember 2026):
 - `/lop` er arkivet over alle løpene på serveren (`Klokkeløplager.alle`,

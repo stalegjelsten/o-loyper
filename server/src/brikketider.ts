@@ -1,4 +1,5 @@
 import {
+  løypefelt,
   type Brikkekilde,
   klasseI,
   lesEventorPerson,
@@ -220,6 +221,12 @@ export function brikkeresultater(
         (l) => klassenI(l, løper.klasse) !== undefined && antallPoster.get(l.id) === løp.splitter.length,
       )
     }
+    // Blant gaflingene i en løype er det den med flest av de samme kodene.
+    const like = (l: Løpsløype) => {
+      const egen = koder.get(l.id)!.split(',')
+      return løp.splitter.filter((s, i) => kodenøkkel(s.kode) === egen[i]).length
+    }
+    if (kandidater.some((l) => l.gafling)) kandidater = [...kandidater].sort((a, b) => like(b) - like(a))
     const løype = kandidater.find((l) => klassenI(l, løper.klasse) !== undefined) ?? kandidater[0]
     if (!løype) {
       utenLøype++
@@ -240,8 +247,7 @@ export function brikkeresultater(
       ...(løper.personId && lesEventorPerson(løper.personId)
         ? { eventorPerson: lesEventorPerson(løper.personId)! }
         : {}),
-      løype: løype.id,
-      løypenavn: løype.navn,
+      ...løypefelt(løype),
       ...(klasse ? { klasse } : {}),
       start: Math.round(løp.start / 1000),
       tider,

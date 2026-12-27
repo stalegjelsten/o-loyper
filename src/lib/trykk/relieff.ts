@@ -67,10 +67,10 @@ export function utmRundt(boks: Boks, affin: Affin, luft = 3): Boks {
   }
 }
 
-/** Rutestørrelsen (meter) som holder et rektangel innenfor `MAKS_RUTER`. */
-export function rutestørrelse(utm: Boks): number {
+/** Rutestørrelsen (meter) som holder et rektangel innenfor `maks` ruter. */
+export function rutestørrelse(utm: Boks, maks = MAKS_RUTER): number {
   const areal = (utm.maxX - utm.minX) * (utm.maxY - utm.minY)
-  return Math.max(1, Math.ceil(Math.sqrt(areal / MAKS_RUTER) * 4) / 4)
+  return Math.max(1, Math.ceil(Math.sqrt(areal / maks) * 4) / 4)
 }
 
 /** Adressen til terrengmodellen i et rektangel, med ruter på `celle` meter. */
@@ -104,14 +104,26 @@ export async function hentRelieff(
   const epsg = relieffEpsg(projeksjon.epsg)
   if (!epsg) throw new Error('Høyderelieffet krever et kart georeferert i UTM 32, 33 eller 35.')
   const utm = utmRundt(boks, projeksjon.affin)
-  const celle = rutestørrelse(utm)
+  return { ...(await hentDtm(epsg, utm, rutestørrelse(utm), hent)), affin: projeksjon.affin, styrke }
+}
+
+/**
+ * Henter terrengmodellen i et rektangel i UTM, til relieffet og til stigningen
+ * i en løype (lib/stigning.ts). Det eneste Kartverket får vite, er rektangelet.
+ */
+export async function hentDtm(
+  epsg: number,
+  utm: Boks,
+  celle: number,
+  hent: typeof fetch = fetch,
+): Promise<Pick<Relieffkilde, 'tiff' | 'utm' | 'celle'>> {
   const svar = await hent(dtmAdresse(epsg, utm, celle), { signal: AbortSignal.timeout(120_000) })
   if (!svar.ok) throw new Error(`Kartverket svarte ${svar.status}.`)
   const tiff = new Uint8Array(await svar.arrayBuffer())
   if (tiff.length < 8 || !((tiff[0] === 0x49 && tiff[1] === 0x49) || (tiff[0] === 0x4d && tiff[1] === 0x4d))) {
     throw new Error('Kartverket svarte ikke med en terrengmodell.')
   }
-  return { tiff, utm, celle, affin: projeksjon.affin, styrke }
+  return { tiff, utm, celle }
 }
 
 /** Høydene i ruter, rad for rad fra nord. NaN der modellen ikke har noe. */

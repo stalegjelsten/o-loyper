@@ -5,6 +5,7 @@ import {
   lesLenkenivå,
   lesNivå,
   lesTilgangsnivå,
+  type MinTilgang,
   type Tilgangsliste,
   type Tilgangsnivå,
 } from '../../../src/lib/tilgang.ts'
@@ -86,15 +87,27 @@ export function tilgangsruter(k: Rutekontekst) {
   })
 
   /** Nivået den som spør, har her. Appen viser og skjuler verktøy etter det. */
-  lukket('GET', '/api/events/:kode/tilgang', ({ req, res }) => {
+  lukket('GET', '/api/events/:kode/tilgang', ({ req, res, params }) => {
     const { hvem, nivå } = spørrer(req)
-    send(res, 200, adgang.minTilgang(hvem, nivå!))
+    const min = adgang.minTilgang(hvem, nivå!)
+    send(res, 200, erPrivat(krevId(params.kode), min) ? { ...min, privat: true } : min)
   })
 
   const tilgangsliste = (eventId: string): Tilgangsliste => ({
     lenkenivå: adgang.brukere.lenkenivå(eventId),
     folk: adgang.brukere.tilganger(eventId),
   })
+
+  /** Er eieren den eneste som kommer inn? Bare eieren får vite det. */
+  const erPrivat = (eventId: string, min: MinTilgang): boolean => {
+    if (!min.styrt || min.nivå !== 'eier' || !min.bruker) return false
+    const { lenkenivå, folk } = tilgangsliste(eventId)
+    return (
+      lenkenivå === 'ingen' &&
+      folk.every((f) => f.brukerId === min.bruker!.id) &&
+      gjester.liste(eventId).length === 0
+    )
+  }
 
   // --- Gjestelenker --------------------------------------------------------
   //

@@ -65,6 +65,39 @@ describe('omapGeoJson', () => {
     expect(forslag.some((f) => f.entries.some((e) => e.box === 'D' && e.ref === '2.4'))).toBe(true)
   })
 
+  it('ingen punkter deles: hvert regnes om på plass, og bare én gang', () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<map xmlns="http://openorienteering.org/apps/mapper/xml/v2" version="9">
+<georeferencing scale="10000"><projected_crs id="Local"/></georeferencing>
+<colors count="1"><color priority="0" name="Green" c="1" m="0" y="1" k="0" opacity="1"/></colors>
+<symbols count="2">
+  <symbol type="1" id="1" code="418" name="Tree">
+    <point_symbol inner_radius="250" inner_color="0" outer_width="160" outer_color="0" elements="0"/>
+  </symbol>
+  <symbol type="4" id="2" code="401" name="Open land"><area_symbol inner_color="0" patterns="0"/></symbol>
+</symbols>
+<parts count="1"><part name="default"><objects count="2">
+  <object type="0" symbol="1"><coords count="1">10000 -10000;</coords></object>
+  <object type="1" symbol="2"><coords count="4">20000 0;30000 0;30000 -10000;20000 -10000 18;</coords></object>
+</objects></part></parts>
+</map>`
+    const kart = lesOmapFil(koder(xml))
+    const sett = new Set<unknown>()
+    let punkter = 0
+    const gå = (c: unknown): void => {
+      if (!Array.isArray(c)) return
+      if (typeof c[0] === 'number') {
+        punkter++
+        sett.add(c)
+      } else c.forEach(gå)
+    }
+    for (const f of omapObjekterTilGeoJson(kart, kart.objekter).geojson.features) {
+      if (f.geometry.type !== 'GeometryCollection') gå(f.geometry.coordinates)
+    }
+    expect(punkter).toBeGreaterThan(20)
+    expect(sett.size).toBe(punkter)
+  })
+
   const EKTE_OMAP = process.env.KART_OMAP ?? ''
   it.skipIf(!EKTE_OMAP || !existsSync(EKTE_OMAP))('konverterer komplett eksempelkart til GeoJSON, stil og indeks', () => {
     const kart = lesOmapFil(readFileSync(EKTE_OMAP))

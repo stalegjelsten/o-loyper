@@ -1,11 +1,13 @@
 import {
   erOffentlig,
+  grunnløyper,
   type Klokkeløp,
   resultatgrupper,
   type Løpsresultat,
   medBrikketider,
   visesFra,
 } from '../../src/lib/klokkelop.ts'
+import { SLINGRING_M } from '../../src/lib/stempling.ts'
 import { tryggHtml, tryggJsonISkript } from './innlogging.ts'
 import { RESULTATSTIL, RESULTATSKRIPT, klasseseksjon } from './resultattabell.ts'
 
@@ -199,15 +201,18 @@ export function løpsside(
         <label>Fornavn <input id="fornavn" name="fornavn" maxlength="40" list="navneliste" autocomplete="off" required /></label>
         <label>Etternavn <input id="etternavn" name="etternavn" maxlength="40" autocomplete="off" required /></label>
         <datalist id="navneliste">${navn.map((n) => `<option value="${tryggHtml(n)}"></option>`).join('')}</datalist>
-        <label>Klasse <select id="loype" required>${løp.løyper
-          .flatMap((l, i) =>
-            (l.klasser?.length ?? 0) > 1
-              ? l.klasser!.map(
+        <label>Klasse <select id="loype" required>${grunnløyper(løp.løyper)
+          .flatMap(({ navn: løypenavn, varianter }) => {
+            // Er løypa gaflet, finner serveren gaflingen av sporet.
+            const i = løp.løyper.indexOf(varianter[0])
+            const klasser = varianter[0].klasser ?? []
+            return klasser.length > 1
+              ? klasser.map(
                   (k) =>
-                    `<option value="${i}" data-klasse="${tryggHtml(k)}">${tryggHtml(k)} (${tryggHtml(l.navn)})</option>`,
+                    `<option value="${i}" data-klasse="${tryggHtml(k)}">${tryggHtml(k)} (${tryggHtml(løypenavn)})</option>`,
                 )
-              : [`<option value="${i}">${tryggHtml(l.klasser?.[0] ?? l.navn)}</option>`],
-          )
+              : [`<option value="${i}">${tryggHtml(klasser[0] ?? løypenavn)}</option>`]
+          })
           .join('')}</select></label>
         <label>Fil <input id="fil" type="file" accept=".gpx,.fit" required /></label>
         <button type="submit">Last opp</button>
@@ -246,8 +251,7 @@ export function løpsside(
         ? `<p class="venter">Brikketidene er hentet fra Eventor ${tryggHtml(dato(løp.brikketider.hentet))}.</p>`
         : ''
     }
-    ${hopp}
-    ${løyper}
+    <div id="resultater">${hopp}${løyper}</div>
     <details class="forklaring">
       <summary>Slik leser du tabellen</summary>
       <p>Hver rute har strekktiden øverst, med plassen på strekket i det lille tallet, og sammenlagttiden ved posten
@@ -256,7 +260,24 @@ export function løpsside(
       «Bom» er de anslåtte bomtidene lagt sammen, og «Fart» er tiden per kilometer, regnet av løypelengden med rette
       strekk. Raden «Beste strekk» viser den beste tiden på hvert strekk og idealtiden så langt. «Tidstap» viser
       det samme som en graf: tiden bak idealløperen ved hver post.</p>
-      <p>* er stemplet for hånd, og † er løpt med hjelp på klokka (pil eller kart); et slikt strekk teller ikke
+      ${
+        grupper.some((g) => g.varianter.length > 1)
+          ? `<p>Løypa er gaflet, og koden bak navnet er gaflingen løperen løp. Hvert strekk sammenlignes med dem som løp det
+      samme strekket, og plassen underveis står ved postene alle gaflingene har. «Idealtid» og «Tidstap» regnes mot de
+      beste på løperens egne strekk.</p>`
+          : ''
+      }
+      ${
+        grupper.some((g) => g.varianter.some((l) => l.drag))
+          ? `<p>«Drag» viser tiden på hvert drag uten pausene, og dem lagt sammen. Et nytt drag begynner når løperen går ut
+      av ringen rundt posten. Klokka måler det, eller det leses av sporet: uten noen av delene mangler dragene etter
+      det første. Tidene i «Strekktider»
+      og plassen er også uten pausene, når de er kjent.</p>`
+          : ''
+      }
+      <p>* er stemplet for hånd. ≈ er funnet i sporet: klokka stemplet ikke posten, men sporet viser at løperen var
+      der, innenfor radiusen eller høyst ${SLINGRING_M} meter utenfor. ‡ er rettet av
+      arrangøren, og ✓ er godkjent av arrangøren uten tid. † er løpt med hjelp på klokka (pil eller kart); et slikt strekk teller ikke
       når beste strekk regnes ut. <span class="fil">fil</span> er tider regnet av et opplastet spor, og
       <span class="fil brikke">brikke</span> er tidene fra brikka, hentet fra resultatlista i Eventor. Sida
       oppdaterer seg selv hvert halve minutt.</p>
@@ -303,9 +324,41 @@ export function løpsside(
               f.hidden = false
             })
         }
-        ;[].forEach.call(document.querySelectorAll('[data-se], [data-strekk]'), function (knapp) {
-          knapp.addEventListener('click', function () { åpne(knapp) })
+        // På dokumentet: tabellene byttes ut når nye resultater kommer.
+        document.addEventListener('click', function (e) {
+          var knapp = e.target.closest && e.target.closest('[data-se], [data-strekk]')
+          if (knapp) åpne(knapp)
         })
+        // Nye resultater hvert halve minutt, uten å laste sida på nytt: skjemaet
+        // for opplasting, rullingen og visningen som er valgt, skal stå.
+        function oppdater() {
+          if (document.hidden) return
+          fetch(location.href, { credentials: 'same-origin', cache: 'no-store' })
+            .then(function (r) { return r.ok ? r.text() : null })
+            .then(function (html) {
+              if (!html) return
+              var ny = new DOMParser().parseFromString(html, 'text/html')
+              var nye = ny.getElementById('resultater')
+              var gamle = document.getElementById('resultater')
+              if (!nye) return
+              // Kartet og sporene er åpnet eller stengt siden sist: hele sida er en annen.
+              var skriver = [].some.call(document.querySelectorAll('form input'), function (f) { return f.value })
+              if (!skriver && !ny.querySelector('.sporene') !== !document.querySelector('.sporene')) {
+                location.reload()
+                return
+              }
+              if (nye.innerHTML === sist) return
+              sist = nye.innerHTML
+              var ruller = [].map.call(gamle.querySelectorAll('.rull'), function (r) { return r.scrollLeft })
+              gamle.innerHTML = sist
+              visResultater()
+              ;[].forEach.call(gamle.querySelectorAll('.rull'), function (r, i) { r.scrollLeft = ruller[i] || 0 })
+            })
+            .catch(function () {})
+        }
+        var sist = document.getElementById('resultater').innerHTML
+        setInterval(oppdater, 30000)
+        document.addEventListener('visibilitychange', oppdater)
         // Fornavn og etternavn står hver for seg, så lappen i avspillingen
         // får de to første bokstavene i hvert (\`kortnavn\` i
         // src/lib/avspilling.ts). Forslagene er hele navn: medlemmene i
@@ -399,12 +452,10 @@ export function løpsside(
         })
       })()
     </script>`,
-    // Ikke mens noen fyller ut skjemaet.
-    !valg.kanLasteOpp && !valg.eventor,
   )
 }
 
-function ramme(tittel: string, innhold: string, oppdater = false): string {
+function ramme(tittel: string, innhold: string): string {
   return `<!doctype html>
 <html lang="nb">
 <head>
@@ -414,7 +465,6 @@ function ramme(tittel: string, innhold: string, oppdater = false): string {
 <meta name="theme-color" content="#1c1c22" media="(prefers-color-scheme: dark)" />
 <meta name="robots" content="noindex" />
 <meta name="referrer" content="no-referrer" />
-${oppdater ? '<meta http-equiv="refresh" content="30" />' : ''}
 <link rel="icon" href="/favicon.png" sizes="48x48" />
 <title>${tryggHtml(tittel)}</title>
 <style>

@@ -5,7 +5,7 @@ import {
   type Bibliotektrening,
   ordneBibliotek,
 } from '../../../src/lib/bibliotek.ts'
-import { stemplingsposter } from '../../../src/lib/klokkelop.ts'
+import { grunnløype, grunnløyper, stemplingsposter } from '../../../src/lib/klokkelop.ts'
 import { erLøypebildeId } from '../../../src/lib/loypebilder.ts'
 import { HttpFeil, send } from '../http.ts'
 import { tryggHtml } from '../innlogging.ts'
@@ -51,11 +51,12 @@ export function bibliotekruter(k: Rutekontekst) {
         radius: løp.radius,
         antall: løp.antall,
         ...(løp.bibliotek.til != null ? { til: løp.bibliotek.til } : {}),
-        løyper: løp.løyper.map((l): Bibliotekløype => {
-          const bilde = bilder.get(l.id)
+        løyper: grunnløyper(løp.løyper).map(({ id, navn, varianter }): Bibliotekløype => {
+          const l = varianter[0]
+          const bilde = bilder.get(id)
           return {
-            id: l.id,
-            navn: l.navn,
+            id,
+            navn,
             lengde: l.lengde,
             poster: stemplingsposter(l).length,
             ...(l.klasser && l.klasser.length > 1 ? { klasser: l.klasser } : {}),
@@ -74,7 +75,7 @@ export function bibliotekruter(k: Rutekontekst) {
     const løp = iBiblioteket(params.lopskode)
     const id = /^(.+)\.jpg$/.exec(params.fil ?? '')?.[1]
     const jpeg =
-      erLøypebildeId(id) && løp.løyper.some((l) => l.id === id) ? store.hentLøypebilde(løp.eventId, id) : null
+      erLøypebildeId(id) && løp.løyper.some((l) => grunnløype(l) === id) ? store.hentLøypebilde(løp.eventId, id) : null
     if (!jpeg) throw new HttpFeil(404, 'Løypa har ikke noe bilde ennå.', 'ukjent-bilde')
     res.writeHead(200, {
       'content-type': 'image/jpeg',
@@ -92,7 +93,7 @@ export function bibliotekruter(k: Rutekontekst) {
   lukket('GET', '/bibliotek/:lopskode/:loype', ({ req, res, params }) => {
     krevKlubben(req)
     const løp = iBiblioteket(params.lopskode)
-    const løype = løp.løyper.find((l) => l.id === params.loype)
+    const løype = grunnløyper(løp.løyper).find((l) => l.id === params.loype)
     const bilde = løype ? store.hentLøypebilder(løp.eventId).get(løype.id) : undefined
     if (!løype || !bilde) throw new HttpFeil(404, 'Løypa har ikke noe bilde ennå.', 'ukjent-bilde')
     const ark = arkMm(bilde.bredde, bilde.høyde)

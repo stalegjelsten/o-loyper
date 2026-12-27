@@ -135,6 +135,14 @@ export function silArrangement(event: EventData, beholdt: ReadonlySet<string>): 
         (l.courseId === undefined || beholdt.has(l.courseId)),
     )
   }
+  if (event.veivalg) {
+    ut.veivalg = event.veivalg.filter(
+      (v) =>
+        poster.has(v.fromId) &&
+        poster.has(v.toId) &&
+        (v.courseId === undefined || beholdt.has(v.courseId)),
+    )
+  }
   if (event.symboler) {
     ut.symboler = event.symboler.flatMap((s) => iLøypene(s) ?? [])
   }

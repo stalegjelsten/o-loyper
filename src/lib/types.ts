@@ -385,6 +385,46 @@ export interface Leg {
   kartutdelingPunkt?: Punkt
 }
 
+/**
+ * Hvordan lengden på løypa måles: langs strekene slik de er tegnet
+ * (`luftlinje`), eller utenom det som ikke kan eller får passeres (`lovlig`).
+ */
+export type Lengdemåling = 'luftlinje' | 'lovlig'
+
+/** Korteste lovlige vei på et strekk, regnet av kartet (lib/hinderkart.ts). */
+export interface LovligVei {
+  /** Knekkpunktene mellom postene. Tom når det går rett fram. */
+  punkter: Punkt[]
+  /**
+   * Det veien er regnet av — kartet, postene, påtrykket og merkingen — som et
+   * kort merke, så appen ser når noe av det er endret (`strekkgrunnlag`).
+   */
+  grunnlag: string
+  /** Det finnes ingen lovlig vei: strekket måles rett fram. */
+  ingen?: true
+  /** Tegnet for hånd, fordi kartet ikke ga den riktige. Regnes ikke på nytt. */
+  egen?: true
+}
+
+/**
+ * Veiene man løper mellom to poster (lib/veivalg.ts): det beste veivalget, som
+ * løypeleggeren tegner og stigningen regnes langs, og den korteste lovlige,
+ * som lengden i sprint måles langs. De hører til postparet og ikke til én
+ * løype, og gjelder begge veier når det andre paret ikke har sin egen.
+ */
+export interface Veivalg {
+  fromId: string
+  toId: string
+  /**
+   * Løypa den lovlige veien gjelder, når løypa har egne forbudte områder.
+   * Mangler den, gjelder den alle.
+   */
+  courseId?: string
+  /** Knekkpunktene i det beste veivalget. Tom når det er rett fram. */
+  beste?: Punkt[]
+  lovlig?: LovligVei
+}
+
 /** Hvordan postbeskrivelsen skal vises: IOF-symboler, tekst, eller begge deler. */
 export type Beskrivelsesmodus = 'symboler' | 'tekst' | 'begge'
 
@@ -505,9 +545,23 @@ export interface Course {
   orden?: number
   /** Post-id-er i rekkefølge, inkludert start og mål. */
   controlIds: string[]
-  /** Løypelengde i meter, målt langs rette strekk. */
+  /**
+   * Løypelengde i meter, målt slik `lengdemåling` sier. Alltid regnet ut, så
+   * den som bare skal vise den, ikke trenger strekkene.
+   */
   lengthM: number
   climbM?: number
+  /**
+   * Hvordan lengden måles (lib/veivalg.ts). Mangler det, er det langs
+   * strekene, som i løyper fra før valget fantes. I .ppen `layout-length`.
+   */
+  lengdemåling?: Lengdemåling
+  /**
+   * Satt når `climbM` er regnet av høydemodellen: stigningen i hele meter, og
+   * et merke for det den er regnet av. Skriver noen et annet tall i `climbM`,
+   * gjelder det, og dette faller bort. I .ppen `layout-climb`.
+   */
+  regnetStigning?: { m: number; grunnlag: string }
   /**
    * Klassene som går løypa, når løypeleggeren har fylt dem ut. OCAD har dem
    * som egne objekter (klasser som peker på løypa); Purple Pen har ikke et
@@ -688,6 +742,11 @@ export interface EventData {
    * av dem har knekk», og en rett linje er da det eneste vi kan tegne.
    */
   legs?: Leg[]
+  /**
+   * Beste veivalg og korteste lovlige vei på strekkene. I .ppen
+   * `layout-best-route` og `layout-legal-route` på `<leg>`.
+   */
+  veivalg?: Veivalg[]
   /**
    * Annet løypepåtrykk enn postene, se `Kartsymbol`. Valgfritt fordi
    * arrangementer lagret før appen leste dem, mangler feltet.

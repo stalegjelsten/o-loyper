@@ -13,6 +13,13 @@ describe('ForlatDialog', () => {
     expect(onAvbryt).not.toHaveBeenCalled()
   })
 
+  it('lover bare å komme tilbake hit når arrangementet åpnes her igjen', () => {
+    const { rerender } = render(<ForlatDialog onBekreft={vi.fn()} onAvbryt={vi.fn()} />)
+    expect(screen.getByText(/du kommer tilbake hit/)).toBeInTheDocument()
+    rerender(<ForlatDialog tilbakeHit={false} onBekreft={vi.fn()} onAvbryt={vi.fn()} />)
+    expect(screen.getByText('Arbeidet ditt er lagret.')).toBeInTheDocument()
+  })
+
   it('har fokus på «Bli her», så et Enter ikke sender brukeren ut', () => {
     render(<ForlatDialog onBekreft={vi.fn()} onAvbryt={vi.fn()} />)
     expect(screen.getByRole('button', { name: 'Bli her' })).toHaveFocus()

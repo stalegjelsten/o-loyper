@@ -60,7 +60,8 @@ export function tegnPåSkjerm(
     const lag = liste.lag.get(farge.nummer)
     if (!lag || lag.length === 0) continue
     const css = rgb(farge.cmyk)
-    const gruppe = farge.blandes ? lagflate() : null
+    const dekning = farge.dekning ?? 1
+    const gruppe = farge.blandes || dekning < 1 ? lagflate() : null
     if (gruppe) {
       // Nullstill hjelpeflata før tegning så kalleren kan gjenbruke én canvas
       // på tvers av alle farger som blandes uten ekstra GPU-allokering.
@@ -76,9 +77,12 @@ export function tegnPåSkjerm(
     mål.restore()
     if (gruppe) {
       // Trykkfarge legger seg til det som er der, og gjør det bare mørkere.
+      // En farge som bare dekker delvis, legges på samlet, så den ikke dekker
+      // mer der den krysser seg selv.
       flate.save()
       flate.setTransform(1, 0, 0, 1, 0, 0)
-      flate.globalCompositeOperation = 'multiply'
+      if (farge.blandes) flate.globalCompositeOperation = 'multiply'
+      flate.globalAlpha = dekning
       flate.drawImage(gruppe.canvas, 0, 0)
       flate.restore()
     }

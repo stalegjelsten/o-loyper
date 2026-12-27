@@ -260,6 +260,40 @@ describe('gafling (fork) og sommerfugl (loop)', () => {
     expect(løype.utskrift?.ark?.bredde).toBeCloseTo(297, 0)
   })
 
+  describe('gaflinger inne i greiner', () => {
+    /** Gaflet fra 31 til 32, med 41 og 43 i grein A og 42 og 51 i grein B. */
+    const gaflet = () => {
+      let u = lagGafling(startUtkast(parsePpen(GRUNNFIL)), '1', 1, 'gafling', 2)
+      for (const [grein, post, plass] of [['A', 'pp:6', 1], ['A', 'pp:8', 2], ['B', 'pp:7', 1], ['B', 'pp:9', 2]] as const) {
+        u = settInnIVariant(u, '1', grein, post, plass)
+      }
+      return u
+    }
+    const koder = (u: ReturnType<typeof gaflet>) => alleVarianter(u.event, u.event.courses[0]!).map((v) => v.kode)
+
+    it('gir hver grein sin bokstav, i rekkefølgen til Purple Pen', () => {
+      // Videre gafling fra 41 i grein A.
+      let u = lagGafling(gaflet(), '1', 2, 'gafling', 2, 'A')
+      expect(koder(u)).toEqual(['AC', 'AD', 'B'])
+      // Og fra 42 i grein B: Purple Pen tar den første greina til slutt.
+      u = lagGafling(u, '1', 2, 'gafling', 2, 'B')
+      expect(koder(u)).toEqual(['AE', 'AF', 'BC', 'BD'])
+
+      // Kodene peker på hver sin variant, så en post kan settes i én av dem.
+      u = settInnIVariant(u, '1', 'AF', 'pp:10', 2)
+      const med = alleVarianter(u.event, u.event.courses[0]!).filter((v) => v.controlIds.includes('pp:10'))
+      expect(med.map((v) => v.kode)).toEqual(['AF'])
+      const tilbake = parsePpen(skrivLøyperPpen(GRUNNFIL, u.event).text)
+      expect(alleVarianter(tilbake, tilbake.courses[0]!).map((v) => [v.kode, v.controlIds])).toEqual(
+        alleVarianter(u.event, u.event.courses[0]!).map((v) => [v.kode, v.controlIds]),
+      )
+    })
+
+    it('gir sløyfene i en sommerfugl inne i en grein hver sin bokstav', () => {
+      expect(koder(lagGafling(gaflet(), '1', 2, 'sløyfe', 2, 'A'))).toEqual(['ACD', 'ADC', 'B'])
+    })
+  })
+
   it('gir løypa som struktur: gaflingen som én blokk med greinene sine', () => {
     let u = startUtkast(parsePpen(GRUNNFIL))
     u = lagGafling(u, '1', 1, 'gafling', 2)
@@ -464,6 +498,59 @@ describe('stafettfordeling, postbeskrivelse, tegning og IOF XML 3.0', () => {
     expect(xml).toContain('<BibNumber>1</BibNumber>')
     expect(xml).toContain('<BibNumber>2</BibNumber>')
     expect(xml).toContain('<TeamMemberCourseAssignment>')
+  })
+
+  it('skriver løperlista inn i IOF XML, og navnet på kartet til løperen', () => {
+    let u = startUtkast(parsePpen(GRUNNFIL))
+    u = lagGafling(u, '1', 1, 'gafling', 2)
+    u = settInnIVariant(u, '1', 'A', 'pp:6', 1)
+    u = settInnIVariant(u, '1', 'B', 'pp:7', 1)
+    u = settStafett(u, '1', { førsteLag: 1, lag: 2, etapper: 2 })
+    const løper = { navn: 'Kari Nordmann', startnr: '12', gafling: 'A' }
+    const xml = byggIofXml(u.event, {
+      navn: 'Stafett',
+      løperlister: {
+        '1': [
+          { id: 'c', navn: 'Per & Pål', lag: 'Heimby 1', startnr: '3', etappe: 2, gafling: 'B' },
+          { id: 'b', navn: 'Ola', lag: 'Heimby 1', startnr: '3', etappe: 1, gafling: 'A' },
+          { id: 'a', ...løper },
+          { id: 'd', navn: 'Uten gafling' },
+        ],
+      },
+    })
+    const dok = new DOMParser().parseFromString(xml, 'application/xml')
+    const person = dok.querySelector('PersonCourseAssignment')!
+    expect([...person.children].map((e) => `${e.tagName}=${e.textContent}`)).toEqual([
+      'BibNumber=12',
+      'PersonName=Kari Nordmann',
+      'CourseName=H21 A',
+      'CourseFamily=H21',
+    ])
+    // Lista går foran stafettoppsettet, som ellers ville gitt to lag.
+    expect(dok.querySelectorAll('PersonCourseAssignment, TeamCourseAssignment')).toHaveLength(2)
+    const lag = dok.querySelector('TeamCourseAssignment')!
+    expect([...lag.children].slice(0, 2).map((e) => e.textContent)).toEqual(['3', 'Heimby 1'])
+    expect([...lag.querySelectorAll('TeamMemberCourseAssignment')].map((m) => [...m.children].map((e) => e.textContent))).toEqual([
+      ['1', 'Ola', 'H21 A', 'H21'],
+      ['2', 'Per & Pål', 'H21 B', 'H21'],
+    ])
+    // Skjemaet vil ha løperne før lagene.
+    expect(person.compareDocumentPosition(lag) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    u = leggTilObjekt(u, {
+      art: 'tekst',
+      tekst: '$(BibNumber) $(Runner)',
+      punkter: [{ x: 0, y: 30 }, { x: 40, y: 20 }],
+      løyper: ['1'],
+    }).utkast
+    const tekst = (til?: typeof løper) => {
+      const liste = new Tegneliste()
+      tegnLøype(liste, [], { event: u.event, løype: u.event.courses[0]!, variant: 'A', paatrykk: PAATRYKK, ...(til ? { løper: til } : {}) })
+      return [...liste.lag.values()].flat().filter((p) => p.t === 'tekst').flatMap((p) => p.linjer)
+    }
+    expect(tekst(løper)).toContain('12 Kari Nordmann')
+    expect(tekst({ ...løper, startnr: '' })).toContain('Kari Nordmann')
+    expect(tekst().join('')).not.toContain('$(')
   })
 
   it('støtter ny post lagt rett inn i en variant', () => {

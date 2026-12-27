@@ -11,7 +11,7 @@ import {
   tilPurplePen,
 } from './ocadKonvertering'
 import { parsePpen } from './ppen'
-import type { EventData } from './types'
+import type { EventData, Kartsymbol } from './types'
 
 /** En løypefil slik appen har lest den fra OCAD. */
 function ocadLøype(): EventData {
@@ -138,6 +138,31 @@ describe('tilPurplePen', () => {
     expect(p31.x).toBeCloseTo(30)
     expect(p31.descriptions).toEqual([{ box: 'D', ref: '1.10' }])
     expect(event.courses).toHaveLength(2)
+  })
+
+  it('tar med påtrykket, som ikke har noen id i OCAD-fila', () => {
+    const firkant = (x: number, s: number) => [
+      { x, y: 0 },
+      { x: x + s, y: 0 },
+      { x: x + s, y: s },
+      { x, y: s },
+    ]
+    const symboler: Kartsymbol[] = [
+      { art: 'forbudt-område', punkter: firkant(0, 10) },
+      { art: 'forbudt-område', punkter: firkant(20, 30), hull: [firkant(22, 5).map((p) => ({ x: p.x, y: p.y + 2 }))] },
+      { art: 'forbudt-grense', punkter: firkant(60, 5), løyper: ['Kort'] },
+      { art: 'kartutdeling', punkter: [{ x: 1, y: 1 }] },
+    ]
+    const { text, merknader } = tilPurplePen({ ...ocadLøype(), symboler })
+    const lest = parsePpen(text)
+    expect(lest.symboler!.map((s) => s.art)).toEqual(['forbudt-område', 'forbudt-område', 'forbudt-grense'])
+    expect(new Set(lest.symboler!.map((s) => s.id)).size).toBe(3)
+    expect(lest.symboler![2]!.løyper).toEqual(['2'])
+    expect(merknader.join()).toContain('kartutdeling')
+    // Hullet er fortsatt åpent: ringen går rundt det motsatt vei.
+    const r = lest.symboler![1]!.punkter
+    const areal = Math.abs(r.reduce((a, p, i) => a + p.x * r[(i + 1) % r.length]!.y - r[(i + 1) % r.length]!.x * p.y, 0)) / 2
+    expect(areal).toBeCloseTo(30 * 30 - 5 * 5, 1)
   })
 
   it('setter sprintnormen for et sprintkart, siden OCAD-fila ikke oppgir noen norm', () => {

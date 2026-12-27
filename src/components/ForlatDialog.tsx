@@ -8,7 +8,16 @@ import { ArkHank } from './Ark'
  * Mens dialogen står framme, eier den tastaturet: tastene skal ikke nå
  * redigererne under (Esc ville ellers sluppet et valg, Backspace slettet det).
  */
-export function ForlatDialog({ onBekreft, onAvbryt }: { onBekreft: () => void; onAvbryt: () => void }) {
+export function ForlatDialog({
+  tilbakeHit = true,
+  onBekreft,
+  onAvbryt,
+}: {
+  /** Om arrangementet åpnes i det samme området igjen, se `områdeVedÅpning`. */
+  tilbakeHit?: boolean
+  onBekreft: () => void
+  onAvbryt: () => void
+}) {
   // Fokus på «Bli her»: et Enter ved et uhell skal ikke sende brukeren ut.
   const bli = useRef<HTMLButtonElement>(null)
   const ref = useRef({ onBekreft, onAvbryt })
@@ -41,7 +50,9 @@ export function ForlatDialog({ onBekreft, onAvbryt }: { onBekreft: () => void; o
         <ArkHank onClose={onAvbryt} />
         <h2>Tilbake til arrangementslista?</h2>
         <p className="hjelp">
-          Arbeidet ditt er lagret, og du kommer tilbake hit når du åpner arrangementet igjen.
+          {tilbakeHit
+            ? 'Arbeidet ditt er lagret, og du kommer tilbake hit når du åpner arrangementet igjen.'
+            : 'Arbeidet ditt er lagret.'}
         </p>
         <div className="knapperad fyll">
           <button ref={bli} onClick={onAvbryt}>

@@ -4,8 +4,10 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { feltendringer } from '../lib/commit'
 import { csvBlob, lastNedFil, oversiktFilnavn, pdfBlob } from '../lib/eksport'
 import { iofXmlBlob } from '../lib/iofXml'
+import type { Løperlister } from '../lib/loperliste'
 import { lesJson, skrivJson } from '../lib/lagring'
 import type { Eksportark, Eksportutsnitt } from '../lib/trykk/eksportutsnitt'
+import type { Gaflingsbilder, Liveloxløypefil, Liveloxtrykk } from '../lib/trykk/livelox'
 import { BILDE_DPI } from '../lib/worldfil'
 import { oppsummer, postoversikt, type OversiktArg } from '../lib/postoversikt'
 import {
@@ -18,6 +20,34 @@ import {
 
 /** Bildeformatene kartet og løypene kan lastes ned i. */
 export type Bildeformat = 'png' | 'jpeg'
+
+/** Det som er valgt for filene til Livelox. */
+export interface Liveloxeksportvalg {
+  /** Styrken på høyderelieffet under kartet, eller null uten. */
+  relieff: Relieffstyrke | null
+  utenNordlinjer: boolean
+  /** Kartet uten ramma, tittelen og logoene på arket. */
+  utenLayout: boolean
+  /** Kartet i oppløsningen Livelox anbefaler, framfor i 300 dpi. */
+  anbefaltOppløsning: boolean
+  løypetrykk: Liveloxtrykk
+  løypefil: Liveloxløypefil
+}
+
+/** Det som er valgt for løypene som bilder til kartarkivet. */
+export interface Løypebildeeksportvalg {
+  format: Bildeformat
+  dpi: number
+  relieff: Relieffstyrke | null
+  utenNordlinjer: boolean
+  utenBeskrivelse: boolean
+  /** Alle bildene får det egne utsnittet i `utsnitt`, framfor arket hver løype har. */
+  egetUtsnitt: boolean
+  /** Kartet uten løype også. */
+  medUtenLøype: boolean
+  /** Bildene av de gaflede løypene. Null når ingen løyper er gaflet. */
+  gaflinger: { slag: Gaflingsbilder['slag']; medSamlet: boolean; bareValgte: boolean } | null
+}
 
 export interface EksportpanelProps extends OversiktArg {
   naming: EventNaming
@@ -42,11 +72,10 @@ export interface EksportpanelProps extends OversiktArg {
   tilWgs84?: (x: number, y: number) => { lat: number; lon: number }
   /**
    * Lager og laster ned ZIP-en til Livelox: kartet uten løyper som
-   * georeferert PNG, løypetrykket uten kart per løype og IOF XML, se
-   * lib/trykk/livelox.ts. Mangler når kartfila ikke finnes. `relieff` er
-   * styrken på høyderelieffet under kartet, eller null uten.
+   * georeferert PNG, løypetrykket uten kart per løype og løypene, se
+   * lib/trykk/livelox.ts. Mangler når kartfila ikke finnes.
    */
-  onLivelox?: (valg: { relieff: Relieffstyrke | null; utenNordlinjer: boolean }) => Promise<{ løyper: number; advarsler: string[] }>
+  onLivelox?: (valg: Liveloxeksportvalg) => Promise<{ løyper: number; målestokk?: number; advarsler: string[] }>
   /**
    * Kartet er georeferert i en UTM-sone Kartverket har terrengmodellen i, så
    * bildene av kartet kan få høyderelieff (lib/trykk/relieff.ts).
@@ -60,6 +89,8 @@ export interface EksportpanelProps extends OversiktArg {
    * klokka, men vil fortsatt ha kodelista komplett når enhetene programmeres.
    */
   gpxAntall: number
+  /** Løperne og gaflingene deres, som kan følge med i IOF XML-fila. */
+  løperlister?: Løperlister
   /**
    * Tegner hele kartet som PNG eller JPEG og laster det ned med world-fil og
    * .prj, i en ZIP eller hver for seg, se lib/worldfil.ts. Mangler når kartet
@@ -77,14 +108,9 @@ export interface EksportpanelProps extends OversiktArg {
    * ZIP — til et kartarkiv, se lib/trykk/loypebildeEksport.ts. Mangler når
    * kartfila ikke finnes.
    */
-  onLøypebilder?: (valg: {
-    format: Bildeformat
-    dpi: number
-    relieff: Relieffstyrke | null
-    utenNordlinjer: boolean
-    /** Alle bildene får det egne utsnittet i `utsnitt`, framfor arket hver løype har. */
-    egetUtsnitt: boolean
-  }) => Promise<{ løyper: number; advarsler: string[] }>
+  onLøypebilder?: (valg: Løypebildeeksportvalg) => Promise<{ bilder: number; advarsler: string[] }>
+  /** Variantene av de gaflede løypene: hvor mange det er, og hvor mange som er valgt i Utskrift. */
+  gaflinger?: { alle: number; valgte: number } | null
   /** Kartet er georeferert i UTM, så bildene av løypene får world-fil. */
   georeferert?: boolean
   /**
@@ -170,12 +196,47 @@ function useHuskaBryter(nøkkel: string, standard: boolean) {
   return [på, velg] as const
 }
 
-function Nordlinjevelger({ på, onVelg }: { på: boolean; onVelg: (på: boolean) => void }) {
+/** Ett av flere valg husket på enheten. Noe annet enn `lovlige` er det første av dem. */
+function useHuskaValg<T extends string>(nøkkel: string, lovlige: readonly [T, ...T[]]) {
+  const [valg, setValg] = useState<T>(() => {
+    const v = lesJson<T>(nøkkel)
+    return v !== null && lovlige.includes(v) ? v : lovlige[0]
+  })
+  const velg = (v: T) => {
+    setValg(v)
+    skrivJson(nøkkel, v)
+  }
+  return [valg, velg] as const
+}
+
+function Avkryss({ navn, på, onVelg }: { navn: string; på: boolean; onVelg: (på: boolean) => void }) {
   return (
     <label className="avkryss">
       <input type="checkbox" checked={på} onChange={(e) => onVelg(e.target.checked)} />
-      <span>Nordlinjer</span>
+      <span>{navn}</span>
     </label>
+  )
+}
+
+function Velger<T extends string>({
+  etikett,
+  verdi,
+  valg,
+  onVelg,
+}: {
+  etikett: string
+  verdi: T
+  valg: readonly (readonly [T, string])[]
+  onVelg: (v: T) => void
+}) {
+  return (
+    <select aria-label={etikett} value={verdi} onChange={(e) => onVelg(e.target.value as T)}>
+      {valg.map(([v, navn]) => (
+        <option key={v} value={v}>
+          {navn}
+        </option>
+      ))}
+    </select>
   )
 }
 
@@ -242,8 +303,10 @@ export function Eksportpanel({
   onLivelox,
   kanRelieff = false,
   gpxAntall,
+  løperlister,
   onKartbilde,
   onLøypebilder,
+  gaflinger = null,
   georeferert = false,
   gjeldendeFiler,
   nedlastbare,
@@ -270,7 +333,16 @@ export function Eksportpanel({
   const [ocadformat, setOcadformat] = useState<OcadUtformat>(2018)
   const [liveloxRelieff, velgLiveloxRelieff] = useRelieffvalg('livelox.relieff')
   const [liveloxNord, setLiveloxNord] = useHuskaBryter('livelox.nordlinjer', false)
-  const [løypeNord, setLøypeNord] = useHuskaBryter('loypebilder.nordlinjer', true)
+  const [liveloxLayout, setLiveloxLayout] = useHuskaBryter('livelox.layout', true)
+  const [liveloxOppløsning, setLiveloxOppløsning] = useHuskaValg('livelox.opplosning', ['300', 'anbefalt'])
+  const [liveloxTrykk, setLiveloxTrykk] = useHuskaValg('livelox.loypetrykk', ['svg', 'pdf', 'uten'])
+  const [liveloxLøypefil, setLiveloxLøypefil] = useHuskaValg('livelox.loypefil', ['iof', 'ppen', 'uten'])
+  const [løypeNord, setLøypeNord] = useHuskaBryter('loypebilder.nordlinjer', false)
+  const [løypeBeskrivelse, setLøypeBeskrivelse] = useHuskaBryter('loypebilder.beskrivelse', false)
+  const [løypeBlankt, setLøypeBlankt] = useHuskaBryter('loypebilder.utenloype', false)
+  const [gaflingsslag, setGaflingsslag] = useHuskaValg('loypebilder.gaflinger', ['tonet', 'hver', 'samlet'])
+  const [gaflingSamlet, setGaflingSamlet] = useHuskaBryter('loypebilder.gaflinger.samlet', true)
+  const [bareValgte, setBareValgte] = useHuskaBryter('loypebilder.gaflinger.valgte', true)
   const [løypeEget, setLøypeEget] = useHuskaBryter('loypebilder.egetutsnitt', false)
   const harEget = Boolean(utsnitt?.valg.eget)
   const liveloxArk = utsnitt?.valg.valgt === 'eget' ? null : (utsnitt?.valg.valgt.ark ?? '')
@@ -311,6 +383,11 @@ export function Eksportpanel({
     () => feltendringer(event, statuses).length,
     [event, statuses],
   )
+  const antallLøpere = event.courses.reduce(
+    (sum, l) => sum + (løperlister?.[l.id]?.filter((r) => r.gafling).length ?? 0),
+    0,
+  )
+  const [medLøpere, setMedLøpere] = useState(true)
   const lastNedIof = () => {
     lastNedFil(
       iofXmlBlob(event, {
@@ -318,6 +395,7 @@ export function Eksportpanel({
         dato: naming.eventDate,
         laget: løyperevisjon?.at,
         tilWgs84,
+        ...(antallLøpere > 0 && medLøpere ? { løperlister } : {}),
       }),
       løyperevisjon
         ? revisionFileName(løyperevisjon, naming, '.xml')
@@ -332,9 +410,17 @@ export function Eksportpanel({
       async () => {
         if (!onLivelox) return
         setLiveloxSvar(null)
-        const r = await onLivelox({ relieff: kanRelieff ? liveloxRelieff : null, utenNordlinjer: !liveloxNord })
+        const r = await onLivelox({
+          relieff: kanRelieff ? liveloxRelieff : null,
+          utenNordlinjer: !liveloxNord,
+          utenLayout: !liveloxLayout,
+          anbefaltOppløsning: liveloxOppløsning === 'anbefalt',
+          løypetrykk: liveloxTrykk,
+          løypefil: liveloxLøypefil,
+        })
         setLiveloxSvar(
           `${r.løyper === 1 ? '1 løype' : `${r.løyper} løyper`} lastet ned.` +
+            (r.målestokk ? ` Målestokken i Livelox er 1:${r.målestokk.toLocaleString('nb-NO')}, for kartet og løypetrykket.` : '') +
             (r.advarsler.length > 0 ? ` ${r.advarsler.join(' ')}` : ''),
         )
       },
@@ -352,10 +438,19 @@ export function Eksportpanel({
           dpi: løypeDpi,
           relieff: kanRelieff ? løypeRelieff : null,
           utenNordlinjer: !løypeNord,
+          utenBeskrivelse: !løypeBeskrivelse,
           egetUtsnitt: løypeEget && harEget,
+          medUtenLøype: løypeBlankt,
+          gaflinger: gaflinger
+            ? {
+                slag: gaflingsslag,
+                medSamlet: gaflingsslag !== 'samlet' && gaflingSamlet,
+                bareValgte: bareValgte && gaflinger.valgte < gaflinger.alle,
+              }
+            : null,
         })
         setLøypeSvar(
-          `${r.løyper === 1 ? '1 løype' : `${r.løyper} løyper`} lastet ned.` +
+          `${r.bilder === 1 ? '1 bilde' : `${r.bilder} bilder`} lastet ned.` +
             (r.advarsler.length > 0 ? ` ${r.advarsler.join(' ')}` : ''),
         )
       },
@@ -458,6 +553,15 @@ export function Eksportpanel({
           disabled={event.courses.length === 0}
           onClick={lastNedIof}
         />
+        {antallLøpere > 0 && (
+          <label className="avkryss">
+            <input type="checkbox" checked={medLøpere} onChange={(e) => setMedLøpere(e.target.checked)} />
+            <span>
+              Ta med løperne fra løperlista ({antallLøpere})
+              <small> Navn, startnummer og gafling, så tidtakersystemet vet hvem som løper hva.</small>
+            </span>
+          </label>
+        )}
 
         <div className="eksportvalg">
           <div className="eksportvalg-tekst">
@@ -465,7 +569,7 @@ export function Eksportpanel({
             <small>
               {'Kartet med løypetrykket oppå, ett bilde per løype på arket den har i Utskrift, eller i et eget utsnitt, i én ZIP. ' +
                 (georeferert
-                  ? 'Hvert bilde har world-fil og .prj, så kartarkivet, QGIS og OCAD legger det rett på plass.'
+                  ? 'Bildene har plasseringen i seg, og world-fil og .prj ved siden av, så kartarkivet, QGIS og OCAD legger dem rett på plass.'
                   : 'Kartet er ikke georeferert i UTM, så bildene får ingen world-fil.') +
                 (kanRelieff ? RELIEFFTEKST : '')}
               {løypeSvar && <> {løypeSvar}</>}
@@ -483,10 +587,46 @@ export function Eksportpanel({
                   <option value="ark">Arket til hver løype</option>
                   <option value="eget">Eget utsnitt</option>
                 </select>
-                <Nordlinjevelger på={løypeNord} onVelg={setLøypeNord} />
               </span>
             )}
             {utsnitt && løypeEget && harEget && <Utsnittslinje utsnitt={utsnitt} />}
+            <span className="eksportvalg-valg">
+              <Avkryss navn="Nordlinjer" på={løypeNord} onVelg={setLøypeNord} />
+              <Avkryss navn="Postbeskrivelse" på={løypeBeskrivelse} onVelg={setLøypeBeskrivelse} />
+              <Avkryss navn="Også kartet uten løype" på={løypeBlankt} onVelg={setLøypeBlankt} />
+            </span>
+            {gaflinger && (
+              <>
+                <span className="eksportvalg-valg">
+                  <Velger
+                    etikett="Gaflede løyper"
+                    verdi={gaflingsslag}
+                    onVelg={setGaflingsslag}
+                    valg={[
+                      ['tonet', 'Hver gafling, de andre tonet ned'],
+                      ['hver', 'Hver gafling for seg'],
+                      ['samlet', 'Alle gaflingene på ett kart'],
+                    ]}
+                  />
+                  {gaflingsslag !== 'samlet' && (
+                    <Avkryss navn="Også alle gaflingene på ett kart" på={gaflingSamlet} onVelg={setGaflingSamlet} />
+                  )}
+                  {gaflingsslag !== 'samlet' && gaflinger.valgte < gaflinger.alle && (
+                    <Avkryss
+                      navn={`Bare de ${gaflinger.valgte} av ${gaflinger.alle} gaflingene som er valgt i Utskrift`}
+                      på={bareValgte}
+                      onVelg={setBareValgte}
+                    />
+                  )}
+                </span>
+                {gaflingsslag === 'tonet' && (
+                  <small>
+                    Løypa står som på utskriften. Postene i greinene den ikke går, er halvt gjennomsiktige, i
+                    fargen til greina og med bokstaven dens.
+                  </small>
+                )}
+              </>
+            )}
             <span className="eksportvalg-valg">
               <Formatvelger etikett="Bildeformat for løypene" verdi={løypeformat} onVelg={setLøypeformat} />
               <Dpivelger etikett="Oppløsning for løypene" verdi={løypeDpi} onVelg={setLøypeDpi} />
@@ -507,11 +647,11 @@ export function Eksportpanel({
           <div className="eksportvalg-tekst">
             <strong>Til Livelox</strong>
             <small>
-              {'Kartet uten løyper som PNG i 300 dpi, slik det står på arket du velger fra Utskrift eller i et eget utsnitt, løypetrykket uten kart, én PDF per løype på arket den har i Utskrift, og løypene som IOF XML, i én ZIP. Last opp alle filene i Livelox: ' +
+              {'Kartet uten poster, løypetrykket uten kart og løypene, i én ZIP med mappene «Kart» og «Løyper», etter de to sidene i Livelox de lastes opp på. ' +
                 (tilWgs84
-                  ? 'kartet har world-fil og postene GPS-posisjon, så alt legger seg på plass, '
-                  : 'kartet er ikke georeferert, så kartet og postene må legges på plass der, ') +
-                'og kuttede ringer, forbudte områder og flyttede postnumre blir med. Postene står der de er satt ut.'}
+                  ? 'Kartet har plasseringen i seg og i world-fila, og postene GPS-posisjon, så alt legger seg på plass. '
+                  : 'Kartet er ikke georeferert, så kartet og postene må legges på plass der. ') +
+                'Postene står der de er satt ut.'}
               {kanRelieff ? RELIEFFTEKST : ''}
               {liveloxSvar && <> {liveloxSvar}</>}
             </small>
@@ -533,15 +673,55 @@ export function Eksportpanel({
                   </optgroup>
                   <option value="eget">Eget utsnitt</option>
                 </select>
-                <Nordlinjevelger på={liveloxNord} onVelg={setLiveloxNord} />
               </span>
             )}
             {utsnitt && liveloxArk === null && <Utsnittslinje utsnitt={utsnitt} />}
-            {kanRelieff && (
-              <span className="eksportvalg-valg">
-                <Relieffvelger verdi={liveloxRelieff} onVelg={velgLiveloxRelieff} />
-              </span>
-            )}
+            <span className="eksportvalg-valg">
+              <Velger
+                etikett="Oppløsning for kartet til Livelox"
+                verdi={liveloxOppløsning}
+                onVelg={setLiveloxOppløsning}
+                valg={[
+                  ['300', 'Kart i 300 dpi'],
+                  ['anbefalt', 'Kart som Livelox anbefaler'],
+                ]}
+              />
+              {kanRelieff && <Relieffvelger verdi={liveloxRelieff} onVelg={velgLiveloxRelieff} />}
+              <Avkryss navn="Nordlinjer" på={liveloxNord} onVelg={setLiveloxNord} />
+              {liveloxArk !== null && (
+                <Avkryss navn="Ramme og tittel på kartet" på={liveloxLayout} onVelg={setLiveloxLayout} />
+              )}
+            </span>
+            <span className="eksportvalg-valg">
+              <Velger
+                etikett="Løypetrykk"
+                verdi={liveloxTrykk}
+                onVelg={setLiveloxTrykk}
+                valg={[
+                  ['svg', 'Løypetrykk som SVG'],
+                  ['pdf', 'Løypetrykk som PDF'],
+                  ['uten', 'Uten løypetrykk'],
+                ]}
+              />
+              <Velger
+                etikett="Løypefil"
+                verdi={liveloxLøypefil}
+                onVelg={setLiveloxLøypefil}
+                valg={[
+                  ['iof', 'Poster som IOF XML'],
+                  ['ppen', 'Poster som Purple Pen-fil'],
+                  ['uten', 'Uten poster'],
+                ]}
+              />
+            </span>
+            <small>
+              {liveloxTrykk === 'uten'
+                ? 'Uten løypetrykk tegner Livelox løypene selv, uten kuttede ringer og streker, forbudte områder og flyttede postnumre.'
+                : 'Løypetrykket gir kuttede ringer og streker, forbudte områder og flyttede postnumre, også sammen med IOF XML.'}
+              {liveloxLøypefil === 'ppen' &&
+                ' Purple Pen-fila har ingen georeferering, så postene må dras på plass i Livelox. IOF XML gjør det av seg selv.'}
+              {liveloxLøypefil === 'uten' && ' Uten poster må løypene alt ligge i Livelox.'}
+            </small>
           </div>
           <button
             disabled={!onLivelox || event.courses.length === 0 || jobber !== null}

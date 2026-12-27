@@ -18,6 +18,7 @@ import {
   type Tidsmerke,
 } from '../lib/avspilling'
 import { mmToSynth } from '../lib/geo'
+import { jevntSpor } from '../lib/jevnspor'
 import { sporVed, type Tidspunkt } from '../lib/lopsspor'
 import { synligeMinutter } from '../lib/engangsspor'
 import type { OcadMapResult } from '../lib/ocadMap'
@@ -49,6 +50,17 @@ function planFor(spor: Avspillingsspor): Dreiesteg[] {
   const plan = dreieplan(spor)
   dreieplaner.set(spor.punkter, { passeringer: spor.passeringer, plan })
   return plan
+}
+
+/**
+ * Punktene som tegnes i avspillingen: sporet uten rykkene fra GPS-en
+ * (`jevntSpor`), regnet én gang per utgave av punktene.
+ */
+const jevnede = new WeakMap<readonly Tidspunkt[], readonly Tidspunkt[]>()
+function jevnet(punkter: readonly Tidspunkt[]): readonly Tidspunkt[] {
+  let jevne = jevnede.get(punkter)
+  if (!jevne) jevnede.set(punkter, (jevne = jevntSpor(punkter)))
+  return jevne
 }
 
 /** Minste tid mellom to utgaver av linjene bak løperne i avspillingen; løperne selv tegnes for hvert bilde. */
@@ -137,6 +149,9 @@ export function useSporlag(
 
     if (avspilling) {
       const { klokke, valg } = avspilling
+      // Løperne slik de tegnes. Kameraet (`dreieplan`, `følgeutsnitt`) regnes
+      // av `avspilling.spor`, som de er: tidene er de samme i begge.
+      const løpere = avspilling.spor.map((s) => ({ ...s, punkter: jevnet(s.punkter) }))
       // Navnet står ved hver løper, som i Livelox: en lapp i løperens farge,
       // med navnet forkortet (`kortnavn`), så lappene ikke dekker kartet.
       // Kartet har ingen skrifter (glyphs), så lappene er elementer over det.
@@ -189,7 +204,7 @@ export function useSporlag(
       let ventendeT: number | null = null
       let sistLinjer = -Infinity
       const tegnLinjer = (t: number) => {
-        const liste = avspilling.spor.flatMap((s) => {
+        const liste = løpere.flatMap((s) => {
           if (s.punkter.length === 0) return []
           const punkter = sporetVed(s.punkter, t, valg)
           return [{ s, punkter, segmenter: iSegmenter(punkter) }]
@@ -340,7 +355,7 @@ export function useSporlag(
       const tegnHoder = (t: number) => {
         const features: GeoJSON.Feature[] = []
         const hoder: { id: string; farge: string; x: number; y: number }[] = []
-        for (const s of avspilling.spor) {
+        for (const s of løpere) {
           if (s.punkter.length === 0) continue
           const til = absolutt(s.punkter, t)
           if (til < s.punkter[0].t) continue

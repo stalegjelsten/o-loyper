@@ -194,12 +194,15 @@ class LopView extends WatchUi.View {
         }
 
         // Tiden, stort. I en poengløype tida som er igjen av makstida, og
-        // tida over i varselfarge når den er passert.
+        // tida over i varselfarge når den er passert. I en intervalløype tida
+        // på draget, og på pausen (dempet) mellom dem.
         var vist = Lop.tid();
         if (Lop.erPoeng()) {
             vist = Lop.makstid - vist;
+        } else if (Drag.aktiv()) {
+            vist = Drag.tidNaa();
         }
-        dc.setColor(vist >= 0 ? fg : varsel, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(vist >= 0 ? (Drag.pause ? dempet : fg) : varsel, Graphics.COLOR_TRANSPARENT);
         dc.drawText(midt, (h * 0.37).toNumber(), Graphics.FONT_NUMBER_MEDIUM, Lop.tidTekst(vist < 0 ? -vist : vist), senter);
 
         // Posten klokka venter på: nummeret i løypa og koden. Etter LAP spør
@@ -209,9 +212,19 @@ class LopView extends WatchUi.View {
             var maal = "m".equals(post[Lop.ART] as Lang.String);
             dc.setColor(varsel, Graphics.COLOR_TRANSPARENT);
             dc.drawText(midt, (h * 0.58).toNumber(), Graphics.FONT_MEDIUM,
-                maal ? "Stemple mål?" : "Stemple " + (post[Lop.KODE] as Lang.String) + "?", senter);
+                Drag.pause ? "Start drag " + Drag.nr() + "?"
+                    : (maal ? "Stemple mål?" : "Stemple " + (post[Lop.KODE] as Lang.String) + "?"), senter);
             dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
             dc.drawText(midt, (h * 0.70).toNumber(), Graphics.FONT_XTINY, "START: ja   BACK: nei", senter);
+        } else if (Drag.pause) {
+            // Pausen: draget som er over, og hvordan det neste starter.
+            dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(midt, (h * 0.58).toNumber(), Graphics.FONT_MEDIUM,
+                "Drag " + (Drag.nr() - 1) + ": " + Lop.tidTekst(Drag.sisteTid()), senter);
+            var ser = Modell.kvalitet >= Position.QUALITY_USABLE;
+            dc.setColor(ser ? okFarge : varsel, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(midt, (h * 0.68).toNumber(), Graphics.FONT_XTINY,
+                ser ? "Pause · løp for drag " + Drag.nr() : "Svak GPS · LAP: start", senter);
         } else if (post != null) {
             var maal = "m".equals(post[Lop.ART] as Lang.String);
             var tekst = maal ? "Til mål" : "Til " + (Lop.neste + 1).toString() + "  (" + (post[Lop.KODE] as Lang.String) + ")";
@@ -240,6 +253,10 @@ class LopView extends WatchUi.View {
                 dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
                 dc.drawText(midt, (h * 0.68).toNumber(), Graphics.FONT_XTINY,
                     maal ? "Til mål" : "Nærmest " + (post[Lop.KODE] as Lang.String), senter);
+            } else if (Drag.aktiv()) {
+                dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
+                dc.drawText(midt, (h * 0.68).toNumber(), Graphics.FONT_XTINY,
+                    "Drag " + Drag.nr() + " av " + Drag.antall(), senter);
             }
         }
 
@@ -303,7 +320,7 @@ class LopView extends WatchUi.View {
         dc.drawText(midt, (h * 0.62).toNumber(), Graphics.FONT_SMALL, linje, senter);
         dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
         dc.drawText(midt, (h * 0.78).toNumber(), Graphics.FONT_XTINY, "START: strekktider", senter);
-        dc.drawText(midt, (h * 0.86).toNumber(), Graphics.FONT_XTINY, "BACK: lagre aktiviteten", senter);
+        dc.drawText(midt, (h * 0.86).toNumber(), Graphics.FONT_XTINY, "BACK: lagre", senter);
     }
 
     // Telefonen, klokkeslettet og en farget GPS-prikk øverst. Telefonen er
@@ -394,6 +411,8 @@ class LopDelegate extends SideDelegate {
         if (Lop.erKlar()) {
             if (Lop.start <= 0) {
                 Lop.startManuell();
+            } else if (Drag.pause) {
+                Drag.startNaa();
             } else {
                 Lop.stemple(true);
             }
@@ -807,6 +826,12 @@ function lagStrekktider() as WatchUi.Menu2 {
         meny.addItem(new WatchUi.MenuItem("Strekktider",
             Lop.strekkFersk ? "Klokkas stemplinger" : "Henter...", :info, {}));
     }
+    // Dragene i en intervalløype, uten pausene. Strekktidene under er det også.
+    var dt = f["dt"];
+    for (var di = 0; dt instanceof Lang.Array && di < dt.size(); di++) {
+        var dtid = dt[di] as Lang.Number;
+        meny.addItem(new WatchUi.MenuItem("Drag " + (di + 1) + "   " + (dtid < 0 ? "mangler" : Lop.tidTekst(dtid)), null, :drag, {}));
+    }
     var fra = 0;
     var harFra = true;
     var antall = p.size() < tider.size() ? p.size() : tider.size();
@@ -919,6 +944,9 @@ function visLopMeny() as Void {
         var post = Lop.nestePost();
         if (post != null) {
             var kode = post[Lop.KODE] as Lang.String;
+            if (Drag.pause) {
+                meny.addItem(new WatchUi.MenuItem("Start drag " + Drag.nr(), "Tida går fra nå", :drag, {}));
+            }
             // Avbryt rekkefølgen: klokka stempler den posten du er ved. I en
             // poengløype er postene alltid frie.
             if (!Lop.erPoeng()) {
@@ -1071,7 +1099,10 @@ class LopMenyDelegate extends WatchUi.Menu2InputDelegate {
             return;
         }
         WatchUi.popView(WatchUi.SLIDE_DOWN);
-        if (id == :fri) {
+        if (id == :drag) {
+            Drag.startNaa();
+            synk.kjorNaa();
+        } else if (id == :fri) {
             Lop.settFri(!Lop.fri);
             Modell.visBeskjed(Lop.fri ? "Fri rekkefølge" : "Følger løypa");
         } else if (id == :stemple) {

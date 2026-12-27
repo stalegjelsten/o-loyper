@@ -1293,6 +1293,57 @@ describe('Utskriftsmodus', () => {
       expect(motor.lagPdf.mock.calls[0]![0].map((s: { variant?: string }) => s.variant)).toEqual(['ACE', 'ACF', 'BCE', 'BCF'])
     })
 
+    it('viser veien til løperlista der PDF-en til løperne kommer, og øverst i gruppa', async () => {
+      const onLøperliste = vi.fn()
+      vis({ event: gafletEvent(), onLøperliste })
+      const knapper = screen.getAllByRole('button', { name: 'Legg inn løpere …' })
+      expect(knapper).toHaveLength(2)
+      const rutenett = screen.getByRole('list', { name: 'Variantene av Lang' })
+      expect(knapper[0]!.compareDocumentPosition(rutenett) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      for (const k of knapper) await userEvent.click(k)
+      expect(onLøperliste.mock.calls).toEqual([['1'], ['1']])
+      // Rutene er så brede som koden trenger.
+      expect(rutenett.style.getPropertyValue('--kodelengde')).toBe('3')
+    })
+
+    it('lager ett kart til hver løper i løperlista, i den rekkefølgen de står', async () => {
+      const onLøperliste = vi.fn()
+      const kari = { id: 'a', navn: 'Kari', startnr: '1', gafling: 'BDE' }
+      const { motor } = vis({
+        event: gafletEvent(),
+        onLøperliste,
+        løperlister: {
+          '1': [kari, { id: 'b', navn: 'Ola', gafling: 'ACE' }, { id: 'c', navn: 'Per', gafling: 'BDE' }, { id: 'd', navn: 'Siv' }],
+        },
+      })
+      await userEvent.click(screen.getByRole('button', { name: '4 løpere …' }))
+      expect(onLøperliste).toHaveBeenCalledWith('1')
+      expect(screen.getByText(/Navnet står ikke på arket ennå/)).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Lag PDF til løperne (3)' }))
+      await waitFor(() => expect(motor.lagPdf).toHaveBeenCalledTimes(1))
+      const sider = motor.lagPdf.mock.calls[0]![0] as { variant?: string; løper?: { navn: string } }[]
+      expect(sider.map((s) => [s.variant, s.løper?.navn])).toEqual([['BDE', 'Kari'], ['ACE', 'Ola'], ['BDE', 'Per']])
+    })
+
+    it('viser og skriver ut variantene uten navnet på noen løper', async () => {
+      const alle = ['ACE', 'ACF', 'ADE', 'ADF', 'BCE', 'BCF', 'BDE', 'BDF']
+      const { motor } = vis({
+        event: gafletEvent(),
+        variant: 'BDE',
+        onLøperliste: vi.fn(),
+        løperlister: { '1': alle.map((gafling) => ({ id: gafling, navn: `Løper ${gafling}`, gafling })) },
+      })
+      await waitFor(() => expect(motor.forhåndsvis).toHaveBeenCalled())
+      const [vist] = motor.forhåndsvis.mock.calls.at(-1)!
+      expect(vist.variant).toBe('BDE')
+      expect(vist.løper).toBeUndefined()
+      await userEvent.click(screen.getByRole('button', { name: 'Lag PDF (8)' }))
+      await waitFor(() => expect(motor.lagPdf).toHaveBeenCalledTimes(1))
+      const sider = motor.lagPdf.mock.calls[0]![0] as { variant?: string; løper?: unknown }[]
+      expect(sider.map((s) => s.variant)).toEqual(alle)
+      expect(sider.every((s) => s.løper === undefined)).toBe(true)
+    })
+
     it('velger ingen, noen få for hånd, og et jevnt utvalg', async () => {
       vis({ event: gafletEvent() })
       await userEvent.click(screen.getByRole('button', { name: 'Ingen varianter' }))

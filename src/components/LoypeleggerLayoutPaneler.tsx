@@ -993,6 +993,8 @@ export function Layoutpanel({
   onUtseende,
   onPaatrykk,
   onKartopplysninger,
+  onLøperblokk,
+  venterPåLøperblokk = false,
   onVariantblokk,
   venterPåVariantblokk = false,
   medUtskrift = false,
@@ -1020,6 +1022,9 @@ export function Layoutpanel({
    */
   onVariantblokk?: () => void
   venterPåVariantblokk?: boolean
+  /** Setter ut nummeret og navnet på løperen, til kartene som lages av løperlista. */
+  onLøperblokk?: () => void
+  venterPåLøperblokk?: boolean
   /**
    * Utskriftsvalgene står i samme spalte: løype, ark, målestokk og plassering
    * står da over, og her står bare det som ligger på arket.
@@ -1126,10 +1131,21 @@ export function Layoutpanel({
             Variantkode på arket …
           </button>
         )}
+        {onLøperblokk && (
+          <button
+            onClick={onLøperblokk}
+            aria-pressed={venterPåLøperblokk}
+            title="Setter ut en tekst med startnummeret og navnet på løperen der du trykker i kartet. Den fylles ut på kartene du lager til løperne i løperlista."
+          >
+            Løper på arket …
+          </button>
+        )}
       </div>
       {onVariantblokk && (
         <p className="hjelp">
-          {venterPåVariantblokk
+          {venterPåLøperblokk
+            ? 'Trykk i kartet der startnummeret og navnet skal stå. De fylles ut på kartene fra «Lag PDF til løperne», og er tomme ellers.'
+            : venterPåVariantblokk
             ? 'Trykk i kartet der variantkoden skal stå. Den blir en vanlig tekst du kan flytte og gi annen skrift.'
             : 'Løypa er gaflet. Variantkoden står ikke i postbeskrivelsen: sett den ut som en egen tekst der du vil ha den, eller skriv $(Variation) i en tekst.'}
         </p>

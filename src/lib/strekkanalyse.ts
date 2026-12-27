@@ -6,7 +6,7 @@
  *
  * Ren, uten React: serveren bruker den (`lopsside.ts`).
  */
-import { tiderIRekkefølge, type Sammenlignet } from './klokkelop.ts'
+import { type Løpsløype, type Sammenlignet, strekknøkler, tiderIRekkefølge } from './klokkelop.ts'
 
 /** Én løper i analysen, i samme rekkefølge som strekktabellen. */
 export interface Strekkrad {
@@ -30,14 +30,55 @@ export interface Strekkrad {
   bakIdeal: (number | null)[]
   /** Sekunder per kilometer (rette strekk) for de fullførte. */
   perKm: number | null
+  /** Beste tid på hvert av strekkene løperen løp, og de lagt sammen. */
+  beste: (number | null)[]
+  ideal: (number | null)[]
 }
 
 export interface Strekkanalyse {
   rader: Strekkrad[]
-  /** Beste strekktid på hvert strekk (uten strekk løpt med hjelp). */
+  /**
+   * Beste strekktid på hvert strekk (uten strekk løpt med hjelp). I en gaflet
+   * løype `null` der gaflingene har ulike strekk (`Strekkolonne.felles`).
+   */
   beste: (number | null)[]
-  /** Idealløperen: beste strekk lagt sammen, ved hver post. */
+  /** Idealløperen: beste strekk lagt sammen, ved hver post. Tom i en gaflet løype. */
   ideal: (number | null)[]
+}
+
+/** En kolonne i strekktabellen til en gaflet løype. */
+export interface Strekkolonne {
+  /** Alle gaflingene har den samme posten her. */
+  sammePost: boolean
+  /** Alle har det samme strekket hit. */
+  felles: boolean
+}
+
+/**
+ * Kolonnen en post står i: plassen i løypa, og målet sist, også når en gafling
+ * har færre poster enn de andre.
+ */
+export function kolonneFor(antallEgne: number, kolonner: number, i: number): number {
+  return i === antallEgne - 1 ? kolonner - 1 : i
+}
+
+/** Kolonnene i tabellen, når løypa har én eller flere gaflinger. */
+export function strekkolonner(varianter: readonly Løpsløype[]): Strekkolonne[] {
+  const poster = varianter.map((l) => {
+    const start = l.poster.find((p) => p[3] === 's')
+    const etter = l.poster.filter((p) => p[3] !== 's')
+    return etter.map((p, i) => {
+      const fra = i === 0 ? start : etter[i - 1]
+      return { her: `${p[1]},${p[2]}`, fra: fra ? `${fra[1]},${fra[2]}` : '' }
+    })
+  })
+  const antall = Math.max(0, ...poster.map((p) => p.length))
+  return Array.from({ length: antall }, (_, k) => {
+    const her = poster.map((p) => p.find((_x, i) => kolonneFor(p.length, antall, i) === k))
+    const lik = (f: (x: { her: string; fra: string }) => string) =>
+      her.every((x) => x !== undefined) && new Set(her.map((x) => f(x!))).size === 1
+    return { sammePost: lik((x) => x.her), felles: lik((x) => `${x.fra}>${x.her}`) }
+  })
 }
 
 /** Et strekk regnes som et bom når det tapte så mye, både i tid og andel. */
@@ -51,51 +92,86 @@ const midtverdi = (tall: number[]): number | null => {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2
 }
 
-export function strekkanalyse(tabell: Sammenlignet[], lengde = 0): Strekkanalyse {
+/**
+ * `varianter` er gaflingene når løypa er gaflet: hvert strekk holdes da opp mot
+ * dem som løp det samme strekket, og idealtiden er løperens egen vei gjennom
+ * løypa. Plassen underveis står bare ved postene alle gaflingene har.
+ */
+export function strekkanalyse(
+  tabell: Sammenlignet[],
+  lengde = 0,
+  varianter: readonly Løpsløype[] = [],
+): Strekkanalyse {
+  const gaflet = varianter.length > 1
   const antall = Math.max(0, ...tabell.map((s) => s.strekk.length))
-  const beste: (number | null)[] = []
-  for (let i = 0; i < antall; i++) {
-    const tider = tabell
-      .map((s) => s.strekk[i])
-      .filter((st) => st && st.tid !== null && st.tid > 0 && !st.hjelp)
-      .map((st) => st.tid as number)
-    beste.push(tider.length > 0 ? Math.min(...tider) : null)
+  const nøkler = strekknøkler(tabell.map((s) => s.resultat), varianter)
+  const per = new Map<string, number>()
+  tabell.forEach((s, n) =>
+    s.strekk.forEach((st, i) => {
+      if (st.tid === null || st.tid <= 0 || st.hjelp) return
+      const k = nøkler[n][i]
+      per.set(k, Math.min(per.get(k) ?? Infinity, st.tid))
+    }),
+  )
+  const summer = (beste: (number | null)[]) => {
+    let sum: number | null = 0
+    return beste.map((b) => (sum = sum !== null && b !== null ? sum + b : null))
   }
-  const ideal: (number | null)[] = []
-  let sum: number | null = 0
-  for (const b of beste) {
-    sum = sum !== null && b !== null ? sum + b : null
-    ideal.push(sum)
-  }
+  const kolonner = gaflet ? strekkolonner(varianter) : []
+  const beste = gaflet
+    ? kolonner.map((k, i) => {
+        if (!k.felles) return null
+        const n = tabell.findIndex((_, m) => nøkler[m].length === kolonner.length)
+        return n < 0 ? null : (per.get(nøkler[n][i]) ?? null)
+      })
+    : Array.from({ length: antall }, (_, i) => per.get(String(i)) ?? null)
+  const ideal = gaflet ? [] : summer(beste)
+  const lengder = new Map(varianter.map((l) => [l.id, l.lengde]))
 
-  const rader = tabell.map((s): Strekkrad => {
+  const rader = tabell.map((s, n): Strekkrad => {
+    const egne = nøkler[n].map((k) => per.get(k) ?? null)
+    const egenIdeal = summer(egne)
     const forhold = s.strekk
-      .map((st, i) => (st.tid !== null && !st.hjelp && beste[i] ? st.tid / (beste[i] as number) : null))
+      .map((st, i) => (st.tid !== null && !st.hjelp && egne[i] ? st.tid / (egne[i] as number) : null))
       .filter((f): f is number => f !== null)
     // Med færre enn tre strekk sier midtverdien lite om løperens vanlige fart.
     const normal = forhold.length >= 3 ? midtverdi(forhold) : null
     const bom = s.strekk.map((st, i) => {
-      if (normal === null || st.tid === null || st.hjelp || !beste[i]) return null
-      const ventet = (beste[i] as number) * normal
+      if (normal === null || st.tid === null || st.hjelp || !egne[i]) return null
+      const ventet = (egne[i] as number) * normal
       const tap = st.tid - ventet
       return tap >= BOM_MINST_S && tap >= ventet * BOM_MINST_ANDEL ? Math.round(tap) : null
     })
+    const egenLengde = lengder.get(s.resultat.løype) ?? lengde
     return {
       s,
       bom,
       bomSum: bom.reduce<number>((a, b) => a + (b ?? 0), 0),
       normal,
       plassUnderveis: [],
-      bakIdeal: tiderIRekkefølge(s.resultat).map((t, i) => (t !== null && ideal[i] != null ? t - (ideal[i] as number) : null)),
-      perKm: s.tid !== null && lengde > 0 ? s.tid / (lengde / 1000) : null,
+      bakIdeal: tiderIRekkefølge(s.resultat).map((t, i) =>
+        t !== null && egenIdeal[i] != null ? t - (egenIdeal[i] as number) : null,
+      ),
+      perKm: s.tid !== null && egenLengde > 0 ? s.tid / (egenLengde / 1000) : null,
+      beste: egne,
+      ideal: egenIdeal,
     }
   })
   const vedPost = rader.map((r) => tiderIRekkefølge(r.s.resultat))
-  for (let i = 0; i < antall; i++) {
-    const tider = vedPost.map((t) => t[i] ?? null)
+  const bredde = gaflet ? kolonner.length : antall
+  for (let k = 0; k < bredde; k++) {
+    if (gaflet && !kolonner[k].sammePost) {
+      rader.forEach((r, n) => vedPost[n].forEach((_, i) => {
+        if (kolonneFor(vedPost[n].length, bredde, i) === k) r.plassUnderveis[i] = null
+      }))
+      continue
+    }
+    const plassen = vedPost.map((t) => (gaflet ? t.findIndex((_, i) => kolonneFor(t.length, bredde, i) === k) : k))
+    const tider = vedPost.map((t, n) => t[plassen[n]] ?? null)
     rader.forEach((r, n) => {
       const t = tider[n]
-      r.plassUnderveis[i] = t === null ? null : 1 + tider.filter((u) => u !== null && u < t).length
+      if (gaflet && plassen[n] < 0) return
+      r.plassUnderveis[plassen[n]] = t === null ? null : 1 + tider.filter((u) => u !== null && u < t).length
     })
   }
   return { rader, beste, ideal }

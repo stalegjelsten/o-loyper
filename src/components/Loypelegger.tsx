@@ -23,7 +23,7 @@ ZoomIn,
 ZoomOut,
 type LucideIcon
 } from 'lucide-react'
-import type { Map as MapLibreMap } from 'maplibre-gl'
+import type { LngLat, Map as MapLibreMap } from 'maplibre-gl'
 import { memo,Suspense,useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type ReactNode } from 'react'
 import { beskrivelsesark } from '../lib/beskrivelsesark'
 import { buerForNyeGjennomganger } from '../lib/buerundt'
@@ -48,7 +48,7 @@ variantLøype,
 type Innsettingspunkt
 } from '../lib/gafling'
 import { oversiktsstrekk } from '../lib/gaflingsoversikt'
-import { mmToSynth,synthToMm } from '../lib/geo'
+import { mmToSynth,synthToMm,type MapCrs } from '../lib/geo'
 import { merkebreddeMm } from '../lib/godkjenningsmerke'
 import {
 enhetsring,
@@ -65,7 +65,7 @@ import { finnDetaljen } from '../lib/postdetalj'
 import type { Kartinfo } from '../lib/kartinfo'
 import { bakgrunnFra,type Mørkekart } from '../lib/kartmorke'
 import type { Kartnorm,Paatrykk,PaatrykkModus,Symbolstørrelser } from '../lib/kartnorm'
-import { filnorm,forLøype,kartMm,målestokkTekst,normmål } from '../lib/kartnorm'
+import { filnorm,forLøype,kartMm,målestokkTekst,normForMålestokk,normmål } from '../lib/kartnorm'
 import { tilKartobjekter,type Arkramme } from '../lib/kartoppsett'
 import { langsLinja, symbolgeometri } from '../lib/kartsymboler'
 import { SPERREBELTER_MM, STANDARD_SPERREBELTE_MM, sperrebelte } from '../lib/sperring'
@@ -102,6 +102,7 @@ import {
 boks,
 delBredder,
 delPunkter,
+eksempelløper,
 ellipsePunkter,
 erstattTekstmakroer,
 fjernPunkt,
@@ -121,9 +122,17 @@ rektangel,
 settInnPunkt,
 snappBoks,
 type Boks,
-type Hjelpelinje
+type Hjelpelinje,
+LØPERTEKST,
 } from '../lib/layoutverktoy'
-import { legNøkkel,legOppslag,projiser } from '../lib/legs'
+import type { Listeløper, Løperlister } from '../lib/loperliste'
+import { banelengde,legNøkkel,legOppslag,projiser,utsnitt } from '../lib/legs'
+import { erHeltMerket,strekkmål,veioppslag } from '../lib/strekkmal'
+import { grovere } from '../lib/veivalg'
+import { lengdeForNyLøype,LOVLIGFARGE,medPlassTilKnott,useVisLovlig,useVisVeivalg,VEIVALGFARGE } from '../lib/veivalgsvisning'
+import { strekkende } from './LengdeOgStigning'
+import { useVeivalg,type Veivalgskart } from './veivalgHook'
+import { Veivalgslinje,type Veilengder } from './Veivalgslinje'
 import { type Logo } from '../lib/logobank'
 import {
 delvisning,
@@ -192,7 +201,10 @@ ubruktePoster,
 vekslRingklipp,
 vekslStrekklipp,
 type Løypeutkast,
-type Områdeart
+type Områdeart,
+settBesteVei,
+settLovligeVeier,
+fjernLovligVei
 } from '../lib/loypelegging'
 import { nivåFra } from '../lib/loypeniva'
 import {
@@ -288,6 +300,7 @@ const EkteStorrelseDialog = lazyNamed(() => import('./EkteStorrelseDialog'), 'Ek
 const BeskrivelsesPdfDialog = lazyNamed(() => import('./LoypeleggerDialoger'), 'BeskrivelsesPdfDialog')
 const OmnummererDialog = lazyNamed(() => import('./LoypeleggerDialoger'), 'OmnummererDialog')
 const StafettDialog = lazyNamed(() => import('./LoypeleggerDialoger'), 'StafettDialog')
+const LøperlisteDialog = lazyNamed(() => import('./LoperlisteDialog'), 'LøperlisteDialog')
 const IntervallDialog = lazyNamed(() => import('./IntervallDialog'), 'IntervallDialog')
 const TsjekkiskDialog = lazyNamed(() => import('./TsjekkiskDialog'), 'TsjekkiskDialog')
 const KlasserDialog = lazyNamed(() => import('./LoypeleggerDialoger'), 'KlasserDialog')
@@ -369,6 +382,9 @@ export interface LoypeleggerProps {
   /** Utgavene og utskriftsinnstillingene (`StoredEvent.utskriftsutgaver`). */
   utskriftsutgaver?: Utskriftsutgaver
   onUtskriftsutgaver?: (utgaver: Utskriftsutgaver) => void
+  /** Løperne i hver gaflet løype og gaflingen de har (`StoredEvent.løperlister`). */
+  løperlister?: Løperlister
+  onLøpere?: (løypeId: string, løpere: Listeløper[]) => void
   /**
    * Om treningskart er slått på for arrangementet (`lib/treningskart.ts`).
    * Uten `onTreningskart` står korridor og valgene i utskriften alltid framme.
@@ -392,6 +408,8 @@ export interface LoypeleggerProps {
   raster?: Rasterplassering
   /** Georefereringen, til world-fila når utskriften lagres som bilde. */
   georef?: Georef | null
+  /** Kartet slik veivalgene og stigningen regnes av det (`useVeivalg`). */
+  veivalgskart?: Veivalgskart
   /**
    * Utsnittet kartet er beskåret til, eller `null` for hele kartet. Det hører
    * til arrangementet, ikke til utkastet: det gjelder i hovedkartet også, og
@@ -513,6 +531,8 @@ const SAMMENNØKKEL = 'loypelegging.layout.forhandsvisning.sammen'
 const ANDELNØKKEL = 'loypelegging.layout.kartandel'
 const MINSTE_ANDEL = 0.2
 const STØRSTE_ANDEL = 0.8
+/** Forhåndsvisningen får det meste til vanlig: det er arket man kommer til Utskrift for. */
+const VANLIG_ANDEL = 0.4
 
 /** Bredde på sidespalta i piksler på bred skjerm. Huskes på enheten. */
 const PANELBREDDE_NØKKEL = 'loypelegging.panelbredde'
@@ -541,6 +561,17 @@ interface Fortsetter {
 }
 
 const INGEN_OBJEKTER: Kartobjekt[] = []
+/** Hvor mange kartmillimeter én skjermpiksel er nå. */
+function pikselMm(kart: MapLibreMap, crs: MapCrs): number {
+  const [a, b] = [0, 10].map((x) => kart.project(mmToSynth(x, 0, crs)))
+  return 10 / Math.max(1e-6, Math.hypot(b!.x - a!.x, b!.y - a!.y))
+}
+
+const UTEN_VEIVALGSKART: Veivalgskart = {
+  merke: '',
+  hvorforIkke: 'Kartet er ikke klart til å finne lovlige veier.',
+  projeksjon: null,
+}
 
 export const Loypelegger = memo(function Loypelegger({
   modus = 'løyper',
@@ -556,6 +587,8 @@ export const Loypelegger = memo(function Loypelegger({
   utskriftsprofiler,
   utskriftsutgaver,
   onUtskriftsutgaver,
+  løperlister,
+  onLøpere,
   treningskart = false,
   onTreningskart,
   skjulTreningskart = false,
@@ -580,6 +613,7 @@ export const Loypelegger = memo(function Loypelegger({
   hentKart,
   raster,
   georef,
+  veivalgskart = UTEN_VEIVALGSKART,
   kropp,
   onForkastet,
   startløype,
@@ -675,6 +709,16 @@ export const Loypelegger = memo(function Loypelegger({
   const [aktivDel, setAktivDel] = useState<number | null>(null)
   /** Kartutdeling: før start (`map-issue`) eller midt på et strekk (`map-issue-middle`). */
   const [kartutdelingForm, setKartutdelingForm] = useState<'før-start' | 'på-strekk'>('før-start')
+  /** Strekket verktøyet «Veivalg» tegner på, og hvilken av de to veiene. */
+  const [veistrekk, setVeistrekk] = useState<{ fraId: string; tilId: string } | null>(null)
+  const [veislagRå, setVeislag] = useState<'beste' | 'lovlig'>('beste')
+  const veidragRef = useRef<(u: Løypeutkast, id: string, p: Punkt) => Løypeutkast>((u) => u)
+  const [visVeivalg, setVisVeivalg] = useVisVeivalg()
+  const [visLovlig, setVisLovlig] = useVisLovlig()
+  /** Strekket som skal stå valgt når verktøyet «Veivalg» åpnes fra lista over strekkene. */
+  const ventendeVeistrekk = useRef<{ fraId: string; tilId: string } | null>(null)
+  /** Stykket i den valgte veien det dras i. */
+  const veigrep = useRef<number | null>(null)
   const [valgtId, setValgtId] = useState<string | null>(null)
   /**
    * Innsettingspunktet brukeren har pekt ut i en gaflet løype (en plass i
@@ -741,7 +785,7 @@ export const Loypelegger = memo(function Loypelegger({
   /** Hvor mye av bredden (utenom sidespalta) kartet får når forhåndsvisningen står ved siden av. */
   const [kartandel, setKartandel] = useState(() => {
     const v = Number(lesStreng(ANDELNØKKEL))
-    return Number.isFinite(v) && v >= MINSTE_ANDEL && v <= STØRSTE_ANDEL ? v : 0.5
+    return Number.isFinite(v) && v >= MINSTE_ANDEL && v <= STØRSTE_ANDEL ? v : VANLIG_ANDEL
   })
   const [utskriftspanel, setUtskriftspanel] = useState<HTMLDivElement | null>(null)
   /** Øverst i sidespalta: løype, ark, målestokk og plassering, før det som står på arket. */
@@ -894,6 +938,8 @@ export const Loypelegger = memo(function Loypelegger({
   const [beskrivelserÅpen, setBeskrivelserÅpen] = useState(false)
   /** Om dialogen for stafettoppsett og gaflingsvarianter er åpen. */
   const [stafettÅpen, setStafettÅpen] = useState(false)
+  /** Løypa løperlista er åpen for. */
+  const [løperlisteFor, setLøperlisteFor] = useState<string | null>(null)
   const [tsjekkiskÅpen, setTsjekkiskÅpen] = useState(false)
   const [intervallerÅpen, setIntervallerÅpen] = useState(false)
   const [klasserÅpen, setKlasserÅpen] = useState(false)
@@ -1286,6 +1332,12 @@ export const Loypelegger = memo(function Loypelegger({
     if (!tillatteVerktøy.has(verktøy)) setVerktøy('velg')
   }, [tillatteVerktøy, verktøy])
 
+  // Et veivalg som tegnes, hører til strekket og verktøyet det ble begynt med.
+  useEffect(() => {
+    setVeistrekk(ventendeVeistrekk.current)
+    ventendeVeistrekk.current = null
+  }, [verktøy, løypeId])
+
   // Forslagene til klipp hører til løypa og saksa de ble laget med.
   useEffect(() => setKlippforslag(null), [verktøy, løypeId, setKlippforslag])
 
@@ -1334,6 +1386,24 @@ export const Loypelegger = memo(function Loypelegger({
     },
     [onUtkast, aktivtPaatrykk],
   )
+  /** Som `gjør`, men i steget som alt står: det som regnes i bakgrunnen, er ikke et eget steg å angre. */
+  const byttUt = useCallback(
+    (endring: (u: Løypeutkast) => Løypeutkast) => {
+      const forrige = sisteUtkast.current
+      const neste = forrige && endring(forrige)
+      if (!neste || neste === forrige) return
+      sisteUtkast.current = neste
+      setHistorie((h) => ({ steg: h.steg.map((u, i) => (i === h.i ? neste : u)), i: h.i }))
+      onUtkast(neste)
+    },
+    [onUtkast],
+  )
+  const gjørMed = useCallback(
+    (endring: (u: Løypeutkast) => Løypeutkast) => {
+      if (sisteUtkast.current) gjør(endring(sisteUtkast.current))
+    },
+    [gjør],
+  )
   const gå = (steg: -1 | 1) => {
     const i = historie.i + steg
     const mål = historie.steg[i]
@@ -1361,6 +1431,17 @@ export const Loypelegger = memo(function Loypelegger({
   )
   const endret = useMemo(() => erEndret(basis, event), [basis, event])
   useUlagretPrikk(kort, endret)
+  /** Korteste lovlige vei og stigningen, regnet av kartet i en egen arbeider. */
+  const veimotor = useVeivalg({
+    event,
+    løype: løypeRå,
+    kart: veivalgskart,
+    hentKart,
+    auto: endret,
+    foreslå: verktøy === 'veivalg',
+    byttUt,
+    gjør: gjørMed,
+  })
   /** Tilbake til versjonen som er i bruk, etter en bekreftelse. */
   const forkastUtkast = () => {
     if (!window.confirm('Forkaste alt du har endret i løypene siden siste versjon? Det kan ikke angres.')) return
@@ -1370,7 +1451,9 @@ export const Loypelegger = memo(function Loypelegger({
   /** Det kartet viser: utkastet, med draget som pågår lagt oppå. */
   const vist = useMemo(
     () =>
-      drag
+      drag?.id.startsWith('v|')
+        ? veidragRef.current(visUtkast, drag.id, drag).event
+        : drag
         ? medDrag(visUtkast, drag.id, drag, valgtId, valgtObjektId, drag.shift, beskrivelsesKolonner, flervalg, (ev, a, b) => vistBaneRef.current(ev, a, b))
             .event
         : visUtkast.event,
@@ -1582,13 +1665,232 @@ export const Loypelegger = memo(function Loypelegger({
   vistBaneRef.current = vistBane
   const finnStrekk = (p: Punkt) =>
     løype ? nærmesteStrekk(event, løype, p, { par: vistePar, bane: (fra, til) => vistBane(event, fra, til) }) : null
+  // --- Veivalg (lib/veivalg.ts) ---
+  const veier = useMemo(() => (løype ? veioppslag(vist, løype.id) : null), [vist, løype])
+  /** Den lovlige veien kan bare tegnes for hånd når lengden måles langs den. */
+  const veislag = løype?.lengdemåling === 'lovlig' ? veislagRå : 'beste'
+  const valgtVei =
+    verktøy === 'veivalg' && veistrekk && vistePar.some(([a, b]) => a === veistrekk.fraId && b === veistrekk.tilId)
+      ? veistrekk
+      : null
+  /** Knekkpunktene i en vei, eller `null` når den ikke finnes ennå. */
+  const veipunkter = (slag: 'beste' | 'lovlig', fraId: string, tilId: string): Punkt[] | null => {
+    if (slag === 'beste') return veier?.beste(fraId, tilId) ?? null
+    // Et drag i den lovlige veien står i utkastet som vises.
+    const vei = (drag?.id.startsWith('v|') && veier?.lovlig(fraId, tilId)) || veimotor.lovlig(fraId, tilId)
+    return vei && !vei.ingen ? vei.punkter : null
+  }
+  /** Setter veien på strekket som er valgt. En lovlig vei som settes her, er tegnet for hånd. */
+  const medVei = (u: Løypeutkast, strekk: { fraId: string; tilId: string }, punkter: Punkt[] | null): Løypeutkast => {
+    const { fraId, tilId } = strekk
+    if (veislag === 'beste') return settBesteVei(u, fraId, tilId, punkter)
+    if (!løype) return u
+    if (!punkter) return fjernLovligVei(u, løype.id, fraId, tilId)
+    const s = veimotor.strekk.find((q) => q.fra.id === fraId && q.til.id === tilId)
+    return s ? settLovligeVeier(u, løype.id, [{ fraId, tilId, vei: { punkter, egen: true }, grunnlag: s.grunnlag }]) : u
+  }
+  /**
+   * Veien før draget: et nytt punkt settes inn i den, ikke i den som vises. Veien
+   * appen fant, runder hjørnene med mange små punkter; den som skal dras i, har
+   * bare dem som betyr noe.
+   */
+  const veiFørDraget = useMemo(() => {
+    const [fraId, tilId] = [valgtVei?.fraId, valgtVei?.tilId]
+    if (!fraId || !tilId) return null
+    if (veislag === 'beste') return veioppslag(event, løypeId ?? undefined).beste(fraId, tilId) ?? null
+    const vei = veimotor.lovlig(fraId, tilId)
+    const ender = [fraId, tilId].map((id) => event.controls.find((c) => c.id === id))
+    if (!vei || vei.ingen || !ender[0] || !ender[1]) return null
+    return vei.egen ? vei.punkter : grovere([ender[0], ...vei.punkter, ender[1]], 0.2).slice(1, -1)
+  }, [event, løypeId, veislag, veimotor, valgtVei?.fraId, valgtVei?.tilId])
+  /** Kartmillimeter per skjermpiksel, mens en vei rettes: så langt fra hverandre må knottene stå. */
+  const [veipiksel, setVeipiksel] = useState(0)
+  const retterVei = verktøy === 'veivalg'
+  useEffect(() => {
+    if (!kartet || !retterVei) return
+    const mål = () => setVeipiksel(pikselMm(kartet, mapData.crs))
+    mål()
+    kartet.on('zoomend', mål)
+    return () => {
+      kartet.off('zoomend', mål)
+    }
+  }, [kartet, retterVei, mapData])
+  veidragRef.current = (u, id, p) => {
+    const [, hva, nr] = id.split('|')
+    if (!valgtVei || !veiFørDraget) return u
+    const punkter = [...veiFørDraget]
+    // «ny» er en knott mellom to punkter, og «grep» et drag i selve streken.
+    if (hva === 'ny' || hva === 'grep') punkter.splice(Number(nr), 0, p)
+    else punkter[Number(hva)] = p
+    return medVei(u, valgtVei, punkter.map(({ x, y }) => ({ x, y })))
+  }
+  /** Strekkene løperne velger vei på selv, i den rekkefølgen de løpes. */
+  const veistrekkene = useMemo(
+    () =>
+      verktøy === 'veivalg'
+        ? vistePar.filter(([a, b]) => {
+            const til = perId.get(b)
+            return til && perId.has(a) && !erHeltMerket(lagredeStrekk.get(legNøkkel(a, b)), til)
+          })
+        : [],
+    [verktøy, vistePar, perId, lagredeStrekk],
+  )
+  /** Velger et strekk. Har det ingen vei, begynner tegningen i posten med en gang. */
+  const velgVeistrekk = (par: readonly [string, string] | null | undefined, tegn = false) => {
+    setPeker(null)
+    setVeistrekk(par ? { fraId: par[0], tilId: par[1] } : null)
+    const fra = par && perId.get(par[0])
+    const har = par && veipunkter(veislag, par[0], par[1])
+    setTegner(fra && (tegn || (!har && veislag === 'beste')) ? [{ x: fra.x, y: fra.y }] : [])
+  }
+  const blaIVeistrekk = (steg: 1 | -1) => {
+    if (veistrekkene.length === 0) return
+    const i = valgtVei ? veistrekkene.findIndex(([a, b]) => a === valgtVei.fraId && b === valgtVei.tilId) : -1
+    const neste = i < 0 ? (steg > 0 ? 0 : veistrekkene.length - 1) : (i + steg + veistrekkene.length) % veistrekkene.length
+    velgVeistrekk(veistrekkene[neste])
+    visVeistrekk(veistrekkene[neste]!)
+  }
+  /** Flytter kartet når strekket ikke er framme, uten å zoome inn. */
+  const visVeistrekk = ([a, b]: readonly [string, string]) => {
+    const ender = [perId.get(a), perId.get(b)]
+    if (!kartet || !ender[0] || !ender[1]) return
+    const flate = kartet.getContainer().getBoundingClientRect()
+    const punkter = ender.map((c) => mmToSynth(c!.x, c!.y, mapData.crs) as [number, number])
+    const luft = luftRundt(kartet.getContainer(), 48)
+    const framme = punkter.every((q) => {
+      const p = kartet.project(q)
+      return p.x > luft.left && p.y > luft.top && p.x < flate.width - luft.right && p.y < flate.height - luft.bottom
+    })
+    if (framme) return
+    const [lng, lat] = [punkter.map((q) => q[0]), punkter.map((q) => q[1])]
+    kartet.fitBounds([Math.min(...lng), Math.min(...lat), Math.max(...lng), Math.max(...lat)], {
+      padding: luft,
+      maxZoom: kartet.getZoom(),
+      duration: 200,
+      bearing: kartet.getBearing(),
+    })
+  }
+  /** Stykket av den valgte veien som ligger under pekeren, eller `null`. */
+  const påVeien = (p: Punkt, piksel: number): number | null => {
+    const [fra, til] = [valgtVei && perId.get(valgtVei.fraId), valgtVei && perId.get(valgtVei.tilId)]
+    if (!fra || !til || !veiFørDraget || tegner.length > 0) return null
+    const { avstand, ledd } = projiser([fra, ...veiFørDraget, til], p)
+    return avstand <= Math.max(ringradius * 0.3, 9 * piksel) ? ledd - 1 : null
+  }
+  /** Et drag hvor som helst i den valgte veien gir den et nytt punkt der. */
+  const veistrøk = {
+    start: (p: Punkt, piksel: number) => {
+      veigrep.current = påVeien(p, piksel)
+      return veigrep.current !== null
+    },
+    flytt: (p: Punkt) => {
+      if (veigrep.current !== null) setDrag({ id: `v|grep|${veigrep.current}`, x: p.x, y: p.y, shift: false })
+    },
+    slutt: (p: Punkt, dratt: boolean) => {
+      const ledd = veigrep.current
+      veigrep.current = null
+      setDrag(null)
+      if (ledd === null) return
+      if (dratt) gjør(veidragRef.current(utkast, `v|grep|${ledd}`, p))
+      else trykkVeivalg(p)
+    },
+    avbryt: () => {
+      veigrep.current = null
+      setDrag(null)
+    },
+    over: (p: Punkt, piksel: number) => påVeien(p, piksel) !== null,
+  }
+  /** Strekket med en av de grønne veiene under pekeren, når de vises. */
+  const lengdeveiVed = (p: Punkt, piksel = 0): readonly [string, string] | null => {
+    if (erLayoutModus || !visLovlig || !veier || løype?.lengdemåling !== 'lovlig') return null
+    let nærmest: { par: readonly [string, string]; avstand: number } | null = null
+    for (const par of vistePar) {
+      const [fra, til] = [perId.get(par[0]), perId.get(par[1])]
+      const vei = veier.lovlig(par[0], par[1])
+      if (!fra || !til || !vei?.punkter.length) continue
+      // Inne i ringen er det posten som får trykket.
+      if ([fra, til].some((c) => Math.hypot(c.x - p.x, c.y - p.y) < ringradius)) continue
+      const { avstand } = projiser([fra, ...vei.punkter, til], p)
+      if (avstand <= Math.max(ringradius * 0.4, 7 * piksel) && (!nærmest || avstand < nærmest.avstand)) nærmest = { par, avstand }
+    }
+    return nærmest?.par ?? null
+  }
+  /** Med «Velg» velges en vei med et trykk, og først da kan den dras i, som postene. */
+  const lengdeveipeker = {
+    start: () => false,
+    flytt: () => undefined,
+    slutt: () => undefined,
+    avbryt: () => undefined,
+    over: (p: Punkt, piksel: number) => (lengdeveiVed(p, piksel) ? ('trykk' as const) : false),
+  }
+  /** Viser den korteste lovlige veien på et strekk, klar til å dras i, med hele veien i kartet. */
+  const visLovligStrekk = (fraId: string, tilId: string, medZoom = true) => {
+    if (!vistePar.some(([a, b]) => a === fraId && b === tilId)) {
+      setAktivVariant(null)
+      setAktivDel(null)
+    }
+    setVeislag('lovlig')
+    if (verktøy === 'veivalg') {
+      setTegner([])
+      setPeker(null)
+      setVeistrekk({ fraId, tilId })
+    } else {
+      ventendeVeistrekk.current = { fraId, tilId }
+      velgVerktøy('veivalg')
+    }
+    setVisning('kart')
+    const [fra, til] = [perId.get(fraId), perId.get(tilId)]
+    if (!medZoom || !kartet || !fra || !til) return
+    const b = boks([fra, ...(veipunkter('lovlig', fraId, tilId) ?? []), til])
+    const marg = 5 * tilKartMm
+    const zoom = () =>
+      kartet.fitBounds(
+        [mmToSynth(b.minX - marg, b.minY - marg, mapData.crs), mmToSynth(b.maxX + marg, b.maxY + marg, mapData.crs)],
+        { padding: luftRundt(kartet.getContainer(), 48), maxZoom: 19, duration: 250, bearing: kartet.getBearing() },
+      )
+    // På telefon ligger lista over kartet, som først må fram og få størrelsen sin.
+    if (bredSkjerm) zoom()
+    else requestAnimationFrame(() => requestAnimationFrame(zoom))
+  }
+  /** Veien er ferdig tegnet: strekket får den, og det neste uten veivalg står for tur. */
+  const settVei = (punkter: Punkt[]) => {
+    if (!valgtVei) return
+    gjør(medVei(utkast, valgtVei, punkter))
+    const i = veistrekkene.findIndex(([a, b]) => a === valgtVei.fraId && b === valgtVei.tilId)
+    const neste =
+      veislag === 'beste' && i >= 0
+        ? veistrekkene.slice(i + 1).find(([a, b]) => !veier?.beste(a, b))
+        : undefined
+    if (neste) {
+      velgVeistrekk(neste)
+      visVeistrekk(neste)
+    } else {
+      setTegner([])
+      setPeker(null)
+    }
+  }
+  const veilengder = ((): Veilengder | null => {
+    const fra = valgtVei && perId.get(valgtVei.fraId)
+    const til = valgtVei && perId.get(valgtVei.tilId)
+    if (!fra || !til) return null
+    const m = (punkter: Punkt[]) => (banelengde([fra, ...punkter, til]) * vist.mapScale) / 1000
+    const beste = veipunkter('beste', fra.id, til.id)
+    const lovlig = veipunkter('lovlig', fra.id, til.id)
+    return {
+      luft: m([]),
+      ...(beste ? { beste: m(beste) } : {}),
+      ...(lovlig ? { lovlig: m(lovlig) } : {}),
+      ...(veimotor.lovlig(fra.id, til.id)?.ingen ? { ingen: true } : {}),
+    }
+  })()
+
   /** Hva kuttet som er valgt, gjør med løypa: postene det hopper over og lengden. */
   const valgtKutt = useMemo(
     () =>
       valgtSymbol?.art === 'kutt' && løype
-        ? kuttinfo(valgtSymbol, løype, perId, (c) => c, () => ringradius, aktivtPaatrykk.kartmålestokk, vist.legs ?? [])
+        ? kuttinfo(valgtSymbol, løype, perId, (c) => c, () => ringradius, aktivtPaatrykk.kartmålestokk, strekkmål(vist, løype))
         : null,
-    [valgtSymbol, løype, perId, ringradius, aktivtPaatrykk.kartmålestokk, vist.legs],
+    [valgtSymbol, løype, perId, ringradius, aktivtPaatrykk.kartmålestokk, vist],
   )
   /** Lengdene med kuttingene i løypa, per farge og i kombinasjon, når en kutting er valgt. */
   const kuttlengder = useMemo(
@@ -1642,6 +1944,10 @@ export const Loypelegger = memo(function Loypelegger({
       return a
     }
   }, [beskrevet, beskrevetLøype, gyldigDel, gyldigVariant])
+  const løperIKartet = useMemo(
+    () => eksempelløper(løypeRå ? løperlister?.[løypeRå.id] : undefined, gyldigVariant),
+    [løypeRå, løperlister, gyldigVariant],
+  )
   const tekstmakro = useCallback(
     (tekst: string) =>
       erstattTekstmakroer(tekst, {
@@ -1653,8 +1959,9 @@ export const Loypelegger = memo(function Loypelegger({
         variant: gyldigVariant,
         kartinfo,
         løpsdato,
+        løper: løperIKartet,
       }),
-    [beskrevet, beskrevetEffektiv, aktivtPaatrykk.utskriftsmålestokk, gyldigDel, aktivDelVisning?.antallDeler, gyldigVariant, kartinfo, løpsdato],
+    [beskrevet, beskrevetEffektiv, aktivtPaatrykk.utskriftsmålestokk, gyldigDel, aktivDelVisning?.antallDeler, gyldigVariant, kartinfo, løpsdato, løperIKartet],
   )
   /**
    * Der nummeret til en post i løypa står: flyttet for hånd, eller der det
@@ -1755,6 +2062,30 @@ export const Loypelegger = memo(function Loypelegger({
     ])
   }, [mapData])
   const håndtak = useMemo<DragHandle[]>(() => {
+    if (verktøy === 'veivalg') {
+      const fra = valgtVei && perId.get(valgtVei.fraId)
+      const til = valgtVei && perId.get(valgtVei.tilId)
+      if (!fra || !til || tegner.length > 0) return []
+      // Mens et nytt punkt dras ut, står de andre knottene som før draget.
+      const nytt = drag?.id.startsWith('v|ny|') || drag?.id.startsWith('v|grep|') ? drag : null
+      const dras = drag?.id.startsWith('v|') && !nytt
+      const punkter = dras ? veipunkter(veislag, fra.id, til.id) : veiFørDraget
+      if (!punkter) return []
+      const bane = [fra, ...punkter, til]
+      // Bare knottene det er plass til. Streken kan dras i overalt, så med
+      // finger, der knottene er store, står ikke de mellom punktene.
+      const plass = medPlassTilKnott([fra, ...(veiFørDraget ?? punkter), til], (harMus ? 14 : 48) * veipiksel)
+      return [
+        ...plass.flatMap((i) => (punkter[i] ? [{ id: `v|${i}`, point: { x: punkter[i].x, y: punkter[i].y } }] : [])),
+        ...(harMus ? bane.slice(1) : []).flatMap((q, i) => {
+          const p = bane[i]!
+          // Mellom to punkter tett i tett er det ikke plass til en knott til.
+          if (Math.hypot(q.x - p.x, q.y - p.y) < Math.max(ringradius * 0.8, 30 * veipiksel)) return []
+          const midt = nytt?.id === `v|ny|${i}` ? { x: nytt.x, y: nytt.y } : { x: (q.x + p.x) / 2, y: (q.y + p.y) / 2 }
+          return [{ id: `v|ny|${i}`, point: midt, etikett: '+', stil: 'mellom' as const }]
+        }),
+      ]
+    }
     if (verktøy === 'knekk' && løype) {
       const ut: DragHandle[] = []
       for (const [fra, til] of vistePar) {
@@ -1980,7 +2311,7 @@ export const Loypelegger = memo(function Loypelegger({
       ...breddeknotter,
       { id: 'o|flytt', point: objektmidt(o), etikett: 'flytt' },
     ])
-  }, [valgt, valgtObjekt, valgtSymbol, valgtObjektId, flervalg, event, drag, kurvevalg, verktøy, løype, vist, arkFor, nummerpunkt, iLøypa, medEkstra, ringradius, erLayoutModus, ringklippGjelder, nummerhåndtak])
+  }, [valgt, valgtObjekt, valgtSymbol, valgtObjektId, flervalg, event, drag, kurvevalg, verktøy, løype, vist, arkFor, nummerpunkt, iLøypa, medEkstra, ringradius, erLayoutModus, ringklippGjelder, nummerhåndtak, valgtVei?.fraId, valgtVei?.tilId, veislag, veier, veimotor, tegner.length > 0, veiFørDraget, veipiksel, harMus])
   /** Rammer, ellipser og hvite rektangler settes med to trykk; resten punkt for punkt. */
   /** «Hvitt felt» og «Kartform» tegnes likt: en kartform er et hvitt felt utenfor formen. */
   const hvittverktøy = verktøy === 'whiteout' || verktøy === 'kartform'
@@ -2362,7 +2693,7 @@ export const Loypelegger = memo(function Loypelegger({
             ? ellipsestil
             : null
     return [
-      strek('tegner', punkter, true, stil?.farge ?? (verktøy === 'kutt' ? KUTTFARGE : 'purple'), Math.max(0.35, stil?.bredde ?? 0.35)),
+      strek('tegner', punkter, true, stil?.farge ?? (verktøy === 'kutt' ? KUTTFARGE : verktøy === 'veivalg' ? VEIVALGFARGE : 'purple'), Math.max(0.35, stil?.bredde ?? 0.35)),
     ]
   }, [innsetting, aktivtPaatrykk, tegner, maskedrag, maskepunkt, verktøy, peker, toHjørner, linjestil, rammestil, ellipsestil, strøk, klippforslag, klippValgt, event, ringradius, fortsetter, penselM, penselVisker, penselbane, områdeart, sperrebelteMm, visningsskala])
 
@@ -2552,9 +2883,62 @@ export const Loypelegger = memo(function Loypelegger({
       })),
     [drag?.linjer],
   )
+  /**
+   * Veivalgene i løypa som er åpen, stiplet i sin egen farge, og veiene lengden
+   * er målt langs, i en hel strek, så man kan se etter at de er riktige. Med
+   * verktøyet framme vises også den lovlige veien der det ikke er tegnet noe
+   * veivalg, og på strekket som er valgt. De er bare i kartet i Løyper, aldri på
+   * arket.
+   */
+  const veivalgstreker = useMemo<Kartobjekt[]>(() => {
+    const iVerktøyet = verktøy === 'veivalg'
+    const målt = visLovlig && løype?.lengdemåling === 'lovlig'
+    if (erLayoutModus || !løype || !veier || erPoengløype(løype) || (!iVerktøyet && !visVeivalg && !målt)) return INGEN_OBJEKTER
+    const skala = kartMm(1, aktivtPaatrykk) / tilKartMm
+    const ut: Kartobjekt[] = []
+    for (const [fraId, tilId] of vistePar) {
+      const fra = perId.get(fraId)
+      const til = perId.get(tilId)
+      if (!fra || !til) continue
+      const valgt = valgtVei?.fraId === fraId && valgtVei.tilId === tilId
+      const strek = (id: string, punkter: Punkt[], farge: string, bredde: number) =>
+        ut.push({
+          id: `veivalg-${id}-${fraId}-${tilId}`,
+          art: 'linje',
+          punkter: [{ x: fra.x, y: fra.y }, ...punkter, { x: til.x, y: til.y }],
+          farge,
+          linje: { slag: 'dashed', bredde: bredde * skala, strek: 1.6 * skala, mellomrom: 0.7 * skala },
+        })
+      const beste = iVerktøyet || visVeivalg ? veipunkter('beste', fraId, tilId) : null
+      // Veien lengden er målt langs: den som er lagret, ikke en som er på vei.
+      const lengdevei = målt && !valgt ? veier.lovlig(fraId, tilId) : undefined
+      if (lengdevei && lengdevei.punkter.length > 0 && !erHeltMerket(lagredeStrekk.get(legNøkkel(fraId, tilId)), til)) {
+        const bane = [{ x: fra.x, y: fra.y }, ...lengdevei.punkter, { x: til.x, y: til.y }]
+        const l = banelengde(bane)
+        if (l > 2.5 * ringradius) {
+          const punkter = utsnitt(bane, ringradius, l - ringradius)
+          // En hvit kant under, så streken synes på alle fargene i kartet.
+          for (const [id, farge, bredde] of [['kant', '0,0,0,0', 0.95], ['vei', LOVLIGFARGE, 0.5]] as const) {
+            ut.push({
+              id: `lengdevei-${id}-${fraId}-${tilId}`,
+              art: 'linje',
+              punkter,
+              farge,
+              linje: { slag: 'single', bredde: bredde * skala },
+            })
+          }
+        }
+      }
+      const lovlig = iVerktøyet && (valgt || (!beste && !lengdevei)) ? veipunkter('lovlig', fraId, tilId) : null
+      if (lovlig && (lovlig.length > 0 || valgt)) strek('lovlig', lovlig, LOVLIGFARGE, valgt && veislag === 'lovlig' ? 0.5 : 0.3)
+      if (beste) strek('beste', beste, VEIVALGFARGE, valgt && veislag === 'beste' ? 0.55 : 0.4)
+    }
+    // Den samme tomme lista, så et drag i en løype uten veivalg ikke tegner skissen på nytt.
+    return ut.length > 0 ? ut : INGEN_OBJEKTER
+  }, [verktøy, erLayoutModus, løype, veier, visVeivalg, visLovlig, lagredeStrekk, ringradius, aktivtPaatrykk, tilKartMm, vistePar, perId, valgtVei?.fraId, valgtVei?.tilId, veislag, veimotor, drag])
   const hjelpestreker = useMemo(
-    () => [...gjeldende, ...skisse, ...flervalgsrammer, ...rammestrek, ...snapplinjer, ...kurvearmer],
-    [gjeldende, skisse, flervalgsrammer, rammestrek, snapplinjer, kurvearmer],
+    () => [...gjeldende, ...veivalgstreker, ...skisse, ...flervalgsrammer, ...rammestrek, ...snapplinjer, ...kurvearmer],
+    [gjeldende, veivalgstreker, skisse, flervalgsrammer, rammestrek, snapplinjer, kurvearmer],
   )
 
   /**
@@ -2960,6 +3344,11 @@ export const Loypelegger = memo(function Loypelegger({
       setValgtId(null)
       return
     }
+    if (verktøy === 'veivalg') {
+      // Et dobbeltklikk gir det samme punktet flere ganger.
+      if (tegner.length >= 2) settVei(utenDoble(tegner).slice(1))
+      return
+    }
     if (verktøy === 'linjal' && tegner.length >= 2) {
       setFerdigMåling({ modus: 'linje', punkter: tegner })
       setTegner([])
@@ -3104,9 +3493,12 @@ export const Loypelegger = memo(function Loypelegger({
         })
       }
     } else if (v === 'tekst') {
+      const tilLøper = nesteTekst === LØPERTEKST
       nyttObjekt({
         art: 'tekst',
-        punkter: [p, { x: p.x + (nesteTekst ? 18 : 45) * tilKartMm, y: p.y - 7 * tilKartMm }],
+        punkter: [p, { x: p.x + (tilLøper ? 60 : nesteTekst ? 18 : 45) * tilKartMm, y: p.y - 7 * tilKartMm }],
+        // Navn er ulikt lange, og skal ikke gå ut av boksen.
+        ...(tilLøper ? { krymp: true } : {}),
         tekst: nesteTekst ?? 'Tekst',
         farge: 'purple',
         skrift: { navn: 'Arial', fet: true, kursiv: false, høyde: nesteTekst ? 6 : 4 },
@@ -3354,8 +3746,48 @@ export const Loypelegger = memo(function Loypelegger({
     [kropp, mapData],
   )
 
+  /**
+   * Verktøyet «Veivalg»: et trykk på et strekk velger det. Har strekket ingen
+   * vei, tegnes den punkt for punkt fra posten, og et trykk i posten den går
+   * til, gjør den ferdig. Et trykk på en vei som finnes, setter inn et punkt.
+   */
+  const trykkVeivalg = (p: Punkt) => {
+    if (!løype) return
+    const til = valgtVei && perId.get(valgtVei.tilId)
+    if (valgtVei && til && tegner.length > 0) {
+      if (Math.hypot(til.x - p.x, til.y - p.y) < ringradius * 1.1) settVei(tegner.slice(1))
+      else setTegner((t) => [...t, shift.current ? låsRetning(t.at(-1)!, p) : p])
+      return
+    }
+    const fra = valgtVei && perId.get(valgtVei.fraId)
+    if (valgtVei && fra && til && veiFørDraget) {
+      const treff = projiser([fra, ...veiFørDraget, til], p)
+      if (treff.avstand < ringradius * 0.6) {
+        const punkter = [...veiFørDraget]
+        punkter.splice(treff.ledd - 1, 0, p)
+        gjør(medVei(utkast, valgtVei, punkter))
+        return
+      }
+    }
+    // Strekene og veiene som er tegnet, er like gode å treffe.
+    let nærmest: { par: readonly [string, string]; avstand: number } | null = null
+    for (const par of veistrekkene) {
+      const a = perId.get(par[0])
+      const b = perId.get(par[1])
+      if (!a || !b) continue
+      const tegnede = [veipunkter('beste', ...par), løype.lengdemåling === 'lovlig' ? veipunkter('lovlig', ...par) : null]
+      const veiene = [vistBane(event, par[0], par[1]), ...tegnede.flatMap((v) => (v ? [[a, ...v, b]] : []))]
+      for (const bane of veiene) {
+        const { avstand } = projiser(bane, p)
+        if (avstand < ringradius * 1.5 && (!nærmest || avstand < nærmest.avstand)) nærmest = { par, avstand }
+      }
+    }
+    if (nærmest) velgVeistrekk(nærmest.par)
+  }
+
   const trykk = (x: number, y: number) => {
     if (verktøy === 'velg') return
+    if (verktøy === 'veivalg') return trykkVeivalg({ x, y })
     if (verktøy === 'linjal' || verktøy === 'areal') {
       if (ferdigMåling) {
         setFerdigMåling(null)
@@ -3575,7 +4007,7 @@ export const Loypelegger = memo(function Loypelegger({
 
   const byttLøype = (id: string) => {
     if (id === 'ny') {
-      const ny = nyLøype(utkast, '')
+      const ny = nyLøype(utkast, '', lengdeForNyLøype(grunnPaatrykk.norm, event.mapScale, ocad))
       gjør(ny.utkast)
       setLøypeId(ny.id)
       setValgtId(null)
@@ -3651,7 +4083,7 @@ export const Loypelegger = memo(function Loypelegger({
       : verktøy === 'areal' && arealMåling && (målepunkterTilKart?.length ?? 0) >= 3
         ? formaterAreal(arealMåling.m2)
         : null
-  const trengerLøype = (verktøy === 'knekk' || verktøy === 'bue' || verktøy === 'merk' || verktøy === 'klype') && !løype
+  const trengerLøype = (verktøy === 'knekk' || verktøy === 'bue' || verktøy === 'merk' || verktøy === 'klype' || verktøy === 'veivalg') && !løype
   const melding =
     feil ??
     (velgerKartsenter
@@ -3702,6 +4134,18 @@ export const Loypelegger = memo(function Loypelegger({
         ? 'Trykk der strekket skal knekke. Dra i en knekk for å flytte den, trykk på den for å ta den bort'
       : verktøy === 'bue'
         ? 'Trykk på en post et strekk går gjennom, så legges strekket i en bue rundt den. Trykk på posten igjen for å ta buen bort, eller på et buet strekk for å gjøre det rett'
+      : verktøy === 'veivalg'
+        ? erPoengløype(løype)
+          ? 'I en poengløype velger løperne rekkefølgen selv, og strekkene har ingen veivalg'
+          : !valgtVei
+            ? 'Trykk på strekket du vil tegne veivalget på'
+            : tegner.length > 0
+              ? `Trykk langs veien løperne velger fra ${strekkende(perId.get(valgtVei.fraId))}, og avslutt i ${strekkende(perId.get(valgtVei.tilId))}`
+              : veiFørDraget
+                ? 'Dra i veien der den skal gå et annet sted, så får den et punkt der. Trykk på et punkt for å ta det bort, eller på et annet strekk'
+                : veislag === 'lovlig'
+                  ? 'Kartet viser ingen lovlig vei her. Går det an likevel, tegner du veien selv med «Tegn veien»'
+                  : null
       : verktøy === 'klype'
         ? erPoengløype(løype)
           ? 'Klype-O trenger poster i en bestemt rekkefølge, og går ikke i en poengløype'
@@ -3798,6 +4242,7 @@ export const Loypelegger = memo(function Loypelegger({
             ? 'Trykk der målet er — eller på et mål som finnes'
             : 'Trykk der målet skal stå')
   const kanFullføre =
+    (verktøy === 'veivalg' && tegner.length >= 2) ||
     (verktøy === 'linjal' && tegner.length >= 2) ||
     (verktøy === 'areal' && tegner.length >= 3) ||
     (hvittverktøy && !toHjørner && tegner.length >= 3) ||
@@ -3908,7 +4353,77 @@ export const Loypelegger = memo(function Loypelegger({
     kartet.fitBounds(synlig(), { padding: luftRundt(kartet.getContainer()), duration: 200, bearing: kartet.getBearing() })
   }
 
-  /** Zoomer til det som er valgt (post, objekt, symbol), eller hele den åpne løypa. */
+  /**
+   * Zoomer til hele arket, ved siden av paletten. Regnes i skjermpiksler, så et
+   * dreid kart (eller et dreid ark) får like tett plass som et rett.
+   */
+  const zoomTilArket = (varighet = 220): boolean => {
+    const punkter = gjeldende[0]?.punkter
+    if (!kartet || !punkter) return false
+    // Ruta kan nettopp ha fått ny bredde, før kartet har rukket å se det.
+    kartet.resize()
+    const beholder = kartet.getContainer()
+    const flate = beholder.getBoundingClientRect()
+    const palett = beholder.closest('.kartflate')?.querySelector('.kart-knapper.palett')
+    const luft = luftRundt(beholder, 16)
+    const venstre = palett ? Math.max(luft.left, palett.getBoundingClientRect().right - flate.left + 12) : luft.left
+    const bredde = flate.width - venstre - luft.right
+    const høyde = flate.height - luft.top - luft.bottom
+    if (bredde <= 0 || høyde <= 0) return false
+    const px = punkter.map((p) => kartet.project(mmToSynth(p.x, p.y, mapData.crs)))
+    const [x0, x1] = [Math.min(...px.map((p) => p.x)), Math.max(...px.map((p) => p.x))]
+    const [y0, y1] = [Math.min(...px.map((p) => p.y)), Math.max(...px.map((p) => p.y))]
+    const faktor = Math.min(bredde / (x1 - x0), høyde / (y1 - y0))
+    if (!Number.isFinite(faktor) || faktor <= 0) return false
+    setEnTilEn(false)
+    kartet.easeTo({
+      center: kartet.unproject([(x0 + x1) / 2, (y0 + y1) / 2]),
+      zoom: Math.min(kartet.getMaxZoom(), Math.max(kartet.getMinZoom(), kartet.getZoom() + Math.log2(faktor))),
+      offset: [(venstre - luft.right) / 2, (luft.top - luft.bottom) / 2],
+      duration: varighet,
+    })
+    return true
+  }
+
+  /**
+   * Løyper og Utskrift deler kartet, men har hvert sitt utsnitt på bred skjerm:
+   * Utskrift åpner med hele arket, og tilbake i Løyper står kartet der man la
+   * løypa. Er det samme arket åpent når man kommer tilbake til Utskrift, står
+   * det også der det sto. En telefon beholder utsnittet mellom fanene.
+   */
+  const utsnittIModus = useRef<{
+    kart: MapLibreMap | null
+    modus: LoypeleggerModus | null
+    løyper?: { løypeId: string; center: LngLat; zoom: number }
+    layout?: { ark: string; center: LngLat; zoom: number }
+  }>({ kart: null, modus: null })
+  const zoomTilArketRef = useRef(zoomTilArket)
+  zoomTilArketRef.current = zoomTilArket
+  const arknøkkel = arkboks ? `${utskriftNøkkel} ${JSON.stringify(arkboks)}` : ''
+  useEffect(() => {
+    if (!bredSkjerm || !kartet) return
+    const u = utsnittIModus.current
+    const nyttKart = u.kart !== kartet
+    const forrige = nyttKart ? null : u.modus
+    if (forrige === modus) return
+    u.kart = kartet
+    u.modus = modus
+    const her = { center: kartet.getCenter(), zoom: kartet.getZoom() }
+    if (forrige === 'løyper') u.løyper = { løypeId, ...her }
+    if (forrige === 'layout') u.layout = { ark: arknøkkel, ...her }
+    // I 1:1 er zoomen låst, og det er brukeren som har bedt om den.
+    if (enTilEn) return
+    if (modus === 'layout') {
+      if (!nyttKart && arknøkkel && u.layout?.ark === arknøkkel) kartet.jumpTo(u.layout)
+      else zoomTilArketRef.current(0)
+    } else if (u.løyper?.løypeId === løypeId && forrige === 'layout') {
+      kartet.jumpTo(u.løyper)
+    }
+    // Bare når området byttes, eller kartet er nytt.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modus, kartet, bredSkjerm])
+
+  /** Zoomer til det som er valgt (post, objekt, symbol), eller hele den åpne løypa (arket i Utskrift). */
   const zoomTilValgtEllerLøype = () => {
     if (!kartet) return
     const punkter: Punkt[] = []
@@ -3924,6 +4439,8 @@ export const Loypelegger = memo(function Loypelegger({
       else punkter.push(...valgtObjekt.punkter)
     } else if (valgtSymbol && !erLayoutModus) {
       punkter.push(...valgtSymbol.punkter)
+    } else if (erLayoutModus && zoomTilArket()) {
+      return
     } else if (medEkstra.length > 0) {
       for (const c of medEkstra) punkter.push({ x: c.x, y: c.y })
     }
@@ -4006,6 +4523,8 @@ export const Loypelegger = memo(function Loypelegger({
       if (erMåling) {
         setTegner([])
         setPeker(null)
+      } else if (verktøy === 'veivalg') {
+        velgVeistrekk(null)
       } else if (fortsetter && tegner.length <= 1) {
         setFortsetter(null)
         setTegner([])
@@ -4105,6 +4624,10 @@ export const Loypelegger = memo(function Loypelegger({
         if (deler.length > 0) return deler.join('  ·  ')
       }
     }
+    if (tegner.length > 0 && peker && verktøy === 'veivalg') {
+      const m = målLinje([...tegner, shift.current ? låsRetning(tegner.at(-1)!, peker) : peker], skala)
+      return m ? `${m.totalM} m` : null
+    }
     if (tegner.length > 0 && peker && erLayout(verktøy)) {
       const aktivP =
         shift.current
@@ -4160,7 +4683,7 @@ export const Loypelegger = memo(function Loypelegger({
     // En åpen dialog eier tastaturet.
     if (
       lagrer || skriverUt || utseendeÅpen || omnummererÅpen || beskrivelserÅpen ||
-      stafettÅpen || klasserÅpen || nivåerÅpen || oppsettÅpen || rapportÅpen || opptatt || kalibrerer
+      stafettÅpen || løperlisteFor !== null || klasserÅpen || nivåerÅpen || oppsettÅpen || rapportÅpen || opptatt || kalibrerer
     ) return
     // Det samme gjelder dialoger andre åpner, som symbolvelgeren fra postarket:
     // ellers tok Escape både velgeren og posten under den.
@@ -4220,7 +4743,11 @@ export const Loypelegger = memo(function Loypelegger({
         return ta(() => {
           if (kontekstmeny) setKontekstmeny(null)
           else if (velgerKartsenter) setVelgerKartsenter(false)
-          else if (tegner.length > 0) {
+          else if (verktøy === 'veivalg' && valgtVei) {
+            // Først det som er tegnet, så strekket.
+            if (tegner.length > 1) setTegner(tegner.slice(0, 1))
+            else velgVeistrekk(null)
+          } else if (tegner.length > 0) {
             if (fortsetter) {
               setFortsetter(null)
               setVerktøy('velg')
@@ -4246,7 +4773,8 @@ export const Loypelegger = memo(function Loypelegger({
               setTegner([])
               setPeker(null)
               setVerktøy('velg')
-            } else {
+            } else if (verktøy !== 'veivalg' || tegner.length > 1) {
+              // Et veivalg begynner i posten, så det første punktet står.
               setTegner((t) => t.slice(0, -1))
             }
           })
@@ -4309,7 +4837,7 @@ export const Loypelegger = memo(function Loypelegger({
   }, [kartet, verktøy])
 
   // Skrapepenselen viser ringen sin under pekeren hele tiden.
-  const følgPeker = plasserer || verktøy === 'pensel' || (tegner.length > 0 && (erLayout(verktøy) || erMåling))
+  const følgPeker = plasserer || verktøy === 'pensel' || (tegner.length > 0 && (erLayout(verktøy) || erMåling || verktøy === 'veivalg'))
   const følgPekerRef = useRef(følgPeker)
   følgPekerRef.current = følgPeker
   const flyttPeker = useCallback((p: Punkt | null) => {
@@ -4681,6 +5209,8 @@ export const Loypelegger = memo(function Loypelegger({
       profiler={utskriftsprofiler}
       utgaver={utskriftsutgaver}
       onUtgaver={onUtskriftsutgaver}
+      løperlister={løperlister}
+      onLøperliste={onLøpere ? setLøperlisteFor : undefined}
       påtrykk={onPaatrykkoppsett ? påtrykkoppsett : undefined}
       onPåtrykk={onPaatrykkoppsett}
       onKartpåtrykk={onPaatrykk ? () => onPaatrykk(løype?.id ?? null) : undefined}
@@ -4756,6 +5286,8 @@ export const Loypelegger = memo(function Loypelegger({
         .join(' · ')
     : null
 
+  /** Det C gjør når ingenting er valgt. */
+  const zoomnavn = erLayoutModus && arkboks ? 'Zoom til arket' : 'Zoom til løypa'
   const kart = (
     <div
       className={`loype-arbeidsflate${!bredSkjerm && visning !== 'kart' ? ' gjemt' : ''}`}
@@ -4803,6 +5335,8 @@ export const Loypelegger = memo(function Loypelegger({
             : (symbolVed(symbolerFor(event, løype?.id ?? null, gyldigDel), { x, y }, ringradius * 0.5)
                 ?.id ?? null)
           // Et bomtrykk mens flere velges, lar valget stå.
+          const vei = !id && !leggTil && !velgFlere ? lengdeveiVed({ x, y }, kartet ? pikselMm(kartet, mapData.crs) : 0) : null
+          if (vei) return visLovligStrekk(vei[0], vei[1], !harMus)
           if (leggTil || velgFlere) {
             if (id) veksleObjekt(id)
           } else {
@@ -4840,11 +5374,18 @@ export const Loypelegger = memo(function Loypelegger({
         nummerhåndtak={nummerhåndtak}
         onHandleAvbryt={avbrytDrag}
         onHandleTrykk={(id) => {
+          // Et trykk på et punkt i et veivalg tar det bort.
+          const v = /^v\|(\d+)$/.exec(id)
+          if (v && valgtVei && veiFørDraget) {
+            gjør(medVei(utkast, valgtVei, veiFørDraget.filter((_, i) => i !== Number(v[1]))))
+            return
+          }
           const m = /^o\|k\|(\d+)$/.exec(id)
           if (m && valgtObjektId) setKurvevalg({ id: valgtObjektId, i: Number(m[1]) })
         }}
         onHandleDrop={(id, x, y) => {
           setDrag(null)
+          if (id.startsWith('v|')) return gjør(veidragRef.current(utkast, id, { x, y }))
           // Punktet som ble dratt i en maske, er det som er valgt etterpå.
           const m = /^o\|(kn?)\|(\d+)$/.exec(id)
           if (m && valgtObjektId) {
@@ -4877,6 +5418,7 @@ export const Loypelegger = memo(function Loypelegger({
         }
         onDobbeltklikk={
           erMåling ||
+          verktøy === 'veivalg' ||
           verktøy === 'område' ||
           verktøy === 'stengt-område' ||
           verktøy === 'grense' ||
@@ -4906,8 +5448,13 @@ export const Loypelegger = memo(function Loypelegger({
               ? maskestrøk
             : erLayoutModus && verktøy === 'velg'
               ? layoutstrøk
+            : verktøy === 'veivalg' && valgtVei
+              ? veistrøk
+            : verktøy === 'velg' && visLovlig && løype?.lengdemåling === 'lovlig'
+              ? lengdeveipeker
               : undefined
         }
+        sikte={drag?.id.startsWith('v|grep|') ? { x: drag.x, y: drag.y } : null}
         onKart={setKartet}
         paatrykk={aktivtPaatrykk}
         kropp={kropp}
@@ -5042,7 +5589,7 @@ export const Loypelegger = memo(function Loypelegger({
           {tegner.length > 0 && (
             <>
               {' '}
-              <button className="liten" onClick={() => setTegner([])}>
+              <button className="liten" onClick={() => (verktøy === 'veivalg' ? velgVeistrekk(null) : setTegner([]))}>
                 Avbryt
               </button>
             </>
@@ -5124,6 +5671,46 @@ export const Loypelegger = memo(function Loypelegger({
       )}
       {!bredSkjerm && verktøyarkÅpent && (
         <Verktøyark bolker={verktøybolker()} onLukk={() => setVerktøyarkÅpent(false)} />
+      )}
+      {verktøy === 'veivalg' && løype && !erPoengløype(løype) && (
+        <div className="verktøyvalg veivalg" role="group" aria-label="Valg for verktøyet">
+          <Veivalgslinje
+            navn={valgtVei ? `${strekkende(perId.get(valgtVei.fraId))}–${strekkende(perId.get(valgtVei.tilId))}` : null}
+            lengder={veilengder}
+            slag={veislag}
+            onSlag={
+              løype.lengdemåling === 'lovlig'
+                ? (v) => {
+                    setVeislag(v)
+                    setTegner([])
+                  }
+                : undefined
+            }
+            harVei={Boolean(veiFørDraget)}
+            egen={Boolean(valgtVei && veimotor.lovlig(valgtVei.fraId, valgtVei.tilId)?.egen)}
+            tegner={tegner.length > 0}
+            regner={veimotor.regner}
+            uten={veistrekkene.filter(([a, b]) => !veier?.beste(a, b)).length}
+            onForrige={() => blaIVeistrekk(-1)}
+            onNeste={() => blaIVeistrekk(1)}
+            onForslag={
+              valgtVei && veislag === 'beste' && veilengder?.lovlig !== undefined && !veiFørDraget
+                ? () => {
+                    const [a, b] = [perId.get(valgtVei.fraId), perId.get(valgtVei.tilId)]
+                    const vei = veipunkter('lovlig', valgtVei.fraId, valgtVei.tilId) ?? []
+                    settVei(a && b ? grovere([a, ...vei, b]).slice(1, -1) : vei)
+                  }
+                : undefined
+            }
+            onRettFram={() => settVei([])}
+            onTegnPåNytt={() => valgtVei && velgVeistrekk([valgtVei.fraId, valgtVei.tilId], true)}
+            onTaBort={() => {
+              if (!valgtVei) return
+              gjør(medVei(utkast, valgtVei, null))
+              if (veislag === 'beste') velgVeistrekk([valgtVei.fraId, valgtVei.tilId], true)
+            }}
+          />
+        </div>
       )}
       {(verktøy === 'whiteout' ||
         verktøy === 'maskering' ||
@@ -5507,8 +6094,8 @@ export const Loypelegger = memo(function Loypelegger({
                 type="button"
                 onMouseDown={utenFokus}
                 onClick={zoomTilValgtEllerLøype}
-                aria-label={valgt || valgtObjekt || valgtSymbol ? 'Zoom til valgt' : 'Zoom til løypa'}
-                title={valgt || valgtObjekt || valgtSymbol ? 'Zoom til valgt (C)' : 'Zoom til løypa (C)'}
+                aria-label={valgt || valgtObjekt || valgtSymbol ? 'Zoom til valgt' : zoomnavn}
+                title={valgt || valgtObjekt || valgtSymbol ? 'Zoom til valgt (C)' : `${zoomnavn} (C)`}
               >
                 <Focus aria-hidden="true" />
               </button>
@@ -5582,7 +6169,17 @@ export const Loypelegger = memo(function Loypelegger({
                 }
               : undefined
           }
-          venterPåVariantblokk={nesteTekst !== null && verktøy === 'tekst'}
+          venterPåVariantblokk={nesteTekst === '$(Variation)' && verktøy === 'tekst'}
+          onLøperblokk={
+            løype && harGafling(løype) && onLøpere
+              ? () => {
+                  setNesteTekst(LØPERTEKST)
+                  setVerktøy('tekst')
+                  setVisning('kart')
+                }
+              : undefined
+          }
+          venterPåLøperblokk={nesteTekst === LØPERTEKST && verktøy === 'tekst'}
           medUtskrift={visForhånd}
         />
       ) : løype ? (
@@ -5627,6 +6224,17 @@ export const Loypelegger = memo(function Loypelegger({
           onDupliser={() => dupliser(løype.id)}
           onSlett={() => slett(løype.id)}
           onGåTilLayout={onGåTilLayout}
+          veimotor={veimotor}
+          sprint={(grunnPaatrykk.norm ?? normForMålestokk(event.mapScale)) === 'issprom'}
+          onVeivalg={() => {
+            velgVerktøy('veivalg')
+            setVisning('kart')
+          }}
+          visVeivalg={visVeivalg}
+          onVisVeivalg={setVisVeivalg}
+          visLovlig={visLovlig}
+          onVisLovlig={setVisLovlig}
+          onStrekk={visLovligStrekk}
         />
       ) : (
         <AllePoster
@@ -5793,6 +6401,7 @@ export const Loypelegger = memo(function Loypelegger({
   )
 
   /** Varianten og delen av løypa som vises. */
+  const antallLøpere = (løype && løperlister?.[løype.id]?.length) || 0
   const harDelvalg = Boolean(løype) && (varianterRå.length > 0 || delerRå.length > 1)
   const delvalg = (
     <>
@@ -5810,6 +6419,15 @@ export const Loypelegger = memo(function Loypelegger({
               <option value="alle">Alle varianter ({varianterRå.length})</option>
               <Variantvalg varianter={varianterRå} />
             </select>
+            {onLøpere && (
+              <button
+                onClick={() => setLøperlisteFor(løype.id)}
+                title="Hvem som løper hvilken gafling: skriv eller lim inn løperne, og fordel gaflingene"
+              >
+                <UsersRound aria-hidden="true" /> Løpere
+                {antallLøpere > 0 && <span className="knappmerke">{antallLøpere}</span>}
+              </button>
+            )}
             {!erLayoutModus && (
               <button
                 onClick={() => setStafettÅpen(true)}
@@ -5889,7 +6507,7 @@ export const Loypelegger = memo(function Loypelegger({
     })),
     {
       id: 'vis-alt',
-      navn: løype ? 'Vis hele løypa' : 'Vis alle postene',
+      navn: erLayoutModus && arkboks ? 'Vis hele arket' : løype ? 'Vis hele løypa' : 'Vis alle postene',
       ikon: Focus,
       hjelp: 'Zoom kartet så alt kommer med',
       onClick: () => {
@@ -6073,7 +6691,7 @@ export const Loypelegger = memo(function Loypelegger({
               onPointerDown={begynnDeling}
               onKeyDown={skyvDeling}
               onDoubleClick={() => {
-                setKartandel(0.5)
+                setKartandel(VANLIG_ANDEL)
                 skrivStreng(ANDELNØKKEL, null)
               }}
             />
@@ -6376,6 +6994,7 @@ export const Loypelegger = memo(function Loypelegger({
           gjør={gjør}
           onVelgLøype={byttLøype}
           onNivåer={() => setNivåerÅpen(true)}
+          lengdemåling={lengdeForNyLøype(grunnPaatrykk.norm, event.mapScale, ocad)}
           onLukk={() => setKlasserÅpen(false)}
         />
       )}
@@ -6411,6 +7030,15 @@ export const Loypelegger = memo(function Loypelegger({
           gjør={gjør}
           onVelgLøype={byttLøype}
           onLukk={() => setTsjekkiskÅpen(false)}
+        />
+      )}
+      {løperlisteFor !== null && onLøpere && (
+        <LøperlisteDialog
+          event={event}
+          løypeId={løperlisteFor}
+          lister={løperlister}
+          onLøpere={onLøpere}
+          onLukk={() => setLøperlisteFor(null)}
         />
       )}
       {stafettÅpen && løype && harGafling(løype) && (
@@ -6715,7 +7343,7 @@ export const Loypelegger = memo(function Loypelegger({
                   )}
                   {(løype || harUtklipp) && <hr />}
                   <button role="menuitem" onClick={kjør(zoomTilValgtEllerLøype)}>
-                    <span>Zoom til løypa</span>
+                    <span>{zoomnavn}</span>
                     <kbd>C</kbd>
                   </button>
                   <button role="menuitem" onClick={kjør(tilpassHeleKartet)}>
@@ -6787,7 +7415,7 @@ export const Loypelegger = memo(function Loypelegger({
                   )}
                   <hr />
                   <button role="menuitem" onClick={kjør(zoomTilValgtEllerLøype)}>
-                    <span>Zoom til løypa</span>
+                    <span>{zoomnavn}</span>
                     <kbd>C</kbd>
                   </button>
                   <button role="menuitem" onClick={kjør(tilpassHeleKartet)}>

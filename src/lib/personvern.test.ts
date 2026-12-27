@@ -22,6 +22,8 @@ describe('utvalget til innsyn og sletting', () => {
     expect(lesUtvalg({ resultater: [{ løpId: 'a', id: 'b', mer: 1 }] })).toEqual({
       resultater: [{ løpId: 'a', id: 'b' }],
       spor: [],
+      tildelinger: [],
+      løpere: [],
     })
     expect(lesUtvalg({ spor: [{ eventId: 'e', id: 1 }] })).toBeNull()
     expect(lesUtvalg({ resultater: 'alle' })).toBeNull()

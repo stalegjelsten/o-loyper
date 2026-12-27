@@ -78,7 +78,7 @@ export function personvernside(o: Personvernoppsett): string {
   }
 
   const andre: string[] = [
-    'Bakgrunnskartene: velger du et kart fra Kartverket, OpenStreetMap, Esri (flyfoto) eller MapAnt, henter nettleseren kartflisene rett derfra. Den som leverer flisene, ser da IP-adressen din og adressen til tjenesten (domenet, ikke hvilken side du er på). Det samme gjelder terrengmodellen fra Kartverket, som nettleseren henter for kartet når du velger høyderelieff i filene til Livelox.',
+    'Bakgrunnskartene: velger du et kart fra Kartverket, OpenStreetMap, Esri (flyfoto) eller MapAnt, henter nettleseren kartflisene rett derfra. Den som leverer flisene, ser da IP-adressen din og adressen til tjenesten (domenet, ikke hvilken side du er på). Det samme gjelder terrengmodellen fra Kartverket, som nettleseren henter for kartet når du velger høyderelieff i eksporten, eller regner ut stigningen i en løype: Kartverket får bare vite hvilket rektangel det gjelder, ikke løypa.',
     'Garmin: klokkeappen sender og henter alt gjennom Garmin Connect på telefonen din.',
     'Kartverket, Miljødirektoratet og Forsvarsbygg: eiendommene i et kart i kartarkivet hentes av serveren fra Matrikkelen, med de statlig sikra friluftslivsområdene og Forsvarets skyte- og øvingsfelt. De får bare omrisset av kartet, ikke noe om deg. «Se eiendom» ved en eiendom åpner Kartverkets egen side.',
   ]
@@ -123,6 +123,7 @@ export function personvernside(o: Personvernoppsett): string {
     ${liste([
       'Navnet ditt står ved det du fører: status på postene, kommentarer, oppgaver, versjoner av løypene og kartet, og den som sist lagret en rapport til karttegneren. Det er slik klubben ser hvem som gjorde hva.',
       'Det ligger så lenge arrangementet ligger. Kart- og løypefilene ryddes bort når arrangementet er et år gammelt; historikken står.',
+      'Skal løperne ha hver sin gafling av en løype, kan arrangøren skrive eller lime inn en løperliste: navnet, startnummeret, laget og etappen, og gaflingen hver har fått. De som har tilgang til arrangementet, ser den, og navnet kan trykkes på kartet til løperen og stå i fila til tidtakersystemet. Den ligger til arrangøren tar bort løperen eller arrangementet slettes.',
       'Posisjonen din deles bare når du slår det på i appen, og bare med klubben i arrangementet. Sporet etter deg tas vare på i 12 timer.',
       'Mens et delt arrangement er åpent, ser de andre i det navnet ditt, hvor i appen du er, og om du har endringer som ikke er lagret eller sendt. Det holdes bare i minnet på serveren, og er borte litt over et minutt etter at du gikk ut — eller etter 12 timer, hvis du gikk fra noe som ikke var lagret eller sendt.',
     ])}
@@ -134,7 +135,7 @@ export function personvernside(o: Personvernoppsett): string {
     ])}
     <h3>Løp med klokka</h3>
     ${liste([
-      'Navnet, klubben og Eventor-ID-en du har skrevet i klokkeinnstillingene (alle er valgfrie), tidene ved postene og GPS-sporet fra løpet. Et spor kan også lastes opp på resultatsida, av deg eller av noen i klubben for deg.',
+      'Navnet, klubben og Eventor-ID-en du har skrevet i klokkeinnstillingene (alle er valgfrie), tidene ved postene og GPS-sporet fra løpet. Poster klokka ikke stemplet, finner serveren igjen i sporet. Har arrangøren gitt løperne hver sin gafling på forhånd, står navnet ditt i den lista til løpet slettes. Arrangøren kan rette eller slette resultatet ditt, og laste ned resultatlista med navnene, klubbene, Eventor-ID-ene og tidene som en fil. Et spor kan også lastes opp på resultatsida, av deg eller av noen i klubben for deg.',
       'Et løp er privat med mindre arrangøren gjør det offentlig: da ser bare de som er logget inn, resultatene og sporene. I et offentlig løp kan alle med koden se resultatene, og sporene fra tidspunktet arrangøren har satt. Fra da står løpet også i løpsarkivet for alle.',
       'Velger du «Privat» på klokka når løypa velges, sendes verken tidene eller sporet hit.',
       'Et løp i treningsbiblioteket er bare for dem som er logget inn: de ser treningen på startsida, og resultatene og sporene i den, så lenge den ligger der eller til sluttdatoen arrangøren har satt.',

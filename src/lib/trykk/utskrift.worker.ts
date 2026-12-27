@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { leggTilRelieff, lesKart, løypetegning, løyperPdf, løyperPåArk, rasterBitmap, utskriftsark, type Kartkilde, type Sidevalg } from './loypePdf'
+import { leggTilRelieff, lesKart, løypetegning, løyperPdf, løyperPåArk, løyperSvg, rasterBitmap, utskriftsark, type Kartkilde, type Sidevalg } from './loypePdf'
 import { kartfaste, objekterIVisningen } from '../layoutverktoy'
 import type { Arkbilde, Forespørsel, Svar } from './utskriftMotor'
 import type { Samleark } from './utskriftsvalg'
@@ -156,6 +156,11 @@ self.onmessage = async (ev: MessageEvent<Forespørsel>) => {
     if (f.t === 'pdf') {
       const r = await løyperPdf(kart, f.sider, f.tittel, f.samleark)
       svar({ t: 'pdf', id: f.id, ok: true, pdf: r.pdf, advarsler: r.advarsler }, [r.pdf.buffer as ArrayBuffer])
+      return
+    }
+    if (f.t === 'svg') {
+      const r = await løyperSvg(kart, f.sider)
+      svar({ t: 'svg', id: f.id, ok: true, svg: r.svg, advarsler: r.advarsler })
       return
     }
     if (f.t === 'forhåndArk') {

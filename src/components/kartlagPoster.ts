@@ -91,7 +91,7 @@ function skjermretning(
   return (Math.atan2(-(b.y - a.y), b.x - a.x) * 180) / Math.PI
 }
 
-type Kartprop = 'paatrykk' | 'controls' | 'positionOf' | 'ekstraMål' | 'klyper' | 'sequence' | 'løypeklipp' | 'kartbytteStartId' | 'dragstarter' | 'etiketter' | 'statuses' | 'selectedId' | 'nummerplass' | 'legs' | 'avspilling' | 'showLegs' | 'valgtePoster' | 'nummerhåndtak' | 'moveMode' | 'minePoster' | 'ekstraPoster'
+type Kartprop = 'paatrykk' | 'controls' | 'positionOf' | 'ekstraMål' | 'klyper' | 'sequence' | 'løypeklipp' | 'kartbytteStartId' | 'dragstarter' | 'etiketter' | 'statuses' | 'selectedId' | 'nummerplass' | 'legs' | 'avspilling' | 'showLegs' | 'valgtePoster' | 'nummerhåndtak' | 'moveMode' | 'minePoster' | 'ekstraPoster' | 'svakt'
 
 /**
  * Postringene i kartet: ringene med nummer som elementer over kartet (de kan
@@ -162,6 +162,7 @@ export function usePostlag(
     moveMode,
     minePoster,
     ekstraPoster,
+    svakt,
   } = lag
   const etikettFor = (control: Control) =>
     klyper?.etiketter.get(control.id) ??
@@ -525,10 +526,12 @@ export function usePostlag(
         radiusKartMm('normal', paatrykk),
         positionOf,
       )
+      // Om posten som tegnes nå, står svakt (greinene de andre løp).
+      let erSvakt = false
       const linje = (punkter: { x: number; y: number }[]) => {
         features.push({
           type: 'Feature',
-          properties: {},
+          properties: { svakt: erSvakt },
           geometry: { type: 'LineString', coordinates: punkter.map((p) => mmToSynth(p.x, p.y, mapData.crs)) },
         })
       }
@@ -555,6 +558,7 @@ export function usePostlag(
       }
       const indeks = new Map(controls.map((c, i) => [c.id, i]))
       for (const control of løypeListe) {
+        erSvakt = svakt?.poster.has(control.id) ?? false
         const pos = positionOf(control)
         const erKartbytteStart = Boolean(kartbytteStartId && control.id === kartbytteStartId)
         if (control.kind === 'start' || control.kind === 'map-exchange') {
@@ -578,7 +582,7 @@ export function usePostlag(
         if (!map.hasImage(bilde)) map.addImage(bilde, nummerbilde(label), { pixelRatio: 2 })
         features.push({
           type: 'Feature',
-          properties: { bilde, skala: visKode(control) ? KODEANDEL : 1 },
+          properties: { bilde, skala: visKode(control) ? KODEANDEL : 1, svakt: erSvakt },
           geometry: { type: 'Point', coordinates: mmToSynth(pos.x + midt.x, pos.y + midt.y, mapData.crs) },
         })
       }
@@ -611,6 +615,7 @@ export function usePostlag(
   }, [
     avspilling,
     controls,
+    svakt,
     ekstraMål,
     klyper,
     positionOf,

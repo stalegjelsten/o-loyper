@@ -299,14 +299,14 @@ export class Brukerlager {
       slettNøkkel: db.prepare('delete from passnokler where id = ? and bruker_id = ?'),
       mine: db.prepare(
         `select e.id, e.share_code, e.title, e.event_date, e.updated_at, t.niva, e.lenkeniva,
-                e.trinnoppsett, e.serie
+                e.trinnoppsett, e.serie, e.navn_endret
          from tilganger t join events e on e.id = t.event_id
          where t.bruker_id = ? and t.niva != 'ingen' and e.slettet is null
          order by e.event_date desc, e.title collate nocase`,
       ),
       alle: db.prepare(
         `select e.id, e.share_code, e.title, e.event_date, e.updated_at, t.niva, e.lenkeniva,
-                e.trinnoppsett, e.serie
+                e.trinnoppsett, e.serie, e.navn_endret
          from events e left join tilganger t on t.event_id = e.id and t.bruker_id = ?
          where e.slettet is null
          order by e.event_date desc, e.title collate nocase`,
@@ -599,6 +599,7 @@ export class Brukerlager {
           delt: (lesLenkenivå(rad.lenkeniva) ?? STANDARD_LENKENIVÅ) !== INGEN,
           ...treningsmerke(rad.trinnoppsett),
           ...(typeof rad.serie === 'string' && rad.serie ? { serie: rad.serie } : {}),
+          ...(typeof rad.navn_endret === 'string' ? { navnEndret: rad.navn_endret } : {}),
         },
       ]
     })
@@ -626,6 +627,7 @@ export class Brukerlager {
           delt,
           ...treningsmerke(rad.trinnoppsett),
           ...(typeof rad.serie === 'string' && rad.serie ? { serie: rad.serie } : {}),
+          ...(typeof rad.navn_endret === 'string' ? { navnEndret: rad.navn_endret } : {}),
         },
       ]
     })

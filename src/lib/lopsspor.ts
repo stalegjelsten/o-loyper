@@ -56,12 +56,19 @@ export interface Passeringer {
   /** Løypa (`Løpsløype.id`) og navnet. */
   løype: string
   løypenavn: string
+  /** Variantkoden, når løypa er gaflet (`Løpsløype.gafling`). */
+  gafling?: string
   /** Klassen løperen løp, når løypa har flere (`Løpsresultat.klasse`). */
   klasse?: string
   /** Kodene til postene etter starten, og «Mål» for målet. */
   koder: string[]
   /** Ms siden 1970: starten først, så hver post; `null` er ikke stemplet. */
   tider: (number | null)[]
+  /**
+   * I en intervalløype: postene et drag slutter og det neste begynner ved, som
+   * plassen i `tider`, og når løperen gikk fra dem (ms). `null` er ikke kjent.
+   */
+  drag?: [plass: number, gikk: number | null][]
   /** `brikke`: tidene er brikketidene fra Eventor, ikke klokka eller sporet. */
   kilde?: 'brikke'
   /** Løperens navn i brikketidene, når klokka bare heter «Løper» eller noe annet. */
@@ -317,6 +324,7 @@ function lesPasseringer(rå: unknown): Passeringer | null {
   return {
     løype: p.løype,
     løypenavn: p.løypenavn,
+    ...(typeof p.gafling === 'string' && p.gafling ? { gafling: p.gafling } : {}),
     ...(typeof p.klasse === 'string' && p.klasse ? { klasse: p.klasse } : {}),
     koder: p.koder as string[],
     tider: p.tider as (number | null)[],

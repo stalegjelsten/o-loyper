@@ -249,6 +249,27 @@ describe('OppsettVeiviser med moduler', () => {
     expect(onVelgLøpstype).toHaveBeenCalledWith('trening', 'Klubbstandard')
   })
 
+  it('åpner et nytt løp på «Hva slags løp?», også når kartet er georeferert', () => {
+    oppsett({ startSteg: 'lopstype', onVelgLøpstype: vi.fn() })
+    expect(screen.getByRole('heading', { name: 'Hva slags løp?' })).toBeInTheDocument()
+  })
+
+  it('går til steget etter når den som åpner, ikke kan velge løpstypen', () => {
+    oppsett({ startSteg: 'lopstype', georef: null, fromMap: null })
+    expect(screen.getByRole('heading', { name: 'Georeferering' })).toBeInTheDocument()
+  })
+
+  it('oppgir størrelsen på hele kartet ved utsnittet bare når den er kjent', () => {
+    const props = oppsett({
+      startSteg: 'utsnitt',
+      kartkropp: { minX: 0, minY: 0, maxX: 100, maxY: 80 },
+      kroppStørrelseM: { bredde: 1000, høyde: 800 },
+    })
+    expect(screen.getByText(/Valgt utsnitt: 1,0 km × 800 m \(av 2,4 km × 1,8 km\)\./)).toBeInTheDocument()
+    props.endre({ kartStørrelseM: null })
+    expect(screen.getByText('Valgt utsnitt: 1,0 km × 800 m.')).toBeInTheDocument()
+  })
+
   it('endrer ingenting når løpet står som det var', async () => {
     const onVelgLøpstype = vi.fn().mockResolvedValue(undefined)
     oppsett({ startSteg: 'lopstype', utskriftValgt: null, onVelgLøpstype })

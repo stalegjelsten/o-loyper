@@ -606,6 +606,30 @@ describe('arrangementene følger brukeren', () => {
     )
   })
 
+  it('husker når navnet eller datoen ble endret, og bare da', async () => {
+    await start(() => [prøvemåte])
+    const kari = await somBruker('kari')
+    await lagArrangement(kari)
+    const iLista = async () =>
+      (await be(kari, 'GET', '/api/mine-arrangementer')).body.arrangementer[0]
+    const { title, eventDate } = (await be(kari, 'GET', `/api/events/${KODE}`)).body
+
+    // Det samme navnet om igjen, og andre felt, er ikke et navnebytte.
+    const likt = await be(kari, 'PUT', `/api/events/${KODE}`, { title, eventDate, serie: 'KM' })
+    expect(likt.body.navnEndret).toBeNull()
+    expect((await iLista()).navnEndret).toBeUndefined()
+
+    const byttet = await be(kari, 'PUT', `/api/events/${KODE}`, { title: 'Nytt navn' })
+    expect(byttet.body.navnEndret).toEqual(expect.any(String))
+    expect(await iLista()).toMatchObject({
+      title: 'Nytt navn',
+      navnEndret: byttet.body.navnEndret,
+    })
+    // Et annet felt etterpå lar tidspunktet stå.
+    const etter = await be(kari, 'PUT', `/api/events/${KODE}`, { serie: 'NM' })
+    expect(etter.body.navnEndret).toBe(byttet.body.navnEndret)
+  })
+
   it('teller utsettingen i arrangementene i lista', async () => {
     await start(() => [prøvemåte])
     const kari = await somBruker('kari')
@@ -711,6 +735,34 @@ describe('arrangementene følger brukeren', () => {
     // Åpner eieren nøkkelen, er det delt.
     await be(kari, 'PUT', `/api/events/${KODE}/tilganger`, { lenkenivå: 'felt' })
     expect((await be(per, 'GET', `/api/events/${KODE}`)).status).toBe(200)
+  })
+
+  it('sier til eieren at løpet er privat, til noen andre slipper inn', async () => {
+    await start(() => [prøvemåte], true, klubben())
+    const kari = await somBruker('kari')
+    await be(kari, 'POST', '/api/events', {
+      id: EVENT_ID,
+      shareCode: KODE,
+      title: 'Sommercup',
+      eventDate: '2026-07-01',
+      privat: true,
+    })
+    const privat = async () => (await be(kari, 'GET', `/api/events/${KODE}/tilgang`)).body.privat
+    expect(await privat()).toBe(true)
+
+    // En lenke til enkelte løyper slipper noen inn, også når nøkkelen ikke gjør det.
+    const lenke = await be(kari, 'POST', `/api/events/${KODE}/gjestelenker`, {
+      navn: 'Løypekontroll',
+      modus: 'visning',
+      løyper: [{ id: 'l1', navn: 'A' }],
+    })
+    expect(lenke.status).toBe(201)
+    expect(await privat()).toBeUndefined()
+    await be(kari, 'DELETE', `/api/events/${KODE}/gjestelenker/${lenke.body.id}`)
+    expect(await privat()).toBe(true)
+
+    await be(kari, 'PUT', `/api/events/${KODE}/tilganger`, { lenkenivå: 'felt' })
+    expect(await privat()).toBeUndefined()
   })
 
   it('søker i medlemslista, og gir et medlem tilgang før hen har vært innom', async () => {

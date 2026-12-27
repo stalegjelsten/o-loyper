@@ -3,6 +3,7 @@ import {
   avrundetRektangel,
   beskrivelsesKolonnerFraBredde,
   bildehjørne,
+  eksempelløper,
   ellipsePunkter,
   erstattTekstmakroer,
   fargeHex,
@@ -18,6 +19,7 @@ import {
   parallellLinje,
   settInnPunkt,
   snappBoks,
+  tekstIKartet,
   kropphåndtakPunkt,
   nøkkelhull,
   objektfarge,
@@ -225,6 +227,28 @@ describe('erstattTekstmakroer og målLinje', () => {
       { event, løype: event.courses[0]!, utskriftsmålestokk: 7500 },
     )
     expect(ut).toBe('Klubbmesterskap · A-lang (H21, D21) 4,3 km / 120 m · 1:7\u00a0500 $(Ukjent)')
+  })
+
+  it('viser et navn i kartet bare når én variant vises, og ellers plassholderen svakt', () => {
+    const event = { title: 'Heimby-cupen 3', mapFile: '', mapScale: 10000, controls: [], courses: [] }
+    const løpere = [
+      { id: 'a', navn: 'Kari', startnr: '1', gafling: 'AB' },
+      { id: 'b', navn: 'Ola', startnr: '2', gafling: 'BA' },
+    ]
+    const vist = (tekst: string, variant: string | null, liste: typeof løpere | undefined = løpere) =>
+      tekstIKartet(tekst, (t) =>
+        erstattTekstmakroer(t, {
+          event, løype: null, utskriftsmålestokk: 10000, variant, løper: eksempelløper(liste, variant),
+        }),
+      )
+    expect(vist('$(BibNumber) $(Runner)', 'BA')).toEqual({ tekst: '2 Ola', svak: false })
+    expect(vist('$(Runner)', 'BA', [])).toEqual({ tekst: 'Navn Navnesen', svak: false })
+    // Alle gaflingene på ett kart: ingen løper, heller ikke den første i lista.
+    expect(vist('$(BibNumber) $(Runner)', null)).toEqual({ tekst: '$(BibNumber) $(Runner)', svak: true })
+    // Er det annen tekst ved siden av, står den som på arket.
+    expect(vist('Løper: $(Runner)', null)).toEqual({ tekst: 'Løper:', svak: false })
+    // En annen plassholder uten innhold er tom, som før.
+    expect(vist('$(Variation)', null)).toEqual({ tekst: '', svak: false })
   })
 
   it('skriver løpsdatoen på norsk, og ingenting uten dato', () => {

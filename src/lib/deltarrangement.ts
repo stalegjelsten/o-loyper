@@ -8,11 +8,13 @@ import * as server from './server'
 import type { DeltArrangement, ServerConfig, SlankRevisjon } from './server'
 import { sammeKartinfo } from './kartinfo'
 import { sammeFargejustering } from './fargejustering'
+import { sammeLøperlister } from './loperliste'
 import { sammeModuler } from './moduler'
 import { vaskSerie } from './serie'
 import { aktiveSteg } from './status'
 import { sammeTrinnoppsett, type Trinnoppsett } from './trinnoppsett'
 import { sammeKartkropp } from './kartkropp'
+import type { MittArrangement } from './tilgang'
 import type { Postregister } from './postregister'
 import type { Klasseplan } from './utkast'
 
@@ -143,6 +145,7 @@ export async function delArrangement(
     ...(stored.moduler ? { moduler: stored.moduler } : {}),
     ...(stored.kartkropp ? { kartkropp: stored.kartkropp } : {}),
     ...(stored.serie ? { serie: stored.serie } : {}),
+    ...(stored.løperlister ? { løperlister: stored.løperlister } : {}),
     ...(ingenDelte(delteUtgaver(stored.utskriftsutgaver))
       ? {}
       : { utskriftsutgaver: delteUtgaver(stored.utskriftsutgaver) }),
@@ -365,7 +368,8 @@ export async function hentDeltArrangement(
     fjernt.trinnoppsett ||
     fjernt.kartkropp ||
     fjernt.utskriftsutgaver ||
-    fjernt.serie
+    fjernt.serie ||
+    fjernt.løperlister
   ) {
     await db.saveEvent({
       ...stored,
@@ -379,6 +383,7 @@ export async function hentDeltArrangement(
       ...(fjernt.trinnoppsett ? medTrinnoppsett({}, fjernt.trinnoppsett) : {}),
       ...(fjernt.kartkropp ? { kartkropp: fjernt.kartkropp } : {}),
       ...(fjernt.serie ? { serie: fjernt.serie } : {}),
+      ...(fjernt.løperlister ? { løperlister: fjernt.løperlister } : {}),
       ...(fjernt.utskriftsutgaver
         ? { utskriftsutgaver: medDelte(undefined, fjernt.utskriftsutgaver) }
         : {}),
@@ -410,8 +415,8 @@ export interface RevisjonsSynk {
   filer: Revision[]
   /**
    * Sann når postregisteret eller klasseplanen fra arrangørsystemet, eller
-   * kartopplysningene, kartets farger eller arbeidsområdet fra en annen i
-   * laget, er endret siden sist. De er alt lagret på arrangementet i basen;
+   * navnet, datoen, kartopplysningene, kartets farger eller arbeidsområdet fra
+   * en annen i laget, er endret siden sist. De er alt lagret på arrangementet i basen;
    * appen leser det inn på nytt.
    */
   register: boolean
@@ -462,8 +467,19 @@ export async function synkRevisjoner(
   const kartkropp = await synkKartkropp(config, nøkkel, eventId, fjernt)
   const utgaver = await synkUtgaver(config, nøkkel, eventId, fjernt)
   const serie = await synkSerie(config, nøkkel, eventId, fjernt)
+  const løperlister = await synkLøperlister(config, nøkkel, eventId, fjernt)
+  const navn = await synkNavn(config, nøkkel, eventId, fjernt)
   const register =
-    fraArrangør || kartinfo || kartfarger || moduler || trinn || kartkropp || utgaver || serie
+    fraArrangør ||
+    kartinfo ||
+    kartfarger ||
+    moduler ||
+    trinn ||
+    kartkropp ||
+    utgaver ||
+    serie ||
+    løperlister ||
+    navn
 
   // Lista er slank: den bærer ikke løypene, bare hvem og hvilket nummer. Det er
   // den som spørres hvert halve minutt, se `hentRevisjonsliste`.
@@ -637,6 +653,122 @@ async function synkSerie(
   })
 }
 
+/**
+ * Sender løperlistene som er endret her, eller tar imot lagets — som
+ * `synkModuler`, med `løperlisterUsendt` som merket. `null` er ingen løpere.
+ */
+async function synkLøperlister(
+  config: ServerConfig,
+  nøkkel: string,
+  eventId: string,
+  fjernt: DeltArrangement,
+): Promise<boolean> {
+  return synkFelt(config, nøkkel, eventId, fjernt, undefined, {
+    felt: 'løperlister',
+    usendt: 'løperlisterUsendt',
+    lokal: (e) => e.løperlister ?? null,
+    like: sammeLøperlister,
+    sett: (e, v) => {
+      const ut: StoredEvent = { ...e, løperlister: v ?? undefined }
+      if (!v) delete ut.løperlister
+      return ut
+    },
+  })
+}
+
+/** Navnet og datoen på arrangementet, med merket for at hver er endret her. */
+const NAVNEFELT = [
+  { felt: 'title', usendt: 'tittelUsendt' },
+  { felt: 'eventDate', usendt: 'datoUsendt' },
+] as const
+
+/** Om serveren tar imot verdien. En den avviser, ville stanset hele synken. */
+function kanSendes(felt: 'title' | 'eventDate', verdi: string): boolean {
+  return felt === 'title' ? verdi.trim() !== '' : /^\d{4}-\d{2}-\d{2}/.test(verdi)
+}
+
+/**
+ * Sender navnet og datoen som er endret her, eller tar imot lagets. Den siste
+ * som sender, vinner, som for serien.
+ *
+ * Før navnet ble synket, ble et bytte stående på enheten uten noe merke.
+ * Serveren sier derfor når navnet sist ble endret der (`navnEndret`): er det
+ * aldri skjedd, er et annet navn på enheten et bytte som aldri ble sendt, og
+ * det sendes nå. Ellers er serverens det nyeste, og det tas inn — også på en
+ * enhet som fortsatt har det gamle navnet.
+ *
+ * Svaret fra serveren er fasiten: den som ikke har rett til å endre navnet,
+ * får lagets tilbake, og enheten spør ikke på nytt ved hver synk.
+ */
+async function synkNavn(
+  config: ServerConfig,
+  nøkkel: string,
+  eventId: string,
+  fjernt: DeltArrangement,
+): Promise<boolean> {
+  const lagret = await db.getEvent(eventId)
+  if (!lagret) return false
+
+  const sendt: Partial<Pick<StoredEvent, 'title' | 'eventDate'>> = {}
+  for (const { felt, usendt } of NAVNEFELT) {
+    const aldriSendt = fjernt.navnEndret === null && lagret[felt].trim() !== fjernt[felt]
+    if ((lagret[usendt] || aldriSendt) && kanSendes(felt, lagret[felt])) {
+      sendt[felt] = lagret[felt]
+    }
+  }
+  if (Object.keys(sendt).length === 0) return taInnNavn(eventId, fjernt)
+
+  const svar = await server.oppdaterArrangement(config, nøkkel, sendt)
+  // Ble navnet byttet igjen mens svaret var underveis, står det nye med merket
+  // sitt, og sendes ved neste runde.
+  const fersk = await db.getEvent(eventId)
+  if (!fersk) return false
+  const neste: StoredEvent = { ...fersk }
+  for (const { felt, usendt } of NAVNEFELT) {
+    if (sendt[felt] === undefined || fersk[felt] !== sendt[felt]) continue
+    neste[felt] = svar[felt]
+    delete neste[usendt]
+  }
+  await db.saveEvent(neste)
+  return NAVNEFELT.some(({ felt }) => neste[felt] !== fersk[felt])
+}
+
+/**
+ * Tar inn navnet og datoen fra serveren, når de er endret der og ikke venter
+ * på å bli sendt herfra. `updatedAt` røres ikke: dette er ikke en endring noen
+ * på enheten har gjort.
+ */
+async function taInnNavn(
+  eventId: string,
+  fjernt: Pick<DeltArrangement, 'title' | 'eventDate' | 'navnEndret'>,
+): Promise<boolean> {
+  if (!fjernt.navnEndret) return false
+  const lagret = await db.getEvent(eventId)
+  if (!lagret) return false
+  const neste: StoredEvent = { ...lagret }
+  for (const { felt, usendt } of NAVNEFELT) {
+    if (!lagret[usendt]) neste[felt] = fjernt[felt]
+  }
+  if (NAVNEFELT.every(({ felt }) => neste[felt] === lagret[felt])) return false
+  await db.saveEvent(neste)
+  return true
+}
+
+/**
+ * Tar inn nye navn og datoer fra lista over arrangementene på serveren, så
+ * startsida viser dem uten at hvert arrangement må åpnes først. Gir sann når
+ * noe ble endret på enheten.
+ */
+export async function taImotNavn(
+  mine: readonly Pick<MittArrangement, 'id' | 'title' | 'eventDate' | 'navnEndret'>[],
+): Promise<boolean> {
+  let endret = false
+  for (const fjernt of mine) {
+    if (await taInnNavn(fjernt.id, fjernt)) endret = true
+  }
+  return endret
+}
+
 /** Trinnoppsettet slik det står på enheten, i formen laget deler. */
 export function trinnoppsettFra(e: StoredEvent): Trinnoppsett {
   const steg = aktiveSteg(e.steg)
@@ -726,6 +858,7 @@ type Deltfelt =
   | 'trinnoppsett'
   | 'utskriftsutgaver'
   | 'serie'
+  | 'løperlister'
 
 /** Et felt på arrangementet som skrives fra appen, og der den siste som sender, vinner. */
 interface DeltFelt<K extends Deltfelt> {
@@ -737,6 +870,7 @@ interface DeltFelt<K extends Deltfelt> {
     | 'trinnoppsettUsendt'
     | 'utskriftsutgaverUsendt'
     | 'serieUsendt'
+    | 'løperlisterUsendt'
   lokal: (e: StoredEvent) => NonNullable<DeltArrangement[K]> | null
   like: (a: DeltArrangement[K], b: DeltArrangement[K]) => boolean
   sett: (e: StoredEvent, v: NonNullable<DeltArrangement[K]> | null) => StoredEvent

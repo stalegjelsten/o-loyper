@@ -1,10 +1,9 @@
-import { createReadStream } from 'node:fs'
 import { silPpen } from '../../../src/lib/gjestelenke.ts'
 import { lesDeltGeoref } from '../../../src/lib/georefsynk.ts'
 import type { Revision } from '../../../src/lib/revisions.ts'
 import { HttpFeil, lesJson, MAKS_KROPP, send } from '../http.ts'
 import type { Rutekontekst } from '../api.ts'
-import { vedlegg, harMerke } from './felles.ts'
+import { strømFil, vedlegg } from './felles.ts'
 import { serKart } from './kartarkiv.ts'
 
 /** Formen `Store` krever av en id som skal bli et filnavn. */
@@ -243,39 +242,8 @@ export function versjonsruter(k: Rutekontekst) {
       // Et kart fra kartarkivet til en som bare skal bruke kartene
       // (`Bruker.kartfiler`): appen får fila og tegner av den, men nettleseren
       // skal ikke ta vare på den, og den har ikke noe filnavn å lagres under.
-      if (revisjon.kind === 'kart' && revisjon.arkivkart && !harKartfiler(req)) {
-        res.writeHead(200, {
-          'content-type': 'application/octet-stream',
-          'content-length': info.size,
-          'cache-control': 'private, no-store',
-        })
-      } else {
-        const etag = `"${info.size}-${Math.trunc(info.mtimeMs)}"`
-        if (harMerke(req.headers['if-none-match'], etag)) {
-          res.writeHead(304, { etag, 'cache-control': 'private, no-cache' }).end()
-          return
-        }
-
-        res.writeHead(200, {
-          'content-type': 'application/octet-stream',
-          'content-length': info.size,
-          etag,
-          'cache-control': 'private, no-cache',
-          // Filnavnet settes av appen ved nedlasting, men det hjelper å ha det
-          // med for den som henter direkte med curl.
-          'content-disposition': vedlegg(revisjon.fileName),
-        })
-      }
-      // Strømmes fra disk: flere samtidige kartnedlastinger spiser ikke RAM på Pi-en.
-      const strøm = createReadStream(info.sti)
-      strøm.on('error', (feil) => {
-        console.error('[api] kunne ikke lese revisjonsfil', revisjon.id, feil)
-        res.destroy()
-      })
-      res.on('close', () => {
-        if (!res.writableEnded) strøm.destroy()
-      })
-      strøm.pipe(res)
+      const bareBruk = revisjon.kind === 'kart' && Boolean(revisjon.arkivkart) && !harKartfiler(req)
+      strømFil(req, res, { ...info, navn: revisjon.fileName }, !bareBruk)
     },
   )
 }

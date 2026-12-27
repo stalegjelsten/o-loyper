@@ -123,6 +123,24 @@ const linjesymbol = (symNum: number, farge: number, bredde: number): LagetSymbol
 })
 
 /**
+ * Ett objekt av hvert synlige symbol som ikke er i bruk, så stilen får lag for
+ * dem også. Objektene er bare til stilen, og skal aldri tegnes.
+ */
+export function prøveobjekter(symboler: Filsymbol[], iBruk: ReadonlySet<number>): Skjermobjekt[] {
+  return symboler
+    .filter((s) => (s.type === PUNKT || s.type === LINJE || s.type === FLATE) && !skjult(s) && !iBruk.has(s.symNum))
+    .map((s) => ({
+      sym: s.symNum,
+      objType: s.type,
+      otp: s.type,
+      ang: 0,
+      coordinates: ([[0, 0], [1000, 0], [1000, 1000]] as const)
+        .slice(0, s.type)
+        .map(([x, y]) => new TdPoly(x, y, 0, 0)),
+    }))
+}
+
+/**
  * Symbolene laget for skjermen, ett for hver slags ting. Det samme objektet
  * brukes når kartet leses og når kartredigereren tegner et endret objekt, så
  * like ting får samme symbol — og laget som alt står i stilen.

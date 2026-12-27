@@ -134,7 +134,9 @@ function sirkelRing(
     const a = (i / n) * Math.PI * 2
     ring.push(tilWorld(cx + Math.cos(a) * r, cy + Math.sin(a) * r))
   }
-  ring.push(ring[0]!)
+  // En kopi, ikke det samme punktet: arbeideren regner om punktene på plass, og
+  // et delt punkt ble regnet om to ganger og havnet langt utenfor kartet.
+  ring.push([...ring[0]!])
   return ring
 }
 

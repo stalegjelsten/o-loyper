@@ -4,7 +4,8 @@
  * Verten lager løpet i appen («Løp med klokka» i menyen bak tittelen) og
  * krysser av løypene. Appen regner ut hvor postene står (georefereringen
  * finnes bare der, se lib/klokke.ts), og serveren tar vare på løpet som et
- * øyeblikksbilde: en ny løypeversjon endrer ikke et løp som er i gang.
+ * øyeblikksbilde: en ny løypeversjon endrer ikke et løp som er i gang før
+ * verten ber om det (`medFlyttedePoster`).
  *
  * Løpet får en kode på seks sifre som mange kan bruke, så lenge løpet er
  * åpent. Løperen taster den på klokka — uten innlogging, uten noe å åpne på
@@ -17,6 +18,7 @@
 import { kortKode, posisjon, spesialnumre } from './control.ts'
 import type { Control, ControlStatus, Course } from './types.ts'
 import type { Bibliotekinfo } from './bibliotek.ts'
+import { vaskLøper } from './loperliste.ts'
 
 /** `s` start, `p` post, `m` mål. */
 export type Løpspostart = 's' | 'p' | 'm'
@@ -46,7 +48,103 @@ export interface Løpsløype {
    * innenfor makstida. Uten feltet er det en vanlig løype i rekkefølge.
    */
   poeng?: Poengregler
+  /**
+   * Når løypa er én av variantene i en gaflet løype. Hver gafling er en egen
+   * løype i løpet, så klokka viser dem i lista og stempler postene i den som
+   * velges; `id` og `navn` er variantens egne. Resultatene samles i den
+   * løypa de er varianter av (`grunnløype`, `resultatgrupper`).
+   */
+  gafling?: Gafling
+  /**
+   * Plassene i `stemplingsposter` der et nytt drag begynner i en intervalløype
+   * (`KartbyttePåPost.drag`): draget inn slutter ved posten, og det neste
+   * begynner når løperen går fra den (`Løpsresultat.avgang`).
+   */
+  drag?: number[]
 }
+
+/** Løypa en variant hører til, navnet på den, og variantkoden («AB»). */
+export interface Gafling {
+  løype: string
+  navn: string
+  kode: string
+}
+
+/** En post som er flyttet, eller har fått en annen kode, siden løpet ble laget. */
+export interface Flyttet {
+  kode: string
+  /** Koden den hadde, når den er en annen. */
+  het?: string
+  meter: number
+}
+
+/** Kortere enn dette (meter) er avrunding, ikke en flytting. */
+const FLYTTET_MIN_M = 2
+
+/**
+ * Postene som er endret fra løypa i løpet til den samme løypa slik den er nå.
+ * `null` når løypa har andre poster enn før: da er det ikke lenger det samme
+ * å løpe, og resultatene passer ikke til den.
+ */
+export function flyttedePoster(iLøpet: Løpsløype, nå: Løpsløype): Flyttet[] | null {
+  if (iLøpet.poster.length !== nå.poster.length) return null
+  if (iLøpet.poster.some((p, i) => p[3] !== nå.poster[i][3])) return null
+  return iLøpet.poster.flatMap(([het, lat, lon], i): Flyttet[] => {
+    const [kode, nyLat, nyLon] = nå.poster[i]
+    const nord = (nyLat - lat) * 111_195
+    const øst = (nyLon - lon) * 111_195 * Math.cos((lat * Math.PI) / 180)
+    const meter = Math.round(Math.hypot(nord, øst))
+    if (meter < FLYTTET_MIN_M && het === kode) return []
+    return [{ kode, ...(het !== kode ? { het } : {}), meter }]
+  })
+}
+
+/**
+ * Løypene i løpet med postene der de står i `nye`. Løypene, rekkefølgen og
+ * hvor mange poster de har, er som før: klokkene og resultatene viser til dem
+ * på plassen. En løype som ikke er i `nye`, eller har andre poster der, står
+ * urørt. `null` når ingen er endret.
+ */
+export function medFlyttedePoster(iLøpet: readonly Løpsløype[], nye: readonly Løpsløype[]): Løpsløype[] | null {
+  let endret = false
+  const ut = iLøpet.map((l) => {
+    const ny = nye.find((x) => x.id === l.id)
+    if (!ny || !flyttedePoster(l, ny)?.length) return l
+    endret = true
+    return { ...l, poster: ny.poster, lengde: ny.lengde || l.lengde }
+  })
+  return endret ? ut : null
+}
+
+/** Id-en til en variant som løype i løpet. Kan stå i en adresse (`erLøypebildeId`). */
+export const gaflingId = (løype: string, kode: string) => `${løype}_${kode}`
+
+/** Løypa i løypefila: løypa selv, eller den løypa er en variant av. */
+export const grunnløype = (l: Pick<Løpsløype, 'id' | 'gafling'>): string => l.gafling?.løype ?? l.id
+
+/** Løypene i løpet slik de står i løypefila: variantene av en gaflet løype er én. */
+export function grunnløyper(løyper: readonly Løpsløype[]): { id: string; navn: string; varianter: Løpsløype[] }[] {
+  const ut = new Map<string, { id: string; navn: string; varianter: Løpsløype[] }>()
+  for (const l of løyper) {
+    const id = grunnløype(l)
+    const g = ut.get(id)
+    if (g) g.varianter.push(l)
+    else ut.set(id, { id, navn: l.gafling?.navn ?? l.navn, varianter: [l] })
+  }
+  return [...ut.values()]
+}
+
+/** Det et resultat sier om løypa det er løpt i. */
+export function løypefelt(l: Løpsløype): Pick<Løpsresultat, 'løype' | 'løypenavn' | 'gafling'> {
+  return {
+    løype: l.id,
+    løypenavn: l.navn,
+    ...(l.gafling ? { gafling: { løype: l.gafling.løype, kode: l.gafling.kode } } : {}),
+  }
+}
+
+/** Løypa i løypefila et resultat hører til. */
+const grunnløypeTil = (r: Pick<Løpsresultat, 'løype' | 'gafling'>): string => r.gafling?.løype ?? r.løype
 
 /**
  * Poengorientering (score-O): løperen har en makstid og tar så mange poster
@@ -102,7 +200,7 @@ function harMål(løype: Pick<Løpsløype, 'poster'>): boolean {
  * makstida (per påbegynte minutt), og summen.
  */
 export function poengFor(
-  r: Pick<Løpsresultat, 'tider'>,
+  r: Pick<Løpsresultat, 'tider' | 'godkjent'>,
   løype: Pick<Løpsløype, 'poster' | 'poeng'>,
 ): Poengsum {
   const regler = løype.poeng ?? { verdier: [], makstid: 0, trekk: 0, grense: null }
@@ -111,8 +209,8 @@ export function poengFor(
   let antall = 0
   let sist: number | null = null
   r.tider.forEach((t, i) => {
-    if (t === null) return
-    if (sist === null || t > sist) sist = t
+    if (t === null && !r.godkjent?.includes(i)) return
+    if (t !== null && (sist === null || t > sist)) sist = t
     if (poster[i]?.[3] === 'm') return
     antall++
     poeng += regler.verdier[i] ?? 0
@@ -196,6 +294,22 @@ export interface Klokkeløp {
    * ikke, og klubben ser det på startsida. `null` eller borte: ikke der.
    */
   bibliotek?: Bibliotekinfo | null
+  /** Hvilken gafling hver løper skal ha, satt av verten på forhånd. */
+  tildeling?: Tildelt[]
+}
+
+/**
+ * En løper med en gafling tildelt på forhånd. Klokka som kobler seg til med
+ * navnet (`navnenøkkel`), får den øverst i lista over løyper.
+ */
+export interface Tildelt {
+  navn: string
+  /** `Løpsløype.id` til gaflingen. */
+  løype: string
+  /** Fra løperlista (`lib/loperliste.ts`): bare så verten finner løperen igjen. */
+  startnr?: string
+  lag?: string
+  etappe?: number
 }
 
 /** Hvor brikketidene kom fra: Arrangørsystemet (som har koblingen til Eventor), eller Eventor direkte. */
@@ -211,6 +325,9 @@ export interface Brikkehenting {
   antall: number
   utenLøype: number
 }
+
+/** Når løperen gikk fra en post: plassen i `tider`, og sekunder fra start. */
+export type Avgang = [plass: number, sekunder: number]
 
 export interface Løpsresultat {
   /** Løperen: ett forsøk med koden. */
@@ -230,6 +347,13 @@ export interface Løpsresultat {
   /** Løypa (id) og navnet den hadde. */
   løype: string
   løypenavn: string
+  /** Når løypa er en gafling: løypa den er en variant av, og variantkoden. */
+  gafling?: Omit<Gafling, 'navn'>
+  /**
+   * Gaflingen løperen valgte på klokka, når sporet viser at hen løp en annen
+   * (`medFunnet`). `gafling` er da den hen løp.
+   */
+  valgtGafling?: string
   /**
    * Klassen løperen løp, en av `Løpsløype.klasser`. Mangler når løypa har
    * én klasse eller ingen, og i resultater fra før klassene fantes.
@@ -249,6 +373,20 @@ export interface Løpsresultat {
    * klokka (pil eller kart). Mangler i resultater fra før hjelpen fantes.
    */
   hjelp?: number[]
+  /**
+   * Indekser i `tider` som er funnet igjen i sporet. Fra klokka: posten ble
+   * ikke stemplet, men sporet viser at løperen var der (`medFunnet`). Fra en
+   * fil: sporet gikk like utenfor radiusen (`Stempling.utenfor`).
+   */
+  fraSpor?: number[]
+  /**
+   * I en intervalløype: når løperen gikk fra posten et nytt drag begynner ved
+   * (`Løpsløype.drag`): `[plassen i tider, sekunder fra start]`. Målt av
+   * klokka, eller regnet av sporet når den ikke har det, og mangler for et
+   * drag det ikke er kjent for. `tider` har pausene med; `utenPauser` tar dem
+   * ut.
+   */
+  avgang?: Avgang[]
   /** Mål er nådd, eller løperen har gitt seg. */
   ferdig: boolean
   /** Millisekunder siden 1970, da serveren sist fikk noe. */
@@ -275,15 +413,35 @@ export interface Løpsresultat {
    * sender etterpå, skriver ikke over det.
    */
   navnSatt?: boolean
+  /**
+   * Verten har ført tidene fra en fil i denne løypa: regnes de om, skal de ikke
+   * havne i en annen gafling av den (`Klokkeløplager.regnOm`).
+   */
+  løypeSatt?: boolean
+  /** Verten har rettet løypa, klassen eller postene (`lib/resultatretting.ts`). */
+  rettelse?: boolean
+  /** Løypa løperen valgte på klokka, når verten har ført resultatet i en annen. */
+  valgtLøype?: string
+  /** Indekser i `tider` verten har satt eller tatt bort. */
+  rettet?: number[]
+  /** Indekser i `tider` uten tid, som verten har godkjent likevel: posten er tatt. */
+  godkjent?: number[]
 }
 
 export type Resultatstatus = 'ok' | 'mangler' | 'underveis'
+
+/**
+ * Så lenge (ms) en løper som ikke er i mål, regnes som ute etter at klokka sist
+ * ga lyd fra seg. Deretter er batteriet tomt, eller løperen glemte å avslutte.
+ */
+export const UTE_MAKS_MS = 4 * 3600 * 1000
 
 export const RADIUS_STANDARD = 20
 export const RADIUS_MIN = 8
 export const RADIUS_MAKS = 50
 export const DAGER_STANDARD = 7
 export const DAGER_MAKS = 60
+export const MAKS_LØPSTITTEL = 80
 
 /**
  * Om resultatene og sporene i løpet er åpne for alle. Et nytt løp er privat
@@ -302,7 +460,7 @@ export function visesFra(løp: Pick<Klokkeløp, 'visningFra' | 'utløper' | 'bib
 
 /** Flere poster enn en løype har, og flere løyper enn et løp. Bare tak. */
 const MAKS_POSTER = 120
-const MAKS_LØYPER = 60
+const MAKS_LØYPER = 120
 
 const rund5 = (grader: number) => Math.round(grader * 1e5) / 1e5
 
@@ -316,15 +474,23 @@ export function stemplingsposter(løype: Pick<Løpsløype, 'poster'>): Løpspost
  * poster: resultatet er godkjent når målet er stemplet (eller løypa ikke
  * har mål) og løperen ikke kom mer enn `grense` minutter for sent. I en
  * vanlig løype må postene også være tatt i rekkefølgen løypa har
- * (`iRekkefølge`): «Fri rekkefølge» på klokka gir ingen plass.
+ * (`iRekkefølge`): «Fri rekkefølge» på klokka gir ingen plass. En løper det
+ * ikke er hørt noe fra på `UTE_MAKS_MS`, er ikke lenger underveis.
  */
-export function resultatstatus(r: Løpsresultat, løype?: Pick<Løpsløype, 'poster' | 'poeng'> | null): Resultatstatus {
-  if (!r.ferdig) return 'underveis'
+export function resultatstatus(
+  r: Løpsresultat,
+  løype?: Pick<Løpsløype, 'poster' | 'poeng'> | null,
+  nå = Date.now(),
+): Resultatstatus {
+  if (!r.ferdig) return nå - r.oppdatert > UTE_MAKS_MS ? 'mangler' : 'underveis'
   if (løype && erPoengløp(løype)) {
     const p = poengFor(r, løype)
     return p.tid === null || p.forSent ? 'mangler' : 'ok'
   }
-  return r.tider.every((t) => t !== null) && iRekkefølge(r) ? 'ok' : 'mangler'
+  // En post godkjent uten tid er tatt, men uten tid i mål er det ingen sluttid.
+  const siste = r.tider.length - 1
+  const tatt = r.tider.every((t, i) => t !== null || (i < siste && r.godkjent?.includes(i)))
+  return tatt && iRekkefølge(r) ? 'ok' : 'mangler'
 }
 
 /**
@@ -358,15 +524,58 @@ export function tiderIRekkefølge(r: Pick<Løpsresultat, 'tider' | 'kilde'>): (n
 /**
  * Tiden på hvert strekk i løypa: fra posten før til posten, `null` når en av
  * dem mangler, eller når løperen ikke gikk rett fra den ene til den andre.
+ *
+ * `drag` er postene der et nytt drag begynner: er det ikke kjent når løperen
+ * gikk fra en av dem (`avgang`), ville strekket hatt pausen med, og har ingen tid.
  */
-export function strekkILøypa(r: Pick<Løpsresultat, 'tider' | 'kilde'>): (number | null)[] {
+export function strekkILøypa(
+  r: Pick<Løpsresultat, 'tider' | 'kilde' | 'avgang'>,
+  drag: readonly number[] = [],
+): (number | null)[] {
   const fri = !iRekkefølge(r)
   return r.tider.map((t, i) => {
+    if (drag.includes(i - 1) && !r.avgang?.some(([p]) => p === i - 1)) return null
     const fra = i === 0 ? 0 : r.tider[i - 1]
     if (t === null || fra === null || (fri && t < fra)) return null
     if (fri && r.tider.some((u, j) => j !== i && j !== i - 1 && u !== null && u > fra && u < t)) return null
     return t - fra
   })
+}
+
+/**
+ * Resultatet uten pausene mellom dragene i en intervalløype: tidene etter en
+ * pause er flyttet fram så mye som den varte, så sluttiden er dragene lagt
+ * sammen. Uten kjente avganger er det det samme som før.
+ */
+export function utenPauser(r: Løpsresultat): Løpsresultat {
+  if (!r.avgang?.length) return r
+  const pauser = r.avgang.flatMap(([p, gikk]) => {
+    const kom = r.tider[p]
+    return kom === null || kom === undefined ? [] : [{ p, varte: Math.max(0, gikk - kom) }]
+  })
+  const før = (i: number) => pauser.reduce((sum, x) => (x.p < i ? sum + x.varte : sum), 0)
+  return {
+    ...r,
+    tider: r.tider.map((t, i) => (t === null ? null : t - før(i))),
+    // Løperen går i det hen kommer: brukt igjen gir funksjonen det samme.
+    avgang: pauser.map(({ p }): Avgang => [p, r.tider[p]! - før(p)]),
+  }
+}
+
+/** Dragene slik avspillingen får dem (`Passeringer.drag`): der de deles, og når løperen gikk. `startMs` er starten. */
+export function dragpasseringer(
+  drag: readonly number[] | undefined,
+  avgang: readonly Avgang[] | undefined,
+  startMs: number,
+): { drag?: [plass: number, gikk: number | null][] } {
+  if (!drag?.length) return {}
+  return {
+    drag: drag.map((plass): [number, number | null] => {
+      const gikk = avgang?.find(([p]) => p === plass)?.[1]
+      // Plassen 0 i `Passeringer.tider` er starten.
+      return [plass + 1, gikk === undefined ? null : startMs + gikk * 1000]
+    }),
+  }
 }
 
 /** Tiden i mål, eller ved siste post når løypa ikke har mål. `null` uten. */
@@ -459,25 +668,33 @@ export interface Sammenlignet {
  * strekk tiden, plassen og hvor langt bak den beste strekktiden. Et strekk
  * etter en post som mangler, har ingen tid: det ville vært to strekk i ett.
  * Det samme gjelder strekk løperen ikke tok i rekkefølge (`strekkILøypa`).
+ *
+ * Er løypa gaflet, er `varianter` gaflingene. Et strekk sammenlignes da med dem
+ * som løp mellom de samme to postene, uansett gafling og hvor i løypa det kom.
+ * I en intervalløype er tidene uten pausene (`utenPauser`), også i resultatene
+ * i svaret.
  */
 export function sammenlign(
   resultater: Løpsresultat[],
   løype?: Pick<Løpsløype, 'poster' | 'poeng'> | null,
+  varianter?: readonly Løpsløype[],
 ): Sammenlignet[] {
   if (løype && erPoengløp(løype)) return sammenlignPoeng(resultater, løype)
-  const liste = resultatliste(resultater)
-  const strekkAv = liste.map(strekkILøypa)
-  const antall = Math.max(0, ...liste.map((r) => r.tider.length))
-  const beste: (number | null)[] = []
-  const sortert: number[][] = []
-  for (let i = 0; i < antall; i++) {
-    const tider = strekkAv
-      .map((s, n) => (medHjelp(liste[n], i) ? null : s[i]))
-      .filter((t): t is number => t !== null && t !== undefined)
-      .sort((a, b) => a - b)
-    sortert.push(tider)
-    beste.push(tider.length > 0 ? tider[0] : null)
-  }
+  const liste = resultatliste(resultater.map(utenPauser))
+  const drag = new Map(varianter?.map((l) => [l.id, l.drag]))
+  const strekkAv = liste.map((r) => strekkILøypa(r, drag.get(r.løype)))
+  const nøkler = strekknøkler(liste, varianter)
+  const sortert = new Map<string, number[]>()
+  strekkAv.forEach((strekk, n) =>
+    strekk.forEach((t, i) => {
+      if (t === null || medHjelp(liste[n], i)) return
+      const k = nøkler[n][i]
+      const tider = sortert.get(k)
+      if (tider) tider.push(t)
+      else sortert.set(k, [t])
+    }),
+  )
+  for (const tider of sortert.values()) tider.sort((a, b) => a - b)
   const vinner = liste.find((r) => resultatstatus(r) === 'ok')
   const vinnertid = vinner ? sluttid(vinner) : null
   let plass = 0
@@ -493,15 +710,100 @@ export function sammenlign(
       bak: tid !== null && vinnertid !== null ? tid - vinnertid : null,
       strekk: strekkAv[n].map((t, i) => {
         const hjelp = medHjelp(r, i)
+        const tider = sortert.get(nøkler[n][i]) ?? []
         return {
           tid: t,
-          plass: t === null || hjelp ? null : sortert[i].indexOf(t) + 1,
-          bak: t === null || beste[i] === null ? null : t - (beste[i] as number),
+          plass: t === null || hjelp ? null : tider.indexOf(t) + 1,
+          bak: t === null || tider.length === 0 ? null : t - tider[0],
           hjelp,
         }
       }),
     }
   })
+}
+
+/**
+ * Hva hvert strekk til hvert resultat sammenlignes på: plassen i løypa, eller,
+ * når løypa er gaflet, de to postene det går mellom.
+ */
+export function strekknøkler(resultater: readonly Løpsresultat[], varianter?: readonly Løpsløype[]): string[][] {
+  if (!varianter || varianter.length <= 1) return resultater.map((r) => r.tider.map((_, i) => String(i)))
+  const perLøype = new Map(
+    varianter.map((l) => {
+      const ut: string[] = []
+      let fra = ''
+      for (const [, lat, lon, art] of l.poster) {
+        const her = `${lat},${lon}`
+        if (art !== 's') ut.push(`${fra}>${her}`)
+        fra = her
+      }
+      return [l.id, ut]
+    }),
+  )
+  return resultater.map((r) => r.tider.map((_, i) => perLøype.get(r.løype)?.[i] ?? `${r.løype}|${i}`))
+}
+
+/** Dragene i en intervalløype for én løper. */
+export interface Dragresultat {
+  resultat: Løpsresultat
+  /** Tiden på hvert drag, uten pausene imellom. `null` når start eller slutt mangler. */
+  drag: { tid: number | null; plass: number | null; bak: number | null }[]
+  /** Dragene lagt sammen, når alle er kjent, og plassen på summen. */
+  sum: number | null
+  plass: number | null
+}
+
+/**
+ * Tiden på hvert drag: fra løperen gikk ut av start- og stopp-posten
+ * (`avgang`, eller starten) til hen var ved den neste, og til slutt ved målet.
+ */
+export function dragtider(r: Pick<Løpsresultat, 'tider' | 'avgang'>, løype: Pick<Løpsløype, 'drag'>): (number | null)[] {
+  const drag = løype.drag ?? []
+  return [...drag, r.tider.length - 1].map((til, i) => {
+    const fra = i === 0 ? 0 : (r.avgang?.find(([p]) => p === drag[i - 1])?.[1] ?? null)
+    const t = r.tider[til] ?? null
+    return fra !== null && t !== null && t > fra ? t - fra : null
+  })
+}
+
+/**
+ * Dragene for alle i en klasse, den med lavest sum først, eller `null` når
+ * løypa ikke har drag. Drag n sammenlignes på tvers av gaflingene: de er laget
+ * for å være like lange. Løpere uten noen tid på et drag er ikke med.
+ */
+export function dragliste(
+  resultater: readonly Løpsresultat[],
+  varianter: readonly Løpsløype[],
+): Dragresultat[] | null {
+  if (!varianter.some((l) => l.drag?.length)) return null
+  const rader = resultater.flatMap((r) => {
+    const løype = varianter.find((l) => l.id === r.løype)
+    const tider = løype ? dragtider(r, løype) : []
+    return tider.some((t) => t !== null) ? [{ r, tider }] : []
+  })
+  const antall = Math.max(0, ...rader.map((x) => x.tider.length))
+  const sorter = (tall: (number | null)[]) => tall.filter((t): t is number => t !== null).sort((a, b) => a - b)
+  const per = Array.from({ length: antall }, (_, i) => sorter(rader.map((x) => x.tider[i] ?? null)))
+  const summer = rader.map((x) =>
+    x.tider.length === antall && x.tider.every((t) => t !== null) ? x.tider.reduce<number>((a, t) => a + t!, 0) : null,
+  )
+  const alle = sorter(summer)
+  return rader
+    .map((x, n): Dragresultat => {
+      const sum = summer[n]
+      return {
+        resultat: x.r,
+        drag: per.map((tider, i) => {
+          const tid = x.tider[i] ?? null
+          return tid === null
+            ? { tid, plass: null, bak: null }
+            : { tid, plass: tider.indexOf(tid) + 1, bak: tid - tider[0] }
+        }),
+        sum,
+        plass: sum === null ? null : alle.indexOf(sum) + 1,
+      }
+    })
+    .sort((a, b) => (a.sum ?? Infinity) - (b.sum ?? Infinity) || a.resultat.navn.localeCompare(b.resultat.navn, 'nb'))
 }
 
 /** `sammenlign` for en poengløype: etter poengsummen, med tiden ved hver post. */
@@ -544,6 +846,86 @@ export function besøksrekkefølge(r: Pick<Løpsresultat, 'tider'>): number[] {
     .map((x) => x.i)
 }
 
+/** Det serveren har funnet i sporet til et resultat fra klokka (`lesSporet` i `stempling.ts`). */
+export interface Sporfunn {
+  /** Postene klokka ikke stemplet: `[indeks i tider, sekunder fra start]`. */
+  tider: [indeks: number, sekunder: number][]
+  /**
+   * Gaflingen løperen løp, når det var en annen enn den som ble valgt på
+   * klokka. `tider` er da alle postene i den.
+   */
+  løype?: { id: string; navn: string; gafling: Gafling; antall: number }
+  avgang?: Avgang[]
+}
+
+/**
+ * Resultatet fra klokka med det som er funnet i sporet lagt til, merket i
+ * `fraSpor`. Klokka ventet hele tiden på den første posten som manglet, så
+ * hjelp løperen brukte mens den ventet, står på den. Hvilket av strekkene fram
+ * til neste stempling det egentlig gjaldt, vet ingen, og de merkes alle.
+ */
+export function medFunnet(r: Løpsresultat, funn: Sporfunn): Løpsresultat {
+  // Klokka så når løperen gikk; sporet fyller ut det den ikke fikk med seg.
+  const målt = funn.løype ? [] : (r.avgang ?? [])
+  const alle = [...målt, ...(funn.avgang ?? []).filter(([p]) => !målt.some(([q]) => q === p))]
+  const avgang = alle.length > 0 || funn.avgang ? { avgang: alle.sort((a, b) => a[0] - b[0]) } : {}
+  if (funn.løype) {
+    // Plassene er i den andre gaflingen: det klokka målte, gjelder ikke der.
+    const { avgang: _a, ...uten } = r
+    r = uten
+    const { id, navn, gafling, antall } = funn.løype
+    const tider: (number | null)[] = Array.from({ length: antall }, () => null)
+    for (const [i, t] of funn.tider) if (i >= 0 && i < antall) tider[i] = t
+    return {
+      ...r,
+      løype: id,
+      løypenavn: navn,
+      gafling: { løype: gafling.løype, kode: gafling.kode },
+      ...(r.gafling ? { valgtGafling: r.gafling.kode } : {}),
+      tider,
+      fraSpor: tider.flatMap((t, i) => (t === null ? [] : [i])),
+      manuelle: [],
+      ...(r.hjelp ? { hjelp: r.hjelp.length > 0 ? tider.map((_, i) => i) : [] } : {}),
+      ...avgang,
+    }
+  }
+  const nye = funn.tider.filter(([i]) => i >= 0 && i < r.tider.length && r.tider[i] === null)
+  if (nye.length === 0) return { ...r, ...avgang }
+  const tider = [...r.tider]
+  for (const [i, t] of nye) tider[i] = t
+  const hjelp = new Set(r.hjelp ?? [])
+  for (const i of r.hjelp ?? []) {
+    for (let j = i; j < r.tider.length - 1 && r.tider[j] === null; j++) hjelp.add(j + 1)
+  }
+  return {
+    ...r,
+    tider,
+    fraSpor: nye.map(([i]) => i).sort((a, b) => a - b),
+    ...(r.hjelp ? { hjelp: [...hjelp].sort((a, b) => a - b) } : {}),
+    ...avgang,
+  }
+}
+
+/** Merket ved tiden på en post som ikke er stemplet av klokka eller brikka, og hvorfor. `null` ellers. */
+export function postmerke(
+  r: Pick<Løpsresultat, 'fraSpor' | 'kilde' | 'manuelle' | 'rettet' | 'godkjent'>,
+  i: number,
+): { tegn: string; tekst: string } | null {
+  if (r.godkjent?.includes(i)) return { tegn: '✓', tekst: 'Godkjent av arrangøren, uten tid' }
+  if (r.rettet?.includes(i)) return { tegn: '‡', tekst: 'Rettet av arrangøren' }
+  if (r.manuelle.includes(i)) return { tegn: '*', tekst: 'Stemplet for hånd' }
+  const spor = funnetTekst(r, i)
+  return spor ? { tegn: '≈', tekst: spor } : null
+}
+
+/** Hvorfor posten har merket ≈ i resultatene, eller `null` når den er stemplet på vanlig måte. */
+export function funnetTekst(r: Pick<Løpsresultat, 'fraSpor' | 'kilde'>, i: number): string | null {
+  if (!r.fraSpor?.includes(i)) return null
+  return r.kilde === 'fil'
+    ? 'Funnet i sporet, like utenfor radiusen'
+    : 'Funnet i sporet: klokka stemplet ikke posten'
+}
+
 /** Om strekket inn til post `i` ble løpt med hjelp på klokka. */
 export function medHjelp(r: Pick<Løpsresultat, 'hjelp'>, i: number): boolean {
   return r.hjelp?.includes(i) ?? false
@@ -559,8 +941,11 @@ export function plassering(
   id: string,
   løype?: Pick<Løpsløype, 'poster' | 'poeng'> | null,
 ): { plass: number; av: number; bak: number; poeng?: number; poengbak?: number } | null {
-  const tabell = sammenlign(resultater, løype)
-  const meg = tabell.find((s) => s.resultat.id === id)
+  // Er brikketidene hentet, står løperen med dem, som i resultatlista, og ikke
+  // i tillegg med tidene fra klokka.
+  const megId = brikkekobling(resultater).get(id)?.id ?? id
+  const tabell = sammenlign(medBrikketider(resultater), løype)
+  const meg = tabell.find((s) => s.resultat.id === megId)
   if (!meg || meg.plass === null) return null
   const av = tabell.filter((s) => s.plass !== null).length
   if (meg.poeng) {
@@ -597,6 +982,33 @@ export function navnenøkkel(navn: string): string {
   return navn.normalize('NFC').toLocaleLowerCase('nb').replace(/[\s.,-]+/g, ' ').trim()
 }
 
+/**
+ * Om en klokke eller fil med navnet `navn` kan være løperen `iEventor`: uten
+ * navn («Løper», som serveren kaller den), eller når det korteste av navnene er
+ * en del av det andre. «Kari», «Kari N» og «nordmann, kari» kan være Kari
+ * Nordmann, men ikke «Per Nordmann». Norske bokstaver kan være skrevet uten.
+ */
+function kanHeteDet(navn: string, iEventor: string): boolean {
+  const ord = (n: string) =>
+    navnenøkkel(n)
+      .replace(/ø/g, 'o')
+      .replace(/æ/g, 'ae')
+      .normalize('NFD')
+      .replace(/\p{M}/gu, '')
+      .split(' ')
+      .filter(Boolean)
+  const a = ord(navn)
+  if (a.length === 0 || (a.length === 1 && a[0] === 'loper')) return true
+  const b = ord(iEventor)
+  const [kort, lang] = a.length <= b.length ? [a, [...b]] : [b, [...a]]
+  return kort.every((o) => {
+    const i = lang.findIndex((l) => l.startsWith(o) || o.startsWith(l))
+    if (i < 0) return false
+    lang.splice(i, 1)
+    return true
+  })
+}
+
 /** Hvor langt (s) klokka og brikka kan være fra hverandre ved en post, i midten. */
 export const BRIKKE_SLINGRING_S = 45
 
@@ -625,9 +1037,11 @@ export function brikkeavstand(r: Løpsresultat, brikke: Løpsresultat): number |
  * Eventor, når løperen har skrevet den i klokkeappen; så på navnet, i samme
  * løype (med klubben når flere har samme navn, og ikke i det hele tatt når
  * det fortsatt er flere); så på tidene (`brikkeavstand`), for klokker som
- * bare heter «Løper»: den som var ved de samme postene til samme tid, er
- * samme løper. Hver rad fra Eventor får høyst ett resultat på tidene, det
- * som passer best.
+ * bare heter «Løper», eller har en del av navnet: den som var ved de samme
+ * postene til samme tid, er samme løper. I en fellesstart løper mange tett, så
+ * en med et annet navn er aldri samme løper (`kanHeteDet`), og hver rad fra
+ * Eventor får høyst én klokke og én fil, den som passer best. Er vi i tvil,
+ * står begge: en rad for mye er lettere å oppdage enn en løper som er borte.
  */
 export function brikkekobling(resultater: readonly Løpsresultat[]): Map<string, Løpsresultat> {
   const brikke = resultater.filter((r) => r.kilde === 'eventor')
@@ -640,18 +1054,18 @@ export function brikkekobling(resultater: readonly Løpsresultat[]): Map<string,
     kart.set(nøkkel, [...(kart.get(nøkkel) ?? []), b])
   for (const b of brikke) {
     if (b.eventorPerson) legg(påPerson, b.eventorPerson, b)
-    legg(påNavn, `${b.løype}|${navnenøkkel(b.navn)}`, b)
+    legg(påNavn, `${grunnløypeTil(b)}|${navnenøkkel(b.navn)}`, b)
   }
   const igjen: Løpsresultat[] = []
   for (const r of andre) {
     // Samme person i Eventor, i samme løype.
     const person = r.eventorPerson ? (påPerson.get(r.eventorPerson) ?? []) : []
-    const somPerson = person.find((b) => b.løype === r.løype)
+    const somPerson = person.find((b) => grunnløypeTil(b) === grunnløypeTil(r))
     if (somPerson) {
       kobling.set(r.id, somPerson)
       continue
     }
-    let navnelike = påNavn.get(`${r.løype}|${navnenøkkel(r.navn)}`) ?? []
+    let navnelike = påNavn.get(`${grunnløypeTil(r)}|${navnenøkkel(r.navn)}`) ?? []
     // En annen person i Eventor enn den løperen har oppgitt, er ikke hen.
     if (r.eventorPerson) navnelike = navnelike.filter((b) => !b.eventorPerson || b.eventorPerson === r.eventorPerson)
     if (navnelike.length > 1 && r.klubb) {
@@ -664,17 +1078,21 @@ export function brikkekobling(resultater: readonly Løpsresultat[]): Map<string,
   const par: { r: Løpsresultat; b: Løpsresultat; avstand: number }[] = []
   for (const r of igjen) {
     for (const b of brikke) {
+      if (!kanHeteDet(r.navn, b.navn)) continue
       if (r.eventorPerson && b.eventorPerson && r.eventorPerson !== b.eventorPerson) continue
       const avstand = brikkeavstand(r, b)
       if (avstand !== null && avstand <= BRIKKE_SLINGRING_S) par.push({ r, b, avstand })
     }
   }
   par.sort((x, y) => x.avstand - y.avstand)
-  const brukt = new Set<string>()
+  // Løperen kan ha både klokkeappen og en fil fra en annen klokke, men ikke to
+  // av samme slag. De som alt er koblet på navnet, teller med.
+  const plass = (r: Løpsresultat, b: Løpsresultat) => `${b.id}|${r.kilde ?? 'klokke'}`
+  const brukt = new Set(andre.flatMap((r) => (kobling.has(r.id) ? [plass(r, kobling.get(r.id)!)] : [])))
   for (const { r, b } of par) {
-    if (kobling.has(r.id) || brukt.has(b.id)) continue
+    if (kobling.has(r.id) || brukt.has(plass(r, b))) continue
     kobling.set(r.id, b)
-    brukt.add(b.id)
+    brukt.add(plass(r, b))
   }
   return kobling
 }
@@ -712,7 +1130,7 @@ export function brikkeradFor(resultater: readonly Løpsresultat[], r: Løpsresul
  * stemples ikke, og er ikke med. `null` når løypa ikke har noe å stemple.
  */
 export function byggLøpsløype(
-  course: Pick<Course, 'id' | 'name' | 'controlIds' | 'lengthM' | 'klasser' | 'art' | 'poeng'>,
+  course: Pick<Course, 'id' | 'name' | 'controlIds' | 'lengthM' | 'klasser' | 'art' | 'poeng' | 'kartbytter'>,
   controls: Control[],
   statuser: Map<string, ControlStatus>,
   tilWgs84: (x: number, y: number) => { lat: number; lon: number },
@@ -725,7 +1143,10 @@ export function byggLøpsløype(
   const erPoeng = course.art === 'poeng'
   const verdier: number[] = []
   const sett = new Set<string>()
-  for (const id of course.controlIds) {
+  // Plassene i løypa der et nytt drag begynner, og de samme i `stemplingsposter`.
+  const dragplasser = new Set((course.kartbytter ?? []).filter((k) => k.drag).map((k) => k.plass))
+  const drag: number[] = []
+  for (const [plass, id] of course.controlIds.entries()) {
     const c = påId.get(id)
     if (!c || (c.kind !== 'start' && c.kind !== 'normal' && c.kind !== 'finish')) continue
     // I en poengløype gir hver post poeng én gang, og står én gang.
@@ -738,6 +1159,7 @@ export function byggLøpsløype(
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null
     const art: Løpspostart = c.kind === 'start' ? 's' : c.kind === 'finish' ? 'm' : 'p'
     poster.push([kortKode(c, s, numre.get(id)), rund5(lat), rund5(lon), art])
+    if (dragplasser.has(plass) && art === 'p') drag.push(poster.filter((p) => p[3] !== 's').length - 1)
   }
   if (!poster.some((p) => p[3] !== 's')) return null
   const klasser = lesKlasser(course.klasser)
@@ -748,6 +1170,17 @@ export function byggLøpsløype(
     poster,
     ...(klasser.length > 0 ? { klasser } : {}),
     ...(erPoeng ? { poeng: poengregler(verdier, regler) } : {}),
+    ...(drag.length > 0 && !erPoeng ? { drag } : {}),
+  }
+}
+
+/** `byggLøpsløype` gir løypa slik den er; dette gjør den til gaflingen `kode` av `løype`. */
+export function somGafling(l: Løpsløype, løype: Pick<Course, 'id' | 'name'>, kode: string): Løpsløype {
+  return {
+    ...l,
+    id: gaflingId(løype.id, kode),
+    navn: `${løype.name} ${kode}`,
+    gafling: { løype: løype.id, navn: løype.name, kode },
   }
 }
 
@@ -839,11 +1272,13 @@ export interface Resultatgruppe {
   /** Overskriften: klassen, eller løypa når den ikke har flere klasser. */
   navn: string
   resultater: Løpsresultat[]
+  /** Gaflingene, når løypa er gaflet (`løype` er den første); ellers bare løypa selv. */
+  varianter: Løpsløype[]
 }
 
 /**
  * Resultatene fordelt på klasser: én gruppe per klasse i hver løype som har
- * flere, med plassene innen klassen. En løype med én klasse eller ingen er
+ * flere (gaflingene av en løype er samme løype), med plassene innen klassen. En løype med én klasse eller ingen er
  * én gruppe. Resultater uten klasse i en løype med flere (fra før klassene,
  * eller med en klasse løypa ikke har lenger) samles til slutt for seg.
  */
@@ -852,28 +1287,28 @@ export function resultatgrupper(
   resultater: readonly Løpsresultat[],
 ): Resultatgruppe[] {
   const ut: Resultatgruppe[] = []
-  løyper.forEach((løype, indeks) => {
-    const egne = resultater.filter((r) => r.løype === løype.id)
+  for (const { id, navn: løypenavn, varianter } of grunnløyper(løyper)) {
+    const løype = varianter[0]
+    const felles = { løype, indeks: løyper.indexOf(løype), varianter }
+    const egne = resultater.filter((r) => grunnløypeTil(r) === id)
     const klasser = løype.klasser ?? []
     if (klasser.length <= 1) {
       const klasse = klasser[0] ?? null
-      ut.push({ løype, indeks, klasse, navn: klasse ?? løype.navn, resultater: egne })
-      return
+      ut.push({ ...felles, klasse, navn: klasse ?? løypenavn, resultater: egne })
+      continue
     }
     for (const klasse of klasser) {
-      ut.push({ løype, indeks, klasse, navn: klasse, resultater: egne.filter((r) => r.klasse === klasse) })
+      ut.push({ ...felles, klasse, navn: klasse, resultater: egne.filter((r) => r.klasse === klasse) })
     }
     const uten = egne.filter((r) => !r.klasse || !klasser.includes(r.klasse))
-    if (uten.length > 0) {
-      ut.push({ løype, indeks, klasse: null, navn: `${løype.navn}, uten klasse`, resultater: uten })
-    }
-  })
+    if (uten.length > 0) ut.push({ ...felles, klasse: null, navn: `${løypenavn}, uten klasse`, resultater: uten })
+  }
   return ut
 }
 
 /** Resultatene i samme klasse som `r` (eller i løypa, uten klasser), til plassen. */
 export function iSammeKlasse(resultater: readonly Løpsresultat[], r: Løpsresultat): Løpsresultat[] {
-  return resultater.filter((x) => x.løype === r.løype && (x.klasse ?? null) === (r.klasse ?? null))
+  return resultater.filter((x) => grunnløypeTil(x) === grunnløypeTil(r) && (x.klasse ?? null) === (r.klasse ?? null))
 }
 
 export interface Nyttløp {
@@ -907,7 +1342,7 @@ export function lesNyttløp(rå: unknown): Nyttløp | null {
     lest.push(løype)
   }
   return {
-    tittel: tittel.trim().slice(0, 80),
+    tittel: tittel.trim().slice(0, MAKS_LØPSTITTEL),
     radius: klem(typeof radius === 'number' ? radius : RADIUS_STANDARD, RADIUS_MIN, RADIUS_MAKS),
     dager: klem(typeof dager === 'number' ? dager : DAGER_STANDARD, 1, DAGER_MAKS),
     løyper: lest,
@@ -918,6 +1353,45 @@ export function lesNyttløp(rå: unknown): Nyttløp | null {
     // personopplysninger om løperne, og står da bare for dem som er logget inn.
     offentlig: offentlig === true,
   }
+}
+
+/** Det verten kan endre ved et løp som alt er laget. Et felt som ikke er med, er ikke endret. */
+export interface Løpsendring {
+  tittel?: string
+  radius?: number
+  /** Når koden går ut (ms). Et tidspunkt som er passert, stenger den. */
+  utløper?: number
+  hjelp?: boolean
+}
+
+export const LØPSENDRINGER = ['tittel', 'radius', 'utløper', 'hjelp'] as const satisfies (keyof Løpsendring)[]
+
+/** Så langt fram koden i et løp kan virke, regnet fra `nå`. */
+export const senesteUtløp = (nå: number): number => nå + DAGER_MAKS * 24 * 60 * 60 * 1000
+
+/** Endringen fra en kropp, eller `null` når et av feltene i den er ugyldig. */
+export function lesLøpsendring(rå: unknown, nå: number): Løpsendring | null {
+  if (!rå || typeof rå !== 'object') return null
+  const { tittel, radius, utløper, hjelp } = rå as Record<string, unknown>
+  const ut: Løpsendring = {}
+  if (tittel !== undefined) {
+    if (typeof tittel !== 'string' || !tittel.trim()) return null
+    ut.tittel = tittel.trim().slice(0, MAKS_LØPSTITTEL)
+  }
+  if (radius !== undefined) {
+    if (typeof radius !== 'number' || !Number.isFinite(radius)) return null
+    ut.radius = klem(radius, RADIUS_MIN, RADIUS_MAKS)
+  }
+  if (utløper !== undefined) {
+    if (typeof utløper !== 'number' || !Number.isFinite(utløper) || utløper <= 0) return null
+    if (utløper > senesteUtløp(nå)) return null
+    ut.utløper = Math.round(utløper)
+  }
+  if (hjelp !== undefined) {
+    if (typeof hjelp !== 'boolean') return null
+    ut.hjelp = hjelp
+  }
+  return ut
 }
 
 export function lesLøpsløype(rå: unknown): Løpsløype | null {
@@ -941,6 +1415,9 @@ export function lesLøpsløype(rå: unknown): Løpsløype | null {
   const rånPoeng = (rå as Record<string, unknown>).poeng
   const poeng = rånPoeng ? lesPoengregler(rånPoeng, lest.filter((p) => p[3] !== 's').length) : null
   if (rånPoeng && !poeng) return null
+  const antall = lest.filter((p) => p[3] !== 's').length
+  const gafling = lesGafling((rå as Record<string, unknown>).gafling)
+  const drag = lesDrag((rå as Record<string, unknown>).drag, antall)
   return {
     id,
     navn: typeof navn === 'string' && navn.trim() ? navn.trim().slice(0, 60) : id,
@@ -948,7 +1425,67 @@ export function lesLøpsløype(rå: unknown): Løpsløype | null {
     poster: lest,
     ...(klasser.length > 0 ? { klasser } : {}),
     ...(poeng ? { poeng } : {}),
+    ...(gafling ? { gafling } : {}),
+    ...(drag.length > 0 ? { drag } : {}),
   }
+}
+
+function lesGafling(rå: unknown): Gafling | null {
+  if (!rå || typeof rå !== 'object') return null
+  const { løype, navn, kode } = rå as Record<string, unknown>
+  if (typeof løype !== 'string' || !løype || løype.length > 100) return null
+  if (typeof kode !== 'string' || !kode || kode.length > 40) return null
+  return { løype, navn: typeof navn === 'string' && navn.trim() ? navn.trim().slice(0, 60) : løype, kode }
+}
+
+/** Plassene der et nytt drag begynner: stigende, og aldri ved den siste posten. */
+function lesDrag(rå: unknown, antall: number): number[] {
+  if (!Array.isArray(rå)) return []
+  const tall = (rå as unknown[]).filter(
+    (n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < antall - 1,
+  )
+  return [...new Set(tall)].sort((a, b) => a - b)
+}
+
+/** Flest løpere med en gafling tildelt på forhånd. */
+export const MAKS_TILDELTE = 500
+
+/**
+ * Tildelingen fra en kropp, med bare løyper løpet har. `null` når det ikke er
+ * en liste. En løper står én gang i hver løype: den siste gjelder.
+ */
+export function lesTildeling(rå: unknown, løyper: readonly Løpsløype[]): Tildelt[] | null {
+  if (!Array.isArray(rå) || rå.length > MAKS_TILDELTE) return null
+  const påId = new Map(løyper.map((l) => [l.id, l]))
+  const ut = new Map<string, Tildelt>()
+  for (const x of rå as unknown[]) {
+    if (!x || typeof x !== 'object') return null
+    const { navn, løype, startnr, lag, etappe } = x as Record<string, unknown>
+    const l = typeof løype === 'string' ? påId.get(løype) : undefined
+    if (typeof navn !== 'string' || !navn.trim() || !l) continue
+    // Den samme vasken som i løperlista; id-en hører bare til der.
+    const vasket = vaskLøper({ id: 'x', navn, startnr, lag, etappe })
+    if (!vasket) continue
+    const { id: _id, ...rent } = vasket
+    ut.set(`${grunnløype(l)}|${navnenøkkel(rent.navn)}`, { ...rent, løype: l.id })
+  }
+  return [...ut.values()]
+}
+
+/**
+ * Plassene i `løyper` slik en klokke skal få dem: gaflingene løperen er tildelt
+ * først (`mine` er hvor mange), så resten som de står. `null` når løperen ikke
+ * er tildelt noe.
+ */
+export function rekkefølgeFor(
+  løp: Pick<Klokkeløp, 'løyper' | 'tildeling'>,
+  løper: string,
+): { mine: number; liste: number[] } | null {
+  const navn = navnenøkkel(løper)
+  const mine = new Set((løp.tildeling ?? []).filter((t) => navnenøkkel(t.navn) === navn).map((t) => t.løype))
+  const først = løp.løyper.flatMap((l, i) => (mine.has(l.id) ? [i] : []))
+  if (først.length === 0) return null
+  return { mine: først.length, liste: [...først, ...løp.løyper.flatMap((l, i) => (mine.has(l.id) ? [] : [i]))] }
 }
 
 function klem(n: number, min: number, maks: number): number {
@@ -981,12 +1518,14 @@ export interface Løpsmelding {
   t: (number | null)[]
   m: number[]
   h: number[]
+  /** Når løperen gikk fra postene et nytt drag begynner ved, i en intervalløype. */
+  a?: Avgang[]
   f: boolean
 }
 
 export function lesLøpsmelding(rå: unknown, antallPoster: (løype: number) => number | null): Løpsmelding | null {
   if (!rå || typeof rå !== 'object') return null
-  const { n, l, st, t, m, h, f, k, navn, klubb, eid } = rå as Record<string, unknown>
+  const { n, l, st, t, m, h, a, f, k, navn, klubb, eid } = rå as Record<string, unknown>
   if (typeof l !== 'number' || !Number.isInteger(l)) return null
   const antall = antallPoster(l)
   if (antall === null) return null
@@ -1005,6 +1544,15 @@ export function lesLøpsmelding(rå: unknown, antallPoster: (løype: number) => 
           ),
         ]
       : []
+  const avganger = new Map(
+    (Array.isArray(a) ? (a as unknown[]) : []).flatMap((x): Avgang[] => {
+      if (!Array.isArray(x)) return []
+      const [plass, sek] = x as unknown[]
+      if (typeof plass !== 'number' || typeof sek !== 'number' || !Number.isFinite(sek)) return []
+      const kom = tider[plass]
+      return kom === null || kom === undefined || sek < kom ? [] : [[plass, Math.round(sek)]]
+    }),
+  )
   const forsøk = typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < 1000 ? n : 0
   return {
     n: forsøk,
@@ -1017,6 +1565,7 @@ export function lesLøpsmelding(rå: unknown, antallPoster: (løype: number) => 
     t: tider,
     m: indekser(m),
     h: indekser(h),
+    ...(avganger.size > 0 ? { a: [...avganger].sort((x, y) => x[0] - y[0]) } : {}),
     f: f === true || f === 1,
   }
 }

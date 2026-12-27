@@ -23,7 +23,7 @@ X,
 ZoomIn,
 ZoomOut
 } from 'lucide-react'
-import type { FilterSpecification,GeoJSONSource,Map as MapLibreMap } from 'maplibre-gl'
+import type { FilterSpecification,GeoJSONSource,LayerSpecification,Map as MapLibreMap } from 'maplibre-gl'
 import type { CSSProperties } from 'react'
 import { memo,useCallback,useEffect,useMemo,useRef,useState } from 'react'
 import { erNotat,skrevetNår } from '../lib/annotations'
@@ -103,6 +103,8 @@ import { lesStreng,skrivStreng } from '../lib/lagring'
 import { minstemålsgrunnlag,underMinstemål } from '../lib/minstemal'
 import type { Kartredigering,Kartsymbol } from '../lib/ocadMap'
 import { åpneKartredigering } from '../lib/ocadMap'
+import { karttegnelaget } from '../lib/karttegnelag'
+import { needsGlyphs } from '../lib/ocadStil'
 import { kanRedigeres,ocadVersjon } from '../lib/ocadVersjon'
 import { omapFormat } from '../lib/omapLes'
 import { rettMotNaboer } from '../lib/rettLinje'
@@ -116,6 +118,7 @@ import { somFliser } from './VerktoyMeny'
 import { Hurtigtaster } from './Hurtigtaster'
 import './Kartredigerer.css'
 import { type Drag,type Dreiing,type Kontekstmeny,type Props,type Verktøy,BAKGRUNNSVALG,BAKGRUNN_JUSTERING,BUEVALG,DREIESTEG,HURTIGTASTER,INGEN_KOMMENTARER,INGEN_SYMBOLER,KARTDEKKEVNE,MAC,MAKS_PANELBREDDE,MAKS_PUNKTHÅNDTAK,MERKEKILDE,MIN_PANELBREDDE,MOD,PANELBREDDE,RETTINGSMODUS,RETTMODUSVALG,SIDESPALTE_SAMMEN,SNAPPVALG,Symbolikon,Symbolvelger,TOM,TREFF_PX,TYPENAVN,TYPE_BESTEMT,Tips,UTKASTKILDE,VERKTØY,VIS_HJELP,VIS_KOMMENTARER,husk,lagMarkørbilde,lestBakgrunn,lestBakgrunnJustering,lestBuevalg,lestKartdekkevne,lestPanelbredde,lestRettModus,lestRettingsmodus,lestSnapp,lestVisHjelp,lestVisKommentarer,utenFokus } from './KartredigererHjelpere'
+import { utkastlag } from '../lib/utkastlag'
 import { MapView } from './MapView'
 import { KartversjonVarselDialog,skalVarsleOmOriginalfil } from './OriginalfilVarsel'
 import type { BakgrunnJustering,Bakgrunnslag } from './bakgrunnslag'
@@ -547,6 +550,9 @@ export default memo(function Kartredigerer({
   // --- Kartlagene ---
   const grunnfiltre = useRef(new Map<string, FilterSpecification | undefined>())
   const sisteSkjulte = useRef<string | null>(null)
+  // Stilen kartet er laget av. Kartet lages på nytt når den byttes.
+  const kartstil = useRef<LayerSpecification[]>([])
+  kartstil.current = red?.mapData.style ?? []
   useEffect(() => {
     if (!kart) return
     setKartKlart(false)
@@ -554,18 +560,18 @@ export default memo(function Kartredigerer({
       if (kart.getSource(UTKASTKILDE)) return
       const alleLag = kart.getStyle().layers ?? []
       const lag = alleLag.filter((l) => 'source' in l && l.source === 'kart')
-      const indeksPerId = new Map(alleLag.map((x, i) => [x.id, i]))
       kart.addSource(UTKASTKILDE, { type: 'geojson', data: TOM })
       kart.addSource(MERKEKILDE, { type: 'geojson', data: TOM })
       grunnfiltre.current = new Map()
       sisteSkjulte.current = null
       for (const l of lag) {
-        const filter = 'filter' in l ? (l.filter as FilterSpecification | undefined) : undefined
-        grunnfiltre.current.set(l.id, filter)
-        // Tvillingen legges rett over laget sitt, så fargerekkefølgen holder.
-        const pos = indeksPerId.get(l.id)
-        const over = pos !== undefined ? alleLag[pos + 1]?.id : undefined
-        kart.addLayer({ ...l, id: `${l.id}@utkast`, source: UTKASTKILDE } as never, over)
+        grunnfiltre.current.set(l.id, 'filter' in l ? (l.filter as FilterSpecification | undefined) : undefined)
+      }
+      // Tvillingene ligger rett over lagene sine, så fargerekkefølgen holder, og
+      // symbolene kartet ikke bruker, har lag bare her.
+      const stil = kartstil.current.filter((l) => !needsGlyphs(l))
+      for (const { lag: l, under } of utkastlag(stil, 'kropp')) {
+        kart.addLayer({ ...l, id: `${l.id}@utkast`, source: UTKASTKILDE } as never, under)
       }
       // Hvit kant under den blå streken, så markeringen synes på alle farger.
       kart.addLayer({
@@ -834,9 +840,11 @@ export default memo(function Kartredigerer({
   const tegnerunde = useRef(0)
   useEffect(() => {
     if (!kart || !kartKlart || !red) return
+    // Den raske tegneren har kartet i ett lag, som selv skjuler det som er endret.
+    const raskt = karttegnelaget(kart)
     const skjulte = [...utkast.slettet, ...Object.keys(utkast.endret).map(Number)]
     const skjulteNøkkel = skjulte.length === 0 ? '' : skjulte.join(',')
-    if (sisteSkjulte.current !== skjulteNøkkel) {
+    if (!raskt && sisteSkjulte.current !== skjulteNøkkel) {
       sisteSkjulte.current = skjulteNøkkel
       const skjul: FilterSpecification = [
         '!',
@@ -855,11 +863,23 @@ export default memo(function Kartredigerer({
       }
     }
     const runde = ++tegnerunde.current
-    void red.tegn([...utkast.nye, ...Object.values(utkast.endret)]).then((features) => {
+    void red.tegn([...utkast.nye, ...Object.values(utkast.endret)]).then(({ features, geometri }) => {
       if (runde !== tegnerunde.current) return
+      if (raskt) {
+        // Samtidig, så et endret objekt verken blinker bort eller står dobbelt.
+        raskt.settSkjulte(skjulte)
+        raskt.settUtkast(geometri)
+        return
+      }
       const kilde = kart.getSource(UTKASTKILDE) as GeoJSONSource | undefined
       kilde?.setData({ type: 'FeatureCollection', features })
+    }).catch((feil: unknown) => {
+      // Lukkes redigereren mens det tegnes, er det ingenting å si fra om.
+      if (runde === tegnerunde.current) console.error('[kartredigerer]', feil)
     })
+    return () => {
+      tegnerunde.current++
+    }
   }, [kart, kartKlart, red, utkast])
 
   // Objektet slik det ser ut mens det dras.

@@ -177,8 +177,11 @@ export function useSync(valg: {
       if (versjoner.register && versjoner.ibruk.length === 0) {
         // Postregisteret fra arrangørsystemet er endret (et avvik er meldt eller
         // løst, eller løpet har byttet brikkesystem). Det er alt lagret.
+        // Det samme gjelder det som er kommet fra laget, også navnet, som står
+        // i lista på startsida.
         const fersk = await db.getEvent(eventId)
         if (fersk) {
+          setEvents(await db.listEvents())
           setLoaded((f) => (f?.stored.id === eventId ? { ...f, stored: fersk } : f))
         }
       }

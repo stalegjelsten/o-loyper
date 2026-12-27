@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Løpsløype } from './klokkelop'
 import type { Sporpunkt } from './sporfil'
-import { finnPasseringer, medNærmestePasseringer, stemple } from './stempling'
+import { finnManglende, finnPasseringer, medNærmestePasseringer, stemple } from './stempling'
 
 // Omtrent 1 m nord per 0,000009 grader, og 1 m øst per 0,000017 grader ved 58°.
 const N = 0.000009
@@ -118,6 +118,88 @@ describe('virtuelle stemplinger', () => {
   })
 })
 
+describe('poster som mangler underveis', () => {
+  const t0 = 1_780_000_000_000
+  // Fem poster rett nordover med 200 m mellom, og målet etter dem.
+  const rett: Pick<Løpsløype, 'poster'> = {
+    poster: [
+      ['S', ...ved(0, 0), 's'],
+      ['31', ...ved(0, 200), 'p'],
+      ['32', ...ved(0, 400), 'p'],
+      ['33', ...ved(0, 600), 'p'],
+      ['34', ...ved(0, 800), 'p'],
+      ['M', ...ved(0, 1000), 'm'],
+    ],
+  }
+  /** Rett gjennom løypa, men `bort` meter øst for post 32. */
+  const forbi = (bort: number) =>
+    langs(t0, [0, 0], [0, 200], [0, 300], [bort, 350], [bort, 450], [0, 500], [0, 1000])
+
+  it('finner en post sporet gikk like utenfor sirkelen til, og alle etter den', () => {
+    const s = stemple(rett, 20, forbi(28))!
+    expect(s.tider.every((t) => t !== null)).toBe(true)
+    expect(s.utenfor).toEqual([1])
+    expect([...s.tider].sort((a, b) => a! - b!)).toEqual(s.tider)
+  })
+
+  it('lar bare den ene posten mangle når løperen ikke var ved den', () => {
+    const s = stemple(rett, 20, forbi(80))!
+    expect(s.tider.map((t) => t !== null)).toEqual([true, false, true, true, true])
+    expect(s.utenfor).toEqual([])
+  })
+
+  it('finner starten også når det er den første posten som mangler', () => {
+    // Tilbake til starten etter målgang: den siste utgangen er ikke starten.
+    const spor = langs(t0, [0, 0], [80, 150], [80, 250], [0, 300], [0, 1000], [200, 500], [0, 0], [-100, 0])
+    const s = stemple(rett, 20, spor)!
+    expect(s.tider.map((t) => t !== null)).toEqual([false, true, true, true, true])
+    expect(s.fra).toBeLessThan(t0 + 10_000)
+  })
+
+  it('teller ikke postene løperen gikk forbi etter målgang', () => {
+    // Fra 31 rett til mål, og så tilbake langs løypa.
+    const spor = langs(t0, [0, 0], [0, 200], [100, 300], [100, 900], [0, 1000], [0, 200], [100, 900], [0, 1000])
+    const s = stemple(rett, 20, spor)!
+    expect(s.tider.map((t) => t !== null)).toEqual([true, false, false, false, true])
+  })
+
+  it('krever et nytt besøk når den samme posten står flere ganger', () => {
+    // 31 – 32 – 31 – mål, der løperen aldri var ved 32: ett besøk på 31.
+    const sløyfe: Pick<Løpsløype, 'poster'> = {
+      poster: [rett.poster[0], rett.poster[1], ['32', ...ved(400, 200), 'p'], rett.poster[1], rett.poster[5]],
+    }
+    const s = stemple(sløyfe, 20, langs(t0, [0, 0], [0, 200], [0, 1000]))!
+    expect(s.tider.filter((t) => t !== null)).toHaveLength(2)
+  })
+
+  describe('i sporet fra klokka', () => {
+    const start = t0 / 1000 + 5
+    const sek = (m: number) => Math.round(m / 4) - 5
+
+    it('gir postene klokka ikke stemplet, og rører ikke de andre', () => {
+      const funnet = finnManglende(rett, 20, forbi(28), { start, tider: [sek(180), null, null, null, 260] })
+      expect(funnet.map(([i]) => i)).toEqual([1, 2, 3])
+      const tider = funnet.map(([, t]) => t)
+      expect(tider).toEqual([...tider].sort((a, b) => a - b))
+      expect(tider[0]).toBeGreaterThan(sek(180))
+      expect(tider[2]).toBeLessThan(260)
+    })
+
+    it('finner målet når klokka ventet på den første posten hele veien', () => {
+      const spor = langs(t0, [0, 0], [28, 150], [28, 250], [0, 300], [0, 1000])
+      const funnet = finnManglende(rett, 20, spor, { start, tider: [null, null, null, null, null] })
+      expect(funnet.map(([i]) => i)).toEqual([0, 1, 2, 3, 4])
+    })
+
+    it('leter ikke i fri rekkefølge, i en poengløype eller når ingenting mangler', () => {
+      expect(finnManglende(rett, 20, forbi(28), { start, tider: [100, null, 60, 150, 260] })).toEqual([])
+      const poeng = { ...rett, poeng: { verdier: [1, 1, 1, 1, 0], makstid: 2700, trekk: 1, grense: null } }
+      expect(finnManglende(poeng, 20, forbi(28), { start, tider: [40, null, null, null, 260] })).toEqual([])
+      expect(finnManglende(rett, 20, forbi(28), { start, tider: [40, 90, 140, 190, 240] })).toEqual([])
+    })
+  })
+})
+
 describe('passeringer for spor uten tider', () => {
   const lang: Løpsløype = { id: 'lang', navn: 'Lang', lengde: 900, poster: løype.poster }
   const kort: Løpsløype = {
@@ -171,5 +253,38 @@ describe('klokkas stemplinger flyttet dit sporet var nærmest', () => {
     expect(medNærmestePasseringer(brikke, løype, spor, 20)).toBe(brikke)
     const forHånd = { ...klokka, tider: [ms(60), ms(200), ms(630), ms(910)] }
     expect(medNærmestePasseringer(forHånd, løype, spor, 20).tider[1]).toBe(ms(200))
+  })
+})
+
+describe('en post løperen blir stående ved', () => {
+  const t0 = 1_780_000_000_000
+  const intervall: Pick<Løpsløype, 'poster' | 'drag'> = { ...løype, drag: [0] }
+  /** Til 31 etter 75 s, to minutter der mens GPS-en driver, nærmest midt i pausen, og videre. */
+  const spor: Sporpunkt[] = (() => {
+    const ut = langs(t0, [0, 0], [0, 297])
+    let t = ut[ut.length - 1][2]
+    for (let i = 1; i <= 120; i++) ut.push([...ved(i === 60 ? 0 : 3, i === 60 ? 300 : 297), (t += 1000)])
+    ut.push(...langs(t + 1000, [3, 297], [300, 300], [300, -40]))
+    return ut
+  })()
+
+  it('har tiden løperen kom, ikke der sporet var nærmest i pausen', () => {
+    const start = stemple(intervall, 20, spor)!
+    const framme = start.start + start.tider[0]! - t0 / 1000
+    expect(framme).toBeGreaterThan(70)
+    expect(framme).toBeLessThan(76)
+    // Avgangen er ut av ringen etter pausen.
+    const [[, gikk]] = start.avgang!
+    expect(start.start + gikk - t0 / 1000).toBeGreaterThan(194)
+    // Uten draget er posten en vanlig post, der det nærmeste gjelder.
+    const vanlig = stemple(løype, 20, spor)!
+    expect(vanlig.start + vanlig.tider[0]! - t0 / 1000).toBeGreaterThan(130)
+  })
+
+  it('flytter ikke klokkas stempling inn i pausen', () => {
+    const kom = t0 + 70_000
+    const klokka = { løype: '1', løypenavn: 'I', koder: ['31', '32', 'Mål'], tider: [t0, kom, t0 + 280_000, t0 + 350_000] }
+    expect(medNærmestePasseringer(klokka, intervall, spor, 20).tider[1]! - kom).toBeLessThan(6_000)
+    expect(medNærmestePasseringer(klokka, løype, spor, 20).tider[1]! - kom).toBeGreaterThan(60_000)
   })
 })

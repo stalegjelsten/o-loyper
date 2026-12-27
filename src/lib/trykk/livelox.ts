@@ -1,39 +1,46 @@
 /**
- * Løypene til Livelox: løypetrykket uten kart under, én PDF per løype, og
- * løypene som IOF XML med GPS-posisjon på postene. Og kartet: arket til
- * «Alle poster» med ramma og layouten, uten løyper, som PNG i 300 dpi med
- * world-fil og .prj, så Livelox legger det på plass uten kalibrering.
- * Kartet kan få høyderelieff (alpenglow) under seg, se relieff.ts. Det kan
- * også følge arket til en løype eller en utgave, eller et utsnitt brukeren
- * har dratt ut selv (`ark` og `eget`, se eksportutsnitt.ts), og tegnes uten
- * nordlinjer (`utenNordlinjer`), som er roligere på skjerm.
+ * Filene til Livelox, i to mapper som svarer til de to stedene i Livelox der
+ * filene lastes opp:
  *
- * Det er det samme Purple Pen sender når det publiserer til Livelox
- * (`PublishManager.cs`). XML-fila legger postene på plass i kartet, og PDF-ene
- * gir trykket slik det skrives ut, med kuttede ringer, forbudte områder og
- * flyttede postnumre. En .ppen har ingen georeferering, og et .ocd-kart gjør
- * Livelox om til et bilde med en gang, så den må ellers flyttes for hånd.
+ * - **Kart:** kartet uten poster og løyper, georeferert. Det følger arket
+ *   til «Alle poster», arket til en løype eller en utgave, eller et utsnitt
+ *   brukeren har dratt ut selv (`ark` og `eget`, se eksportutsnitt.ts), kan
+ *   tegnes uten nordlinjer og uten ramma og tittelen, og kan få høyderelieff
+ *   (alpenglow) under seg, se relieff.ts.
+ * - **Løyper:** løypetrykket uten kart, én SVG eller PDF per løype, og løypene
+ *   som IOF XML med GPS-posisjon på postene, eller som Purple Pen-fil.
  *
- * Hver løype tegnes på arket den ville fått i Utskrift: det som er husket for
- * løypa på enheten, ellers arket i løypefila, ellers standardarket. Utgavene
- * er ikke med — Livelox trenger ett trykk per løype. Trykket skal ligge oppå
- * kartet slik det står, så dreining, speiling, rundt kart og maskering er
- * aldri med, og løyper som ellers deler ark, får hver sin fil.
+ * XML-fila legger postene på plass i kartet, og trykket gir løypa slik den
+ * skrives ut, med kuttede ringer og streker, forbudte områder og flyttede
+ * postnumre. En .ppen har ingen georeferering, så postene må da dras på plass
+ * i Livelox.
+ *
+ * Livelox kjenner trykket igjen på navnet, finner starttrekanten i det, og
+ * regner ut hvor de andre postene står i trykket av `MapPosition` i XML-fila og
+ * målestokken til kartet. Etter veiledningen deres er trykket derfor i samme
+ * målestokk som kartet i ZIP-en (`liveloxMålestokk`), beskåret til løypa, og
+ * uten postbeskrivelse, ramme og tekst. Hvor store symbolene er i terrenget,
+ * følger målestokken løypa skrives ut i. Utgavene er ikke med — Livelox trenger ett trykk per løype — og heller
+ * ikke dreining, speiling, rundt kart og maskering: trykket skal ligge oppå
+ * kartet slik det står.
  */
 import { alleVarianter, harGafling } from '../gafling'
 import { georeferertBilde, type Nedlasting } from '../georefbilde'
 import { byggIofXml } from '../iofXml'
 import type { Kartinfo } from '../kartinfo'
-import type { Paatrykk } from '../kartnorm'
-import { kartfaste } from '../layoutverktoy'
+import { forLøype, kartMm, normmål, type Paatrykk } from '../kartnorm'
+import { kartfaste, objekterIVisningen, utenPostbeskrivelse } from '../layoutverktoy'
 import type { Boks, EventData } from '../types'
 import type { Affin } from '../worldfil'
 import { eksportarkoppsett } from './eksportutsnitt'
+import { trykketIBildet, type Engangsvalg } from './engangsbilder'
 import type { Sidevalg } from './loypePdf'
 import { hentRelieff } from './relieff'
+import { samledeAdvarsler, type Arkadvarsel } from './samledeAdvarsler'
 import type { Utskriftsmotor } from './utskriftMotor'
 import {
   layoutForUtskrift,
+  omLøypa,
   papirvalg,
   standardvalg,
   utskriftsoppsett,
@@ -43,10 +50,26 @@ import {
 export interface Liveloxside {
   /** Løypenavnet slik det står i XML-fila — det Livelox kjenner trykket igjen på. */
   navn: string
+  /** Løypa siden er av, uten variantkoden. */
+  løypenavn: string
   side: Sidevalg
 }
 
-export interface Liveloxvalg {
+/** Hvordan gaflede løyper blir bilder, se loypebildeEksport.ts. */
+export interface Gaflingsbilder {
+  /**
+   * `tonet`: ett bilde per variant, med postene i de andre greinene tonet ned.
+   * `hver`: ett bilde per variant, bare med postene i den. `samlet`: ett bilde
+   * per løype, med alle greinene.
+   */
+  slag: 'tonet' | 'hver' | 'samlet'
+  /** Bildet med alle greinene i tillegg til variantene. */
+  medSamlet?: boolean
+  /** Kodene til variantene som skal med, per løype. Uten er det alle. */
+  varianter?: Record<string, string[]>
+}
+
+export interface Liveloxvalg extends Pick<Engangsvalg, 'trykk' | 'fargejustering' | 'raster'> {
   /** Utskriftsvalgene som er husket for arrangementet, nøklet som i Utskrift. */
   husket?: Record<string, Utskriftsvalg>
   kartinfo?: Kartinfo | null
@@ -56,6 +79,8 @@ export interface Liveloxvalg {
    * trykket alene. Til løypene som georefererte bilder (loypebildeEksport.ts).
    */
   medKart?: boolean
+  /** Bildene av de gaflede løypene. Uten er det én side per variant. */
+  gafling?: Gaflingsbilder
   /**
    * Arket kartet til Livelox følger, som nøkkelen i Utskrift (en løype eller
    * en utgave). Uten er det «Alle poster». `husket` må ha arkene til utgavene
@@ -66,6 +91,10 @@ export interface Liveloxvalg {
   eget?: Boks | null
   /** Kartet uten nordlinjer. */
   utenNordlinjer?: boolean
+  /** Løypebildene uten postbeskrivelsen på arket. Kartet til Livelox har den aldri. */
+  utenBeskrivelse?: boolean
+  /** Kartet til Livelox uten ramma, tittelen og logoene på arket. */
+  utenLayout?: boolean
 }
 
 /** Papiret et eget utsnitt får i målestokken: det er så stort som kartet i den. */
@@ -74,7 +103,38 @@ const egetPapir = (b: Boks, paatrykk: Paatrykk, målestokk: number) => {
   return { bredde: (b.maxX - b.minX) * k, høyde: (b.maxY - b.minY) * k }
 }
 
-const UTEN_NORDLINJER: Pick<Sidevalg, 'filter'> = { filter: { skjul: ['nordlinjer'] } }
+/** Kartfilteret med nordlinjene skjult i tillegg til det som er det fra før. */
+const utenNordlinjer = (side: Pick<Sidevalg, 'filter'>): Pick<Sidevalg, 'filter'> => ({
+  filter: { ...side.filter, skjul: [...new Set([...(side.filter?.skjul ?? []), 'nordlinjer' as const])] },
+})
+
+/** Bare layouten som ligger på kartet: hvite felt som dekker terreng, korridorer og områder. */
+function barePåKartet(event: EventData, løypeId: string | null): EventData {
+  const fast = kartfaste(objekterIVisningen(event.objekter, løypeId), løypeId)
+  return { ...event, objekter: (event.objekter ?? []).filter((o) => fast.has(o.id)) }
+}
+
+const utenBeskrivelse = (event: EventData): EventData => ({
+  ...event,
+  objekter: utenPostbeskrivelse(event.objekter ?? []),
+})
+
+/**
+ * Luft rundt løypa i løypetrykket uten kart, i kartets millimeter: ringen og
+ * nummeret til en post ytterst skal få plass, også når symbolene er forstørret.
+ */
+function trykkluft(paatrykk: Paatrykk, løypeId: string): number {
+  const p = forLøype(paatrykk, løypeId)
+  return Math.max(15, 2.5 * kartMm(normmål(p).postring, p))
+}
+
+/** Hvor mye postene i de andre greinene dekker kartet. */
+export const ANDRE_GREINER_DEKNING = 0.7
+
+/** Målestokken kartet til Livelox er i, som løypetrykket også får. */
+export function liveloxMålestokk(event: EventData, paatrykk: Paatrykk, valg: Liveloxvalg = {}): number {
+  return eksportarkoppsett(event, paatrykk, valg.husket, valg.ark)?.valg.målestokk ?? paatrykk.utskriftsmålestokk
+}
 
 /**
  * Én side per løype, og per variant for en gaflet løype (med navnet IOF
@@ -86,22 +146,57 @@ export function liveloxSider(
   valg: Liveloxvalg = {},
 ): Liveloxside[] {
   const ut: Liveloxside[] = []
+  const feltmålestokk = liveloxMålestokk(event, paatrykk, valg)
   for (const løype of event.courses) {
-    const varianter = harGafling(løype) ? alleVarianter(event, løype) : []
-    const ledd = varianter.length > 0
-      ? varianter.map((v) => ({ nøkkel: `${løype.id}@${v.kode}`, navn: `${løype.name} ${v.kode}`, variant: v.kode }))
-      : [{ nøkkel: løype.id, navn: løype.name, variant: null }]
+    const ledd = sidenavn(event, løype, valg.gafling)
+    // Bildene av en gaflet løype får det samme arket, rundt alle greinene, så
+    // de kan legges oppå hverandre: løypas eget, ellers det en variant har.
+    const samlet = Boolean(valg.medKart && valg.gafling && harGafling(løype))
+    const fellesnøkkel = [løype.id, ...ledd.map((l) => l.nøkkel)].find((n) => valg.husket?.[n])
     for (const l of ledd) {
-      const husket = valg.husket?.[l.nøkkel] ?? valg.husket?.[løype.id]
+      const nøkkel = samlet ? (fellesnøkkel ?? løype.id) : valg.husket?.[l.nøkkel] ? l.nøkkel : løype.id
+      const husket = valg.husket?.[nøkkel]
       const gyldig = husket && papirvalg(event, løype.id).includes(husket.papir) ? husket : undefined
       const v: Utskriftsvalg = {
         ...(gyldig ?? standardvalg(event, løype.id, paatrykk)),
         løypeId: løype.id,
         ...(l.variant ? { variant: l.variant } : {}),
-        ...(valg.medKart ? {} : { lilla: 'over' as const }),
       }
+      if (!l.variant || samlet) delete v.variant
       delete v.del
       delete v.felt
+      const felles = {
+        løypeId: løype.id,
+        ...(l.variant ? { variant: l.variant } : {}),
+        paatrykk: { ...paatrykk, utskriftsmålestokk: v.målestokk },
+        ...(valg.kartinfo ? { kartinfo: valg.kartinfo } : {}),
+        ...(valg.løpsdato ? { løpsdato: valg.løpsdato } : {}),
+      }
+      const trykket = trykketIBildet(nøkkel, v, paatrykk, valg)
+      const med = (side: Sidevalg) => ut.push({ navn: l.navn, løypenavn: løype.name, side })
+
+      if (!valg.medKart) {
+        const rundt = omLøypa(event, løype.id, null, l.variant)
+        if (!rundt) continue
+        const luft = trykkluft(felles.paatrykk, løype.id)
+        med({
+          ...felles,
+          event: barePåKartet(event, løype.id),
+          utsnitt: {
+            minX: rundt.minX - luft,
+            minY: rundt.minY - luft,
+            maxX: rundt.maxX + luft,
+            maxY: rundt.maxY + luft,
+          },
+          // Fargen løypa trykkes i, men dekkende: kartet er ikke under.
+          lilla: 'over',
+          ...(trykket.løypefarge ? { løypefarge: trykket.løypefarge } : {}),
+          utenKart: true,
+          feltmålestokk,
+        })
+        continue
+      }
+
       let ark
       try {
         const oppsett = utskriftsoppsett(event, v, paatrykk)
@@ -109,38 +204,62 @@ export function liveloxSider(
       } catch {
         continue
       }
-      if (valg.medKart && valg.eget) {
+      if (valg.eget) {
         // Bare det som dekker terreng, er med: rammer og tekst hører til arket.
-        const fast = kartfaste(event.objekter ?? [], løype.id)
         ark = {
           utsnitt: valg.eget,
           papir: egetPapir(valg.eget, paatrykk, v.målestokk),
-          event: { ...event, objekter: (event.objekter ?? []).filter((o) => fast.has(o.id)) },
+          event: barePåKartet(event, løype.id),
         }
       }
-      ut.push({
-        navn: l.navn,
-        side: {
-          event: ark.event,
-          løypeId: løype.id,
-          ...(l.variant ? { variant: l.variant } : {}),
-          paatrykk: { ...paatrykk, utskriftsmålestokk: v.målestokk },
-          utsnitt: ark.utsnitt,
-          papir: ark.papir,
-          lilla: v.lilla,
-          ...(valg.medKart ? {} : { utenKart: true }),
-          ...(valg.medKart && valg.utenNordlinjer ? UTEN_NORDLINJER : {}),
-          ...(valg.kartinfo ? { kartinfo: valg.kartinfo } : {}),
-          ...(valg.løpsdato ? { løpsdato: valg.løpsdato } : {}),
-        },
+      med({
+        ...felles,
+        event: valg.utenBeskrivelse ? utenBeskrivelse(ark.event) : ark.event,
+        utsnitt: ark.utsnitt,
+        papir: ark.papir,
+        ...trykket,
+        ...(l.variant && valg.gafling?.slag === 'tonet' ? { andreGreiner: ANDRE_GREINER_DEKNING } : {}),
+        ...(valg.utenNordlinjer ? utenNordlinjer(trykket) : {}),
       })
     }
   }
   return ut
 }
 
-/** Oppløsningen kartet til Livelox lages i. */
+/** Sidene en løype får: løypa selv, eller variantene (og oversikten) av en gaflet løype. */
+function sidenavn(
+  event: EventData,
+  løype: EventData['courses'][number],
+  gafling: Gaflingsbilder | undefined,
+): { nøkkel: string; navn: string; variant: string | null }[] {
+  const alle = harGafling(løype) ? alleVarianter(event, løype) : []
+  if (alle.length === 0) return [{ nøkkel: løype.id, navn: løype.name, variant: null }]
+  const koder = new Set(gafling?.varianter?.[løype.id] ?? [])
+  const utvalg = alle.filter((v) => koder.has(v.kode))
+  const varianter = gafling?.slag === 'samlet' ? [] : utvalg.length > 0 ? utvalg : alle
+  return [
+    ...varianter.map((v) => ({ nøkkel: `${løype.id}@${v.kode}`, navn: `${løype.name} ${v.kode}`, variant: v.kode })),
+    ...(gafling && (gafling.slag === 'samlet' || gafling.medSamlet)
+      ? [{ nøkkel: løype.id, navn: `${løype.name} alle gaflinger`, variant: null }]
+      : []),
+  ]
+}
+
+/** Oppløsningen kartet til Livelox lages i, når det ikke er den de anbefaler. */
 export const LIVELOX_DPI = 300
+
+/**
+ * Oppløsningen Livelox anbefaler, i piksler per meter i terrenget: 0,75 for
+ * vanlige kart og 2,5 for sprint. Et tyngre bilde gjør avspillingen treg.
+ */
+export function anbefaltPikslerPerMeter(paatrykk: Paatrykk): number {
+  return normmål(paatrykk).norm === 'issprom' ? 2.5 : 0.75
+}
+
+/** Den samme oppløsningen i punkter per tomme på arket. */
+export function anbefaltDpi(paatrykk: Paatrykk, målestokk = paatrykk.utskriftsmålestokk): number {
+  return Math.round((anbefaltPikslerPerMeter(paatrykk) * målestokk * 25.4) / 1000)
+}
 
 /**
  * Kartet til Livelox: arket «Alle poster» har i Utskrift, eller løypa eller
@@ -157,32 +276,53 @@ export function liveloxKartside(event: EventData, paatrykk: Paatrykk, valg: Live
   const ark = valg.eget
     ? { utsnitt: valg.eget, papir: egetPapir(valg.eget, paatrykk, målestokk), event: { ...event, objekter: [] } }
     : { ...fra!.oppsett, event: layoutForUtskrift(event, fra!.valg, fra!.oppsett, paatrykk) }
+  const trykket = fra ? trykketIBildet(valg.ark ?? '', fra.valg, paatrykk, valg) : { lilla: 'over' as const }
   return {
-    event: ark.event,
+    event: valg.utenLayout ? barePåKartet(ark.event, null) : utenBeskrivelse(ark.event),
     løypeId: null,
     paatrykk: { ...paatrykk, utskriftsmålestokk: målestokk },
     utsnitt: ark.utsnitt,
     papir: ark.papir,
-    lilla: fra?.valg.lilla ?? 'over',
+    ...trykket,
     utenLøype: true,
-    ...(valg.utenNordlinjer ? UTEN_NORDLINJER : {}),
+    ...(valg.utenNordlinjer ? utenNordlinjer(trykket) : {}),
     ...(valg.kartinfo ? { kartinfo: valg.kartinfo } : {}),
     ...(valg.løpsdato ? { løpsdato: valg.løpsdato } : {}),
   }
 }
 
 /** Et navn som går som filnavn. */
-function filnavn(navn: string): string {
-  return navn.replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim()
+export function filnavn(navn: string): string {
+  return navn.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '-').replace(/\s+/g, ' ').trim()
 }
 
+/** Gir hvert navn én gang: det andre «A» blir «A (2)». Store og små bokstaver er like. */
+export function unikeNavn(): (navn: string) => string {
+  const brukt = new Set<string>()
+  return (grunn) => {
+    let navn = grunn
+    for (let i = 2; brukt.has(navn.toLowerCase()); i++) navn = `${grunn} (${i})`
+    brukt.add(navn.toLowerCase())
+    return navn
+  }
+}
+
+/** Løypetrykket uten kart: SVG, PDF, eller ikke med. */
+export type Liveloxtrykk = 'svg' | 'pdf' | 'uten'
+/** Løypene: IOF XML med GPS-posisjon, løypefila til Purple Pen, eller ikke med. */
+export type Liveloxløypefil = 'iof' | 'ppen' | 'uten'
+
+/** Mappene i ZIP-en, etter de to sidene filene lastes opp på i Livelox. */
+const KARTMAPPE = 'Kart/'
+const LØYPEMAPPE = 'Løyper/'
+
 /**
- * Filene til Livelox: PDF-ene, med løypenavnet som filnavn, og XML-fila.
- * `tilWgs84` er kartets georeferering; uten den har postene ingen
- * GPS-posisjon, og løypa må flyttes på plass i Livelox.
+ * Filene til Livelox, se toppen av fila. `tilWgs84` er kartets
+ * georeferering; uten den har postene ingen GPS-posisjon, og løypa må flyttes
+ * på plass i Livelox.
  */
 export async function liveloxFiler(
-  motor: Pick<Utskriftsmotor, 'lagPdf' | 'arkbilder'>,
+  motor: Pick<Utskriftsmotor, 'lagPdf' | 'lagSvg' | 'arkbilder'>,
   event: EventData,
   paatrykk: Paatrykk,
   meta: {
@@ -196,22 +336,20 @@ export async function liveloxFiler(
      * (`RELIEFFSTYRKE`). Terrengmodellen hentes fra Kartverket, se relieff.ts.
      */
     relieff?: { styrke: number; hent?: typeof fetch } | null
+    løypetrykk?: Liveloxtrykk
+    løypefil?: Liveloxløypefil
+    /** Løypefila som Purple Pen-fil, når `løypefil` er `ppen`. */
+    ppen?: Uint8Array
+    /** Kartet i oppløsningen Livelox anbefaler, framfor i 300 dpi. */
+    anbefaltOppløsning?: boolean
   } & Liveloxvalg,
-): Promise<{ filer: Nedlasting[]; løyper: number; advarsler: string[] }> {
-  const sider = liveloxSider(event, paatrykk, meta)
+): Promise<{ filer: Nedlasting[]; løyper: number; målestokk: number; advarsler: string[] }> {
+  const sider = liveloxSider(event, paatrykk, { ...meta, medKart: false })
   if (sider.length === 0) throw new Error('Det er ingen løyper med poster å skrive ut.')
   const filer: Nedlasting[] = []
   const advarsler: string[] = []
-  const brukt = new Set<string>()
-  for (const s of sider) {
-    const r = await motor.lagPdf([s.side], meta.tittel)
-    const grunn = filnavn(s.navn) || 'Løype'
-    let navn = grunn
-    for (let i = 2; brukt.has(navn.toLowerCase()); i++) navn = `${grunn} (${i})`
-    brukt.add(navn.toLowerCase())
-    filer.push({ navn: `${navn}.pdf`, data: r.pdf, type: 'application/pdf' })
-    for (const a of r.advarsler[0] ?? []) advarsler.push(`${s.navn}: ${a}`)
-  }
+  const tittel = filnavn(meta.tittel) || 'Løyper'
+
   const kartside = motor.arkbilder ? liveloxKartside(event, paatrykk, meta) : null
   if (kartside && motor.arkbilder) {
     if (meta.relieff) {
@@ -224,25 +362,53 @@ export async function liveloxFiler(
         }
       }
     }
-    const r = await motor.arkbilder([kartside], 'png', LIVELOX_DPI)
+    const dpi = meta.anbefaltOppløsning ? anbefaltDpi(paatrykk, kartside.paatrykk.utskriftsmålestokk) : LIVELOX_DPI
+    const r = await motor.arkbilder([kartside], 'png', dpi)
     const b = r.bilder[0]
     if (b) {
-      const navn = `${filnavn(meta.tittel) || 'Kart'} kart`
-      filer.push(...georeferertBilde(navn, 'png', b.data, meta.projeksjon ?? null, b.kart))
+      filer.push(...georeferertBilde(`${KARTMAPPE}${tittel} kart`, 'png', b.data, meta.projeksjon ?? null, b.kart, b))
       for (const a of r.advarsler[0] ?? []) advarsler.push(`Kartet: ${a}`)
-      if (b.dpi < LIVELOX_DPI) advarsler.push(`Kartet: oppløsningen er satt ned til ${b.dpi} dpi, for arket er stort.`)
+      if (b.dpi < dpi) advarsler.push(`Kartet: oppløsningen er satt ned til ${b.dpi} dpi, for arket er stort.`)
       if (!meta.projeksjon || !kartside.utsnitt) advarsler.push('Kartet er ikke georeferert i UTM, så bildet har ingen world-fil.')
     }
   }
-  const xml = byggIofXml(event, {
-    navn: meta.tittel,
-    ...(meta.dato ? { dato: meta.dato } : {}),
-    ...(meta.tilWgs84 ? { tilWgs84: meta.tilWgs84 } : {}),
-  })
-  filer.push({
-    navn: `${filnavn(meta.tittel) || 'Løyper'} løyper.xml`,
-    data: new TextEncoder().encode(xml),
-    type: 'application/xml',
-  })
-  return { filer, løyper: sider.length, advarsler }
+
+  const løypetrykk = meta.løypetrykk ?? 'svg'
+  const omTrykket: Arkadvarsel[] = []
+  const unikt = unikeNavn()
+  const trykknavn = (s: Liveloxside, endelse: string) => `${LØYPEMAPPE}${unikt(filnavn(s.navn) || 'Løype')}${endelse}`
+  if (løypetrykk === 'svg') {
+    if (!motor.lagSvg) throw new Error('Nettleseren kan ikke lage løypetrykket som SVG.')
+    const r = await motor.lagSvg(sider.map((s) => s.side))
+    for (const [i, s] of sider.entries()) {
+      filer.push({ navn: trykknavn(s, '.svg'), data: new TextEncoder().encode(r.svg[i]!), type: 'image/svg+xml' })
+      for (const tekst of r.advarsler[i] ?? []) omTrykket.push({ om: s.navn, tekst })
+    }
+  } else if (løypetrykk === 'pdf') {
+    for (const s of sider) {
+      const r = await motor.lagPdf([s.side], meta.tittel)
+      filer.push({ navn: trykknavn(s, '.pdf'), data: r.pdf, type: 'application/pdf' })
+      for (const tekst of r.advarsler[0] ?? []) omTrykket.push({ om: s.navn, tekst })
+    }
+  }
+
+  advarsler.push(...samledeAdvarsler(omTrykket, sider.length, 'løyper'))
+
+  const løypefil = meta.løypefil ?? 'iof'
+  if (løypefil === 'ppen') {
+    if (!meta.ppen) throw new Error('Fant ikke løypefila å lage Purple Pen-fila av.')
+    filer.push({ navn: `${LØYPEMAPPE}${tittel} løyper.ppen`, data: meta.ppen, type: 'application/xml' })
+  } else if (løypefil === 'iof') {
+    const xml = byggIofXml(event, {
+      navn: meta.tittel,
+      ...(meta.dato ? { dato: meta.dato } : {}),
+      ...(meta.tilWgs84 ? { tilWgs84: meta.tilWgs84 } : {}),
+    })
+    filer.push({
+      navn: `${LØYPEMAPPE}${tittel} løyper.xml`,
+      data: new TextEncoder().encode(xml),
+      type: 'application/xml',
+    })
+  }
+  return { filer, løyper: sider.length, målestokk: liveloxMålestokk(event, paatrykk, meta), advarsler }
 }

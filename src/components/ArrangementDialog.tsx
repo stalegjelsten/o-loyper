@@ -91,7 +91,10 @@ export function ArrangementDialog({
             onChange={(e) => setEventDate(e.target.value)}
           />
         </div>
-        <p className="hjelp">Filnavnene ved nedlasting bygges av navnet og datoen.</p>
+        <p className="hjelp">
+          Filnavnene ved nedlasting bygges av navnet og datoen. Er løpet lagret på
+          serveren, får de andre enhetene og laget dem også.
+        </p>
         <div className="felt">
           <label htmlFor="arr-serie">Serie (valgfritt)</label>
           <input

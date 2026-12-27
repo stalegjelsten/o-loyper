@@ -1,5 +1,6 @@
 import type { Engangssporpunkt, Stemplinger } from './engangsloype'
 import type { Utskriftsprofiler } from './trykk/utskriftsprofil'
+import type { Løperlister } from './loperliste'
 import type { Modul } from './moduler'
 import type { Utskriftsutgaver } from './trykk/utgaver'
 import type { Kartendringer } from './kartobjekt'
@@ -23,8 +24,10 @@ import { flettAnnotasjon, flettOppgave, skalErstatte } from './flett'
 import type { Kartinfo } from './kartinfo'
 import type { Fargejustering, Fargeoppsett } from './fargejustering'
 import type { Kartkropp } from './kartkropp'
+import { lesSisteVisning, type SisteVisning } from './sistevisning'
 import type { Kartnorm, PaatrykkLøype, PaatrykkModus, Symbolstørrelser } from './kartnorm'
 import { erKlarForOpprydding, filerÅRydde } from './opprydding'
+import { glemFerdigkart, ryddFerdigkart } from './ferdigkart'
 import {
   alleIMinnet,
   erArkivkart,
@@ -315,6 +318,23 @@ export interface StoredEvent {
    * `modulerUsendt`. Se `synkSerie` i lib/deltarrangement.ts.
    */
   serieUsendt?: boolean
+  /**
+   * Hvem som løper hvilken gafling, per gaflet løype, se lib/loperliste.ts.
+   * Deles med laget.
+   */
+  løperlister?: Løperlister
+  /**
+   * Sann når en løperliste er endret her og ikke sendt til laget ennå, som
+   * `modulerUsendt`. Se `synkLøperlister` i lib/deltarrangement.ts.
+   */
+  løperlisterUsendt?: boolean
+  /**
+   * Sann når navnet (`title`) er endret her og ikke sendt til laget ennå, som
+   * `modulerUsendt`. Se `synkNavn` i lib/deltarrangement.ts.
+   */
+  tittelUsendt?: boolean
+  /** Det samme for datoen (`eventDate`). */
+  datoUsendt?: boolean
   createdAt: string
   updatedAt: string
 }
@@ -684,12 +704,15 @@ export async function deleteEvent(id: string) {
   await tx.objectStore('events').delete(id)
   await tx.objectStore('georef').delete(id)
   await tx.objectStore('meta').delete(filsporNøkkel(id))
+  await tx.objectStore('meta').delete(visningsnøkkel(id))
 
   // Filene henger på revisjonene, ikke på arrangementet — uten dette ville de
   // blitt liggende igjen og spist lagringsplass i det stille.
   const revisjoner = tx.objectStore('revisions')
+  const kart: string[] = []
   for await (const cursor of revisjoner.index('byEvent').iterate(id)) {
     const lager = cursor.value.kind === 'kart' ? 'maps' : 'courseFiles'
+    if (cursor.value.kind === 'kart') kart.push(cursor.value.id)
     await tx.objectStore(lager).delete(cursor.value.id)
     await cursor.delete()
   }
@@ -706,6 +729,7 @@ export async function deleteEvent(id: string) {
     for (const nøkkel of nøkler) await lager.delete(nøkkel)
   }
   await tx.done
+  glemFerdige(kart)
 }
 
 // --- Kommentarer i kartet --------------------------------------------------
@@ -1235,6 +1259,7 @@ export async function deleteRevision(id: string) {
     .delete(id)
   await tx.done
   glemIMinnet(id)
+  if (revisjon.kind === 'kart') glemFerdige([id])
 }
 
 // --- Opplastede filer ------------------------------------------------------
@@ -1298,6 +1323,11 @@ export async function ryddKartfilerEtterRett(medRett: boolean): Promise<void> {
     database.getAll('events'),
     database.getAllKeys('maps'),
   ])
+  // Trekantene av kartet er kartet i ny form, og skal bort med retten — også
+  // for et kart som er endret på enheten: fila står, men er låst.
+  await glemFerdigkart(revisjoner.filter(erArkivkart).map((r) => r.id)).catch((feil: unknown) =>
+    console.warn('[ferdigkart] slettet ikke:', feil),
+  )
   const delt = new Set(arrangementer.filter((a) => a.shareCode).map((a) => a.id))
   const lagret = new Set(kartnøkler)
   const åSlette = revisjoner.filter(
@@ -1434,6 +1464,17 @@ export async function pruneOldEventFiles(
   await tx.done
 
   return { events: berørte, files: åSlette.length }
+}
+
+/** Sletter de ferdige kartene (lib/ferdigkart.ts) til kartversjoner som er borte. En feil der stopper ingenting. */
+function glemFerdige(kart: string[]): void {
+  void glemFerdigkart(kart).catch((feil: unknown) => console.warn('[ferdigkart] slettet ikke:', feil))
+}
+
+/** Tar bort de ferdige kartene enheten ikke lenger har fila til, eller som en eldre app laget. */
+export async function ryddFerdigkartene(): Promise<void> {
+  const nøkler = await (await db()).getAllKeys('maps')
+  await ryddFerdigkart(new Set(nøkler))
 }
 
 // --- Feltstatus ------------------------------------------------------------
@@ -1670,6 +1711,17 @@ export async function hentFilspor(eventId: string): Promise<Filspor[]> {
 
 export async function lagreFilspor(eventId: string, spor: Filspor[]) {
   await setMeta(filsporNøkkel(eventId), spor)
+}
+
+const visningsnøkkel = (eventId: string) => `visning:${eventId}`
+
+/** Der brukeren var i arrangementet da hen sist gikk ut til lista, se lib/sistevisning.ts. */
+export async function hentVisning(eventId: string): Promise<SisteVisning | null> {
+  return lesSisteVisning(await getMeta<unknown>(visningsnøkkel(eventId)))
+}
+
+export async function lagreVisning(visning: SisteVisning) {
+  await setMeta(visningsnøkkel(visning.eventId), visning)
 }
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {

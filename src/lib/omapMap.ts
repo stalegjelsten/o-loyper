@@ -1,4 +1,5 @@
 import { vedArbeiderfeil } from './nyversjon'
+import { trekantvalg } from './karttegner'
 import type { ClipBox, OcadMapResult } from './ocadMap'
 import type { OmapWorkerRequest } from './omapMap.worker'
 
@@ -31,6 +32,9 @@ export function loadOmapMap(
       reject(new Error(ev.message || 'Klarte ikke å lese kartfila.'))
     }
 
-    worker.postMessage({ buffer, clip } satisfies OmapWorkerRequest, [buffer])
+    worker.postMessage(
+      { buffer, clip, trekanter: trekantvalg() } satisfies OmapWorkerRequest,
+      [buffer],
+    )
   })
 }

@@ -1,5 +1,6 @@
 import { describeControl } from './iof'
 import { legOppslag, legNøkkel, projiser, strekklengdeMm } from './legs'
+import { strekkmål } from './strekkmal'
 import type { Control, Course, DescriptionEntry, EventData, Merking } from './types'
 
 /**
@@ -67,13 +68,15 @@ export function strekkmerking(
   courseId?: string,
 ): Strekkmerking {
   const leg = legOppslag(event.legs ?? [], courseId).get(legNøkkel(fra.id, til.id))
-  const mm = strekklengdeMm(fra, til, leg)
   const meter = (v: number) => (v * event.mapScale) / 1000
   let merking: Merking = leg?.merking ?? 'ingen'
   if (merking === 'ingen' && til.kind === 'finish' && målref(til).startsWith('16.1')) {
     merking = 'hele'
   }
 
+  // Uten merking er strekket så langt som løypa måles; en merking følger streken.
+  const løype = merking === 'ingen' ? event.courses.find((c) => c.id === courseId) : undefined
+  const mm = løype ? strekkmål(event, løype)(fra, til) : strekklengdeMm(fra, til, leg)
   let merketMm = 0
   if (merking === 'hele') merketMm = mm
   else if (merking !== 'ingen' && leg?.merkeSkille) {

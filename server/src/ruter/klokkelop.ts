@@ -1,8 +1,17 @@
 import { randomBytes } from 'node:crypto'
 import {
+  DAGER_MAKS,
   erOffentlig,
   type Klokkeløp,
+  grunnløype,
+  grunnløyper,
   lesEventorId,
+  lesLøpsendring,
+  lesLøpsløype,
+  lesTildeling,
+  LØPSENDRINGER,
+  type Løpsløype,
+  medFlyttedePoster,
   lesLøpsmelding,
   lesNyttløp,
   lesOpplasting,
@@ -11,10 +20,11 @@ import {
   plassering,
   stemplingsposter,
 } from '../../../src/lib/klokkelop.ts'
-import { stemple } from '../../../src/lib/stempling.ts'
+import { stempleGafling } from '../../../src/lib/stempling.ts'
 import { lesBibliotekvalg } from '../../../src/lib/bibliotek.ts'
 import { klokkestrekk } from '../../../src/lib/klokkestrekk.ts'
 import { lesKlokkebit, MAKS_KLOKKEBIT, iTidsrekkefølge } from '../../../src/lib/lopsspor.ts'
+import { lesResultatendring } from '../../../src/lib/resultatretting.ts'
 import { lesSporbytes } from '../../../src/lib/sporfil.ts'
 import { lesCookie } from '../auth.ts'
 import { medSkriptNonce } from '../sikkerhet.ts'
@@ -56,6 +66,16 @@ export function klokkelopruter(k: Rutekontekst) {
     sikkerFor,
   } = k
 
+  // Resultatene fra før serveren lette i sporene etter poster klokka ikke
+  // stemplet. Hvert sjekkes én gang; et uten spor venter til sporet kommer.
+  for (const { løpId, id } of klokkeløp.ikkeSjekket()) {
+    try {
+      klokkeløp.finnISporet(løpId, id, () => løpsspor.forResultat(løpId, id))
+    } catch (feil) {
+      console.error(`[klokkeløp] Fikk ikke lett i sporet til ${id}:`, feil)
+    }
+  }
+
   // --- Klokkeløp ----------------------------------------------------------
   //
   // Å løpe en løype med klokka, som stempler postene selv. Se
@@ -80,21 +100,41 @@ export function klokkelopruter(k: Rutekontekst) {
   })
 
   /**
-   * Endrer ett eller flere valg på løpet: `visningFra` (ms eller `null`),
-   * `opplasting`, `offentlig`, og `bibliotek` (`{ beskrivelse }` legger det i
+   * Endrer ett eller flere valg på løpet: `tittel`, `radius` (meter),
+   * `utløper` (ms, når koden går ut) og `hjelp`, `visningFra` (ms eller `null`),
+   * `opplasting`, `offentlig`, `tildeling` (gaflingen hver løper skal ha,
+   * `[{ navn, løype }]`), `løyper` (postene der de står nå, når noen er flyttet
+   * siden løpet ble laget; se `medFlyttedePoster`), og `bibliotek` (`{ beskrivelse }` legger det i
    * treningsbiblioteket, `null` tar det ut; se `src/lib/bibliotek.ts`).
    */
   lukket('PATCH', '/api/events/:kode/klokkelop/:id', async ({ req, res, params }) => {
-    const kropp = await lesJson<{ visningFra?: unknown; opplasting?: unknown; offentlig?: unknown; bibliotek?: unknown }>(
-      req,
-      8 * 1024,
-    )
+    const kropp = await lesJson<{
+      visningFra?: unknown
+      opplasting?: unknown
+      offentlig?: unknown
+      bibliotek?: unknown
+      tildeling?: unknown
+      løyper?: unknown
+      tittel?: unknown
+      radius?: unknown
+      utløper?: unknown
+      hjelp?: unknown
+    }>(req)
     const eventId = krevId(params.kode)
     if (!kropp || typeof kropp !== 'object') throw new HttpFeil(400, 'Ugyldig endring.')
     // Hvert felt for seg; et kall kan endre ett eller flere.
-    const nøkler = ['visningFra', 'opplasting', 'offentlig', 'bibliotek'].filter((k) => k in kropp)
+    const nøkler = [
+      ...LØPSENDRINGER, 'visningFra', 'opplasting', 'offentlig', 'bibliotek', 'tildeling', 'løyper',
+    ].filter((k) => k in kropp)
     if (nøkler.length === 0) throw new HttpFeil(400, 'Ugyldig endring.')
     // Valider alle feltene før noe skrives til basen.
+    const felt = lesLøpsendring(kropp, Date.now())
+    if (!felt) {
+      throw new HttpFeil(
+        400,
+        `Ugyldig endring. Løpet må ha et navn, radiusen må være et tall, og koden kan virke i høyst ${DAGER_MAKS} dager fra i dag.`,
+      )
+    }
     let opplasting: ReturnType<typeof lesOpplasting>
     if ('opplasting' in kropp) {
       opplasting = lesOpplasting(kropp.opplasting)
@@ -115,7 +155,29 @@ export function klokkelopruter(k: Rutekontekst) {
       bibliotek = lesBibliotekvalg(kropp.bibliotek)
       if (bibliotek === undefined) throw new HttpFeil(400, 'Ugyldig valg for biblioteket.')
     }
+    let tildeling: ReturnType<typeof lesTildeling> | undefined
+    if ('tildeling' in kropp) {
+      const før = klokkeløp.finn(params.id)
+      if (!før || før.eventId !== eventId) throw new HttpFeil(404, 'Ukjent løp.')
+      tildeling = lesTildeling(kropp.tildeling, før.løyper)
+      if (!tildeling) throw new HttpFeil(400, 'Ugyldig tildeling av gaflinger.')
+    }
+    let løyper: Løpsløype[] | null = null
+    if ('løyper' in kropp) {
+      const før = klokkeløp.finn(params.id)
+      if (!før || før.eventId !== eventId) throw new HttpFeil(404, 'Ukjent løp.')
+      const nye = Array.isArray(kropp.løyper) ? kropp.løyper.map(lesLøpsløype) : [null]
+      if (nye.some((l) => l === null)) throw new HttpFeil(400, 'Ugyldige løyper.')
+      løyper = medFlyttedePoster(før.løyper, nye as Løpsløype[]) ?? før.løyper
+    }
     let løp: ReturnType<Klokkeløplager['settVisningFra']> = null
+    const radiusFør = klokkeløp.finn(params.id)?.radius
+    if (Object.keys(felt).length > 0) løp = klokkeløp.settFelt(eventId, params.id, felt)
+    if (løyper) løp = klokkeløp.settLøyper(eventId, params.id, løyper)
+    if (løp && (løyper || løp.radius !== radiusFør)) {
+      klokkeløp.regnOm(params.id, (resultat) => løpsspor.forResultat(params.id, resultat))
+    }
+    if (tildeling) løp = klokkeløp.settTildeling(eventId, params.id, tildeling)
     if (opplasting) løp = klokkeløp.settOpplasting(eventId, params.id, opplasting)
     if (offentlig !== undefined) løp = klokkeløp.settOffentlig(eventId, params.id, offentlig)
     if ('visningFra' in kropp) løp = klokkeløp.settVisningFra(eventId, params.id, visningFra ?? null)
@@ -123,6 +185,40 @@ export function klokkelopruter(k: Rutekontekst) {
     if (bibliotek !== undefined) løp = klokkeløp.settBibliotek(eventId, params.id, bibliotek)
     if (!løp) throw new HttpFeil(404, 'Ukjent løp.')
     send(res, 200, løp)
+  })
+
+  /** Resultatet `:resultat` i løpet `:id`, når løpet hører til arrangementet. */
+  const krevResultat = (params: Record<string, string>) => {
+    const løp = klokkeløp.finn(params.id)
+    if (!løp || løp.eventId !== krevId(params.kode)) throw new HttpFeil(404, 'Ukjent løp.')
+    const resultat = klokkeløp.resultat(løp.id, params.resultat)
+    if (!resultat) throw new HttpFeil(404, 'Resultatet finnes ikke lenger.', 'ukjent-resultat')
+    return { løp, resultat }
+  }
+  const medResultater = (eventId: string, løpId: string) => klokkeløp.liste(eventId).find((l) => l.id === løpId)
+
+  /**
+   * Retter et resultat: navnet, løypa, klassen og postene, se
+   * `src/lib/resultatretting.ts`. Svarer med løpet og resultatene.
+   */
+  lukket('PATCH', '/api/events/:kode/klokkelop/:id/resultater/:resultat', async ({ req, res, params }) => {
+    const endring = lesResultatendring(await lesJson<unknown>(req, 16 * 1024))
+    if (!endring) throw new HttpFeil(400, 'Ugyldig rettelse.')
+    const { løp, resultat } = krevResultat(params)
+    if (!klokkeløp.rett(løp.id, resultat.id, endring, () => løpsspor.forResultat(løp.id, resultat.id))) {
+      throw new HttpFeil(400, 'Løpet har ikke den løypa eller klassen.')
+    }
+    // Navnet i avspillingen er sporets.
+    if (endring.navn) løpsspor.giNavnForResultat(løp.id, resultat.id, endring.navn)
+    send(res, 200, medResultater(løp.eventId, løp.id))
+  })
+
+  /** Sletter et resultat med sporet til det. */
+  lukket('DELETE', '/api/events/:kode/klokkelop/:id/resultater/:resultat', ({ res, params }) => {
+    const { løp, resultat } = krevResultat(params)
+    klokkeløp.slettResultat(løp.id, resultat.id)
+    løpsspor.slettForResultat(løp.id, resultat.id)
+    send(res, 200, medResultater(løp.eventId, løp.id))
   })
 
   /**
@@ -210,7 +306,8 @@ export function klokkelopruter(k: Rutekontekst) {
         if (!nøkkel || !løp) {
           throw new HttpFeil(401, 'Løpet finnes ikke lenger.', 'ukjent-løp')
         }
-        await handler(ctx, løp, nøkkel)
+        // Løypene i den rekkefølgen denne klokka fikk dem.
+        await handler(ctx, klokkeløp.påKlokka(løp, nøkkel.løper), nøkkel)
       } catch (feil) {
         const kode = feil instanceof HttpFeil ? `${feil.status} ${feil.kode ?? ''}`.trim() : 'feil'
         console.log(`[klokkeløp] ${metode} ${sti} ${kode}`)
@@ -248,6 +345,11 @@ export function klokkelopruter(k: Rutekontekst) {
       return løype ? stemplingsposter(løype).length : null
     })
     if (!melding) throw new HttpFeil(400, 'Ugyldig resultat.')
+    // Verten har slettet det: klokka skal bli ferdig med å sende.
+    if (klokkeløp.erSlettet(løp.id, resultatId(løper, melding.n))) {
+      send(res, 200, { ok: 1 })
+      return
+    }
     if (
       !klokkeløp.resultat(løp.id, resultatId(løper, melding.n)) &&
       klokkeløp.antallFraKlokka(løp.id) >= MAKS_KLOKKER_PER_LØP
@@ -256,12 +358,16 @@ export function klokkelopruter(k: Rutekontekst) {
     }
     // Løperen kan ha satt eller rettet navnet på klokka etter kobling.
     const effektivtNavn = melding.navn ?? navn
-    const resultat = klokkeløp.meld(løp, løper, effektivtNavn, melding)
-    if (!resultat) throw new HttpFeil(400, 'Ugyldig resultat.')
+    const meldt = klokkeløp.meld(løp, løper, effektivtNavn, melding)
+    if (!meldt) throw new HttpFeil(400, 'Ugyldig resultat.')
+    klokkeløp.finnISporet(løp.id, meldt.id, () => løpsspor.forResultat(løp.id, meldt.id))
+    // Med det som er funnet i sporet og rettet av verten, som i resultatlista.
+    const resultater = klokkeløp.resultater(løp.id)
+    const resultat = resultater.find((r) => r.id === meldt.id) ?? meldt
     const plass = plassering(
-      iSammeKlasse(klokkeløp.resultater(løp.id), resultat),
+      iSammeKlasse(resultater, resultat),
       resultat.id,
-      løp.løyper[melding.l],
+      løp.løyper.find((l) => l.id === resultat.løype),
     )
     // I en poengløype også poengene (`pp`) og hvor mange bak vinneren (`pb`).
     send(
@@ -292,8 +398,17 @@ export function klokkelopruter(k: Rutekontekst) {
     const resultater = klokkeløp.resultater(løp.id)
     const eget = resultater.find((r) => r.id === id)
     const løype = eget ? løp.løyper.find((l) => l.id === eget.løype) : undefined
-    if (!eget || !løype) throw new HttpFeil(404, 'Fant ikke resultatet.', 'ukjent-resultat')
-    const strekk = klokkestrekk(resultater, id, løype, løp.radius, (r) => løpsspor.forResultat(løp.id, r.id))
+    // Er resultatet ført i en annen løype eller gafling enn den som ble valgt på
+    // klokka, har klokka andre poster enn tidene her: da viser den sine egne.
+    if (!eget || !løype || eget.valgtGafling || eget.valgtLøype) throw new HttpFeil(404, 'Fant ikke resultatet.', 'ukjent-resultat')
+    const strekk = klokkestrekk(
+      resultater,
+      id,
+      løype,
+      løp.radius,
+      (r) => løpsspor.forResultat(løp.id, r.id),
+      løp.løyper.filter((l) => grunnløype(l) === grunnløype(løype)),
+    )
     if (!strekk) throw new HttpFeil(404, 'Fant ikke resultatet.', 'ukjent-resultat')
     send(res, 200, strekk)
   })
@@ -308,6 +423,10 @@ export function klokkelopruter(k: Rutekontekst) {
     const bit = lesKlokkebit(rå)
     if (!bit) throw new HttpFeil(400, 'Ugyldig spor.')
     const resultat = resultatId(løper, bit.n)
+    if (klokkeløp.erSlettet(løp.id, resultat)) {
+      send(res, 200, { ok: 1 })
+      return
+    }
     if (!løpsspor.harSpor(løp.id, resultat) && løpsspor.antallILøpet(løp.id) >= MAKS_KLOKKER_PER_LØP + MAKS_FILER_PER_LØP) {
       throw new HttpFeil(409, 'Løpet er fullt.', 'fullt')
     }
@@ -320,6 +439,7 @@ export function klokkelopruter(k: Rutekontekst) {
       navn: effektivtNavn,
       punkter: bit.punkter,
     })
+    klokkeløp.finnISporet(løp.id, resultat, () => løpsspor.forResultat(løp.id, resultat))
     send(res, 200, { ok: 1 })
   })
 
@@ -472,21 +592,24 @@ export function klokkelopruter(k: Rutekontekst) {
     } catch (feil) {
       throw new HttpFeil(422, feil instanceof Error ? feil.message : 'Fikk ikke lest fila.')
     }
-    const stempling = stemple(løype, løp.radius, punkter)
-    if (!stempling) {
-      throw new HttpFeil(422, `Sporet går ikke gjennom starten i ${løype.navn}. Er det riktig løype?`, 'ingen-start')
+    // Er løypa gaflet, avgjør sporet hvilken gafling det var.
+    const varianter = løp.løyper.filter((l) => grunnløype(l) === grunnløype(løype))
+    const funnet = stempleGafling(varianter, løp.radius, punkter)
+    if (!funnet) {
+      const navnet = løype.gafling?.navn ?? løype.navn
+      throw new HttpFeil(422, `Sporet går ikke gjennom starten i ${navnet}. Er det riktig løype?`, 'ingen-start')
     }
+    const { stempling } = funnet
     // Løpet, med et minutt før og etter.
     const løpet = punkter.filter((p) => p[2] >= stempling.fra - 60_000 && p[2] <= stempling.til + 60_000)
     const resultat = klokkeløp.meldFraFil(
       løp,
-      indeks,
+      funnet.løype,
       navn,
       stempling,
       opplaster.lastetOppAv,
       url.searchParams.get('k') ?? undefined,
     )
-    if (!resultat) throw new HttpFeil(400, 'Velg løypa du løp.')
     const info = løpsspor.lagre({
       eventId: løp.eventId,
       navn,
@@ -516,7 +639,7 @@ export function klokkelopruter(k: Rutekontekst) {
     }
     const lenke = gjester.forLøp(løp.eventId, løp.id, {
       navn: `Sporene fra ${løp.tittel}`.slice(0, 80),
-      løyper: løp.løyper.map((l) => ({ id: l.id, navn: l.navn })),
+      løyper: grunnløyper(løp.løyper).map((l) => ({ id: l.id, navn: l.navn })),
     })
     res.setHeader('set-cookie', gjestekapsel(lenke.nøkkel, sikkerFor(req)))
     send(res, 200, { nøkkel: lenke.nøkkel })
@@ -546,7 +669,7 @@ export function klokkelopruter(k: Rutekontekst) {
               kode: l.kode,
               tittel: l.tittel,
               opprettet: l.opprettet,
-              løyper: l.løyper.map((løype) => løype.navn),
+              løyper: grunnløyper(l.løyper).map((løype) => løype.navn),
               antall: l.antall,
             })),
         innlogget,
@@ -606,7 +729,7 @@ export function klokkelopruter(k: Rutekontekst) {
     }
     const lenke = gjester.forLøp(løp.eventId, løp.id, {
       navn: `Sporene fra ${løp.tittel}`.slice(0, 80),
-      løyper: løp.løyper.map((l) => ({ id: l.id, navn: l.navn })),
+      løyper: grunnløyper(løp.løyper).map((l) => ({ id: l.id, navn: l.navn })),
     })
     res.setHeader('set-cookie', gjestekapsel(lenke.nøkkel, sikkerFor(req)))
     if (oppsett.serverApp) {

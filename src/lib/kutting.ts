@@ -16,6 +16,7 @@
  */
 import { KUTTFARGE, LAYOUTFARGER } from './kartsymboler'
 import { courseLength } from './ppen'
+import { strekkmål, type Strekkmål } from './strekkmal'
 import type { Control, Course, EventData, Kartsymbol, Leg, Punkt } from './types'
 
 export { KUTTFARGE }
@@ -139,7 +140,8 @@ export interface Kuttinfo {
 /**
  * Hva et kutt gjør med en løype: posten det begynner og slutter ved, postene
  * det hopper over, og lengden. `null` når en av endene ikke står i en post i
- * løypa, eller kuttet går baklengs.
+ * løypa, eller kuttet går baklengs. Med `strekkmål` for løypa måles den slik
+ * løypa er satt til (lib/strekkmal.ts).
  */
 export function kuttinfo(
   kutt: Pick<Kartsymbol, 'punkter'>,
@@ -148,7 +150,7 @@ export function kuttinfo(
   posisjon: (c: Control) => Punkt,
   radius: (c: Control) => number,
   kartmålestokk: number,
-  legs: Leg[] | ReadonlyMap<string, Leg>,
+  legs: Leg[] | ReadonlyMap<string, Leg> | Strekkmål,
 ): Kuttinfo | null {
   if (kutt.punkter.length < 2) return null
   const poster = løype.controlIds.flatMap((id) => perId.get(id) ?? [])
@@ -176,7 +178,7 @@ function lagInfo(
   j: number,
   punkter: readonly Punkt[],
   kartmålestokk: number,
-  legs: Leg[] | ReadonlyMap<string, Leg>,
+  legs: Leg[] | ReadonlyMap<string, Leg> | Strekkmål,
   fra: Control,
   til: Control,
 ): Kuttinfo {
@@ -255,18 +257,19 @@ function spartSammen(kutt: readonly Kuttinfo[]): number | null {
  * står likt med `$(CourseLength)`.
  */
 export function kuttoversikt(
-  event: Pick<EventData, 'controls' | 'symboler' | 'legs' | 'mapScale'>,
+  event: Pick<EventData, 'controls' | 'symboler' | 'legs' | 'veivalg' | 'mapScale'>,
   løype: Course,
   kartmålestokk = event.mapScale,
   /** Hvor nær midten av posten en ende må stå. Verktøyet setter dem midt i. */
   radius: (c: Control) => number = () => 1,
 ): Kuttoversikt {
   const perId = new Map(event.controls.map((c) => [c.id, c]))
+  const mål = strekkmål(event, løype)
   const perFarge = new Map<string, Kuttinfo[]>()
   let uregnet = 0
   for (const s of event.symboler ?? []) {
     if (s.art !== 'kutt' || (s.løyper && s.løyper.length > 0 && !s.løyper.includes(løype.id))) continue
-    const info = kuttinfo(s, løype, perId, (c) => c, radius, kartmålestokk, event.legs ?? [])
+    const info = kuttinfo(s, løype, perId, (c) => c, radius, kartmålestokk, mål)
     if (!info) {
       uregnet++
       continue
@@ -274,7 +277,7 @@ export function kuttoversikt(
     const farge = kuttfarge(s)
     perFarge.set(farge, [...(perFarge.get(farge) ?? []), info])
   }
-  const helM = løype.lengthM > 0 ? løype.lengthM : courseLength(løype.controlIds, perId, kartmålestokk, event.legs ?? [])
+  const helM = løype.lengthM > 0 ? løype.lengthM : courseLength(løype.controlIds, perId, kartmålestokk, mål)
   const lengde = (spart: number | null) => (spart === null ? null : Math.max(0, helM - spart))
 
   // Fargene i lista først, i den rekkefølgen, så de egne i den de ble tegnet.
@@ -321,7 +324,7 @@ export function kuttoversikt(
  * overlapper.
  */
 export function kuttlengdeTekst(
-  event: Pick<EventData, 'controls' | 'symboler' | 'legs' | 'mapScale'>,
+  event: Pick<EventData, 'controls' | 'symboler' | 'legs' | 'veivalg' | 'mapScale'>,
   løype: Course,
   valg?: string,
 ): string {

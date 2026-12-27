@@ -1,6 +1,7 @@
 import { type Klubbprofil, type Klubbprofilsvar, lesKlubbprofil } from './klubbprofil'
 import type { DeltTilstede, Tilstedemelding } from './tilstede'
 import type { Kartrapport } from './kartrapport'
+import type { Resultatendring } from './resultatretting'
 import type { Personverntreff, Personvernutvalg } from './personvern'
 import type { DelteUtgaver } from './trykk/delteUtgaver'
 import type {
@@ -18,6 +19,7 @@ import type { Kartinfo } from './kartinfo'
 import type { Fargejustering } from './fargejustering'
 import { lesKlubbfargeliste, type Klubbfargeliste, type Klubbfargeoppsett } from './klubbfarger'
 import { lesKlubblogoliste, lesSponsorlogoer, type Klubblogo, type Klubblogoliste, type Sponsorlogo } from './klubblogoer'
+import type { Løperlister } from './loperliste'
 import type { Modul } from './moduler'
 import type { Trinnoppsett } from './trinnoppsett'
 import type { Kartkropp } from './kartkropp'
@@ -31,7 +33,7 @@ import type { Klokkekart } from './klokkekart'
 import type { Oppgave } from './oppgaver'
 import type { DeltGeoref } from './georefsynk'
 import type { Gjestelenke } from './gjestelenke'
-import type { Klokkeløp, Løpsresultat, Nyttløp, Opplasting } from './klokkelop'
+import type { Klokkeløp, Løpsendring, Løpsløype, Løpsresultat, Nyttløp, Opplasting, Tildelt } from './klokkelop'
 import type { Bibliotektrening, Bibliotekvalg } from './bibliotek'
 import type { CourseRevision, MapRevision, Revision } from './revisions'
 import type { ControlStatus } from './types'
@@ -123,6 +125,17 @@ export interface DeltArrangement {
    * før feltet fantes; `null` er ingen serie.
    */
   serie?: string | null
+  /**
+   * Løperlistene til de gaflede løypene, se lib/loperliste.ts. Mangler hos en
+   * server fra før feltet fantes; `null` er at ingen er lagt inn.
+   */
+  løperlister?: Løperlister | null
+  /**
+   * Når navnet eller datoen sist ble endret på serveren. `null` er at de står
+   * som da arrangementet ble lagt opp; mangler hos en server fra før feltet
+   * fantes. Se `synkNavn` i lib/deltarrangement.ts.
+   */
+  navnEndret?: string | null
 }
 
 /** En revisjon slik serveren rapporterer den, med om det finnes en fil. */
@@ -1086,30 +1099,27 @@ export function lagKlokkeløp(config: ServerConfig, kode: string, løp: Nyttløp
   })
 }
 
-/** Flytter tidspunktet kartet og sporene kan ses fra. `null`: når koden går ut. */
-export function settVisningFra(
-  config: ServerConfig,
-  kode: string,
-  id: string,
-  visningFra: number | null,
-): Promise<Klokkeløp> {
-  return kall<Klokkeløp>(
-    config,
-    `/api/events/${encodeURIComponent(kode)}/klokkelop/${encodeURIComponent(id)}`,
-    { method: 'PATCH', body: JSON.stringify({ visningFra }) },
-  )
+/** Det `endreKlokkeløp` kan endre ved et løp. Et felt som ikke er med, står. */
+export interface Klokkeløpendring extends Løpsendring {
+  /** Når (ms) kartet og sporene kan ses fra. `null`: når koden går ut. */
+  visningFra?: number | null
+  /** Hvem som kan laste opp spor. */
+  opplasting?: Opplasting
+  offentlig?: boolean
+  /** Treningsbiblioteket (lib/bibliotek.ts). `null` tar løpet ut. */
+  bibliotek?: Bibliotekvalg | null
+  /** Hvilken gafling hver løper skal ha; hele lista hver gang. */
+  tildeling?: Tildelt[]
+  /** Løypene med postene der de står nå, når noen er flyttet siden løpet ble laget. */
+  løyper?: Løpsløype[]
 }
 
-/**
- * Endrer hvem som kan laste opp spor (`Opplasting`), om løpet er offentlig,
- * eller om det ligger i treningsbiblioteket (`{ beskrivelse }`, `null` tar
- * det ut; se lib/bibliotek.ts).
- */
+/** Endrer ett eller flere valg ved et løp, og svarer med løpet uten resultatene. */
 export function endreKlokkeløp(
   config: ServerConfig,
   kode: string,
   id: string,
-  endring: { opplasting?: Opplasting; offentlig?: boolean; bibliotek?: Bibliotekvalg | null },
+  endring: Klokkeløpendring,
 ): Promise<Klokkeløp> {
   return kall<Klokkeløp>(
     config,
@@ -1145,6 +1155,34 @@ export function hentBrikketider(
     `/api/events/${encodeURIComponent(kode)}/klokkelop/${encodeURIComponent(id)}/brikketider`,
     { method: 'POST', body: JSON.stringify(eventorId === undefined ? {} : { eventorId }) },
   )
+}
+
+/** Adressen til ett resultat i et klokkeløp. */
+const resultatsti = (kode: string, id: string, resultat: string) =>
+  `/api/events/${encodeURIComponent(kode)}/klokkelop/${encodeURIComponent(id)}/resultater/${encodeURIComponent(resultat)}`
+
+/** Retter et resultat i et klokkeløp, se `lib/resultatretting.ts`. Gir løpet med resultatene. */
+export function rettResultat(
+  config: ServerConfig,
+  kode: string,
+  id: string,
+  resultat: string,
+  endring: Resultatendring,
+): Promise<KlokkeløpMedResultater> {
+  return kall<KlokkeløpMedResultater>(config, resultatsti(kode, id, resultat), {
+    method: 'PATCH',
+    body: JSON.stringify(endring),
+  })
+}
+
+/** Sletter et resultat i et klokkeløp, med sporet. Gir løpet med resultatene som er igjen. */
+export function slettResultat(
+  config: ServerConfig,
+  kode: string,
+  id: string,
+  resultat: string,
+): Promise<KlokkeløpMedResultater> {
+  return kall<KlokkeløpMedResultater>(config, resultatsti(kode, id, resultat), { method: 'DELETE' })
 }
 
 export async function slettKlokkeløp(config: ServerConfig, kode: string, id: string): Promise<void> {
@@ -1322,6 +1360,7 @@ export async function oppdaterArrangement(
       | 'kartkropp'
       | 'utskriftsutgaver'
       | 'serie'
+      | 'løperlister'
     >
   >,
 ): Promise<DeltArrangement> {
@@ -2143,7 +2182,8 @@ export async function hentRevisjonsfil(
       })
     }
 
-    const oppgitt = Number(svar.headers.get('content-length'))
+    // En komprimert fil har ikke lengden sin i `content-length`.
+    const oppgitt = Number(svar.headers.get('x-filstorrelse') ?? svar.headers.get('content-length'))
     const total = Number.isFinite(oppgitt) && oppgitt > 0 ? oppgitt : null
 
     const leser = svar.body.getReader()
@@ -2195,6 +2235,6 @@ export function personvernutdrag(config: ServerConfig, utvalg: Personvernutvalg)
 export function slettPersonvern(
   config: ServerConfig,
   utvalg: Personvernutvalg,
-): Promise<{ resultater: number; spor: number }> {
+): Promise<{ resultater: number; spor: number; tildelinger: number; løpere: number }> {
   return kall(config, '/api/personvern/slett', { method: 'POST', body: JSON.stringify(utvalg) })
 }

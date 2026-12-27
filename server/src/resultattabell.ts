@@ -1,7 +1,12 @@
 import {
   besøksrekkefølge,
   erPoengløp,
+  postmerke,
+  dragliste,
+  type Dragresultat,
   type Løpspost,
+  type Løpsløype,
+  type Løpsresultat,
   minuttTekst,
   type Resultatgruppe,
   type Sammenlignet,
@@ -9,7 +14,13 @@ import {
   stemplingsposter,
   tidTekst,
 } from '../../src/lib/klokkelop.ts'
-import { type Strekkanalyse, strekkanalyse } from '../../src/lib/strekkanalyse.ts'
+import {
+  kolonneFor,
+  type Strekkanalyse,
+  strekkanalyse,
+  type Strekkolonne,
+  strekkolonner,
+} from '../../src/lib/strekkanalyse.ts'
 import { tryggHtml } from './innlogging.ts'
 
 /**
@@ -52,21 +63,29 @@ const fart = (sPerKm: number) => `${tidTekst(sPerKm)}<span class="enhet">/km</sp
 
 export function klasseseksjon(gruppe: Resultatgruppe, g: number, kanSes: boolean): string {
   if (erPoengløp(gruppe.løype)) return poengseksjon(gruppe, g)
-  const { løype, indeks: i, navn: gruppenavn, klasse, resultater } = gruppe
-  const poster = stemplingsposter(løype)
-  const tabell = sammenlign(resultater)
-  const analyse = strekkanalyse(tabell, løype.lengde)
-  const lengder = strekklengder(løype.poster)
+  const { løype, indeks: i, navn: gruppenavn, klasse, resultater, varianter } = gruppe
+  const gaflet = varianter.length > 1
+  // Kolonnene i en gaflet løype er plassene i den lengste gaflingen.
+  const lengst = varianter.reduce((a, b) => (b.poster.length > a.poster.length ? b : a), løype)
+  const poster = stemplingsposter(gaflet ? lengst : løype)
+  const kolonner = gaflet ? strekkolonner(varianter) : null
+  const tabell = sammenlign(resultater, null, varianter)
+  const analyse = strekkanalyse(tabell, løype.lengde, varianter)
+  const lengder = strekklengder(gaflet ? lengst.poster : løype.poster)
+  const drag = dragliste(resultater, varianter)
+  const løypenavn = løype.gafling?.navn ?? løype.navn
+  const km1 = varianter.map((l) => l.lengde).filter((m) => m > 0)
+  const spenn = km1.length > 0 ? [...new Set([Math.min(...km1), Math.max(...km1)].map(km))].join('–') : ''
   const iMål = tabell.filter((s) => s.plass !== null).length
   const ute = tabell.filter((s) => s.status === 'underveis').length
   const vinner = tabell.find((s) => s.plass === 1)
   const idealtid = analyse.ideal.at(-1) ?? null
 
   const meta = [
-    klasse && klasse !== løype.navn ? tryggHtml(løype.navn) : '',
+    klasse && klasse !== løypenavn ? tryggHtml(løypenavn) : '',
     `${poster.length} poster`,
-    løype.lengde ? `${km(løype.lengde)} km` : '',
-    `løype ${i + 1} på klokka`,
+    spenn ? `${spenn} km` : '',
+    gaflet ? `${varianter.length} gaflinger` : `løype ${i + 1} på klokka`,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -96,10 +115,12 @@ export function klasseseksjon(gruppe: Resultatgruppe, g: number, kanSes: boolean
     tabell.length === 0
       ? '<p class="tomt">Ingen har løpt den ennå.</p>'
       : `<div class="visning" role="tablist" aria-label="Visning">
-        <button type="button" role="tab" aria-selected="true" data-vis="tabell">Strekktider</button>
+        ${drag ? '<button type="button" role="tab" aria-selected="true" data-vis="drag">Drag</button>' : ''}
+        <button type="button" role="tab" aria-selected="${!drag}" data-vis="tabell">Strekktider</button>
         <button type="button" role="tab" aria-selected="false" data-vis="graf">Tidstap</button>
       </div>
-      <div class="panel" data-panel="tabell">${strekktabell(poster, lengder, analyse, løype.id, kanSes)}</div>
+      ${drag ? `<div class="panel" data-panel="drag">${dragtabell(drag)}</div>` : ''}
+      <div class="panel" data-panel="tabell"${drag ? ' hidden' : ''}>${strekktabell(poster, lengder, analyse, løype.id, kanSes, varianter, kolonner)}</div>
       <div class="panel" data-panel="graf" hidden>${graf(poster, analyse)}</div>`
 
   return `<section id="g${g}" class="klasse">
@@ -179,10 +200,11 @@ function poengseksjon(gruppe: Resultatgruppe, g: number): string {
           : '<span class="svak">–</span>'
       const celler = r.tider
         .map((t, k) => {
-          if (t === null) return '<td class="tom">–</td>'
+          const merke = postmerke(r, k)
+          if (t === null) return `<td class="tom">${merke ? merkeHtml(merke) : '–'}</td>`
           const nr = rekke.indexOf(k) + 1
           const hjelp = s.strekk[k]?.hjelp ? '<span class="merke" title="Løpt med hjelp på klokka">†</span>' : ''
-          const manuell = r.manuelle.includes(k) ? '<span class="merke" title="Stemplet for hånd">*</span>' : ''
+          const manuell = merkeHtml(merke)
           return `<td title="${tryggHtml(
             `${poster[k]?.[3] === 'm' ? 'Mål' : `Post ${poster[k]?.[0] ?? ''}`}: ${tidTekst(t)}, nr. ${nr} i rekkefølgen`,
           )}"><span class="st">${poster[k]?.[3] === 'm' ? '' : `${nr}.`}${manuell}${hjelp}</span><small>${tidTekst(
@@ -232,13 +254,13 @@ function plassmerke(s: Sammenlignet): string {
   if (s.plass !== null) {
     return `<span class="plass${s.plass <= 3 ? ` p${s.plass}` : ''}">${s.plass}</span>`
   }
-  return s.status === 'underveis'
-    ? '<span class="plass ute" title="Er ute i løypa">ute</span>'
-    : s.poeng
-      ? `<span class="plass mp" title="${s.poeng.forSent ? 'For sent i mål' : 'Ikke i mål'}">${s.poeng.forSent ? 'sent' : 'ut'}</span>`
-      : s.resultat.tider.some((t) => t === null)
-        ? '<span class="plass mp" title="Mangler en eller flere poster">mp</span>'
-        : '<span class="plass mp" title="Postene er tatt i en annen rekkefølge enn løypa har">fri</span>'
+  if (s.status === 'underveis') return '<span class="plass ute" title="Er ute i løypa">ute</span>'
+  const merke = (tekst: string, hvorfor: string) => `<span class="plass mp" title="${hvorfor}">${tekst}</span>`
+  if (!s.resultat.ferdig) return merke('ut', 'Ikke i mål: klokka har ikke gitt lyd fra seg på over fire timer')
+  if (s.poeng) return s.poeng.forSent ? merke('sent', 'For sent i mål') : merke('ut', 'Ikke i mål')
+  return s.resultat.tider.some((t) => t === null)
+    ? merke('mp', 'Mangler en eller flere poster')
+    : merke('fri', 'Postene er tatt i en annen rekkefølge enn løypa har')
 }
 
 /**
@@ -253,6 +275,55 @@ function navnedeler(navn: string): string {
   return `<span class="navnetekst" title="${tryggHtml(navn)}"><span class="fornavn">${tryggHtml(før)}</span>${
     etter ? ` <span class="etternavn">${tryggHtml(etter)}</span>` : '<span class="etternavn"></span>'
   }</span>`
+}
+
+const merkeHtml = (m: ReturnType<typeof postmerke>) =>
+  m ? `<span class="merke" title="${m.tekst}">${m.tegn}</span>` : ''
+
+/** Variantkoden ved navnet, når løypa er gaflet. */
+function gaflingsmerke(r: Løpsresultat): string {
+  if (!r.gafling) return ''
+  const valgt = r.valgtGafling
+    ? `Løperen valgte ${tryggHtml(r.valgtGafling)} på klokka, men sporet viser ${tryggHtml(r.gafling.kode)}`
+    : 'Gaflingen løperen løp'
+  return ` <span class="fil gafling" title="${valgt}">${tryggHtml(r.gafling.kode)}${r.valgtGafling ? '≈' : ''}</span>`
+}
+
+/** Tidene på hvert drag i en intervalløype, uten pausene, og dem lagt sammen. */
+function dragtabell(rader: Dragresultat[]): string {
+  if (rader.length === 0) return '<p class="tomt">Ingen drag ennå.</p>'
+  const antall = rader[0].drag.length
+  const beste = Array.from({ length: antall }, (_, i) =>
+    Math.min(...rader.map((x) => x.drag[i].tid ?? Infinity)),
+  )
+  return `<div class="rull"><table class="resultater">
+      <thead><tr>
+        <th scope="col" class="hode-navn">Navn</th>
+        <th scope="col" class="sum" title="Dragene lagt sammen, uten pausene">Sum</th>
+        ${beste.map((_, i) => `<th scope="col"><span class="strekkhode">Drag ${i + 1}</span></th>`).join('')}
+      </tr></thead>
+      <tbody>${rader
+        .map(
+          (x) => `<tr>
+        <th scope="row"><span class="navnecelle"><span class="plass${
+          x.plass !== null && x.plass <= 3 ? ` p${x.plass}` : ''
+        }">${x.plass ?? '–'}</span><span class="navn"><span class="navnelinje">${navnedeler(
+          x.resultat.navn,
+        )}</span><small class="under">${gaflingsmerke(x.resultat)}</small></span></span></th>
+        <td class="sum">${x.sum === null ? '<span class="svak">–</span>' : `<strong>${tidTekst(x.sum)}</strong>`}</td>
+        ${x.drag
+          .map((d, i) => {
+            if (d.tid === null) return '<td class="tom">–</td>'
+            const andel = beste[i] > 0 && d.bak ? Math.min(1, d.bak / beste[i]) : 0
+            return `<td${d.plass === 1 ? ' class="best"' : andel > 0 ? ` style="--tap:${Math.round(andel * 100)}%"` : ''}><span class="st">${tidTekst(
+              d.tid,
+            )}<sup>${d.plass}</sup></span><small>${d.bak ? `+${tidTekst(d.bak)}` : '&nbsp;'}</small></td>`
+          })
+          .join('')}
+      </tr>`,
+        )
+        .join('')}</tbody>
+    </table></div>`
 }
 
 function kildemerke(s: Sammenlignet): string {
@@ -276,14 +347,20 @@ function strekktabell(
   analyse: Strekkanalyse,
   løypeId: string,
   kanSes: boolean,
+  varianter: readonly Løpsløype[],
+  kolonner: readonly Strekkolonne[] | null,
 ): string {
+  const koder = new Map(varianter.map((l) => [l.id, stemplingsposter(l).map((p) => p[0])]))
+  const harDrag = varianter.some((l) => l.drag)
   const topp = poster
     .map((p, n) => {
-      const navn = p[3] === 'm' ? 'Mål' : `${n + 1}<span class="kode">${tryggHtml(p[0])}</span>`
-      const lengde = lengder[n]
+      // Der gaflingene har ulike poster, står koden i ruta til løperen.
+      const kode = !kolonner || kolonner[n].sammePost ? tryggHtml(p[0]) : '⑂'
+      const navn = p[3] === 'm' ? 'Mål' : `${n + 1}<span class="kode">${kode}</span>`
+      const lengde = !kolonner || kolonner[n].felles ? lengder[n] : null
       const under = lengde !== null && lengde !== undefined ? `<small>${lengdetekst(lengde)}</small>` : ''
       // Med kartet åpent er hvert strekk en vei rett inn i det, strekk for strekk.
-      return kanSes
+      return kanSes && (!kolonner || kolonner[n].felles)
         ? `<th scope="col"><button type="button" class="strekk" data-strekk="${tryggHtml(
             JSON.stringify({ løype: løypeId, i: n }),
           )}" title="Se strekket i kartet">${navn}${under}</button></th>`
@@ -314,18 +391,26 @@ function strekktabell(
           : s.status === 'underveis'
             ? '<span class="svak">…</span>'
             : '<span class="svak">–</span>'
+      const egneKoder = koder.get(r.løype) ?? []
+      /** Koden til posten, i en kolonne der gaflingene har ulike. */
+      const kodeI = (i: number) => {
+        const k = kolonner?.[kolonneFor(s.strekk.length, kolonner.length, i)]
+        return k && !k.sammePost ? `<small class="gaflet">${tryggHtml(egneKoder[i] ?? '')}</small>` : ''
+      }
       const celler = s.strekk
         .map((st, i) => {
+          // En gafling med færre poster har målet i den samme kolonnen som de andre.
+          const luft =
+            kolonner && i === s.strekk.length - 1 ? '<td class="tom"></td>'.repeat(kolonner.length - s.strekk.length) : ''
           const tot = r.tider[i] ?? null
           const totPlass = rad.plassUnderveis[i]
           const hjelp = st.hjelp ? '<span class="merke" title="Løpt med hjelp på klokka">†</span>' : ''
-          const manuell = r.manuelle.includes(i)
-            ? '<span class="merke" title="Stemplet for hånd">*</span>'
-            : ''
+          const merke = postmerke(r, i)
+          const manuell = merkeHtml(merke)
           if (st.tid === null) {
-            return `<td class="tom">${tot === null ? '–' : tidTekst(tot)}${hjelp}</td>`
+            return `${luft}<td class="tom">${tot === null ? (merke?.tegn === '✓' ? '' : '–') : tidTekst(tot)}${manuell}${hjelp}${kodeI(i)}</td>`
           }
-          const beste = analyse.beste[i]
+          const beste = rad.beste[i]
           // Tonen sier hvor mye løperen tapte mot den beste på strekket.
           const andel = beste && st.bak !== null && !st.hjelp ? Math.min(1, st.bak / beste) : 0
           const bom = rad.bom[i]
@@ -338,26 +423,26 @@ function strekktabell(
             st.bak ? `+${tidTekst(st.bak)} bak beste` : '',
             tot !== null ? `sammenlagt ${tidTekst(tot)}${totPlass ? ` (${totPlass}.)` : ''}` : '',
             bom !== null ? `anslått bom ${tidTekst(bom)}` : '',
-            r.manuelle.includes(i) ? 'stemplet for hånd' : '',
+            merke ? merke.tekst[0].toLowerCase() + merke.tekst.slice(1) : '',
             st.hjelp ? 'løpt med hjelp på klokka' : '',
           ]
             .filter(Boolean)
             .join(', ')
-          return `<td${klasser ? ` class="${klasser}"` : ''}${
+          return `${luft}<td${klasser ? ` class="${klasser}"` : ''}${
             andel > 0 && st.plass !== 1 ? ` style="--tap:${Math.round(andel * 100)}%"` : ''
           } title="${tryggHtml(tittel)}"><span class="st">${tidTekst(st.tid)}${manuell}${hjelp}${
             st.plass !== null ? `<sup>${st.plass}</sup>` : ''
           }</span><small>${tot === null ? '' : tidTekst(tot)}${totPlass ? `<sup>${totPlass}</sup>` : ''}</small>${
             bom !== null ? `<small class="bomtid">bom ${tidTekst(bom)}</small>` : ''
-          }</td>`
+          }${kodeI(i)}</td>`
         })
         .join('')
       return `<tr data-loper="${n}">
         <th scope="row"><span class="navnecelle">${plassmerke(s)}<span class="navn"><span class="navnelinje"><span class="prikk" style="background:${farge(
           n,
-        )}"></span>${navnedeler(r.navn)}</span><small class="under">${r.klubb ? tryggHtml(r.klubb) : ''}${kildemerke(
-          s,
-        )}</small></span></span></th>
+        )}"></span>${navnedeler(r.navn)}</span><small class="under">${r.klubb ? tryggHtml(r.klubb) : ''}${gaflingsmerke(
+          r,
+        )}${kildemerke(s)}</small></span></span></th>
         <td class="sum">${sum}</td>
         <td class="fart">${rad.perKm !== null ? fart(rad.perKm) : ''}</td>
         <td class="bomsum" title="Anslått tid tapt på strekk som gikk mye tregere enn løperen ellers holdt">${
@@ -371,7 +456,7 @@ function strekktabell(
   return `<div class="rull"><table class="resultater">
       <thead><tr>
         <th scope="col" class="hode-navn">Navn</th>
-        <th scope="col" class="sum">Tid</th>
+        <th scope="col" class="sum"${harDrag ? ' title="Uten pausene mellom dragene"' : ''}>Tid</th>
         <th scope="col" class="fart" title="Minutter per kilometer, regnet av løypelengden (rette strekk)">Fart</th>
         <th scope="col" class="bomsum" title="Anslått tid tapt på bom">Bom</th>
         ${topp}
@@ -399,7 +484,13 @@ function graf(poster: Løpspost[], analyse: Strekkanalyse): string {
   const x = (verdi: number) => v + (verdi / xMaks) * (B - v - h)
 
   const linjer = analyse.rader
-    .map((rad, n) => ({ rad, n, punkter: rad.bakIdeal.map((b, i) => (b === null ? null : { i, b })) }))
+    .map((rad, n) => ({
+      rad,
+      n,
+      punkter: rad.bakIdeal.map((b, egen) =>
+        b === null ? null : { i: kolonneFor(rad.bakIdeal.length, poster.length, egen), egen, b },
+      ),
+    }))
     .filter((l) => l.punkter.some((p) => p !== null))
   const yMaksRå = Math.max(60, ...linjer.flatMap((l) => l.punkter.map((p) => p?.b ?? 0)))
   const steg = [30, 60, 120, 300, 600, 900, 1800, 3600].find((s) => yMaksRå / s <= 6) ?? 3600
@@ -433,27 +524,27 @@ function graf(poster: Løpspost[], analyse: Strekkanalyse): string {
       const biter: string[] = []
       let bit = `M${x(0)},${y(0)}`
       let åpen = true
-      punkter.forEach((p, i) => {
+      punkter.forEach((p) => {
         if (p === null) {
           if (åpen && bit.includes('L')) biter.push(bit)
           åpen = false
           bit = ''
           return
         }
-        const pkt = `${x(xVerdi(i)).toFixed(1)},${y(Math.max(0, p.b)).toFixed(1)}`
+        const pkt = `${x(xVerdi(p.i)).toFixed(1)},${y(Math.max(0, p.b)).toFixed(1)}`
         bit = åpen ? `${bit} L${pkt}` : `M${pkt}`
         åpen = true
       })
       if (bit.includes('L')) biter.push(bit)
       const navn = tryggHtml(rad.s.resultat.navn)
       const prikker = punkter
-        .map((p, i) =>
+        .map((p) =>
           p === null
             ? ''
-            : `<circle cx="${x(xVerdi(i)).toFixed(1)}" cy="${y(Math.max(0, p.b)).toFixed(1)}" r="3.5"><title>${navn}, ${
-                poster[i]?.[3] === 'm' ? 'mål' : `post ${i + 1}`
-              }: ${tidTekst(rad.s.resultat.tider[i] as number)}, +${tidTekst(Math.max(0, p.b))} bak idealtid${
-                rad.plassUnderveis[i] ? `, ${rad.plassUnderveis[i]}. plass` : ''
+            : `<circle cx="${x(xVerdi(p.i)).toFixed(1)}" cy="${y(Math.max(0, p.b)).toFixed(1)}" r="3.5"><title>${navn}, ${
+                poster[p.i]?.[3] === 'm' ? 'mål' : `post ${p.i + 1}`
+              }: ${tidTekst(rad.s.resultat.tider[p.egen] as number)}, +${tidTekst(Math.max(0, p.b))} bak idealtid${
+                rad.plassUnderveis[p.egen] ? `, ${rad.plassUnderveis[p.egen]}. plass` : ''
               }</title></circle>`,
         )
         .join('')
@@ -511,6 +602,8 @@ export const RESULTATSTIL = `
   tr.fokus th[scope="row"] { background: var(--fokus) !important; }
   .navnecelle { display: flex; gap: 0.55rem; align-items: start; }
   .navn { font-weight: 600; min-width: 9rem; }
+  small.gaflet { color: var(--aksent); opacity: 0.8; }
+  .fil.gafling { background: var(--linje); color: var(--tekst2); }
   .kort { display: none; }
   .navn small.under:empty { display: none; }
   .navn small { display: block; font-weight: 400; color: var(--svakere); font-size: 0.75rem; margin-left: 0.95rem; }
@@ -601,13 +694,15 @@ export const RESULTATSTIL = `
 
 /**
  * Skriptet til resultatene: veksleren mellom tabellen og grafen (husket på
- * enheten, så den overlever oppdateringen hvert halve minutt), og at en løper
- * lyser opp i grafen når man peker på hen.
+ * enheten), og at en løper lyser opp i grafen når man peker på hen. Sida kaller `visResultater` igjen når
+ * den har byttet ut tabellene med nye (`lopsside.ts`).
  */
 export const RESULTATSKRIPT = `
-  (function () {
+  function visResultater() {
     var NØKKEL = 'lopsside.visning'
     function vis(seksjon, hva) {
+      // En løype uten drag har ikke den visningen.
+      if (!seksjon.querySelector('[data-panel="' + hva + '"]')) return
       ;[].forEach.call(seksjon.querySelectorAll('[data-vis]'), function (b) {
         b.setAttribute('aria-selected', String(b.getAttribute('data-vis') === hva))
       })
@@ -638,5 +733,6 @@ export const RESULTATSKRIPT = `
         el.addEventListener('mouseleave', function () { fokus(null) })
       })
     })
-  })()
+  }
+  visResultater()
 `

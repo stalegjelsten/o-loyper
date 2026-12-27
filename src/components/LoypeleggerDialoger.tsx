@@ -39,7 +39,7 @@ import {
   type Postregister,
   type Registerfilter,
 } from '../lib/postregister'
-import type { Beskrivelsesmodus, Course, EventData, StafettOppsett } from '../lib/types'
+import type { Beskrivelsesmodus, Course, EventData, Lengdemåling, StafettOppsett } from '../lib/types'
 
 const MODUSNAVN: Record<PaatrykkModus, string> = {
   forstørret: 'forstørret fra normen',
@@ -798,12 +798,15 @@ export function KlasserDialog({
   gjør,
   onVelgLøype,
   onNivåer,
+  lengdemåling,
   onLukk,
 }: {
   utkast: Løypeutkast
   plan?: Klasseplan | null
   gjør: (u: Løypeutkast) => void
   onVelgLøype: (id: string) => void
+  /** Hvordan lengden på løypene som lages her, måles (`lengdeForNyLøype`). */
+  lengdemåling?: Lengdemåling
   /** Åpner «Løypenivåer», guiden til N1–A. */
   onNivåer?: () => void
   onLukk: () => void
@@ -819,7 +822,7 @@ export function KlasserDialog({
 
   const lagMangler = () => {
     let u = utkast
-    for (const r of mangler) u = nyLøypeFraPlan(u, r.plan.name, r.plan.classes).utkast
+    for (const r of mangler) u = nyLøypeFraPlan(u, r.plan.name, r.plan.classes, lengdemåling).utkast
     gjør(u)
   }
 
@@ -869,7 +872,7 @@ export function KlasserDialog({
                                 type="button"
                                 className="liten"
                                 onClick={() => {
-                                  const ny = nyLøypeFraPlan(utkast, r.plan.name, r.plan.classes)
+                                  const ny = nyLøypeFraPlan(utkast, r.plan.name, r.plan.classes, lengdemåling)
                                   gjør(ny.utkast)
                                 }}
                               >

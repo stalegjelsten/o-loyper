@@ -12,7 +12,7 @@ SlidersHorizontal,
 Trash2,
 X
 } from 'lucide-react'
-import { memo,useCallback,useEffect,useId,useMemo,useRef,useState,type ReactNode } from 'react'
+import { memo,useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type DragEvent,type ReactNode } from 'react'
 import { KIND_LABEL } from '../lib/control'
 import {
 effektivNummereringsstil,
@@ -40,10 +40,13 @@ kanFlyttes,
 type Innsettingspunkt,
 type Strukturledd
 } from '../lib/gafling'
+import { greinoppsett, radplass, type Radplass } from '../lib/gaflingsspalter'
 import { foreslaBeskrivelse,type Kartindeks } from '../lib/kartgjenkjenning'
 import { erUtdatert, grunnløypeFor } from '../lib/tsjekkisk'
 import { klyperI, klypeomveiM, MAKS_KLYPER } from '../lib/klypeo'
-import { legOppslag } from '../lib/legs'
+import { strekkmål } from '../lib/strekkmal'
+import { LengdeOgStigning } from './LengdeOgStigning'
+import type { Veivalgsmotor } from './veivalgHook'
 import { harDrag, harKartbytte, hvorforIkkeVanlig, løypetypeFor, løypevalgFor, LØYPETYPER, type Løypetypevalg } from '../lib/loypetype'
 import { målestokkTekst,VANLIGE_MALESTOKKER } from '../lib/kartnorm'
 import {
@@ -111,7 +114,6 @@ settPostPoeng,
 settRetning,
 slettPost,
 slettSymbol,
-strekkbane,
 taMedIgjen,
 taUtLedd,
 ubruktePoster,
@@ -806,7 +808,7 @@ export function Postpanel({
                     klype,
                     neste,
                     new Map(utkast.event.controls.map((c) => [c.id, c])),
-                    legOppslag(utkast.event.legs ?? [], løype.id),
+                    strekkmål(utkast.event, løype),
                     utkast.event.mapScale,
                   )
                   return neste && m != null
@@ -1660,17 +1662,23 @@ export function antallPoster(event: EventData, ider: string[]): number {
 }
 
 /** Det som skjer ved en post i postlista: et nytt drag, et kartbytte eller en kartvending. */
-function Byttelapp({ bytte }: { bytte: Pick<KartbyttePåPost, 'drag' | 'vending'> }) {
+function Byttelapp({ bytte, kort }: { bytte: Pick<KartbyttePåPost, 'drag' | 'vending'>; kort?: boolean }) {
+  const hele = bytte.drag ? 'Nytt drag' : bytte.vending ? 'Kartvending' : 'Kartbytte'
+  if (kort) {
+    return (
+      <span className="postrad-merkelapp" title={hele}>
+        {bytte.drag ? 'Drag' : bytte.vending ? 'Vend' : 'Bytt'}
+      </span>
+    )
+  }
   return (
     <span className="postrad-merkelapp">
-      {bytte.drag ? (
-        'Nytt drag'
-      ) : bytte.vending ? (
+      {hele}
+      {bytte.vending && !bytte.drag && (
         <>
-          Kartvending <RotateCw className="i-tekst" aria-hidden="true" />
+          {' '}
+          <RotateCw className="i-tekst" aria-hidden="true" />
         </>
-      ) : (
-        'Kartbytte'
       )}
     </span>
   )
@@ -1678,9 +1686,10 @@ function Byttelapp({ bytte }: { bytte: Pick<KartbyttePåPost, 'drag' | 'vending'
 
 /**
  * Postlista for en gaflet løype, som et tre nedover: stammen er postene alle
- * variantene løper, og en gafling eller sommerfugl deler seg i greiner som
- * står innrykket under posten de går fra, hver med fargen og bokstaven sin,
- * til de møtes igjen.
+ * variantene løper, og en gafling eller sommerfugl deler seg i greiner under
+ * posten de går fra, hver med fargen og bokstaven sin, til de møtes igjen.
+ * Greinene står ved siden av hverandre når lista er bred nok
+ * (`greinoppsett`), ellers innrykket under hverandre.
  *
  * Mellom radene står plassene der en post kan settes inn. Den ene som
  * gjelder nå (`punkt`), er merket «Neste post kommer her», så det synes før
@@ -1731,13 +1740,28 @@ export function Strukturliste({
     setDrar(null)
     setSlipp(null)
   }
+  /** Bredden på lista, som avgjør om greinene får stå ved siden av hverandre. */
+  const rot = useRef<HTMLDivElement>(null)
+  const [bredde, setBredde] = useState(0)
+  useLayoutEffect(() => {
+    const el = rot.current
+    if (!el) return
+    const mål = () => setBredde(el.clientWidth)
+    mål()
+    if (typeof ResizeObserver === 'undefined') return
+    const obs = new ResizeObserver(mål)
+    obs.observe(el)
+    return () => obs.disconnect()
+  }, [])
   /** Plassen nærmest pekeren, så man ikke må treffe den smale plassen mellom radene. */
-  const nærmestePlass = (rot: HTMLElement, y: number): Innsettingspunkt | null => {
+  const nærmestePlass = ({ target, currentTarget, clientX: x, clientY: y }: DragEvent<HTMLElement>): Innsettingspunkt | null => {
     let best: Innsettingspunkt | null = null
     let avstand = Infinity
-    for (const el of rot.querySelectorAll<HTMLElement>('.treplass[data-ledd]')) {
+    // Peker man i en grein, er det plassene i den som gjelder, også under den siste posten i en kort spalte.
+    const flate = (target as Element).closest('.gaffelgrein') ?? currentTarget
+    for (const el of flate.querySelectorAll<HTMLElement>('.treplass[data-ledd]')) {
       const r = el.getBoundingClientRect()
-      const d = Math.abs(y - (r.top + r.bottom) / 2)
+      const d = Math.hypot(Math.max(r.left - x, 0, x - r.right), y - (r.top + r.bottom) / 2)
       if (d >= avstand) continue
       avstand = d
       best = { slag: el.dataset.slag as Innsettingspunkt['slag'], ledd: el.dataset.ledd! }
@@ -1746,7 +1770,7 @@ export function Strukturliste({
   }
 
   /** En plass mellom radene. `fast` er teksten som alltid står der (sist i en grein, en tom grein). */
-  const plass = (p: Innsettingspunkt, hvor: string, fast?: string) => {
+  const plass = (p: Innsettingspunkt, hvor: string, rom: Radplass, fast?: string) => {
     const her = sammePunkt(punkt, p) && drar === null
     const slippes = drar !== null && sammePunkt(slipp, p)
     return (
@@ -1763,13 +1787,19 @@ export function Strukturliste({
           {her || slippes ? <ArrowRight /> : <Plus />}
         </span>
         <span className="treplass-tekst">
-          {slippes ? `Slipp ${kode(perLedd.get(drar!)?.postId)} her` : her ? 'Neste post kommer her' : (fast ?? 'Sett inn post her')}
+          {slippes
+            ? rom === 'smal'
+              ? 'Slipp'
+              : `Slipp ${kode(perLedd.get(drar!)?.postId)} her`
+            : her
+              ? { hel: 'Neste post kommer her', spalte: 'Neste post her', smal: 'Neste' }[rom]
+              : (fast ?? { hel: 'Sett inn post her', spalte: 'Sett inn her', smal: 'Post' }[rom])}
         </span>
       </button>
     )
   }
 
-  const rad = (ledd: Extract<Strukturledd, { slag: 'post' }>) => {
+  const rad = (ledd: Extract<Strukturledd, { slag: 'post' }>, rom: Radplass) => {
     const c = perId.get(ledd.postId)
     if (!c) return null
     const vanlig = c.kind === 'normal'
@@ -1788,10 +1818,11 @@ export function Strukturliste({
               : c.kind === 'crossing-point'
                 ? IkonKryssing
                 : null
+    const beskrivelse = beskrivPost(utkast.event, c) || 'Uten beskrivelse'
     return (
       <div
         key={`r-${ledd.leddId}`}
-        className={`postrad${vanlig ? '' : ' spesial'}${drar === ledd.leddId ? ' dras' : ''}`}
+        className={`postrad${vanlig ? '' : ' spesial'}${rom === 'hel' ? '' : ` i-${rom}`}${drar === ledd.leddId ? ' dras' : ''}`}
         data-ledd={ledd.leddId}
         aria-current={c.id === valgtId}
         draggable={flyttbar}
@@ -1803,7 +1834,11 @@ export function Strukturliste({
         }}
         onDragEnd={slippDrag}
       >
-        <button className="postrad-knapp" onClick={() => onVelg(c.id, ledd.leddId)}>
+        <button
+          className="postrad-knapp"
+          onClick={() => onVelg(c.id, ledd.leddId)}
+          title={rom === 'hel' ? undefined : `${vanlig ? (c.code ?? 'uten kode') : KIND_LABEL[c.kind]}: ${beskrivelse}`}
+        >
           <span
             className={`postrad-merke${vanlig ? '' : ' spesial'}`}
             aria-hidden="true"
@@ -1814,16 +1849,14 @@ export function Strukturliste({
           <span className="postrad-info">
             <span className="postrad-tittel">
               <strong>{vanlig ? (c.code ?? 'uten kode') : KIND_LABEL[c.kind]}</strong>
-              {node?.kartbytte && <Byttelapp bytte={node} />}
+              {node?.kartbytte && <Byttelapp bytte={node} kort={rom === 'smal'} />}
             </span>
-            {c.kind !== 'start' && (
-              <span className="postrad-besk">{beskrivPost(utkast.event, c) || 'Uten beskrivelse'}</span>
-            )}
+            {c.kind !== 'start' && rom !== 'smal' && <span className="postrad-besk">{beskrivelse}</span>}
           </span>
         </button>
         {node && !node.gafling && (
           <div className="postrad-hoyre">
-            {flyttbar && (
+            {flyttbar && rom === 'hel' && (
               <span
                 className="postrad-grep"
                 aria-hidden="true"
@@ -1833,7 +1866,7 @@ export function Strukturliste({
               </span>
             )}
             <div className="postrad-handlinger">
-              {(vanlig || c.kind === 'start') && node.neste && (
+              {(vanlig || c.kind === 'start') && node.neste && rom !== 'smal' && (
                 <button
                   onClick={() => gjør(lagGaflingFraLedd(utkast, løype.id, ledd.leddId, 'gafling', 2))}
                   aria-label={`Gafling fra ${navn}`}
@@ -1848,7 +1881,7 @@ export function Strukturliste({
                 title="Ta ut av løypa på denne plassen — posten blir stående i kartet"
                 className="ta-ut"
               >
-                Ta ut
+                {rom === 'smal' ? <X aria-hidden="true" /> : 'Ta ut'}
               </button>
             </div>
           </div>
@@ -1860,39 +1893,46 @@ export function Strukturliste({
   const tegn = (
     ledd: Strukturledd[],
     grein: { bokstav: string; ord: string } | null,
+    bredde: number,
   ): ReactNode[] => {
+    const rom = radplass(bredde)
     const ut: ReactNode[] = []
     ledd.forEach((l, i) => {
       const sist = i === ledd.length - 1
-      const fast = grein && sist ? `Post i ${grein.ord} ${grein.bokstav}` : undefined
+      const fast =
+        grein && sist ? (rom === 'smal' ? 'Post' : `Post i ${grein.ord} ${grein.bokstav}`) : undefined
       const iGreina = grein ? `i ${grein.ord} ${grein.bokstav}` : 'felles for alle variantene'
       if (l.slag === 'post') {
-        ut.push(rad(l))
+        ut.push(rad(l, rom))
         if (perId.get(l.postId)?.kind === 'finish') return
         // Etter posten en gafling går fra, står plassene i greinene.
         const neste = ledd[i + 1]
         if (neste?.slag === 'gafling' && neste.fraLedd === l.leddId) return
-        ut.push(plass({ slag: 'etter', ledd: l.leddId }, `etter ${kode(l.postId)}, ${iGreina}`, fast))
+        ut.push(plass({ slag: 'etter', ledd: l.leddId }, `etter ${kode(l.postId)}, ${iGreina}`, rom, fast))
         return
       }
       const fra = kode(perLedd.get(l.fraLedd)?.postId)
       const til = kode(perLedd.get(l.sluttLedd)?.postId)
       const sløyfe = l.type === 'sløyfe'
       const ord = sløyfe ? 'sløyfe' : 'grein'
+      const oppsett = greinoppsett(l, bredde)
+      // Navnet og de to knappene i hodet trenger mer plass enn en rad.
+      const hel = bredde === 0 || bredde >= (sløyfe ? 290 : 250)
       ut.push(
-        <div key={`g-${l.fraLedd}`} className="gaffel">
+        <div key={`g-${l.fraLedd}`} className={`gaffel${oppsett.spalter ? ' spalter' : ''}`}>
           <div className="gaffel-hode">
             <GitFork aria-hidden="true" />
-            <span className="gaffel-navn">
-              {sløyfe ? `Sommerfugl på ${fra}` : `Gafling fra ${fra}`}
+            <span className="gaffel-navn" title={sløyfe ? `Sommerfugl på ${fra}` : `Gafling fra ${fra}`}>
+              {hel ? (sløyfe ? `Sommerfugl på ${fra}` : `Gafling fra ${fra}`) : `${sløyfe ? 'Rundt' : 'Fra'} ${fra}`}
             </span>
             {l.greiner.length < 4 && (
               <button
                 className="liten"
                 onClick={() => gjør(leggTilGrein(utkast, løype.id, l.fraLedd))}
+                aria-label={hel ? undefined : `+ ${sløyfe ? 'Sløyfe' : 'Grein'}`}
                 title={`Legg til en ${ord} (opptil fire)`}
               >
-                + {sløyfe ? 'Sløyfe' : 'Grein'}
+                {hel ? `+ ${sløyfe ? 'Sløyfe' : 'Grein'}` : <Plus aria-hidden="true" />}
               </button>
             )}
             <button
@@ -1901,36 +1941,62 @@ export function Strukturliste({
                 gjør(fjernGafling(utkast, løype.id, l.fraLedd))
                 onVelgVariant(null)
               }}
+              aria-label={hel ? undefined : 'Fjern'}
               title={`Fjern ${sløyfe ? 'sommerfuglen' : 'gaflingen'}: bare ${ord} ${l.greiner[0]?.bokstav ?? 'A'} blir stående`}
             >
-              Fjern
+              {hel ? 'Fjern' : <X aria-hidden="true" />}
             </button>
           </div>
-          {l.greiner.map((g, gi) => {
-            const utenfor = aktiveLedd.size > 0 && !aktiveLedd.has(g.hode)
-            const navn = { bokstav: g.bokstav, ord }
-            const først: Innsettingspunkt = { slag: 'etter', ledd: g.hode }
-            return (
-              <div key={g.hode} className={`gaffelgrein grein-${gi % 4}${utenfor ? ' utenfor' : ''}`}>
-                <div className="gaffelgrein-hode">
-                  <span className="gaffelgrein-bokstav">{g.bokstav}</span>
-                  <span className="gaffelgrein-navn">
-                    {sløyfe ? 'Sløyfe' : 'Grein'} {g.bokstav}
-                  </span>
-                  <span className="gaffelgrein-vei">
-                    {[fra, ...g.innhold.flatMap((x) => (x.slag === 'post' ? [kode(x.postId)] : [])), sløyfe ? fra : til].join(' – ')}
-                  </span>
+          <div
+            className="gaffel-greiner"
+            // Bredden på spaltene følger hvor mange greiner som står inni hver.
+            style={oppsett.spalter ? { gridTemplateColumns: oppsett.bredder.map((b) => `minmax(0, ${b}fr)`).join(' ') } : undefined}
+          >
+            {l.greiner.map((g, gi) => {
+              const utenfor = aktiveLedd.size > 0 && !aktiveLedd.has(g.hode)
+              const navn = { bokstav: g.bokstav, ord }
+              const først: Innsettingspunkt = { slag: 'etter', ledd: g.hode }
+              const greinbredde = oppsett.bredder[gi]!
+              const greinrom = radplass(greinbredde)
+              const vei = [fra, ...g.innhold.flatMap((x) => (x.slag === 'post' ? [kode(x.postId)] : [])), sløyfe ? fra : til].join(' – ')
+              return (
+                <div
+                  key={g.hode}
+                  role="group"
+                  aria-label={`${sløyfe ? 'Sløyfe' : 'Grein'} ${g.bokstav}: ${vei}`}
+                  className={`gaffelgrein grein-${gi % 4}${utenfor ? ' utenfor' : ''}`}
+                >
+                  <div className="gaffelgrein-hode" title={oppsett.spalter ? vei : undefined}>
+                    <span className="gaffelgrein-bokstav">{g.bokstav}</span>
+                    {greinrom !== 'smal' && (
+                      <span className="gaffelgrein-navn">
+                        {sløyfe ? 'Sløyfe' : 'Grein'} {g.bokstav}
+                      </span>
+                    )}
+                    {!oppsett.spalter && <span className="gaffelgrein-vei">{vei}</span>}
+                  </div>
+                  <div className="gaffelgrein-poster">
+                    {g.innhold.length === 0
+                      ? plass(
+                          først,
+                          `i ${ord} ${g.bokstav}`,
+                          greinrom,
+                          { hel: 'Tom — sett ut poster her', spalte: 'Tom — sett ut her', smal: 'Tom' }[greinrom],
+                        )
+                      : [plass(først, `først i ${ord} ${g.bokstav}`, greinrom), ...tegn(g.innhold, navn, greinbredde)]}
+                  </div>
                 </div>
-                <div className="gaffelgrein-poster">
-                  {g.innhold.length === 0
-                    ? plass(først, `i ${ord} ${g.bokstav}`, 'Tom — sett ut poster her')
-                    : [plass(først, `først i ${ord} ${g.bokstav}`), ...tegn(g.innhold, navn)]}
-                </div>
-              </div>
-            )
-          })}
+              )
+            })}
+          </div>
           <div className="gaffel-fot">
-            {sløyfe ? `Videre fra ${fra} når sløyfene er løpt` : `Greinene møtes på ${til}`}
+            {sløyfe
+              ? hel
+                ? `Videre fra ${fra} når sløyfene er løpt`
+                : `Videre fra ${fra}`
+              : hel
+                ? `Greinene møtes på ${til}`
+                : `Møtes på ${til}`}
           </div>
         </div>,
       )
@@ -1938,6 +2004,7 @@ export function Strukturliste({
         plass(
           sløyfe ? { slag: 'etter', ledd: l.fraLedd } : { slag: 'etterGafling', ledd: l.fraLedd },
           `etter ${sløyfe ? 'sommerfuglen' : 'gaflingen'}, ${iGreina}`,
+          rom,
           fast,
         ),
       )
@@ -1947,24 +2014,25 @@ export function Strukturliste({
 
   return (
     <div
+      ref={rot}
       className={`postliste struktur${drar ? ' drar' : ''}`}
       data-omvisning="gaffeltre"
       onDragOver={(e) => {
         if (drar === null) return
         e.preventDefault()
         e.dataTransfer.dropEffect = 'move'
-        const p = nærmestePlass(e.currentTarget, e.clientY)
+        const p = nærmestePlass(e)
         if (!sammePunkt(p, slipp)) setSlipp(p)
       }}
       onDrop={(e) => {
         if (drar === null) return
         e.preventDefault()
-        const p = nærmestePlass(e.currentTarget, e.clientY)
+        const p = nærmestePlass(e)
         if (p) gjør(flyttLeddTil(utkast, løype.id, drar, p))
         slippDrag()
       }}
     >
-      {tegn(struktur, null)}
+      {tegn(struktur, null, bredde)}
     </div>
   )
 }
@@ -2120,6 +2188,14 @@ export function Løypeskjema({
   onDupliser,
   onSlett,
   onGåTilLayout,
+  veimotor,
+  sprint,
+  onVeivalg,
+  visVeivalg,
+  onVisVeivalg,
+  visLovlig,
+  onVisLovlig,
+  onStrekk,
 }: {
   løype: EventData['courses'][number]
   variant: string | null
@@ -2152,6 +2228,17 @@ export function Løypeskjema({
   onDupliser: () => void
   onSlett: () => void
   onGåTilLayout?: () => void
+  /** Korteste lovlige vei og stigningen, se `useVeivalg`. */
+  veimotor: Veivalgsmotor
+  /** Kartet er et sprintkart. */
+  sprint: boolean
+  /** Åpner verktøyet «Veivalg» i kartet. */
+  onVeivalg: () => void
+  visVeivalg: boolean
+  onVisVeivalg: (på: boolean) => void
+  visLovlig: boolean
+  onVisLovlig: (på: boolean) => void
+  onStrekk: (fraId: string, tilId: string) => void
 }) {
   const navnetErTatt = (navn: string) =>
     ledigLøypenavn(utkast.event, navn.trim(), løype.id) !== navn.trim()
@@ -2188,6 +2275,8 @@ export function Løypeskjema({
   }, [plan, utkast.event.courses, løype.id])
   /** Løypa står ikke i klasseplanen, eller har andre klasser der: merkes på «Innstillinger». */
   const planavvik = planrad === null || planrad?.status === 'ulik'
+  /** Lengden måles langs lovlig vei, og noe av den må løypeleggeren se på. */
+  const lengdeavvik = veimotor.trengerSvar
   /** Dragene kan vises hver for seg. Med alle variantene i en gaflet løype kan de ikke det. */
   const delerErDrag = deler.length > 1 && Boolean(deler[0]!.drag)
   const medDrag = harDrag(løype)
@@ -2219,6 +2308,8 @@ export function Løypeskjema({
       ...(løype.utskrift?.målestokk ? [løype.utskrift.målestokk] : []),
     ]),
   ].sort((a, b) => b - a)
+  /** Strekkene målt slik løypa måles, så de summerer til lengden. */
+  const strekkmålt = strekkmål(utkast.event, løype)
   let nr = førsteNummer(løype) - 1
   return (
     <>
@@ -2235,14 +2326,22 @@ export function Løypeskjema({
             data-omvisning="løypeinnstillinger"
             title={
               planavvik
-                ? 'Klassene stemmer ikke med klasseplanen fra arrangørsystemet. Navn, løypetype, klasser, stigning, nummerering og målestokk'
-                : 'Navn, løypetype, klasser, stigning, nummerering og målestokk'
+                ? 'Klassene stemmer ikke med klasseplanen fra arrangørsystemet. Navn, løypetype, klasser, lengde og stigning, nummerering og målestokk'
+                : lengdeavvik
+                  ? 'Lengden må måles på nytt. Navn, løypetype, klasser, lengde og stigning, nummerering og målestokk'
+                  : 'Navn, løypetype, klasser, lengde og stigning, nummerering og målestokk'
             }
             onClick={() => setVisInnstillinger(!visInnstillinger)}
           >
             <SlidersHorizontal aria-hidden="true" />
             Innstillinger
-            {planavvik && !visInnstillinger && <span className="løypehode-prikk" role="img" aria-label="Stemmer ikke med klasseplanen" />}
+            {(planavvik || lengdeavvik) && !visInnstillinger && (
+              <span
+                className="løypehode-prikk"
+                role="img"
+                aria-label={planavvik ? 'Stemmer ikke med klasseplanen' : 'Lengden må måles på nytt'}
+              />
+            )}
           </button>
         </div>
         <div className="løypehode-linje">
@@ -2425,25 +2524,22 @@ export function Løypeskjema({
                 </p>
               )}
             </div>
+            {!erPoeng && (
+              <LengdeOgStigning
+                løype={løype}
+                utkast={utkast}
+                gjør={gjør}
+                motor={veimotor}
+                sprint={sprint}
+                onVeivalg={onVeivalg}
+                visVeivalg={visVeivalg}
+                onVisVeivalg={onVisVeivalg}
+                visLovlig={visLovlig}
+                onVisLovlig={onVisLovlig}
+                onStrekk={onStrekk}
+              />
+            )}
             <div className="løypelegger-tall">
-              <div className="felt">
-                <label htmlFor="løypestigning">Stigning (m)</label>
-                <input
-                  id="løypestigning"
-                  key={løype.climbM ?? 0}
-                  type="number"
-                  min={0}
-                  step={5}
-                  inputMode="numeric"
-                  defaultValue={løype.climbM ?? ''}
-                  onBlur={(e) => {
-                    const m = Number(e.target.value) || 0
-                    if (m !== (løype.climbM ?? 0)) {
-                      gjør(endreLøype(utkast, løype.id, { climbM: m }))
-                    }
-                  }}
-                />
-              </div>
               <div className="felt">
                 <label htmlFor="løypenummerering">Nummerering på kart</label>
                 <select
@@ -2715,16 +2811,7 @@ export function Løypeskjema({
                 const forrige = i > 0 ? poster[i - 1] : null
                 const strekkM =
                   !erPoeng && forrige && utkast.event.mapScale > 0
-                    ? Math.round(
-                        strekkbane(utkast.event, forrige.id, c.id).reduce(
-                          (sum, p, idx, arr) =>
-                            idx === 0
-                              ? 0
-                              : sum + Math.hypot(p.x - arr[idx - 1]!.x, p.y - arr[idx - 1]!.y),
-                          0,
-                        ) *
-                          (utkast.event.mapScale / 1000),
-                      )
+                    ? Math.round((strekkmålt(forrige, c) * utkast.event.mapScale) / 1000)
                     : null
                 const slippKlasse =
                   drarIndeks !== null && slippIndeks === i && drarIndeks !== i

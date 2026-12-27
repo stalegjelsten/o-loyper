@@ -20,6 +20,7 @@
 import { førsteNummer } from './etikett'
 import { alleVarianter } from './gafling'
 import { courseLength } from './ppen'
+import { strekkmål } from './strekkmal'
 import { legNøkkel, legOppslag, punktLangs, banelengde, strekkbiter } from './legs'
 import type { Strekkstykke } from './postnummer'
 import type { Control, Course, Delvalg, EventData, Leg, Punkt, Utskrift } from './types'
@@ -103,7 +104,7 @@ export interface Delvisning {
 export function løypedeler(event: EventData, løype: Course): Løypedel[] {
   const perId = new Map(event.controls.map((c) => [c.id, c]))
   const ider = løype.controlIds
-  const legs = event.legs ?? []
+  const mål = strekkmål(event, løype)
 
   if (ider.length === 0) {
     return [
@@ -173,7 +174,7 @@ export function løypedeler(event: EventData, løype: Course): Løypedel[] {
       ...(skille
         ? { slutterMedKartbytte: { påVanligPost: skille.påVanligPost, vending: skille.vending } }
         : {}),
-      lengdeM: courseLength(delIder, perId, event.mapScale, legs),
+      lengdeM: courseLength(delIder, perId, event.mapScale, mål),
       visMål: Boolean(løype.delValg?.[d]?.visMål),
     })
 
@@ -510,6 +511,7 @@ export function dragILøypa(event: EventData, løype: Course): Drag[] {
   if (plasser.length === 0) return []
   const perId = new Map(event.controls.map((c) => [c.id, c]))
   const ider = løype.controlIds
+  const mål = strekkmål(event, løype)
   const andre = (løype.kartbytter ?? []).filter((k) => !k.drag).map((k) => k.plass)
   const egne = ider.flatMap((id, i) => (perId.get(id)?.kind === 'map-exchange' ? [i] : []))
   const kanter = [...new Set([0, ...plasser, ...andre, ...egne, ider.length - 1])]
@@ -520,7 +522,7 @@ export function dragILøypa(event: EventData, løype: Course): Drag[] {
     return {
       fra,
       til,
-      lengdeM: courseLength(ider.slice(fra, til + 1), perId, event.mapScale, event.legs ?? []),
+      lengdeM: courseLength(ider.slice(fra, til + 1), perId, event.mapScale, mål),
       poster: ider.slice(fra + 1, til + 1).filter((id) => perId.get(id)?.kind === 'normal').length,
     }
   })

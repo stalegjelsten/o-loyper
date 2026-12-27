@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { FLYTT, KURVE, LINJE, LUKK } from './bane'
 import type { Sideoppsett } from './pdfSkriver'
 import { pdfStreng, sidedeler, sideinnhold, skrivPdf, skrivPdfArk, skrivPdfSider, tall, tekstbredde } from './pdfSkriver'
@@ -161,6 +161,15 @@ describe('farger som blandes, og bilder', () => {
     expect(deler.grupper[0]!.join('')).toContain('0.35 0.85 0 0 k 0.35 0.85 0 0 K\n0.35 w\n')
   })
 
+  it('legger en farge som bare dekker delvis, på samlet med dekningen', async () => {
+    const tonet: Farge = { nummer: -2, navn: 'Tonet', cmyk: [0, 1, 1, 0], orden: -1, dekning: 0.45 }
+    const liste = new Tegneliste()
+    liste.strek(tonet.nummer, [FLYTT, 0, 0, LINJE, 1, 0], 0.35, ENDE_BUTT, HJØRNE_SKÅRET)
+    expect(sidedeler(liste, [tonet], side).side.join('')).toContain('q /D45 gs /G0 Do Q\n')
+    const innhold = Array.from(await skrivPdf(liste, [tonet], side), (b) => String.fromCharCode(b)).join('')
+    expect(innhold).toContain('/D45 << /Type /ExtGState /ca 0.45 /CA 0.45 >>')
+  })
+
   it('legger gruppa og bildet i fila som egne objekter', async () => {
     const liste = new Tegneliste()
     liste.strek(LILLA.nummer, [FLYTT, 0, 0, LINJE, 1, 0], 0.35, ENDE_BUTT, HJØRNE_SKÅRET)
@@ -316,6 +325,40 @@ describe('skrivPdf', () => {
     liste.strek(LILLA.nummer, [FLYTT, 0, 0, LINJE, 1, 0], 0.35, ENDE_BUTT, HJØRNE_SKÅRET)
     const d = sidedeler(liste, [LILLA], side, { gruppe: 3, bilder: [] })
     expect(d.side.join('')).toContain('/G3 Do')
+  })
+
+  it('skriver et lag som er likt på flere sider, bare én gang', async () => {
+    const KART: Farge = { nummer: 5, navn: 'Brun', cmyk: [0, 0.5, 1, 0.2], orden: 9 }
+    const kart = new Tegneliste()
+    for (let i = 0; i < 400; i++) kart.strek(KART.nummer, [FLYTT, i, 0, LINJE, i, 7], 0.2, ENDE_BUTT, HJØRNE_SKÅRET)
+    const lag = (x: number) => {
+      const l = kart.kopi()
+      l.strek(SVART.nummer, [FLYTT, x, 0, LINJE, x, 9], 0.3, ENDE_BUTT, HJØRNE_SKÅRET)
+      return { liste: l, farger: [KART, SVART], side }
+    }
+    const tekst = (b: Uint8Array) => Array.from(b, (x) => String.fromCharCode(x)).join('')
+    const pakking = globalThis.CompressionStream
+    // Upakket, så innholdet i strømmene kan leses.
+    vi.stubGlobal('CompressionStream', undefined)
+    try {
+      const innhold = tekst(await skrivPdfSider([lag(1), lag(2), lag(1)], 'Tre løpere'))
+      expect(innhold.split('399 0 m').length - 1).toBe(1)
+      const sider = [...innhold.matchAll(/\/Contents \[([^\]]+)\]/g)].map((m) => m[1]!.match(/\d+(?= 0 R)/g)!)
+      expect(sider).toHaveLength(3)
+      // Samme kart på alle, og den siste sida er helt lik den første.
+      expect(sider[1]![1]).toBe(sider[0]![1])
+      expect(sider[1]).not.toEqual(sider[0])
+      expect(sider[2]).toEqual(sider[0])
+      // Strømmene etter hverandre er det samme som sida alene.
+      const strømmen = (nr: string) => {
+        const fra = innhold.indexOf('stream\n', innhold.indexOf(`\n${nr} 0 obj\n`)) + 7
+        return innhold.slice(fra, innhold.indexOf('\nendstream', fra))
+      }
+      const alene = tekst(await skrivPdfSider([lag(2)], 'Én'))
+      expect(alene).toContain(sider[1]!.map(strømmen).join(''))
+    } finally {
+      vi.stubGlobal('CompressionStream', pakking)
+    }
   })
 
   it('vil ikke lage en PDF uten sider', async () => {

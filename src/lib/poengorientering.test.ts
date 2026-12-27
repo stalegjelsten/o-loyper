@@ -61,7 +61,7 @@ describe('poengene i en poengløype', () => {
     expect(resultatstatus(resultat('a', [600, null, null, 2000]), løype)).toBe('ok')
     expect(resultatstatus(resultat('b', [600, null, null, null]), løype)).toBe('mangler')
     expect(resultatstatus(resultat('c', [600, null, null, 45 * 60 + 31 * 60]), løype)).toBe('mangler')
-    expect(resultatstatus(resultat('d', [600, null, null, null], false), løype)).toBe('underveis')
+    expect(resultatstatus(resultat('d', [600, null, null, null], false), løype, 1000)).toBe('underveis')
     // Uten løypa er det en vanlig løype, der postene mangler.
     expect(resultatstatus(resultat('a', [600, null, null, 2000]))).toBe('mangler')
   })

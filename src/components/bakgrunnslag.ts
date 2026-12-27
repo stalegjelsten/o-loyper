@@ -4,6 +4,7 @@ import { haversineM, mmToSynth, mmToWgs84, synthToMm, wgs84ToMm } from '../lib/g
 import type { MapCrs } from '../lib/geo'
 import { sammeKartkropp, type Kartkropp } from '../lib/kartkropp'
 import type { Georef } from '../lib/types'
+import { KARTLAG, karttegnelaget } from '../lib/karttegnelag'
 
 /**
  * Kartverkets kart, OpenStreetMap, flyfoto eller MapAnt under orienteringskartet.
@@ -124,9 +125,12 @@ export function kobleBakgrunnslag(
 
   /** Laget bakgrunnen skal ligge rett under: det første i orienteringskartet. */
   const underLag = (): string | undefined =>
-    (kart.getStyle().layers ?? []).find(
-      (l) => !l.id.startsWith(PREFIKS) && l.type !== 'background',
-    )?.id
+    // Den raske tegneren er et eget lag, som ikke står i stilen kartet gir ut.
+    kart.getLayer(KARTLAG)
+      ? KARTLAG
+      : (kart.getStyle().layers ?? []).find(
+          (l) => !l.id.startsWith(PREFIKS) && l.type !== 'background',
+        )?.id
 
   const fjernFlis = (id: string) => {
     try {
@@ -270,6 +274,7 @@ export function kobleBakgrunnslag(
 
   /** Setter dekkevnen på orienteringskartets lag. */
   const tone = () => {
+    karttegnelaget(kart)?.settDekkevne(dekkevne)
     for (const l of kart.getStyle().layers ?? []) {
       if (l.id.startsWith(PREFIKS)) continue
       const kildeId = 'source' in l ? (l.source as string) : undefined

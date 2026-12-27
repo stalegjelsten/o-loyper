@@ -27,3 +27,16 @@ export function skrivVariantvalg(id: string | null | undefined, valg: Variantval
   if (!id) return
   skrivJson(nøkkelFor(id), Object.keys(valg).length > 0 ? valg : null)
 }
+
+/**
+ * Kodene til variantene av løypa som sist var krysset av i Utskrift: løperne
+ * har de kartene. Tom når ingen er valgt der. Nøklene er `løype@variant`,
+ * eventuelt med delen bak (`nøkkel` i UtskriftsmodusHjelpere).
+ */
+export function skrevneVarianter(id: string | null | undefined, løypeId: string): string[] {
+  const foran = `${løypeId}@`
+  const koder = (lesVariantvalg(id)[løypeId]?.nøkler ?? []).flatMap((n) =>
+    n.startsWith(foran) ? [/^[^#|~]+/.exec(n.slice(foran.length))?.[0] ?? ''] : [],
+  )
+  return [...new Set(koder.filter(Boolean))]
+}

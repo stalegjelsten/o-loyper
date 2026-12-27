@@ -33,6 +33,9 @@ using Toybox.Time;
 // mangler noen, får ikke resultatet noen plass (`iRekkefolge`, og
 // `resultatstatus` i src/lib/klokkelop.ts).
 //
+// En intervalløype har poster der et drag slutter, pausen går, og det neste
+// draget begynner når løperen løper ut igjen (LopDrag.mc).
+//
 // Løpet lever ved siden av koblingen til et arrangement (Modell) og tar over
 // skjermen så lenge det varer. Alt lagres, så et løp overlever at appen
 // lukkes og åpnes igjen.
@@ -269,6 +272,10 @@ module Lop {
         if (poeng != null && poster != null && (poeng as Lang.Array).size() != (poster as Lang.Array).size()) {
             poeng = null;
         }
+        Drag.glem();
+        if (poster != null) {
+            Drag.last(d as Lang.Dictionary);
+        }
         // Et løp som var over før strekktidene ble husket for seg.
         if (forrige == null && ferdig && start > 0) {
             huskForrige();
@@ -307,6 +314,7 @@ module Lop {
                 var pr = [ makstid, trekk, grense ] as Lang.Array<Lang.Number>;
                 d.put("pr", pr as Application.Storage.ValueType);
             }
+            Drag.lagre(d);
             d.put("fo", forsok);
             d.put("pv", privat);
             d.put("in", instans);
@@ -411,6 +419,7 @@ module Lop {
             }
         }
         poster = null;
+        Drag.glem();
         startPost = null;
         iStart = false;
         manuellStart = false;
@@ -467,6 +476,7 @@ module Lop {
             trekk = pr[1] as Lang.Number;
             grense = pr[2] as Lang.Number;
         }
+        Drag.settLoype(poeng != null ? null : data["d"] as Lang.Object or Null, ut.size());
         tider = new Lang.Array<Lang.Number>[ut.size()];
         for (var j = 0; j < ut.size(); j++) {
             tider[j] = -1;
@@ -512,6 +522,7 @@ module Lop {
         manuelle = [] as Lang.Array<Lang.Number>;
         hjelp = [] as Lang.Array<Lang.Number>;
         nullstillFri();
+        Drag.nullstill();
         // Sikrer at aktiviteten går når løpet starter, med en ny runde så
         // oppvarmingen står for seg i Garmin Connect.
         Opptak.startMed("O-løp");
@@ -576,7 +587,7 @@ module Lop {
     }
 
     // Tiden i mål, eller høyeste tid blant de stemplede postene (i poengløype
-    // kan postene stemples i fri rekkefølge).
+    // kan postene stemples i fri rekkefølge). Uten pausene mellom dragene.
     function sluttid() as Lang.Number {
         var n = tider.size();
         if (n == 0) {
@@ -584,12 +595,13 @@ module Lop {
         }
         var p = poster;
         if (p != null && n == p.size() && "m".equals(p[n - 1][ART] as Lang.String) && tider[n - 1] >= 0) {
-            return tider[n - 1];
+            return tider[n - 1] - Drag.pauserFor(n - 1);
         }
         var maks = 0;
         for (var i = 0; i < n; i++) {
-            if (tider[i] > maks) {
-                maks = tider[i];
+            var t = tider[i] - Drag.pauserFor(i);
+            if (t > maks) {
+                maks = t;
             }
         }
         return maks;
@@ -645,6 +657,13 @@ module Lop {
         if (p.size() == 0) {
             return false;
         }
+        // I pausen mellom to drag stemples ingenting.
+        if (Drag.sjekk()) {
+            return true;
+        }
+        if (Drag.pause) {
+            return false;
+        }
         if (friRekke()) {
             if (sjekkFritt(p)) {
                 return true;
@@ -655,6 +674,12 @@ module Lop {
                 stemple(false);
                 return true;
             }
+            // Står løperen der draget slutter, er det ikke målet, også om de
+            // to er på samme sted.
+            var slutt = Drag.sjekkSlutt();
+            if (slutt > 0) {
+                return slutt == 2;
+            }
         }
         // Målet stemples når du kommer dit, også om poster mangler: da er det
         // feilstempling, som med brikke. Først når minst én ordinær post er
@@ -664,8 +689,7 @@ module Lop {
         if ((mi > neste || friRekke()) && "m".equals(p[mi][ART] as Lang.String)) {
             var dm = avstand(p[mi]);
             if (dm != null) {
-                var unna = radius * 2 > 50 ? radius * 2 : 50;
-                if (dm > unna && !forlotMaal) {
+                if (dm > unna() && !forlotMaal) {
                     forlotMaal = true;
                     lagre();
                 }
@@ -677,6 +701,12 @@ module Lop {
             }
         }
         return false;
+    }
+
+    // Så langt (meter) må løperen ha vært fra målet, eller posten et drag
+    // slutter ved, for at det skal være over når hen kommer dit.
+    function unna() as Lang.Number {
+        return radius * 2 > 50 ? radius * 2 : 50;
     }
 
     // --- Poengløype ----------------------------------------------------------
@@ -703,6 +733,9 @@ module Lop {
         var p = poster;
         if (p == null || !iGang() || erPoeng() || paa == fri) {
             return;
+        }
+        if (Drag.pause) {
+            Drag.startNaa();
         }
         fri = paa;
         klarTil = 0;
@@ -904,12 +937,22 @@ module Lop {
 
     // Stempler den neste posten, med GPS-en eller for hånd.
     function stemple(manuell as Lang.Boolean) as Void {
+        stempleVed(Time.now().value(), manuell);
+    }
+
+    // Stempler den neste posten med tida `naar` (sekunder siden 1970).
+    function stempleVed(naar as Lang.Number, manuell as Lang.Boolean) as Void {
         var p = poster;
         klarTil = 0;
         if (p == null || !iGang() || neste >= p.size()) {
             return;
         }
-        var t = Time.now().value() - start;
+        // Stemples den neste for hånd midt i pausen, var den over.
+        if (Drag.pause) {
+            Drag.begynn(Drag.sistVed > 0 ? Drag.sistVed : naar, false);
+        }
+        var t = naar - start;
+        var her = neste;
         tider[neste] = t;
         if (manuell && manuelle.indexOf(neste) < 0) {
             manuelle.add(neste);
@@ -947,13 +990,18 @@ module Lop {
             neste = nesteUstemplet;
         }
         Opptak.runde();
+        var dragslutt = Drag.stemplet(her, manuell);
         var ps = poengLop ? poengstatus() : null;
         if (friLop ? (maal || antallMangler() == 0) : neste >= p.size()) {
             ferdig = true;
-            Modell.visBeskjed((maal ? "I mål " : "Ferdig ") + (ps != null ? ps[2] + " p" : tidTekst(t)));
+            Modell.visBeskjed((maal ? "I mål " : "Ferdig ") + (ps != null ? ps[2] + " p" : tidTekst(Drag.aktiv() ? sluttid() : t)));
+            dirrMaal();
+        } else if (dragslutt) {
+            Modell.visBeskjed("Drag " + (Drag.nr() - 1) + ": " + tidTekst(Drag.sisteTid()));
             dirrMaal();
         } else {
-            Modell.visBeskjed(kode + " stemplet " + (ps != null ? ps[0] + " p" : tidTekst(t)));
+            // I en intervalløype tida på draget, som på skjermen.
+            Modell.visBeskjed(kode + " stemplet " + (ps != null ? ps[0] + " p" : tidTekst(t - Drag.fra(her))));
             dirrPost();
         }
         endret();
@@ -1085,7 +1133,8 @@ module Lop {
             "fo" => forsok,
             "n" => loypeNavn,
             "p" => korte,
-            "ti" => tider,
+            "ti" => Drag.utenPauser(),
+            "dt" => Drag.dragtider(),
             "m" => manuelle,
             "h" => hjelp,
             "pv" => privat
@@ -1217,6 +1266,9 @@ module Lop {
             "h" => hjelp,
             "f" => ferdig
         } as Lang.Dictionary<Lang.Object, Lang.Object>;
+        if (Drag.avgang.size() > 0) {
+            m.put("a", Drag.avgang);
+        }
         var nv = Modell.hentLopernavn();
         if (nv.length() > 0) {
             m.put("navn", nv);
@@ -1268,6 +1320,7 @@ module Lop {
         hjelpTillatt = true;
         hjelpApen = false;
         nullstillFri();
+        Drag.glem();
         glemKart();
         neste = 0;
         poeng = null;

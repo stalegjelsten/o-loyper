@@ -2,15 +2,18 @@ export const CLIP_MARGIN_M = 500
 import {
 X
 } from 'lucide-react'
-import { useRef,useState } from 'react'
+import { useRef,useState,type ReactNode } from 'react'
 import type { StoredEvent } from '../lib/db'
 import * as db from '../lib/db'
 import {
+synthToMm,
 synthToWorld
 } from '../lib/geo'
 import {
 type Boks
 } from '../lib/layoutverktoy'
+import { finnFerdigkart, huskFerdigkart } from '../lib/ferdigkart'
+import { erLåst } from '../lib/kartfilrett'
 import { crsLabel } from '../lib/ocadGeoref'
 import { loadOcadMap,type ClipBox,type OcadMapResult } from '../lib/ocadMap'
 import { GAMMEL_OMAP_FEIL,omapFormat } from '../lib/omapLes'
@@ -68,12 +71,26 @@ export function kartdiagonalM(mapData: OcadMapResult): number | null {
 export async function lesKart(
   mapRevId: string,
   clip: ClipBox | undefined,
+  /** Av for et kart som bare åpnes én gang, som i sammenligningen. */
+  husk = true,
 ): Promise<OcadMapResult> {
+  // Er kartet regnet ut før, er det nok å hente det (lib/ferdigkart.ts). En
+  // låst kartfil skal ikke ligge på enheten, heller ikke som trekanter.
+  const kanHuskes = async () => {
+    const rev = await db.getRevision(mapRevId)
+    return rev?.kind === 'kart' && !rev.raster && !erLåst(rev)
+  }
+  const huskes = await kanHuskes()
+  const ferdig = huskes ? await finnFerdigkart(mapRevId, clip) : null
+  if (ferdig) return sjekkKart(ferdig)
+
   const mapRow = await db.getMap(mapRevId)
   if (!mapRow) throw new Error('Fant ikke kartfila for arrangementet.')
   // IndexedDB returnerer alltid en fersk buffer-kopi, så den kan overføres
   // direkte til workeren uten å doble RAM-toppen med `.slice(0)`.
-  return lesKartbuffer(mapRow.buffer, () => db.getRevision(mapRevId), clip)
+  const mapData = await lesKartbuffer(mapRow.buffer, () => db.getRevision(mapRevId), clip)
+  if (husk && huskes) void huskFerdigkart(mapRevId, clip, mapData, kanHuskes)
+  return mapData
 }
 
 /**
@@ -147,8 +164,10 @@ export function sammeBoks(a: Boks, b: Boks): boolean {
   return nær(a.minX, b.minX) && nær(a.minY, b.minY) && nær(a.maxX, b.maxX) && nær(a.maxY, b.maxY)
 }
 
-export const lasterVisning = (
+/** Mens et område åpnes. `hode` er toppbaren, så fanene står der også da. */
+export const lasterVisning = (hode?: ReactNode) => (
   <div className="app">
+    {hode}
     <div className="innhold">
       <div className="midtstilt">
         <div className="laster">
@@ -178,6 +197,29 @@ export function clipFor(
     maxY: Math.max(...pts.map((p) => p.y)),
     marginM: CLIP_MARGIN_M,
   }
+}
+
+/**
+ * Størrelsen på hele kartet i terrenget, eller `null` når kartet er lest med et
+ * utsnitt (`clipFor`): da er utstrekningen bare den til utsnittet.
+ */
+export function helKartstørrelseM({
+  mapData,
+  kartLestMed,
+  courseRev,
+}: {
+  mapData: Pick<OcadMapResult, 'bounds' | 'crs' | 'bilder'>
+  kartLestMed?: StoredEvent['kartkropp'] | 'hele'
+  courseRev: { event: EventData }
+}): { bredde: number; høyde: number } | null {
+  if (!mapData.bilder && kartLestMed !== 'hele' && clipFor(courseRev.event, kartLestMed)) return null
+  const [v, sør, ø, n] = mapData.bounds
+  const [x0, y0] = synthToMm(v, sør, mapData.crs)
+  const [x1, y1] = synthToMm(ø, n, mapData.crs)
+  const s = (mapData.crs.scale || courseRev.event.mapScale) / 1000
+  const bredde = Math.abs(x1 - x0) * s
+  const høyde = Math.abs(y1 - y0) * s
+  return bredde > 0 && høyde > 0 ? { bredde, høyde } : null
 }
 
 /** En kartfil som ikke kunne leses da arrangementet ble åpnet. */

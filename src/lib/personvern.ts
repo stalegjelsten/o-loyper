@@ -4,7 +4,8 @@
  * under `/api/personvern` i `server/src/ruter/personvern.ts`).
  *
  * Det som gjelder én løper på tvers av arrangementene, er resultatene i
- * klokkeløpene og løpssporene (GPS-sporene fra klokka eller fra en fil).
+ * klokkeløpene, løpssporene (GPS-sporene fra klokka eller fra en fil),
+ * gaflingene tildelt på forhånd og løperlistene (`lib/loperliste.ts`).
  * Navnet ved status, kommentarer og versjoner hører til arbeidet i laget, og
  * står med arrangementet.
  */
@@ -41,12 +42,41 @@ export interface Personvernspor {
   antall: number
 }
 
-export type Personverntreff = Personvernresultat | Personvernspor
+/** En gafling tildelt løperen på forhånd i et klokkeløp (`Klokkeløp.tildeling`). */
+export interface Personverntildeling {
+  slag: 'tildeling'
+  løpId: string
+  løpTittel: string
+  kode: string
+  arrangement: string | null
+  navn: string
+  /** Når løpet ble laget, ms. */
+  start: number
+}
+
+/** En rad i løperlista til en gaflet løype (`StoredEvent.løperlister`). */
+export interface Personvernløper {
+  slag: 'løper'
+  eventId: string
+  arrangement: string | null
+  /** Løypa lista hører til, når løypefila fortsatt har den. */
+  løype: string | null
+  id: string
+  navn: string
+  startnr?: string
+  lag?: string
+  /** Løpsdatoen, ms. */
+  start: number
+}
+
+export type Personverntreff = Personvernresultat | Personvernspor | Personverntildeling | Personvernløper
 
 /** Det som velges ut til et utdrag eller til sletting. */
 export interface Personvernutvalg {
   resultater: { løpId: string; id: string }[]
   spor: { eventId: string; id: string }[]
+  tildelinger: { løpId: string; navn: string }[]
+  løpere: { eventId: string; id: string }[]
 }
 
 /** Høyst så mange av hvert slag i ett utvalg. */
@@ -87,6 +117,8 @@ export function lesUtvalg(verdi: unknown): Personvernutvalg | null {
   }
   const resultater = par(v.resultater ?? [], 'løpId', 'id')
   const spor = par(v.spor ?? [], 'eventId', 'id')
-  if (!resultater || !spor) return null
-  return { resultater, spor }
+  const tildelinger = par(v.tildelinger ?? [], 'løpId', 'navn')
+  const løpere = par(v.løpere ?? [], 'eventId', 'id')
+  if (!resultater || !spor || !tildelinger || !løpere) return null
+  return { resultater, spor, tildelinger, løpere }
 }

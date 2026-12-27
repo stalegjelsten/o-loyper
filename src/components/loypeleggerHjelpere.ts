@@ -9,6 +9,7 @@ Layers,
 MousePointer2,
 Paintbrush,
 RectangleHorizontal,
+Signpost,
 Ruler,
 Scissors,
 Shapes,
@@ -138,6 +139,7 @@ export type Verktøy =
   | 'merk'
   | 'klipp'
   | 'klype'
+  | 'veivalg'
   | 'linjal'
   | 'areal'
   | Layoutverktøy
@@ -187,6 +189,7 @@ export const VERKTØY: Verktøyinfo[] = [
   { id: 'merk', ikon: IkonMerketLøype, navn: 'Merket løype', tast: 'N' },
   { id: 'klipp', ikon: Scissors, navn: 'Klipp i ring eller strekk', kort: 'Klipp', tast: `${MOD}G` },
   { id: 'klype', ikon: IkonKlype, navn: 'Klype-O: ekstrapost for den som tar en klype', kort: 'Klype-O', tast: 'E' },
+  { id: 'veivalg', ikon: Signpost, navn: 'Veivalg: tegn veien løperne velger på strekkene', kort: 'Veivalg', tast: 'R' },
   { id: 'linjal', ikon: Ruler, navn: 'Mål avstand og retning', kort: 'Avstand', tast: 'D' },
   { id: 'areal', ikon: IkonMålAreal, navn: 'Mål overflate (areal)', kort: 'Areal', tast: 'Q' },
 ]
@@ -277,9 +280,9 @@ export const LØYPE_VERKTØYLINJE_BRED: VerktøylinjePost[] = [
   {
     id: 'måleverktøy',
     tittel: 'Mål i kartet',
-    navn: 'Mål avstand eller overflate (areal)',
+    navn: 'Mål: veivalg på strekkene, avstand og overflate (areal)',
     ikon: Ruler,
-    verktøy: ['linjal', 'areal'],
+    verktøy: ['veivalg', 'linjal', 'areal'],
   },
 ]
 export const LØYPE_VERKTØYLINJE_SMAL: VerktøylinjePost[] = [
@@ -316,9 +319,9 @@ export const LØYPE_VERKTØYLINJE_SMAL: VerktøylinjePost[] = [
   {
     id: 'måleverktøy',
     tittel: 'Mål i kartet',
-    navn: 'Mål avstand eller overflate (areal)',
+    navn: 'Mål: veivalg på strekkene, avstand og overflate (areal)',
     ikon: Ruler,
-    verktøy: ['linjal', 'areal'],
+    verktøy: ['veivalg', 'linjal', 'areal'],
   },
 ]
 export const LAYOUT_VERKTØYLINJE_BRED: VerktøylinjePost[] = [
@@ -369,7 +372,7 @@ export const LØYPE_VERKTØY_ID = new Set<Verktøy>([
   'knekk', 'bue', 'merk', 'klipp', 'kutt', 'klype',
   'område', 'stengt-område', 'grense', 'sperring', 'forbudt-rute', 'kryssingsseksjon',
   'frivillig-kryssing', 'drikke', 'førstehjelp', 'parkering', 'informasjon', 'toalett',
-  'linjal', 'areal',
+  'veivalg', 'linjal', 'areal',
 ])
 export const LAYOUT_VERKTØY_ID = new Set<Verktøy>([
   'velg', 'klipp', 'whiteout', 'maskering', 'kartform', 'korridor', 'pensel', 'filterområde', 'ramme', 'linje', 'ellipse', 'tekst', 'linjetekst', 'bilde', 'beskrivelse',
@@ -781,6 +784,7 @@ export const LØYPE_HURTIGTASTER: Tastegruppe[] = [
       [`${MOD}G`, 'Klipp i ring eller strekk'],
       ['J', 'Kutting: blå linje som hopper over poster, for en kortere løype'],
       ['E', 'Klype-O: ekstrapost for den som tar en klype (når løypetypen er Klype-O)'],
+      ['R', 'Veivalg: tegn veien løperne velger på et strekk'],
     ],
   },
   {
@@ -879,7 +883,7 @@ export const LAYOUT_HURTIGTASTER: Tastegruppe[] = [
       ['← ↑ → ↓', 'Panorer (⇧ for lengre)'],
       ['+  ·  −', 'Zoom inn og ut'],
       [`0  ·  ${MOD}0`, 'Hele kartet, eller utsnittet'],
-      ['C', 'Zoom til valgt, eller til løypa'],
+      ['C', 'Zoom til valgt, eller til arket'],
       ['[  ·  ]', 'Forrige og neste løype'],
     ],
   },

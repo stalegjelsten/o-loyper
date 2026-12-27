@@ -1,6 +1,7 @@
 // Endelsene står med vilje: `iofXml.ts` importerer denne fila rett i Node.
 import { førsteNummer } from './etikett.ts'
-import { legNøkkel, legOppslag, strekklengdeMm } from './legs.ts'
+import { legNøkkel } from './legs.ts'
+import { strekkmål, type Strekkmål } from './strekkmal.ts'
 import type {
   Control,
   Course,
@@ -33,6 +34,11 @@ export interface Variant {
   lengdeM: number
   /** Eventuelle kartbytter i denne varianten, med indekser i `controlIds`. */
   kartbytter: KartbyttePåPost[]
+}
+
+/** Bokstavene i den lengste variantkoden, til å gi den plass nok på skjermen. */
+export function lengsteKode(koder: readonly string[]): number {
+  return koder.reduce((n, k) => Math.max(n, k.length), 1)
 }
 
 export interface StafettLag {
@@ -161,6 +167,29 @@ export function greinfarger(løype: Course): { poster: Map<string, number>; stre
   const med = (kart: Map<string, number | null>) =>
     new Map([...kart].filter((e): e is [string, number] => e[1] !== null))
   return { poster: med(poster), strekk: med(strekk) }
+}
+
+/**
+ * Greina hver post i en gaflet løype står i, som bokstaven variantkoden bruker
+ * («A», eller «A/C» når posten står i flere). Det alle løper, er ikke med.
+ */
+export function greinPerPost(løype: Course): Map<string, string> {
+  const ut = new Map<string, string[]>()
+  const felles = new Set<string>()
+  const gå = (ledd: Strukturledd[], bokstav: string | null) => {
+    for (const l of ledd) {
+      if (l.slag === 'gafling') {
+        for (const g of l.greiner) gå(g.innhold, g.bokstav)
+      } else if (bokstav === null) felles.add(l.postId)
+      else {
+        const til = ut.get(l.postId) ?? []
+        if (!til.includes(bokstav)) til.push(bokstav)
+        ut.set(l.postId, til)
+      }
+    }
+  }
+  gå(løypestruktur(løype), null)
+  return new Map([...ut].filter(([id]) => !felles.has(id)).map(([id, b]) => [id, b.join('/')]))
 }
 
 /**
@@ -336,7 +365,7 @@ function lengdeFor(
   controlIds: string[],
   byId: Map<string, Control>,
   mapScale: number,
-  legs: ReturnType<typeof legOppslag>,
+  mål: Strekkmål,
   målt: Map<string, number>,
 ): number {
   let mm = 0
@@ -346,7 +375,7 @@ function lengdeFor(
     if (!a || !b) continue
     const nøkkel = legNøkkel(a.id, b.id)
     let l = målt.get(nøkkel)
-    if (l === undefined) målt.set(nøkkel, (l = strekklengdeMm(a, b, legs.get(nøkkel))))
+    if (l === undefined) målt.set(nøkkel, (l = mål(a, b)))
     mm += l
   }
   return Math.round((mm * mapScale) / 1000)
@@ -354,8 +383,9 @@ function lengdeFor(
 
 /**
  * Tildeler bokstaver (`A`, `B`, `C`, …) til hvert greinledd i en løype med
- * gafling eller sløyfe, i samme rekkefølge som Purple Pens `GetVariantCodeMapping`.
- * Utgangsleddet i en sløyfe (`greiner[0]`) får ingen bokstav.
+ * gafling eller sløyfe, i samme rekkefølge som Purple Pens `GetVariantCodeMapping`:
+ * først alle greinene i gaflingen, så gaflingene inne i dem, med den første
+ * greina til slutt. Utgangsleddet i en sløyfe (`greiner[0]`) får ingen bokstav.
  */
 export function greinBokstaver(løype: Course): Map<string, string> {
   const ut = new Map<string, string>()
@@ -374,7 +404,8 @@ export function greinBokstaver(løype: Course): Map<string, string> {
     let første = true
     while (peker && peker !== sluttId) {
       const node = perId.get(peker)
-      if (!node) break
+      // En løype i ring i en ødelagt fil skal ikke henge appen.
+      if (!node || besøkt.has(peker)) break
       if (node.gafling && !(første && hoppFørsteSplit)) {
         const { type, sluttLedd, greiner } = node.gafling
         for (let i = 0; i < greiner.length; i++) {
@@ -382,24 +413,16 @@ export function greinBokstaver(løype: Course): Map<string, string> {
           if (type === 'sløyfe' && i === 0) continue
           if (!ut.has(gId)) ut.set(gId, nesteBokstav())
         }
-        // Gå inn i greinene i rekkefølge for eventuelle nøstede gaflinger.
-        for (const gId of greiner) {
-          if (gId !== peker && !besøkt.has(gId)) {
-            besøkt.add(gId)
-            gå(gId, sluttLedd, true)
-          }
-        }
+        // Gå inn i greinene i rekkefølge for eventuelle nøstede gaflinger. De
+        // merkes som besøkt der inne: gjøres det her, stopper det på hodet.
+        for (const gId of greiner) if (gId !== peker) gå(gId, sluttLedd, true)
         if (type === 'gafling') {
-          if (!besøkt.has(peker)) {
-            besøkt.add(peker)
-            gå(peker, sluttLedd, true)
-          }
+          gå(peker, sluttLedd, true)
           peker = sluttLedd
           første = false
           continue
         }
       }
-      if (besøkt.has(peker)) break
       besøkt.add(peker)
       peker = node.neste
       første = false
@@ -514,6 +537,8 @@ interface Variantsett {
   varianter: readonly Variant[]
   perKode: ReadonlyMap<string, Variant>
   legs: EventData['legs']
+  veivalg: EventData['veivalg']
+  lengdemåling: Course['lengdemåling']
   mapScale: number
   løypeId: string
 }
@@ -569,6 +594,8 @@ function variantsett(event: EventData, løype: Course): Pick<Variantsett, 'varia
   if (
     husket &&
     husket.legs === event.legs &&
+    husket.veivalg === event.veivalg &&
+    husket.lengdemåling === løype.lengdemåling &&
     husket.mapScale === event.mapScale &&
     husket.løypeId === løype.id
   ) {
@@ -576,10 +603,10 @@ function variantsett(event: EventData, løype: Course): Pick<Variantsett, 'varia
   }
 
   const perPost = new Map(event.controls.map((c) => [c.id, c]))
-  const legs = legOppslag(event.legs ?? [], løype.id)
+  const mål = strekkmål(event, løype)
   const målt = new Map<string, number>()
   const varianter = graf.rekker.map(
-    (r): Variant => ({ ...r, lengdeM: lengdeFor(r.controlIds, perPost, event.mapScale, legs, målt) }),
+    (r): Variant => ({ ...r, lengdeM: lengdeFor(r.controlIds, perPost, event.mapScale, mål, målt) }),
   )
   const perKode = new Map<string, Variant>()
   for (const v of varianter) if (!perKode.has(v.kode)) perKode.set(v.kode, v)
@@ -587,6 +614,8 @@ function variantsett(event: EventData, løype: Course): Pick<Variantsett, 'varia
     varianter,
     perKode,
     legs: event.legs,
+    veivalg: event.veivalg,
+    lengdemåling: løype.lengdemåling,
     mapScale: event.mapScale,
     løypeId: løype.id,
   }

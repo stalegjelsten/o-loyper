@@ -20,6 +20,8 @@ import {
   fellesstrekk,
   iStrekk,
   fraPunkt,
+  iDrag,
+  løypedrag,
   gjeldendeFarge,
   plassfarge,
   plassfarger,
@@ -550,5 +552,60 @@ describe('halen ett sekund om gangen', () => {
     expect(stegHale(45_000, -1, true)).toBe(35_000)
     expect(stegHale(5_000, -1, true)).toBe(1_000)
     expect(stegHale(null, -1, true)).toBe(50_000)
+  })
+})
+
+describe('drag for drag', () => {
+  /** To drag: til 32 etter 20 s, pause til `gikk`, og i mål til slutt. */
+  const intervall = (id: string, start: number, gikk: number | null, mål: number | null, gafling?: string): Avspillingsspor => {
+    const s = spor(id, start, 100, [0, 10, 20, mål])
+    return {
+      ...s,
+      passeringer: {
+        ...s.passeringer!,
+        løypenavn: gafling ? `Lang ${gafling}` : 'Lang',
+        ...(gafling ? { gafling } : {}),
+        drag: [[2, gikk === null ? null : start + gikk * 1000]],
+      },
+    }
+  }
+  const kari = intervall('Kari', 0, 50, 80)
+  const ola = intervall('Ola', 500_000, 70, 95)
+
+  it('kutter sporene til draget, uten pausen, så alle kan starte samtidig', () => {
+    const første = iDrag([kari, ola], { løype: 'A', nr: 0 })
+    expect(første.map((s) => [s.punkter[0].t, s.punkter.at(-1)!.t])).toEqual([[0, 20_000], [500_000, 520_000]])
+    const andre = iDrag([kari, ola], { løype: 'A', nr: 1 })
+    expect(andre.map((s) => [s.punkter[0].t, s.punkter.at(-1)!.t])).toEqual([[50_000, 80_000], [570_000, 595_000]])
+    expect(strekktabell(andre).map((r) => [r.navn, r.tid])).toEqual([['Ola', 25_000], ['Kari', 30_000]])
+  })
+
+  it('tar ikke med den som mangler en av endene, en annen løype eller et drag som ikke finnes', () => {
+    const uten = intervall('Per', 0, null, 80)
+    const brøt = intervall('Ida', 0, 50, null)
+    expect(iDrag([uten, brøt], { løype: 'A', nr: 1 })).toEqual([])
+    expect(iDrag([uten, brøt], { løype: 'A', nr: 0 })).toHaveLength(2)
+    expect(iDrag([kari], { løype: 'B', nr: 0 })).toEqual([])
+    expect(iDrag([kari], { løype: 'A', nr: 2 })).toEqual([])
+    expect(iDrag([spor('Uten', 0, 100, [0, 10, 20, 80])], { løype: 'A', nr: 0 })).toEqual([])
+  })
+
+  it('gir intervalløypene én gang, også når løperne har hver sin gafling', () => {
+    const liste = [spor('Uten', 0, 100, [0, 10, 20, 80]), intervall('Kari', 0, 50, 80, 'AC'), intervall('Ola', 0, 60, 90, 'BD')]
+    expect(løypedrag(liste)).toEqual([{ løype: 'A', navn: 'Lang', drag: ['Start → 32', '32 → Mål'] }])
+    expect(løypedrag([liste[0]])).toEqual([])
+  })
+
+  it('tar pausen ut av strekket etter den, og viser det ikke når den ikke er kjent', () => {
+    const [kuttet] = iStrekk([kari], { løype: 'A', i: 2 })
+    expect([kuttet.punkter[0].t, kuttet.punkter.at(-1)!.t]).toEqual([50_000, 80_000])
+    expect(iStrekk([intervall('Per', 0, null, 80)], { løype: 'A', i: 2 })).toEqual([])
+  })
+
+  it('farger løperne hver for seg, eller etter tiden på draget', () => {
+    const drag = { løype: 'A', nr: 0 }
+    expect(gjeldendeFarge({ drag })).toBe('løper')
+    expect(gjeldendeFarge({ drag, farge: 'plass' })).toBe('plass')
+    expect(gjeldendeFarge({ farge: 'plass' })).toBe('løper')
   })
 })

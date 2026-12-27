@@ -5,6 +5,7 @@
  */
 import { lastNedFil } from './eksport'
 import { lagZip } from './garminkart'
+import { bildehjørner, medHjørnerIJpeg, medHjørnerIPng } from './innebygdGeoref'
 import { prjFil, worldEndelse, worldfil, type Affin } from './worldfil'
 
 /** En fil som skal lastes ned. */
@@ -16,7 +17,9 @@ export interface Nedlasting {
 
 /**
  * Bildet og filene som georefererer det: world-fila, og .prj når
- * koordinatsystemet er et appen kan skrive. `navn` er uten endelse.
+ * koordinatsystemet er et appen kan skrive. `navn` er uten endelse. Med
+ * størrelsen på bildet i `piksler` får det også hjørnene inne i fila, se
+ * innebygdGeoref.ts, så det finner plassen sin uten filene ved siden av.
  */
 export function georeferertBilde(
   navn: string,
@@ -24,9 +27,16 @@ export function georeferertBilde(
   data: Uint8Array,
   georef: { epsg: number; affin: Affin } | null,
   kartet: { minX: number; maxY: number; skala: number } | undefined,
+  piksler?: { bredde: number; høyde: number },
 ): Nedlasting[] {
-  const filer: Nedlasting[] = [{ navn: `${navn}.${format === 'png' ? 'png' : 'jpg'}`, data, type: `image/${format}` }]
+  const bilde = { navn: `${navn}.${format === 'png' ? 'png' : 'jpg'}`, data, type: `image/${format}` }
+  const filer: Nedlasting[] = [bilde]
   if (!georef || !kartet) return filer
+  if (piksler) {
+    const { bredde, høyde } = piksler
+    const hjørner = bildehjørner(georef, kartet, bredde, høyde)
+    bilde.data = format === 'png' ? medHjørnerIPng(data, hjørner) : medHjørnerIJpeg(data, hjørner, bredde, høyde)
+  }
   const tekst = new TextEncoder()
   filer.push({
     navn: `${navn}${worldEndelse(format)}`,

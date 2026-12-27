@@ -237,10 +237,35 @@ resultatene, og Eventor-ID-en knytter sporet til brikketidene fra Eventor
    fordel for sporet og løpet (`slippKart`). Mangler løpet kart, spør klokka igjen
    hvert halve minutt fram til start (`savnerKart`). Kartet slettes når løpet
    glemmes. De små appene for klokkene med 128 kB har det ikke.
+   **Drag og pauser** (`LopDrag.mc`): i en intervalløype er noen av postene
+   slutten på et drag, pausen, og starten på det neste. Serveren sender hvilke
+   (`d` i svaret med postene). Når en slik post stemples, dirrer klokka som i
+   mål og viser «Drag 1: 4:32», og den store tida går over til å vise hvor
+   lenge pausen har vart. Ingenting stemples i pausen. **Neste drag begynner når
+   du løper ut av ringen rundt posten**, regnet fra sist du var innenfor, som i
+   starttrekanten; kommer du tilbake i ringen før neste post, går pausen
+   videre, og den siste utgangen gjelder. **LAP** og så **START** («Start drag
+   2?») starter draget med en gang, og låser det, til en felles start på signal.
+   Underveis viser den store tida draget du er på («Drag 2 av 5»). Stemples
+   posten for hånd et stykke unna, varer pausen til du løper derfra. Bommet
+   GPS-en på en post i draget, er draget likevel over når du har stått 20
+   sekunder ved posten det slutter ved (`sjekkSlutt`), også når målet er på
+   samme sted. Sluttida og strekktidene i mål er uten pausene, og dragene står
+   øverst. Hver pause er en egen runde i Garmin Connect. Tidene som sendes
+   (`t`), har pausene i, og avgangene følger med (`a`: `[plass, sekunder fra
+   start]`), også når bakgrunnen sender (`Bakgrunn.mc`). En eldre klokkeapp
+   sender dem ikke; da leser serveren dem av sporet. Med **Fri rekkefølge**
+   har løypa ingen drag.
 5. **Tida stopper i mål**, når du kommer dit. Målet stempler også om poster
-   mangler (som feilstempling med brikke), men først etter at du har stemplet
+   mangler, men først etter at du har stemplet
    minst én ordinær post og vært et stykke unna målet, så oppvarming gjennom
-   start og mål ikke avslutter løpet.
+   start og mål ikke avslutter løpet. Bommet GPS-en på en post, venter klokka på
+   den resten av løpet; serveren finner da postene igjen i sporet når det er
+   sendt (`finnManglende` i `src/lib/stempling.ts`), og merker dem med ≈.
+   I en gaflet løype er hver gafling en egen løype i lista. Har verten tildelt
+   løperen en, står den først, med «Din:» foran (`rekkefølgeFor` i
+   `src/lib/klokkelop.ts`). Rekkefølgen huskes på serveren for hver klokke
+   (`klokkelop_rekkefolge`), siden klokka kjenner løypa på plassen i lista.
 6. I mål viser klokka tiden, hva som mangler, og plassen i løypa når
    serveren har svart. **START** viser strekktidene. Når tidene og sporet er
    sendt (telefonen i nærheten), regner serveren dem om: hver post flyttes dit

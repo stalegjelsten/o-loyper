@@ -184,8 +184,18 @@ describe('opprydding', () => {
       scale: 10000,
       grivation: 0,
     })
+    await db.lagreVisning({
+      eventId: ev.id,
+      view: 'kart',
+      listefane: 'poster',
+      courseId: 'alle',
+      område: 'layout',
+      utsnitt: null,
+    })
+    expect(await db.hentVisning(ev.id)).toMatchObject({ område: 'layout' })
     await db.deleteEvent(ev.id)
 
+    expect(await db.hentVisning(ev.id)).toBeNull()
     expect(await db.getEvent(ev.id)).toBeUndefined()
     expect(await db.getMap(ev.mapRevId)).toBeUndefined()
     expect(await db.getStatuses(ev.id)).toHaveLength(0)
@@ -826,7 +836,14 @@ describe('kart fra kartarkivet uten retten til kartfilene', () => {
   it('lagrer fila som før med retten, og rydder den bort når retten tas', async () => {
     const { db, stored, lagret } = await medArkivkart(true)
     expect(lagret).toBeDefined()
+    // Det som er regnet ut av kartet, er kartet i ny form, og følger fila.
+    const ferdige = await import('./ferdigkart')
+    const mørke = { minX: 0, maxY: 1, celle: 1, kolonner: 1, rader: 1, verdi: new Uint8Array([7]) }
+    await ferdige.huskFerdigMørke(stored.mapRevId, mørke, async () => true)
+    await ferdige.huskFerdigMørke('et annet kart', mørke, async () => true)
     await db.ryddKartfilerEtterRett(false)
+    expect(await ferdige.finnFerdigMørke(stored.mapRevId)).toBeNull()
+    expect((await ferdige.finnFerdigMørke('et annet kart'))?.kolonner).toBe(1)
     const rå = await openDB('controlcheck')
     expect(await rå.get('maps', stored.mapRevId)).toBeUndefined()
     rå.close()

@@ -69,6 +69,7 @@ export class Løpssporlager {
     | 'slettForLøp'
     | 'knytt'
     | 'navn'
+    | 'navnPåResultat'
     | 'skjul'
     | 'iLøpet'
     | 'alle'
@@ -115,6 +116,7 @@ export class Løpssporlager {
       iLøpet: db.prepare('select count(*) as n from lopsspor where lop_id = ?'),
       knytt: db.prepare('update lopsspor set lop_id = ?, resultat = ? where id = ?'),
       navn: db.prepare('update lopsspor set navn = ?, navn_satt = 1 where id = ? and event_id = ?'),
+      navnPåResultat: db.prepare('update lopsspor set navn = ?, navn_satt = 1 where lop_id = ? and resultat = ?'),
       skjul: db.prepare('update lopsspor set skjult = ? where id = ? and event_id = ?'),
     }
   }
@@ -234,6 +236,11 @@ export class Løpssporlager {
   giNavn(eventId: string, id: string, navn: string): Løpssporinfo | null {
     if (Number(this.#stmt.navn.run(navn, id, eventId).changes) === 0) return null
     return this.info(eventId, id)
+  }
+
+  /** Som `giNavn`, for sporet til et resultat i et klokkeløp, når det har et. */
+  giNavnForResultat(løpId: string, resultat: string, navn: string): void {
+    this.#stmt.navnPåResultat.run(navn, løpId, resultat)
   }
 
   /**

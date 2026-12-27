@@ -1,7 +1,9 @@
 import { erAdmin } from '../../../src/lib/tilgang.ts'
 import { pakkUt, sporSomGpx } from '../../../src/lib/lopsspor.ts'
 import { HttpFeil, lesJson, send } from '../http.ts'
+import { lesLøperlister } from '../../../src/lib/loperliste.ts'
 import { lesUtvalg, type Personverntreff, treffer } from '../../../src/lib/personvern.ts'
+import type { DelingsArrangement } from '../store.ts'
 import type { Rutekontekst } from '../api.ts'
 
 /** Et utvalg til innsyn eller sletting per løper, se `lib/personvern.ts`. */
@@ -33,6 +35,12 @@ export function personvernruter(k: Rutekontekst) {
       return kjent.get(eventId) ?? null
     }
   })
+
+  /** Navnet på løypa en løperliste hører til, i versjonen laget bruker. */
+  const løypenavn = (a: DelingsArrangement, løypeId: string): string | null => {
+    const rev = a.courseRevId ? store.finnRevisjon(a.courseRevId) : null
+    return (rev?.kind === 'løype' && rev.event.courses.find((c) => c.id === løypeId)?.name) || null
+  }
 
   /** Søker etter en løper på navnet eller Eventor-ID-en: `?q=`. */
   lukket('GET', '/api/personvern/sok', ({ req, res, url }) => {
@@ -76,6 +84,38 @@ export function personvernruter(k: Rutekontekst) {
         antall: s.antall,
       })
     }
+    for (const løp of løpene.values()) {
+      for (const t of løp.tildeling ?? []) {
+        if (!treffer(søk, t.navn)) continue
+        treff.push({
+          slag: 'tildeling',
+          løpId: løp.id,
+          løpTittel: løp.tittel,
+          kode: løp.kode,
+          arrangement: navn(løp.eventId),
+          navn: t.navn,
+          start: løp.opprettet,
+        })
+      }
+    }
+    for (const a of store.medLøperlister()) {
+      for (const [løypeId, løpere] of Object.entries(a.løperlister ?? {})) {
+        for (const l of løpere) {
+          if (!l.navn || !treffer(søk, l.navn)) continue
+          treff.push({
+            slag: 'løper',
+            eventId: a.id,
+            arrangement: a.title,
+            løype: løypenavn(a, løypeId),
+            id: l.id,
+            navn: l.navn,
+            ...(l.startnr ? { startnr: l.startnr } : {}),
+            ...(l.lag ? { lag: l.lag } : {}),
+            start: Date.parse(a.eventDate.slice(0, 10)) || 0,
+          })
+        }
+      }
+    }
     treff.sort((a, b) => b.start - a.start)
     send(res, 200, { treff })
   })
@@ -113,7 +153,22 @@ export function personvernruter(k: Rutekontekst) {
         gpx: sporSomGpx(info.navn, pakkUt(pakket)),
       }]
     })
-    send(res, 200, { laget: new Date().toISOString(), tjeneste: instansnavn, resultater, spor })
+    const tildelinger = utvalg.tildelinger.flatMap(({ løpId, navn: løper }) => {
+      const løp = klokkeløp.finn(løpId)
+      const t = løp?.tildeling?.find((x) => x.navn === løper)
+      if (!løp || !t) return []
+      const løype = løp.løyper.find((l) => l.id === t.løype)?.navn ?? t.løype
+      return [{ løp: { tittel: løp.tittel, arrangement: navn(løp.eventId) }, navn: t.navn, løype }]
+    })
+    const løpere = utvalg.løpere.flatMap(({ eventId, id }) => {
+      const a = store.finnArrangementPåId(eventId)
+      return Object.entries(a?.løperlister ?? {}).flatMap(([løypeId, liste]) =>
+        liste
+          .filter((l) => l.id === id)
+          .map(({ id: _id, ...l }) => ({ arrangement: a!.title, løype: løypenavn(a!, løypeId), ...l })),
+      )
+    })
+    send(res, 200, { laget: new Date().toISOString(), tjeneste: instansnavn, resultater, spor, tildelinger, løpere })
   })
 
   /**
@@ -133,8 +188,25 @@ export function personvernruter(k: Rutekontekst) {
     for (const { eventId, id } of utvalg.spor) {
       if (løpsspor.slett(eventId, id)) spor++
     }
+    let tildelinger = 0
+    for (const { løpId, navn } of utvalg.tildelinger) tildelinger += klokkeløp.slettTildelt(løpId, navn)
+    let løpere = 0
+    for (const { eventId, id } of utvalg.løpere) {
+      const a = store.finnArrangementPåId(eventId)
+      if (!a?.løperlister) continue
+      const lister = Object.fromEntries(
+        Object.entries(a.løperlister).map(([løype, liste]) => [løype, liste.filter((l) => l.id !== id)]),
+      )
+      const antall = (l: Record<string, unknown[]>) => Object.values(l).reduce((sum, x) => sum + x.length, 0)
+      const borte = antall(a.løperlister) - antall(lister)
+      if (borte === 0) continue
+      store.oppdaterArrangement(a.shareCode, { løperlister: lesLøperlister(lister) })
+      løpere += borte
+    }
     // Hvem som slettet og hvor mye, men ikke hvem det gjaldt.
-    console.log(`[server] personvern: ${hvem} slettet ${resultater} resultater og ${spor} spor`)
-    send(res, 200, { resultater, spor })
+    console.log(
+      `[server] personvern: ${hvem} slettet ${resultater} resultater, ${spor} spor, ${tildelinger} tildelinger og ${løpere} løpere i løperlister`,
+    )
+    send(res, 200, { resultater, spor, tildelinger, løpere })
   })
 }

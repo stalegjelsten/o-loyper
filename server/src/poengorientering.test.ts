@@ -35,7 +35,7 @@ describe('poengløype på klokka og resultatsida', () => {
       ferdig: true,
       oppdatert: 0,
     }
-    const html = klasseseksjon({ løype, indeks: 0, klasse: null, navn: 'Poeng', resultater: [r] }, 0, false)
+    const html = klasseseksjon({ løype, indeks: 0, klasse: null, navn: 'Poeng', resultater: [r], varianter: [løype] }, 0, false)
     expect(html).toContain('<strong>3 p</strong>')
     expect(html).toContain('7 − 4')
     expect(html).toContain('makstid 30 min')

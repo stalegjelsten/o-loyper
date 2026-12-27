@@ -404,3 +404,18 @@ describe('eksport', () => {
     expect(onVelgRolle).toHaveBeenCalledWith(undefined)
   })
 })
+
+describe('løpenumrene', () => {
+  it('viser alle numrene når gaflingene har ulikt', () => {
+    oppsett({
+      sequence: new Map([
+        ['31', [1]],
+        ['32', [3, 4]],
+        ['33', [2, 3, 4, 5]],
+      ]),
+    })
+    expect(screen.getByText('1. post')).toBeInTheDocument()
+    expect(screen.getByText('3/4. post')).toBeInTheDocument()
+    expect(screen.getByText('2–5. post')).toBeInTheDocument()
+  })
+})

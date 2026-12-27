@@ -1,7 +1,7 @@
 // Endelsene står med vilje: serveren leser denne fila rett av Node, som ikke
 // gjetter seg til `.ts` slik byggverktøyet gjør. Se `server/tsconfig.json`.
 import { endretKode, erEndretBeskrivelse, erFlyttet, posisjon } from './control.ts'
-import { legNøkkel, legOppslag, strekklengdeMm } from './legs.ts'
+import { strekkmål } from './strekkmal.ts'
 import { symbolText } from './iof.ts'
 import type {
   Control,
@@ -229,13 +229,13 @@ function medNyeLengder(event: EventData, flyttede: Set<string>) {
   return event.courses.map((course) => {
     if (!course.controlIds.some((id) => flyttede.has(id))) return course
 
-    const oppslag = legOppslag(event.legs ?? [], course.id)
+    const mål = strekkmål(event, course)
     let mm = 0
     for (let i = 1; i < course.controlIds.length; i++) {
       const a = byId.get(course.controlIds[i - 1])
       const b = byId.get(course.controlIds[i])
       if (!a || !b) continue
-      mm += strekklengdeMm(a, b, oppslag.get(legNøkkel(a.id, b.id)))
+      mm += mål(a, b)
     }
     return { ...course, lengthM: Math.round((mm * event.mapScale) / 1000) }
   })

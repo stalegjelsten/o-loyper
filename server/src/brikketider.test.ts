@@ -252,6 +252,38 @@ describe('det som vises', () => {
     expect(kobling.has('litt')).toBe(false)
   })
 
+  describe('i en fellesstart, der løperne følger hverandre tett', () => {
+    const start = 1_785_000_000
+    const løp = (id: string, navn: string, bak: number, kilde?: 'eventor' | 'fil'): Løpsresultat => ({
+      ...r(id, navn, kilde),
+      start,
+      tider: [300 + bak, 700 + bak, 1200 + bak, 1500 + bak],
+    })
+    const kari = løp('b1', 'Kari Nordmann', 0, 'eventor')
+    const vist = (...alle: Løpsresultat[]) => medBrikketider(alle).map((x) => x.id)
+
+    it('lar en med et annet navn stå for seg, også når hen med brikke ikke har klokke', () => {
+      expect(vist(kari, løp('k1', 'Kari Nordmann', 2), løp('k2', 'Per Lie', 8))).toEqual(['b1', 'k2'])
+      expect(vist(kari, løp('k2', 'Per Lie', 8))).toEqual(['b1', 'k2'])
+      // Samme etternavn er ikke samme løper.
+      expect(vist(kari, løp('k2', 'Per Nordmann', 1))).toEqual(['b1', 'k2'])
+    })
+
+    it('tar ikke en klokke uten navn for å være løperen som alt har sin egen klokke', () => {
+      expect(vist(kari, løp('k1', 'Kari Nordmann', 2), løp('k2', 'Løper', 8))).toEqual(['b1', 'k2'])
+    })
+
+    it('kjenner igjen løperen på et kortere navn, og på navnet uten norske bokstaver', () => {
+      expect(vist(kari, løp('k1', 'Kari N', 3))).toEqual(['b1'])
+      expect(vist(kari, løp('k1', 'nordmann, kari', 3))).toEqual(['b1'])
+      expect(vist({ ...kari, navn: 'Bjørn Åge Sæther' }, løp('k1', 'Bjorn Saether', 3))).toEqual(['b1'])
+    })
+
+    it('slår sammen klokka og fila til den samme løperen', () => {
+      expect(vist(kari, løp('k1', 'Løper', 2), løp('f1', 'Kari Nordmann', 3, 'fil'))).toEqual(['b1'])
+    })
+  })
+
   it('kobler på person-id-en i Eventor før navnet, og skiller like navn på klubben', () => {
     const brikkerad = (id: string, navn: string, klubb: string, person: string): Løpsresultat => ({
       ...r(id, navn, 'eventor'),
@@ -424,5 +456,29 @@ describe('lagringen', () => {
 
     expect(lager.settEventorId('ev-1', løp.id, '555')?.eventorId).toBe('555')
     expect(lager.settEventorId('ev-2', løp.id, '555')).toBeNull()
+  })
+
+  it('beholder rettelsene til verten når brikketidene hentes på nytt', () => {
+    const lager = new Klokkeløplager(store.db, { nå: () => 1000 })
+    const løp = lager.opprett(
+      'ev-1',
+      { tittel: 'Løp', radius: 20, dager: 1, løyper: [LØYPE_A], hjelp: true, visningFra: null, opplasting: 'klubb', offentlig: true },
+      () => false,
+    )
+    const { resultater } = brikkeresultater([LØYPE_A], lesResultatliste(LISTE), { dato: '2026-07-29', nå: 1000 })
+    const henting = { hentet: 1000, kilde: 'arrangør' as const, eventorId: '19876', antall: resultater.length, utenLøype: 0 }
+    lager.settBrikketider(løp.id, resultater, henting)
+    const kari = resultater.find((x) => x.navn === 'Kari Nordmann')!
+    expect(kari.tider.at(-1)).toBeNull()
+    lager.rett(løp.id, kari.id, { navn: 'Kari N. Nordmann', tider: [...kari.tider.slice(0, -1), 1555] }, () => null)
+    lager.settBrikketider(løp.id, resultater, henting)
+    const etter = lager.resultat(løp.id, kari.id)!
+    expect(etter).toMatchObject({ navn: 'Kari N. Nordmann', rettet: [kari.tider.length - 1] })
+    expect(etter.tider.at(-1)).toBe(1555)
+    // Slettet kommer raden tilbake med den neste hentingen, uten rettelsene.
+    lager.slettResultat(løp.id, kari.id)
+    expect(lager.resultat(løp.id, kari.id)).toBeNull()
+    lager.settBrikketider(løp.id, resultater, henting)
+    expect(lager.resultat(løp.id, kari.id)).toEqual(kari)
   })
 })

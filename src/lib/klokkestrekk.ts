@@ -6,7 +6,8 @@
  * Har serveren sporet fra klokka, flyttes hver post dit sporet var nærmest
  * den (`medNærmestePasseringer`), så strekktidene blir tiden fra midt i en
  * ring til midt i den neste. En post stemplet for hånd står: der sa løperen
- * selv når hen var der. Starten og målet flyttes ikke, så sluttiden og
+ * selv når hen var der. Det gjør også en post serveren har funnet i sporet
+ * (`Løpsresultat.fraSpor`), som alt er regnet slik. Starten og målet flyttes ikke, så sluttiden og
  * plassen er de samme som i resultatlista.
  *
  * Med tidene følger hvor langt bak den beste løperen var på hvert strekk, og
@@ -21,6 +22,7 @@ import {
   plassering,
   sammenlign,
   stemplingsposter,
+  utenPauser,
   type Løpsløype,
   type Løpsresultat,
 } from './klokkelop.ts'
@@ -66,7 +68,7 @@ export function medTiderFraSporet(
     koder,
     tider: [start, ...r.tider.map((t) => (t === null ? null : start + t * 1000))],
   }
-  const etter = medNærmestePasseringer(før, løype, punkter, radius, new Set(r.manuelle))
+  const etter = medNærmestePasseringer(før, løype, punkter, radius, new Set([...r.manuelle, ...(r.fraSpor ?? [])]))
   if (etter === før) return r
   return {
     ...r,
@@ -85,23 +87,29 @@ export function klokkestrekk(
   løype: Pick<Løpsløype, 'id' | 'navn' | 'poster' | 'poeng'>,
   radius: number,
   sporFor: (r: Løpsresultat) => readonly Sporpunkt[] | null,
+  /** Gaflingene, når løypa er gaflet: de andre i klassen kan ha løpt en annen. */
+  varianter: readonly Løpsløype[] = [],
 ): Klokkestrekk | null {
   const eget = resultater.find((r) => r.id === id)
   if (!eget) return null
   const klassen = iSammeKlasse(resultater, eget)
   // Klokkene som har en rad med brikketider, står ikke i tillegg til den.
   const kobling = brikkekobling(klassen)
-  const brikke = kobling.get(eget.id) ?? null
+  // Brikketidene for en annen gafling enn den på klokka passer ikke til postene der.
+  const koblet = kobling.get(eget.id) ?? null
+  const brikke = koblet?.løype === eget.løype ? koblet : null
   const flyttet = new Map<string, Løpsresultat>()
   const liste = klassen
-    .filter((r) => !kobling.has(r.id))
+    .filter((r) => !kobling.has(r.id) || (r.id === eget.id && !brikke))
     .map((r) => {
-      const ny = medTiderFraSporet(r, løype, sporFor(r), radius)
+      const egen = varianter.find((l) => l.id === r.løype) ?? løype
+      // Uten pausene mellom dragene i en intervalløype.
+      const ny = utenPauser(medTiderFraSporet(r, egen, sporFor(r), radius))
       flyttet.set(r.id, ny)
       return ny
     })
   const megId = brikke?.id ?? eget.id
-  const tabell = sammenlign(liste, løype)
+  const tabell = sammenlign(liste, løype, varianter)
   const meg = tabell.find((s) => s.resultat.id === megId)
   if (!meg) return null
   const egen = brikke ?? flyttet.get(eget.id) ?? eget

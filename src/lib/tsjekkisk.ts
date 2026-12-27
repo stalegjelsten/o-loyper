@@ -1,6 +1,7 @@
 import { harGafling } from './gafling'
 import type { Kartindeks } from './kartgjenkjenning'
-import { banelengde, legNøkkel, legOppslag, strekklengdeMm } from './legs'
+import { banelengde, legNøkkel, legOppslag } from './legs'
+import { strekkmål } from './strekkmal'
 import { ledigLøypenavn, leggTilPost, medLengder, nummerert, type Løypeutkast } from './loypelegging'
 import { avstandTilSti, langsStien } from './stifolging'
 import type { Course, EventData, Leg, Punkt, TsjekkiskOppsett, TsjekkiskSlag } from './types'
@@ -268,6 +269,7 @@ export function lagTsjekkisk(
       lengthM: 0,
       ...(grunn.utskrift ? { utskrift: grunn.utskrift } : {}),
       ...(grunn.beskrivelsesmodus ? { beskrivelsesmodus: grunn.beskrivelsesmodus } : {}),
+      ...(grunn.lengdemåling ? { lengdemåling: grunn.lengdemåling } : {}),
     }
     løyper[slag] = id
     nye.push(id)
@@ -447,11 +449,12 @@ export function tsjekkiskeLengder(
   if (!o) return null
   const perId = new Map(event.controls.map((c) => [c.id, c]))
   const legs = legOppslag(event.legs ?? [])
+  const mål = strekkmål(event, grunn)
   const meter = (mm: number) => (mm * event.mapScale) / 1000
   const strekk = (a: string, b: string) => {
     const fra = perId.get(a)
     const til = perId.get(b)
-    return fra && til ? meter(strekklengdeMm(fra, til, legs.get(legNøkkel(a, b)))) : 0
+    return fra && til ? meter(mål(fra, til)) : 0
   }
   const { sløyfer } = delGrunnløypa(grunn, o.veksling)
   const uten = new Set(o.utenKort)

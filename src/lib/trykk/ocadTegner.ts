@@ -186,7 +186,7 @@ export interface OcadObjekt {
   /** Teksten med mellomrom, tabulatorer og linjeskift i endene (`rettTekster`). */
   helTekst?: string
   coordinates: OcadKoordinat[]
-  objIndex?: { status?: number }
+  objIndex?: { status?: number; _index?: number }
 }
 
 export interface OcadKart {
@@ -325,6 +325,11 @@ export function tegnOcad(
      * de står mot nord på et ark der kartet er dreid for misvisningen.
      */
     symboldreining?: number
+    /**
+     * Merker formene med nøkkelen til objektet (`objIndex._index`), så ett
+     * objekt kan byttes ut i kartredigereren uten at resten tegnes på nytt.
+     */
+    medObjekter?: boolean
   } = {},
 ): Karttegning {
   const farger: Farge[] = []
@@ -422,7 +427,13 @@ export function tegnOcad(
     if (maxX > u.maxX) u.maxX = maxX
     if (maxY > u.maxY) u.maxY = maxY
     if (egneNordlinjer.has(objekt.sym)) continue
+    if (valg.medObjekter) k.liste.objekt = objekt.objIndex?._index
     tegnObjekt(k, objekt)
+    if (valg.medObjekter) {
+      // Punktsymbolene samles ellers på tvers av objektene.
+      tøm(k, k.punktSamler)
+      k.punktSamler = new Samler()
+    }
   }
 
   tøm(k, k.punktSamler)

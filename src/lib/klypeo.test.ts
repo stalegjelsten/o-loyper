@@ -1,3 +1,4 @@
+import { strekkmål } from './strekkmal'
 import { describe, expect, it } from 'vitest'
 import { beskrivelsesark } from './beskrivelsesark'
 import { alleVarianterVisning } from './gafling'
@@ -153,7 +154,7 @@ describe('klypevisning', () => {
   it('regner omveien', () => {
     const u = medKlype()
     // 31–40 og 40–32 er √125 mm hver, 31–32 er 10 mm, og 1 mm er 10 m.
-    expect(klypeomveiM(løypa(u).klyper![0]!, id('32'), perId(u.event.controls), new Map(), 10000)).toBe(
+    expect(klypeomveiM(løypa(u).klyper![0]!, id('32'), perId(u.event.controls), strekkmål(u.event, undefined), 10000)).toBe(
       Math.round((2 * Math.sqrt(125) - 10) * 10),
     )
   })

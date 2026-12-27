@@ -12,6 +12,7 @@ import { målestokkTekst } from './kartnorm'
 import { LAYOUTFARGER } from './kartsymboler'
 import { kuttlengdeTekst } from './kutting'
 import { delErMed, dragnavn, løypedeler, valgteDrag } from './loypedeler'
+import type { Listeløper } from './loperliste'
 import type { Boks, Course, EventData, Kartobjekt, KartobjektArt, Punkt, Delvalg } from './types'
 export type { Boks }
 
@@ -714,9 +715,53 @@ export function tekstIBoksen(
   return boksHøyde / (antallLinjer * 1.2)
 }
 
+/** Løperen et kart er til (`lib/loperliste.ts`), til plassholderne i tekst. */
+export type Kartløper = Pick<Listeløper, 'navn' | 'startnr' | 'lag' | 'etappe'>
+
+/** Teksten «Navn på arket …» setter ut: nummeret og navnet på løperen. */
+export const LØPERTEKST = '$(BibNumber) $(Runner)'
+
+/** Om noe på arket skriver hvem kartet er til. */
+export function harLøpertekst(objekter: readonly { tekst?: string }[] | undefined): boolean {
+  return Boolean(objekter?.some((o) => /\$\((Runner|BibNumber|TeamName)\)/.test(o.tekst ?? '')))
+}
+
+/**
+ * Løperen kartet i løypeleggeren viser i teksten, så den kan settes på plass:
+ * den første i lista som har varianten som vises, ellers en oppdiktet. Et kart
+ * med alle gaflingene er ikke til noen, og har ikke noe navn.
+ */
+export function eksempelløper(
+  løpere: readonly Listeløper[] | undefined,
+  variant: string | null | undefined,
+): Kartløper | null {
+  if (!variant) return null
+  return (
+    løpere?.find((l) => l.gafling === variant) ??
+    løpere?.[0] ?? { startnr: '12', navn: 'Navn Navnesen', lag: 'Lag 1', etappe: 1 }
+  )
+}
+
+/**
+ * Teksten slik kartet i appen viser den. Er den tom fordi kartet ikke er til
+ * noen løper, står plassholderen der i stedet, `svak`: den kommer ikke på
+ * arket, men teksten skal fortsatt kunne velges og flyttes.
+ */
+export function tekstIKartet(
+  tekst: string,
+  tekstmakro: ((tekst: string) => string) | undefined,
+): { tekst: string; svak: boolean } {
+  const vist = tekstmakro ? tekstmakro(tekst) : tekst
+  return vist.trim() === '' && harLøpertekst([{ tekst }]) ? { tekst, svak: true } : { tekst: vist, svak: false }
+}
+
 export const TEKSTMAKROER: { makro: string; navn: string }[] = [
   { makro: '$(CourseName)', navn: 'Løypenavn' },
   { makro: '$(Variation)', navn: 'Variant (f.eks. AB)' },
+  { makro: '$(Runner)', navn: 'Løper (fra løperlista)' },
+  { makro: '$(BibNumber)', navn: 'Startnummer (fra løperlista)' },
+  { makro: '$(TeamName)', navn: 'Lag (fra løperlista)' },
+  { makro: '$(RelayLeg)', navn: 'Etappe (fra løperlista)' },
   { makro: '$(CoursePart)', navn: 'Del (f.eks. Del 1 av 2)' },
   { makro: '$(CourseLength)', navn: 'Lengde (km)' },
   { makro: '$(CutLength)', navn: 'Lengde med blå kutting (km)' },
@@ -779,6 +824,8 @@ export function erstattTekstmakroer(
     løpsdato?: string | null
     /** Et kart uten løyper: løypenavnet blir tomt, ikke «Alle poster». */
     utenLøype?: boolean
+    /** Løperen kartet er til, når det skrives ut ett til hver i løperlista. */
+    løper?: Kartløper | null
   },
 ): string {
   const { event, løype, utskriftsmålestokk, del, antallDeler, variant, kartinfo, løpsdato } = kontekst
@@ -805,6 +852,12 @@ export function erstattTekstmakroer(
     EventDate: datoTekst(løpsdato),
     CourseName: løype?.name ?? (kontekst.utenLøype ? '' : 'Alle poster'),
     Variation: variant ?? '',
+    Runner: kontekst.løper?.navn ?? '',
+    BibNumber: kontekst.løper?.startnr ?? '',
+    TeamName: kontekst.løper?.lag ?? '',
+    // Purple Pens navn: laget er nummeret det har, og etappen nummeret på den.
+    RelayTeam: kontekst.løper?.etappe ? (kontekst.løper.startnr ?? '') : '',
+    RelayLeg: kontekst.løper?.etappe ? String(kontekst.løper.etappe) : '',
     CoursePart: delTekst,
     PrintScale: målestokkTekst(utskriftsmålestokk),
     CourseLength: løype ? km(lengdeM) : '',
@@ -815,11 +868,13 @@ export function erstattTekstmakroer(
     MapScale: kartmålLinje(kartinfo, målestokkTekst(utskriftsmålestokk)),
     MapFooter: kartinfoFot(kartinfo, målestokkTekst(utskriftsmålestokk)),
   }
+  const erstattet = tekst.replace(MAKRO, (hele, navn: string, arg?: string) =>
+    navn === 'CutLength' ? (løype ? kuttlengdeTekst(event, løype, arg) : '') : (verdier[navn] ?? hele),
+  )
+  // Uten startnummer skal ikke navnet begynne med mellomrommet etter det.
+  const medLøper = /\$\((Runner|BibNumber|TeamName|RelayTeam|RelayLeg)\)/.test(tekst)
   return (
-    tekst
-      .replace(MAKRO, (hele, navn: string, arg?: string) =>
-        navn === 'CutLength' ? (løype ? kuttlengdeTekst(event, løype, arg) : '') : (verdier[navn] ?? hele),
-      )
+    (medLøper ? erstattet.replace(/^ +| +$/gm, '') : erstattet)
       // En plassholder uten innhold skal ikke etterlate et skilletegn: «Lang · »
       // blir «Lang» når løypa ikke har deler.
       .replace(/( · ){2,}/g, ' · ')
@@ -914,6 +969,23 @@ export function kartfaste<
     if (!bakgrunn) ut.add(o.id)
   }
   return ut
+}
+
+/**
+ * Layouten uten postbeskrivelsen, og uten hvite felt som bare er bakgrunnen
+ * for den: de ville stått igjen som en tom boks over kartet. Et felt med noe
+ * annet i seg også, som et tittelfelt, blir stående.
+ */
+export function utenPostbeskrivelse<T extends { id: string; art: KartobjektArt; punkter: Punkt[] }>(objekter: T[]): T[] {
+  if (!objekter.some((o) => o.art === 'beskrivelse')) return objekter
+  const inni = (a: Boks, b: Boks) => a.minX >= b.minX && a.maxX <= b.maxX && a.minY >= b.minY && a.maxY <= b.maxY
+  return objekter.filter((o) => {
+    if (o.art === 'beskrivelse') return false
+    if (o.art !== 'whiteout' || o.punkter.length === 0 || nøkkelhull(o.punkter)) return true
+    const felt = boks(o.punkter)
+    const i = objekter.filter((a) => a.art !== 'whiteout' && a.punkter.length > 0 && inni(boks(a.punkter), felt))
+    return i.length === 0 || i.some((a) => a.art !== 'beskrivelse')
+  })
 }
 
 /** En hjelpelinje som viser hva et objekt er rettet inn etter, fra `a` til `b`. */

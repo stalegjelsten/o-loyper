@@ -42,7 +42,7 @@ describe('løypene som bilder', () => {
       dpi: 300,
       projeksjon: PROJ,
     })
-    expect(r.løyper).toBe(2)
+    expect(r.bilder).toBe(2)
     expect(arkbilder).toHaveBeenCalledTimes(2)
     const side = arkbilder.mock.calls[0]![0][0] as Record<string, unknown>
     expect(side).not.toHaveProperty('utenKart')
@@ -98,6 +98,54 @@ describe('løypene som bilder', () => {
     })
     expect(r.filer.map((f) => f.navn)).toEqual(['Sommercup A-lang.png', 'Sommercup B.png'])
     expect(r.advarsler).toContain('Kartet er ikke georeferert i UTM, så bildene har ingen world-fil.')
+  })
+
+  it('tar med kartet uten løype, én gang når bildene viser det samme', async () => {
+    const valg = { tittel: 'Sommercup', format: 'png' as const, dpi: 150, projeksjon: null, medUtenLøype: true }
+    const arkbilder = motor()
+    const eget = await løypebildeFiler({ arkbilder }, løp(), PAATRYKK, {
+      ...valg,
+      eget: { minX: -10, minY: 0, maxX: 110, maxY: 60 },
+    })
+    expect(eget.filer.map((f) => f.navn)).toEqual(['Sommercup A-lang.png', 'Sommercup B.png', 'Sommercup.blank.png'])
+    const blank = arkbilder.mock.calls[2]![0][0]
+    expect(blank).toMatchObject({ løypeId: null, utenLøype: true, utsnitt: { minX: -10, minY: 0, maxX: 110, maxY: 60 } })
+
+    const husket = {
+      a: { løypeId: 'a', målestokk: 10000, papir: 'a4-stående' as const, lilla: 'under' as const },
+      b: { løypeId: 'b', målestokk: 5000, papir: 'a3-liggende' as const, lilla: 'under' as const },
+    }
+    const ulike = await løypebildeFiler({ arkbilder: motor() }, løp(), PAATRYKK, { ...valg, husket })
+    expect(ulike.filer.map((f) => f.navn)).toEqual([
+      'Sommercup A-lang.png', 'Sommercup B.png', 'Sommercup A-lang.blank.png', 'Sommercup B.blank.png',
+    ])
+  })
+
+  it('sier det som gjelder alle bildene, én gang', async () => {
+    let nr = 0
+    const arkbilder = vi.fn(async () => ({
+      bilder: [{ data: new Uint8Array([2]), bredde: 10, høyde: 10, dpi: 150 }],
+      advarsler: [['Skrift mangler', ...(nr++ === 0 ? ['Bare her'] : [])]],
+    }))
+    const r = await løypebildeFiler({ arkbilder }, løp(), PAATRYKK, {
+      tittel: 'Sommercup', format: 'png', dpi: 150, projeksjon: PROJ,
+    })
+    expect(r.advarsler).toEqual(['Alle bilder: Skrift mangler', 'A/lang: Bare her'])
+  })
+
+  it('tegner løypa med trykket fra Utskrift', async () => {
+    const arkbilder = motor()
+    await løypebildeFiler({ arkbilder }, løp(), PAATRYKK, {
+      tittel: 'Sommercup',
+      format: 'png',
+      dpi: 150,
+      projeksjon: null,
+      trykk: { lilla: 'blandet', strek: null, grupper: [], løypefarge: '0,1,0,0' },
+      utenNordlinjer: true,
+    })
+    expect(arkbilder.mock.calls[0]![0][0]).toMatchObject({
+      lilla: 'blandet', løypefarge: '0,1,0,0', filter: { skjul: ['nordlinjer'] },
+    })
   })
 
   it('finner rektangelet rundt alle utsnittene', () => {

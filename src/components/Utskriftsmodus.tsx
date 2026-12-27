@@ -29,7 +29,7 @@ import { alleVarianter,harGafling,stafettFordeling,variantLøype,type Variant } 
 import { greinsteder,type Greinsted } from '../lib/gaflingsvalg'
 import { georeferertBilde,lastNedFiler,type Nedlasting } from '../lib/georefbilde'
 import { VANLIGE_MALESTOKKER,målestokkTekst,normForMålestokk,type Paatrykk } from '../lib/kartnorm'
-import { iKartvinduet } from '../lib/layoutverktoy'
+import { harLøpertekst, iKartvinduet, objekterIVisningen, type Kartløper } from '../lib/layoutverktoy'
 import { delNavn,dragoversikt,harKartvending,løypedeler } from '../lib/loypedeler'
 import { useMellomrom } from '../lib/skjerm'
 import { harKorridor,trykketErTreningskart } from '../lib/treningskart'
@@ -72,6 +72,7 @@ utenKlippVed,
 type Nordlinjeklipp,
 type Nordlinjevalg,
 } from '../lib/trykk/nordlinjevalg'
+import { samledeAdvarsler, type Arkadvarsel } from '../lib/trykk/samledeAdvarsler'
 import {
 MINSTE_STREKFORSTØRRELSE,
 STREKGRUPPER,
@@ -154,7 +155,8 @@ type Utskriftsvalg,
 } from '../lib/trykk/utskriftsvalg'
 import type { Control,Course,Punkt } from '../lib/types'
 import { lesVariantvalg,skrivVariantvalg,type Variantvalg } from '../lib/variantvalg'
-import { Gaflingsgruppe } from './Gaflingsgruppe'
+import { Gaflingsgruppe, Gaflingsløpere } from './Gaflingsgruppe'
+import type { Listeløper } from '../lib/loperliste'
 import { BILDE_DPI,FORMATNAVN,huskFilformat,lesFilformat,tilProjeksjon,type Filformat } from '../lib/worldfil'
 import { Portal } from './Ark'
 import { Foldbolk } from './Foldbolk'
@@ -166,8 +168,8 @@ import { KarthuskDialog } from './KarthuskDialog'
 import { Kartsymboler } from './Kartsymboler'
 import { Blindevalg,Golfvalg } from './Maskevalg'
 import './Utskriftsmodus.css'
-import { børRettes, graderTekst, lesLøpsdato, medRetting, misvisningFor, MINSTE_RETTING_GRADER } from '../lib/misvisning'
-import { EgenMålestokk,Løyperad,KLIPP_MM_PÅ_ARKET,OMGIVELSER,VENT_MS,arkoppsettene,lagreDramodus,lagreSamlevalg,lesDramodus,lesSamlevalg,lukkBilder,mm,nøkkel,parseNøkkel,plassmelding,rect,type Arbeidsvisning,type Dramodus,type UtskriftsmodusProps } from './UtskriftsmodusHjelpere'
+import { børRettes, børVarsles, graderTekst, lesLøpsdato, medRetting, misvisningFor, MINSTE_RETTING_GRADER } from '../lib/misvisning'
+import { EgenMålestokk,Løyperad,KLIPP_MM_PÅ_ARKET,OMGIVELSER,SYNLIG_RUNDT,VENT_MS,arkoppsettene,lagreDramodus,lagreSamlevalg,lesDramodus,lesSamlevalg,lukkBilder,mm,nøkkel,parseNøkkel,plassmelding,rect,type Arbeidsvisning,type Dramodus,type UtskriftsmodusProps } from './UtskriftsmodusHjelpere'
 export type { Arbeidsvisning,UtskriftsmodusProps } from './UtskriftsmodusHjelpere'
 
 /**
@@ -239,6 +241,8 @@ export function Utskriftsmodus({
   onArbeidsvisning,
   utgaver: lagredeUtgaver,
   onUtgaver,
+  løperlister,
+  onLøperliste,
   profiler: lagredeProfiler,
   påtrykk,
   onPåtrykk,
@@ -264,7 +268,7 @@ export function Utskriftsmodus({
   // da leses kartet på nytt med det nye.
   const kroppNøkkel = kropp ? `${kropp.minX}|${kropp.minY}|${kropp.maxX}|${kropp.maxY}` : ''
   useEffect(() => {
-    const m = (lagMotor ?? (() => workerMotor(hentKart, raster, kropp)))()
+    const m = (lagMotor ?? (() => workerMotor(hentKart, raster, kropp, { nyttForsøk: true })))()
     setMotor(m)
     return () => m.avslutt()
     // Motoren lages én gang per åpning og arbeidsområde; kartet byttes ikke mens den er åpen.
@@ -1251,7 +1255,7 @@ export function Utskriftsmodus({
     })
 
   /** Det som sendes til tegningen for en løype, variant eller del. */
-  const sidevalg = (n: string, o: Utskriftsoppsett): Sidevalg => {
+  const sidevalg = (n: string, o: Utskriftsoppsett, løper?: Kartløper): Sidevalg => {
     const v = valgFor(n)
     const { løypeId: id, variant: vr } = parseNøkkel(n)
     const d = v.del ?? null
@@ -1305,16 +1309,23 @@ export function Utskriftsmodus({
       ...(form?.rundt && radius > 0 ? { sirkel: { midt, radius, ...(form.kant ? { kant: true, ...(form.stiplet ? { stiplet: true } : {}) } : {}) } } : {}),
       ...(kartinfo ? { kartinfo } : {}),
       ...(løpsdato ? { løpsdato } : {}),
+      ...(løper ? { løper } : {}),
       ...(fargejustering ? { fargejustering } : {}),
     }
   }
 
   // --- Arket i forhåndsvisningen ----------------------------------------------
   const ark = oppsett ? arkIKartet(oppsett, forstørrelse) : null
-  const feltområde: Boks | null = useMemo(() => {
-    if (!ark) return null
-    const luft = Math.max(ark.maxX - ark.minX, ark.maxY - ark.minY) * OMGIVELSER
-    return { minX: ark.minX - luft, minY: ark.minY - luft, maxX: ark.maxX + luft, maxY: ark.maxY + luft }
+  const [feltområde, felttegning]: [Boks, Boks] | [null, null] = useMemo(() => {
+    if (!ark) return [null, null]
+    const side = Math.max(ark.maxX - ark.minX, ark.maxY - ark.minY)
+    const rundt = (andel: number): Boks => ({
+      minX: ark.minX - side * andel,
+      minY: ark.minY - side * andel,
+      maxX: ark.maxX + side * andel,
+      maxY: ark.maxY + side * andel,
+    })
+    return [rundt(SYNLIG_RUNDT), rundt(OMGIVELSER)]
     // Regnes bare på nytt når arket faktisk flytter seg.
   }, [ark?.minX, ark?.minY, ark?.maxX, ark?.maxY])
 
@@ -1336,6 +1347,8 @@ export function Utskriftsmodus({
   }, [fellesArk?.bredde, fellesArk?.høyde])
   /** Det forhåndsvisningen viser: kartet rundt arket, eller hele det felles arket i millimeter på arket. */
   const område = visArk ? arkområde : feltområde
+  /** Det som tegnes: mer av kartet rundt arket enn det som synes, til et drag. */
+  const tegneområde = visArk ? arkområde : felttegning
 
   const flateRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<HTMLDivElement>(null)
@@ -1429,7 +1442,10 @@ export function Utskriftsmodus({
   }, [scenebredde, scenehøyde])
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
   // Rundet til hele trinn, så litt endring i vindusstørrelsen ikke tegner på nytt.
-  const piksler = Math.min(4096, Math.max(1024, Math.ceil((Math.max(scenebredde, scenehøyde) * dpr) / 512) * 512))
+  const tegneside = tegneområde
+    ? Math.max(tegneområde.maxX - tegneområde.minX, tegneområde.maxY - tegneområde.minY) * skala
+    : 0
+  const piksler = Math.min(4096, Math.max(1024, Math.ceil((tegneside * dpr) / 512) * 512))
 
   /** Om dialogen for karthusk-arket er åpen, se `KarthuskDialog`. */
   const [visKarthusk, setVisKarthusk] = useState(false)
@@ -1439,6 +1455,8 @@ export function Utskriftsmodus({
   const [visFeil, setVisFeil] = useState<string | null>(null)
   const forespørsel = useRef(0)
 
+  // Uten løper, som i PDF-en av variantene: navnet kommer bare på kartene fra
+  // «Lag PDF til løperne».
   const aktivSide = oppsett ? sidevalg(aktiv, oppsett) : null
   const arkSider = visArk ? arkNøkler.map((n, i) => sidevalg(n, arkOppsett[i]!)) : null
   /**
@@ -1447,17 +1465,19 @@ export function Utskriftsmodus({
    */
   const kanDraILag = Boolean(oppsett) && (dramodus === 'kart' || valg.papir === 'utsnitt' || Boolean(valg.felt))
   const sideNøkkel = arkSider
-    ? JSON.stringify({ ark: arkSider.map((s) => ({ ...s, event: undefined })), fellesArk, område, piksler })
+    ? JSON.stringify({ ark: arkSider.map((s) => ({ ...s, event: undefined })), fellesArk, område: tegneområde, piksler })
     : aktivSide
-      ? JSON.stringify({ ...aktivSide, event: undefined, område, piksler })
+      ? JSON.stringify({ ...aktivSide, event: undefined, område: tegneområde, piksler })
       : null
 
   useEffect(() => {
-    if (!område || !motor || sammen) return
+    if (!tegneområde || !motor || sammen) return
     if (!arkSider && !aktivSide) return
     const nr = ++forespørsel.current
     const tegnetFor = arkSider ? null : ark
     setTegner(true)
+    // Feilen fra forrige gang står ikke mens det prøves på nytt.
+    setVisFeil(null)
     const t = setTimeout(() => {
       const tegning =
         arkSider && fellesArk && motor.forhåndsvisArk
@@ -1467,7 +1487,7 @@ export function Utskriftsmodus({
             // alt utenfor ramma med hvitt.
             motor.forhåndsvis(
               ark ? { ...aktivSide!, event: hvittBarePåArket(aktivSide!.event, ark) } : aktivSide!,
-              område,
+              tegneområde,
               piksler,
               kanDraILag,
             )
@@ -1789,7 +1809,10 @@ export function Utskriftsmodus({
   // --- PDF ------------------------------------------------------------------
   const [jobber, setJobber] = useState(false)
   const [feil, setFeil] = useState<string | null>(null)
-  const [ferdig, setFerdig] = useState<{ navn: string[]; advarsler: { løype: string; tekst: string }[] } | null>(
+  /** Advarslene fra arkene, hver ting én gang. Er det bare ett ark, trengs ikke navnet. */
+  const samlet = (a: Arkadvarsel[], antall: number) =>
+    antall === 1 ? [...new Set(a.map((x) => x.tekst))] : samledeAdvarsler(a, antall, 'løyper')
+  const [ferdig, setFerdig] = useState<{ navn: string[]; advarsler: string[] } | null>(
     null,
   )
 
@@ -1874,6 +1897,52 @@ export function Utskriftsmodus({
     }
   }
 
+  /**
+   * Kartene til løperne i løperlista, i den rekkefølgen de står der: gaflingen
+   * hver har, med de kartene variantene er krysset av med (delene, dragene for
+   * seg, en utgave).
+   */
+  const løperkart = (g: Gaflingsgruppedata): { løper: Listeløper; nøkler: string[] }[] => {
+    const slag = new Set([...g.kart.values()].flat().filter((k) => valgte.has(k.n)).map((k) => k.id))
+    return (løperlister?.[g.løype.id] ?? []).flatMap((løper) => {
+      const kart = løper.gafling ? g.kart.get(løper.gafling) : undefined
+      if (!kart?.length) return []
+      const med = kart.filter((k) => slag.has(k.id))
+      return [{ løper, nøkler: (med.length > 0 ? med : kart.slice(0, 1)).map((k) => k.n) }]
+    })
+  }
+
+  /** Én PDF med kartene til løperne, i rekkefølgen i lista. */
+  const lagLøperPdf = async (g: Gaflingsgruppedata) => {
+    if (!motor) return
+    const kart = løperkart(g)
+    const sider = kart.flatMap(({ løper, nøkler: n }) =>
+      n.flatMap((k) => {
+        const o = oppsettFor(k)
+        return o ? [{ n: k, løper, side: sidevalg(k, o, løper) }] : []
+      }),
+    )
+    if (sider.length === 0) return
+    setJobber(true)
+    setFeil(null)
+    setFerdig(null)
+    try {
+      const r = await motor.lagPdf(sider.map((s) => s.side), `${g.løype.name} løpere`, ...(fellesArk ? [fellesArk] : []))
+      const filnavn = `${tittel} ${g.løype.name} løpere (${kart.length}).pdf`
+        .replace(/[\\/:*?"<>|]+/g, '-')
+        .replace(/\s+/g, ' ')
+        .trim()
+      lastNedFil(new Blob([r.pdf as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), filnavn)
+      const advarsler = r.advarsler.flatMap((a, i) => a.map((tekst) => ({ om: navnPå(sider[i]!.n), tekst })))
+      // De som løper det samme, har det samme kartet.
+      setFerdig({ navn: [filnavn], advarsler: samlet(advarsler, new Set(sider.map((x) => x.n)).size) })
+    } catch (err) {
+      setFeil(err instanceof Error ? err.message : 'Klarte ikke å lage PDF-en til løperne.')
+    } finally {
+      setJobber(false)
+    }
+  }
+
   const lag = async () => {
     if (!motor) return
     const sider = skalMed.map((n) => ({ n, o: oppsettFor(n) }))
@@ -1892,7 +1961,7 @@ export function Utskriftsmodus({
     setFerdig(null)
     try {
       const navn: string[] = []
-      const advarsler: { løype: string; tekst: string }[] = []
+      const advarsler: Arkadvarsel[] = []
       const last = (pdf: Uint8Array, filnavn: string) => {
         lastNedFil(new Blob([pdf as Uint8Array<ArrayBuffer>], { type: 'application/pdf' }), filnavn)
         navn.push(filnavn)
@@ -1904,15 +1973,15 @@ export function Utskriftsmodus({
           ...(fellesArk ? [fellesArk] : []),
         )
         last(r.pdf, sider.length === 1 ? filnavnFor(sider[0]!.n) : samletFilnavn(tittel, sider.length))
-        r.advarsler.forEach((a, i) => a.forEach((tekst) => advarsler.push({ løype: navnPå(sider[i]!.n), tekst })))
+        r.advarsler.forEach((a, i) => a.forEach((tekst) => advarsler.push({ om: navnPå(sider[i]!.n), tekst })))
       } else {
         for (const s of sider) {
           const r = await motor.lagPdf([sidevalg(s.n, s.o!)], event.title || tittel)
           last(r.pdf, filnavnFor(s.n))
-          r.advarsler[0]?.forEach((tekst) => advarsler.push({ løype: navnPå(s.n), tekst }))
+          r.advarsler[0]?.forEach((tekst) => advarsler.push({ om: navnPå(s.n), tekst }))
         }
       }
-      setFerdig({ navn, advarsler })
+      setFerdig({ navn, advarsler: samlet(advarsler, sider.length) })
     } catch (err) {
       setFeil(err instanceof Error ? err.message : 'Klarte ikke å lage PDF-en.')
     } finally {
@@ -1941,20 +2010,21 @@ export function Utskriftsmodus({
         const navn = fellesArk
           ? `${utenEndelse(samletFilnavn(tittel, nøkler.length))}${flere ? ` ark ${i + 1}` : ''}`
           : utenEndelse(filnavnFor(nøkler[i]!))
-        filer.push(...georeferertBilde(navn, format, b.data, proj, b.kart))
+        filer.push(...georeferertBilde(navn, format, b.data, proj, b.kart, b))
       }
       const zipnavn = `${utenEndelse(nøkler.length === 1 && !fellesArk ? filnavnFor(nøkler[0]!) : samletFilnavn(tittel, nøkler.length))} ${format.toUpperCase()}.zip`
       const navn = await lastNedFiler(filer, bildeZip, zipnavn)
-      const advarsler: { løype: string; tekst: string }[] = []
-      r.advarsler.forEach((a, i) => a.forEach((tekst) => advarsler.push({ løype: navnPå(nøkler[i]!), tekst })))
+      const omArkene: Arkadvarsel[] = []
+      r.advarsler.forEach((a, i) => a.forEach((tekst) => omArkene.push({ om: navnPå(nøkler[i]!), tekst })))
+      const advarsler = samlet(omArkene, nøkler.length)
       const lavere = r.bilder.find((b) => b.dpi < bildeDpi)
       if (lavere) {
-        advarsler.push({ løype: 'Bildet', tekst: `Oppløsningen er satt ned til ${lavere.dpi} dpi, for arket er stort.` })
+        advarsler.push(`Oppløsningen er satt ned til ${lavere.dpi} dpi, for arket er stort.`)
       }
       if (!proj) {
-        advarsler.push({ løype: 'Bildet', tekst: 'Kartet er ikke georeferert i UTM, så bildet har ingen world-fil.' })
+        advarsler.push('Kartet er ikke georeferert i UTM, så bildet har ingen world-fil.')
       } else if (r.bilder.some((b) => !b.kart)) {
-        advarsler.push({ løype: 'Bildet', tekst: 'Felles ark viser flere biter av kartet, og får ingen world-fil.' })
+        advarsler.push('Felles ark viser flere biter av kartet, og får ingen world-fil.')
       }
       setFerdig({ navn, advarsler })
     } catch (err) {
@@ -2834,6 +2904,16 @@ export function Utskriftsmodus({
               })
         }
         låst={jobber}
+        løpere={
+          onLøperliste && (
+            <Gaflingsløpere
+              antall={løperlister?.[løype.id]?.length ?? 0}
+              medKart={løperkart(g).length}
+              navnetStår={harLøpertekst(objekterIVisningen(event.objekter ?? [], løype.id, null))}
+              onÅpne={() => onLøperliste(løype.id)}
+            />
+          )
+        }
         onVarianter={settVarianter}
         onVeksle={variantVeksle}
         onVelg={variantVelg}
@@ -4109,32 +4189,29 @@ export function Utskriftsmodus({
   ) : null
   const kanRettes = børRettes(misvisning)
   const retterNå = rettingFor(aktiv) !== 0
+  const varsleMisvisning = børVarsles(misvisning) && !retterNå
   /**
-   * Kompasset bommer med minst `MINSTE_RETTING_GRADER` på nordlinjene, og
+   * Kompasset bommer med mer enn `VARSEL_OVER_GRADER` på nordlinjene, og
    * rettingen er ikke slått på: det sies fra ved «Lag PDF» og under
-   * «Nordlinjer», så ingen skriver ut uten å ha tenkt på det.
+   * «Nordlinjer», så ingen skriver ut uten å ha tenkt på det. Ved knappen er
+   * det én linje, så valgene over beholder plassen; forklaringen står under
+   * «Nordlinjer».
    */
   const misvisningsvarsel =
     // Med valgene åpne på en telefon står det under «Nordlinjer» der.
-    kanRettes && !retterNå && !(panelUnder && valgÅpne) ? (
-      <p className="advarsel misvisningsvarsel" role="status">
-        Misvisning på {Math.abs(misvisning.retting).toFixed(1).replace('.', ',')}°
-        {/* På en telefon står forklaringen ved valget, ikke over arket. */}
-        {panelUnder ? (
-          <> — se «Nordlinjer» under «Valg» før du skriver ut.</>
+    varsleMisvisning && !(panelUnder && valgÅpne) ? (
+      <p
+        className="advarsel misvisningsvarsel"
+        role="status"
+        title={`Et vanlig kompass peker ${graderTekst(misvisning.retting)} for nordlinjene i kartet. «Rett opp misvisningen» står under «Nordlinjer».`}
+      >
+        <span>Misvisning {graderTekst(misvisning.retting)}</span>
+        {iVenstre && arbeidsvisning !== 'trykk' ? (
+          <button type="button" className="lenkeknapp" onClick={() => visIVenstre('trykk')}>
+            Vis nordlinjene
+          </button>
         ) : (
-          <>
-            : et vanlig kompass peker {graderTekst(misvisning.retting)} for nordlinjene i kartet. Undersøk om du bør
-            rette opp misvisningen før kartet skrives ut — «Rett opp misvisningen» under «Nordlinjer».
-          </>
-        )}
-        {iVenstre && arbeidsvisning !== 'trykk' && (
-          <>
-            {' '}
-            <button type="button" className="lenkeknapp" onClick={() => visIVenstre('trykk')}>
-              Vis nordlinjene
-            </button>
-          </>
+          <span>{panelUnder ? 'Se «Nordlinjer» under «Valg»' : 'Se «Nordlinjer»'}</span>
         )}
       </p>
     ) : null
@@ -4143,6 +4220,8 @@ export function Utskriftsmodus({
    * ned valgene går. Der panelet ikke ruller selv (i sidespalta i Utskrift),
    * tegnes linja i `knappMål`, som står fast nederst i den.
    */
+  const aktivGruppe = aktivRef.løypeId ? grupper.get(aktivRef.løypeId) : undefined
+  const antallLøperkart = aktivGruppe ? løperkart(aktivGruppe).length : 0
   const pdflinje = (
     <div className="utskrift-pdflinje knapperad fyll">
       {misvisningsvarsel}
@@ -4157,7 +4236,27 @@ export function Utskriftsmodus({
             ? `Lag ${FORMATNAVN[filformat]} av ${skalMed.length} ${skalMed.every(erDrag) ? 'drag' : harValgtDeler ? 'sider' : 'løyper'}`
             : `Lag ${FORMATNAVN[filformat]} av ${skalMed[0] !== undefined ? navnPå(skalMed[0]) : 'løypa'}`}
       </button>
-      {aktivStafettFordeling && aktivStafettFordeling.length > 0 && aktivLøypeObj?.stafett && (
+      {aktivGruppe && antallLøperkart > 0 && (
+        <button
+          disabled={jobber}
+          onClick={() => void lagLøperPdf(aktivGruppe)}
+          title={`Ett kart til hver løper i løperlista til ${aktivGruppe.løype.name}, i den rekkefølgen de står der`}
+        >
+          Lag PDF til løperne ({antallLøperkart})
+        </button>
+      )}
+      {/* Der «Lag PDF til løperne» kommer når noen er lagt inn. */}
+      {aktivGruppe && antallLøperkart === 0 && onLøperliste && (
+        <button
+          disabled={jobber}
+          onClick={() => onLøperliste(aktivGruppe.løype.id)}
+          title="Skriv eller lim inn løperne og gi dem hver sin variant, så lages ett kart til hver"
+        >
+          Legg inn løpere …
+        </button>
+      )}
+      {/* Med en løperliste er det den som sier hvem som løper hva. */}
+      {antallLøperkart === 0 && aktivStafettFordeling && aktivStafettFordeling.length > 0 && aktivLøypeObj?.stafett && (
         <button disabled={jobber} onClick={() => void lagStafettPdf()}>
           Lag stafett-PDF ({aktivStafettFordeling.length} lag × {aktivLøypeObj.stafett.etapper} etapper)
         </button>
@@ -4208,7 +4307,7 @@ export function Utskriftsmodus({
                         } for nordlinjene i kartet.`
                       : ` Avviket er under ${MINSTE_RETTING_GRADER}°, så kartet trenger ingen retting.`}
                   </p>
-                  {kanRettes && !retterNå && (
+                  {varsleMisvisning && (
                     <p className="advarsel" role="status">
                       Det er så mye at du virkelig bør vurdere å rette det opp før kartet skrives ut.
                     </p>
@@ -4453,11 +4552,8 @@ export function Utskriftsmodus({
               <>
                 <p>Se over disse før kartet trykkes:</p>
                 <ul>
-                  {ferdig.advarsler.map((a, i) => (
-                    <li key={i}>
-                      {skalMed.length > 1 ? `${a.løype}: ` : ''}
-                      {a.tekst}
-                    </li>
+                  {ferdig.advarsler.map((a) => (
+                    <li key={a}>{a}</li>
                   ))}
                 </ul>
               </>

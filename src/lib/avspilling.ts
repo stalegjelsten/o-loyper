@@ -5,6 +5,7 @@
  * på den og tegner seg selv, så resten av appen ikke tegnes på nytt mange
  * ganger i sekundet mens et spor spilles av.
  */
+import { gaflingId } from './klokkelop'
 import { SPOR_HULL_MS } from './loggspor'
 import { type Passeringer, sistFør, sporVed, type Tidspunkt } from './lopsspor'
 
@@ -32,10 +33,20 @@ export interface Avspillingsspor {
   poster?: readonly string[]
 }
 
+/** Løypa sporet ble løpt i. Er den gaflet, er hver gafling en løype for seg: strekkene er ulike. */
+export const løypaTil = (p: Pick<Passeringer, 'løype' | 'gafling'>): string =>
+  p.gafling ? gaflingId(p.løype, p.gafling) : p.løype
+
 /** Et strekk i en løype: fra post `i` (0 er starten) til post `i + 1`. */
 export interface Strekkvalg {
   løype: string
   i: number
+}
+
+/** Et drag i en intervalløype: løypa i løypefila (også når den er gaflet), og draget fra 0. */
+export interface Dragvalg {
+  løype: string
+  nr: number
 }
 
 export interface Avspillingsvalg {
@@ -48,6 +59,11 @@ export interface Avspillingsvalg {
    * samtidig ved posten. `null` eller borte: hele løpet.
    */
   strekk?: Strekkvalg | null
+  /**
+   * Bare dette draget: sporene kuttes til det, uten pausene, og alle starter
+   * samtidig. Gjelder ikke sammen med et strekk eller et punkt.
+   */
+  drag?: Dragvalg | null
   /**
    * Hva fargen på linja sier. Uten: løperen i hele løpet, og tiden på
    * strekket (`plass`) strekk for strekk.
@@ -77,15 +93,16 @@ export interface Avspillingsvalg {
 
 /**
  * Hva fargen på sporene sier. `vegvalg` og `plass` (tiden på strekket,
- * grønt for den raskeste og mot rødt) gjelder bare med et strekk valgt;
- * uten er det løperen.
+ * grønt for den raskeste og mot rødt) gjelder bare med et strekk valgt, og
+ * `plass` også på et drag; uten er det løperen.
  */
 export type Sporfarge = 'løper' | 'fart' | 'vegvalg' | 'plass'
 
-/** Fargen som gjelder: det som er valgt, ellers tiden på strekket eller løperen. */
-export function gjeldendeFarge(valg: Pick<Avspillingsvalg, 'farge' | 'strekk'>): Sporfarge {
+/** Fargen som gjelder: det som er valgt, ellers tiden på strekket eller løperen (også på et drag). */
+export function gjeldendeFarge(valg: Pick<Avspillingsvalg, 'farge' | 'strekk' | 'drag'>): Sporfarge {
   const f = valg.farge
   if (valg.strekk) return f ?? 'plass'
+  if (valg.drag && f === 'plass') return f
   return f === 'fart' ? 'fart' : 'løper'
 }
 
@@ -363,8 +380,8 @@ export function løypestrekk(spor: readonly Avspillingsspor[]): { løype: string
   const løyper = new Set<string>()
   for (const s of spor) {
     const p = s.passeringer
-    if (!p || løyper.has(p.løype)) continue
-    løyper.add(p.løype)
+    if (!p || løyper.has(løypaTil(p))) continue
+    løyper.add(løypaTil(p))
     const nøkkel = s.poster ? s.poster.join('|') : null
     const lik = nøkkel ? ut.find((l) => l.nøkkel === nøkkel) : undefined
     if (lik) {
@@ -373,7 +390,7 @@ export function løypestrekk(spor: readonly Avspillingsspor[]): { løype: string
     }
     const navn = ['Start', ...p.koder]
     ut.push({
-      løype: p.løype,
+      løype: løypaTil(p),
       navn: p.løypenavn,
       nøkkel,
       poster: s.poster,
@@ -386,7 +403,7 @@ export function løypestrekk(spor: readonly Avspillingsspor[]): { løype: string
       if (!l.poster) continue
       for (const st of l.strekk) {
         const k = `${l.poster[st.i]}>${l.poster[st.i + 1]}`
-        const n = spor.filter((s, j) => s.passeringer?.løype === l.løype || par[j]?.has(k)).length
+        const n = spor.filter((s, j) => (s.passeringer && løypaTil(s.passeringer) === l.løype) || par[j]?.has(k)).length
         st.navn = `${st.navn} (${n})`
       }
     }
@@ -427,12 +444,14 @@ function strekktid(s: Avspillingsspor, strekk: Strekkvalg, par: [string, string]
   const p = s.passeringer
   if (!p) return null
   let i = strekk.i
-  if (p.løype !== strekk.løype) {
+  if (løypaTil(p) !== strekk.løype) {
     if (!par || !s.poster) return null
     i = s.poster.findIndex((id, j) => id === par[0] && s.poster![j + 1] === par[1])
     if (i < 0) return null
   }
-  const fra = p.tider[i]
+  // Fra en post der et nytt drag begynner, løper hen når pausen er over.
+  const etterPause = p.drag?.find(([plass]) => plass === i)
+  const fra = etterPause ? etterPause[1] : p.tider[i]
   const til = p.tider[i + 1]
   if (fra === null || til === null || til === undefined || fra === undefined || til <= fra) return null
   // Tok løperen andre poster imellom (fri rekkefølge), er det ikke strekket.
@@ -442,7 +461,7 @@ function strekktid(s: Avspillingsspor, strekk: Strekkvalg, par: [string, string]
 
 /** Postene i strekket, fra et spor i løypa som kjenner dem (`poster`). */
 function strekkpar(spor: readonly Avspillingsspor[], strekk: Strekkvalg): [string, string] | null {
-  const kjent = spor.find((s) => s.passeringer?.løype === strekk.løype && s.poster)
+  const kjent = spor.find((s) => s.passeringer && løypaTil(s.passeringer) === strekk.løype && s.poster)
   const fra = kjent?.poster?.[strekk.i]
   const til = kjent?.poster?.[strekk.i + 1]
   return fra && til ? [fra, til] : null
@@ -466,13 +485,61 @@ export function iStrekk(spor: readonly Avspillingsspor[], strekk: Strekkvalg): A
   const par = strekkpar(spor, strekk)
   return spor.flatMap((s) => {
     const tider = strekktid(s, strekk, par)
-    if (!tider || s.punkter.length === 0) return []
-    const først = s.punkter[0].t
-    const sist = s.punkter[s.punkter.length - 1].t
-    const fra = tider[0] < først && først - tider[0] <= SPORSLINGRING_MS ? først : tider[0]
-    const til = tider[1] > sist && tider[1] - sist <= SPORSLINGRING_MS ? sist : tider[1]
-    const punkter = utsnitt(s.punkter, fra, til)
-    return punkter.length > 1 ? [{ ...s, punkter }] : []
+    return tider ? kuttet(s, tider) : []
+  })
+}
+
+/** Sporet mellom to tider, eller ingenting når det ikke har punkter der. */
+function kuttet(s: Avspillingsspor, tider: [number, number]): Avspillingsspor[] {
+  if (s.punkter.length === 0) return []
+  const først = s.punkter[0].t
+  const sist = s.punkter[s.punkter.length - 1].t
+  const fra = tider[0] < først && først - tider[0] <= SPORSLINGRING_MS ? først : tider[0]
+  const til = tider[1] > sist && tider[1] - sist <= SPORSLINGRING_MS ? sist : tider[1]
+  const punkter = utsnitt(s.punkter, fra, til)
+  return punkter.length > 1 ? [{ ...s, punkter }] : []
+}
+
+// --- Drag for drag -------------------------------------------------------------
+
+/** En intervalløype sporene er løpt i, med dragene. */
+export interface Dragløype {
+  /** Løypa i løypefila: gaflingene av den er samme løype, for drag `n` er like langt i alle. */
+  løype: string
+  navn: string
+  /** Postene hvert drag går mellom, som «31 → 50». */
+  drag: string[]
+}
+
+/** Intervalløypene blant sporene, i den rekkefølgen de står. */
+export function løypedrag(spor: readonly Avspillingsspor[]): Dragløype[] {
+  const ut = new Map<string, Dragløype>()
+  for (const { passeringer: p } of spor) {
+    if (!p?.drag?.length || ut.has(p.løype)) continue
+    const navn = ['Start', ...p.koder]
+    const deler = [0, ...p.drag.map(([plass]) => plass), navn.length - 1]
+    const kode = p.gafling ? ` ${p.gafling}` : ''
+    ut.set(p.løype, {
+      løype: p.løype,
+      navn: kode && p.løypenavn.endsWith(kode) ? p.løypenavn.slice(0, -kode.length) : p.løypenavn,
+      drag: deler.slice(1).map((til, i) => `${navn[deler[i]]} → ${navn[til]}`),
+    })
+  }
+  return [...ut.values()]
+}
+
+/**
+ * Sporene som har løpt draget, kuttet til det: fra løperen gikk ut på det,
+ * til hen var ved posten det slutter ved, så pausene er borte. Løpere der en
+ * av tidene ikke er kjent, er ikke med.
+ */
+export function iDrag(spor: readonly Avspillingsspor[], drag: Dragvalg): Avspillingsspor[] {
+  return spor.flatMap((s) => {
+    const p = s.passeringer
+    if (!p?.drag?.length || p.løype !== drag.løype || drag.nr > p.drag.length) return []
+    const fra = drag.nr === 0 ? p.tider[0] : p.drag[drag.nr - 1][1]
+    const til = drag.nr === p.drag.length ? p.tider[p.tider.length - 1] : p.tider[p.drag[drag.nr][0]]
+    return fra != null && til != null && til > fra ? kuttet(s, [fra, til]) : []
   })
 }
 
@@ -480,7 +547,7 @@ export function iStrekk(spor: readonly Avspillingsspor[], strekk: Strekkvalg): A
 const STARTPUNKT_RADIUS_M = 40
 
 /** Kartets millimeter per meter, av meterne løpt der sporene har dem. */
-export function mmPerMeter(spor: readonly Avspillingsspor[]): number | null {
+export function mmPerMeter(spor: readonly { punkter: readonly Tidspunkt[] }[]): number | null {
   let mm = 0
   let meter = 0
   for (const s of spor) {

@@ -21,6 +21,7 @@ import { tegnRaster } from './rasterTegner'
 import { medFargejustering, tegnOcad } from './ocadTegner'
 import { tegnOmap } from './omapTegner'
 import type { Fargejustering } from '../fargejustering'
+import { skrivSvg } from './svgSkriver'
 import { skrivPdf, skrivPdfArk, skrivPdfSider, type Pdfark, type Sideoppsett } from './pdfSkriver'
 import { arkfordeling, feltplass, feltstørrelse, omLøypa, perArk, type Arkfordeling, type Samleark } from './utskriftsvalg'
 import { Tegneliste, klippTil, type Farge } from './tegneliste'
@@ -34,7 +35,7 @@ import { filterIOmrådet, filterområderI, medFilterområder } from '../filterom
 import type { Symboljustering } from './symboljustering'
 import type { Teknikkmaske } from './teknikkmaske'
 import { dreidBoks, dreidListe, speiletBoks } from './dreining'
-import { kartfaste, objekterIVisningen } from '../layoutverktoy'
+import { kartfaste, objekterIVisningen, type Kartløper } from '../layoutverktoy'
 import { strekandel, type Strektynning } from './strektynning'
 import { mørkekartFor } from './morkekart'
 import { FARGE_RELIEFF, relieffJpeg, relieffpiksler, type Relieffkilde } from './relieff'
@@ -115,6 +116,16 @@ export interface LøypePdfValg {
   kartinfo?: Kartinfo | null
   /** Løpsdatoen (`ÅÅÅÅ-MM-DD`), til plassholderen `$(EventDate)`. */
   løpsdato?: string | null
+  /** Løperen kartet er til, til plassholderne `$(Runner)`, `$(BibNumber)` … */
+  løper?: Kartløper
+  /** Én variant: postene i de andre greinene tegnes også, tonet ned, se `Løypevalg.andreGreiner`. */
+  andreGreiner?: number
+  /**
+   * Arket er kartfeltet i denne målestokken, uansett hva løypa skrives ut i:
+   * løypetrykket til Livelox skal stå i samme målestokk som kartet der.
+   * Symbolene er fortsatt så store i terrenget som i utskriften.
+   */
+  feltmålestokk?: number
   /** Bare løypa og layouten, uten kartet under — til forhåndsvisningen i lag. */
   utenKart?: boolean
   /**
@@ -371,7 +382,9 @@ export async function løypetegning(
     bilder: ferdigeBilder ?? (await lesBilder(event)),
     kartinfo: valg.kartinfo,
     løpsdato: valg.løpsdato,
+    ...(valg.løper ? { løper: valg.løper } : {}),
     ...(valg.strekk ? { strekk: valg.strekk } : {}),
+    ...(valg.andreGreiner ? { andreGreiner: valg.andreGreiner } : {}),
     ...(valg.rute ? { rute: { ...valg.rute, boks: utsnitt } } : {}),
   }
   const påKartet = {
@@ -431,15 +444,27 @@ export async function løypetegning(
       : baseNavn && visning?.dragvalg
         ? `${baseNavn} – ${dragnavn(visning.dragvalg.map((d) => d.del))}`
         : baseNavn
-  const side: Sideoppsett = {
-    bredde: papir.bredde,
-    høyde: papir.høyde,
-    utsnitt,
-    x: (papir.bredde - bredde) / 2,
-    y: (papir.høyde - høyde) / 2,
-    forstørrelse,
-    tittel: løypeTittel ? `${event.title} – ${løypeTittel}` : event.title,
-  }
+  const tittel = løypeTittel ? `${event.title} – ${løypeTittel}` : event.title
+  const felt = valg.feltmålestokk ? paatrykk.kartmålestokk / valg.feltmålestokk : null
+  const side: Sideoppsett = felt
+    ? {
+        bredde: (utsnitt.maxX - utsnitt.minX) * felt,
+        høyde: (utsnitt.maxY - utsnitt.minY) * felt,
+        utsnitt,
+        x: 0,
+        y: 0,
+        forstørrelse: felt,
+        tittel,
+      }
+    : {
+        bredde: papir.bredde,
+        høyde: papir.høyde,
+        utsnitt,
+        x: (papir.bredde - bredde) / 2,
+        y: (papir.høyde - høyde) / 2,
+        forstørrelse,
+        tittel,
+      }
   return { liste: tegning.liste, farger: tegning.farger, side, advarsler, papir, utsnitt }
 }
 
@@ -576,6 +601,18 @@ export async function løyperPdf(
     ? await skrivPdfArk(await påFellesArk(tegnet, samleark, sider), tittel)
     : await skrivPdfSider(tegnet, tittel)
   return { pdf, advarsler: tegnet.map((t) => t.advarsler) }
+}
+
+/** Hver side som SVG, se svgSkriver.ts. Bildene på arket er ikke med. */
+export async function løyperSvg(
+  kilde: Kartkilde,
+  sider: Sidevalg[],
+): Promise<{ svg: string[]; advarsler: string[][] }> {
+  const tegnet = await tegnSidene(kilde, sider)
+  return {
+    svg: tegnet.map((t) => skrivSvg(t.liste, t.farger, t.side)),
+    advarsler: tegnet.map((t) => t.advarsler),
+  }
 }
 
 /**
@@ -716,6 +753,7 @@ export async function medArklayout(
       bilder,
       kartinfo: s.kartinfo,
       løpsdato: s.løpsdato,
+      ...(s.løper ? { løper: s.løper } : {}),
       bareLayout: true,
       objekter,
     })

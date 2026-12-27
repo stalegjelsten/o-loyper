@@ -2,7 +2,8 @@
 // gjetter seg til `.ts` slik byggverktøyet gjør. Se `server/tsconfig.json`.
 import { erPoengløype, poengForPost } from './etikett.ts'
 import { allePostIderILøype, alleVarianter, harGafling, stafettFordeling } from './gafling.ts'
-import { legNøkkel, legOppslag, strekklengdeMm } from './legs.ts'
+import { lagene, type Listeløper, type Løperlister } from './loperliste.ts'
+import { strekkmål } from './strekkmal.ts'
 import type { Control, ControlKind, EventData } from './types.ts'
 
 /**
@@ -50,6 +51,12 @@ export interface IofMeta {
    * En funksjon og ikke en `Georef`, så serveren slipper projeksjonskoden.
    */
   tilWgs84?: (x: number, y: number) => { lat: number; lon: number }
+  /**
+   * Løperlistene til de gaflede løypene, så tidtakersystemet vet hvilken
+   * gafling hver løper og hvert lag har. Bare i nedlastingen i appen: det er
+   * navn på folk, og fila serveren gir ut, er uten.
+   */
+  løperlister?: Løperlister
 }
 
 /**
@@ -103,15 +110,17 @@ export function byggIofXml(event: EventData, meta: IofMeta): string {
   const poster = event.controls.filter((c) => ider.has(c.id))
   const byId = new Map(event.controls.map((c) => [c.id, c]))
 
-  // Kartets øvre venstre hjørne er origo, og y vokser nedover — slik standarden
-  // definerer `MapPosition`. Serveren kjenner ikke kartbladet, så rammen er den
-  // minste som rommer postene.
+  // Postene står i kartets egne millimeter med y oppover, som i Purple Pen.
+  // Standarden sier at y går nedover, men Livelox leser y oppover: med y
+  // nedover ble løypetrykket lagt dreid og i feil skala, siden en speilvendt
+  // løype aldri passer. Hjørnene til kartet viser retningen. Serveren kjenner
+  // ikke kartbladet, så rammen er den minste som rommer postene.
   const venstre = Math.min(...poster.map((c) => c.x))
   const topp = Math.max(...poster.map((c) => c.y))
   const høyre = Math.max(...poster.map((c) => c.x))
   const bunn = Math.min(...poster.map((c) => c.y))
   const kartpunkt = (c: { x: number; y: number }) =>
-    `x="${tall(c.x - venstre)}" y="${tall(topp - c.y)}" unit="mm"`
+    `x="${tall(c.x)}" y="${tall(c.y)}" unit="mm"`
 
   const linjer: string[] = [
     '<?xml version="1.0" encoding="UTF-8"?>',
@@ -134,7 +143,7 @@ export function byggIofXml(event: EventData, meta: IofMeta): string {
     linjer.push(
       '    <Map>',
       `      <Scale>${tall(event.mapScale)}</Scale>`,
-      '      <MapPositionTopLeft x="0" y="0" unit="mm"/>',
+      `      <MapPositionTopLeft ${kartpunkt({ x: venstre, y: topp })}/>`,
       `      <MapPositionBottomRight ${kartpunkt({ x: høyre, y: bunn })}/>`,
       '    </Map>',
     )
@@ -166,7 +175,6 @@ export function byggIofXml(event: EventData, meta: IofMeta): string {
     lengdeM: number,
     climbM: number | undefined,
     controlIds: string[],
-    courseId: string,
     course: EventData['courses'][number],
   ) => {
     const erPoeng = erPoengløype(course)
@@ -177,7 +185,7 @@ export function byggIofXml(event: EventData, meta: IofMeta): string {
       linjer.push(`      <Climb>${tall(climbM)}</Climb>`)
     }
 
-    const oppslag = legOppslag(event.legs ?? [], courseId)
+    const mål = strekkmål(event, course)
     let forrige: Control | undefined
     // Lengden siden forrige post som kom med i fila. Løper videre over det som
     // utelates, så et kartbytte midt i et strekk ikke gjør strekket kortere.
@@ -187,7 +195,7 @@ export function byggIofXml(event: EventData, meta: IofMeta): string {
       const c = byId.get(id)
       if (!c) continue
       if (forrige) {
-        mm += strekklengdeMm(forrige, c, oppslag.get(legNøkkel(forrige.id, c.id)))
+        mm += mål(forrige, c)
       }
       forrige = c
       if (!ider.has(c.id)) continue
@@ -215,10 +223,10 @@ export function byggIofXml(event: EventData, meta: IofMeta): string {
   for (const course of løyper) {
     if (harGafling(course)) {
       for (const v of alleVarianter(event, course)) {
-        skrivLøype(`${course.name} ${v.kode}`, course.name, v.lengdeM, course.climbM, v.controlIds, course.id, course)
+        skrivLøype(`${course.name} ${v.kode}`, course.name, v.lengdeM, course.climbM, v.controlIds, course)
       }
     } else {
-      skrivLøype(course.name, null, course.lengthM, course.climbM, course.controlIds, course.id, course)
+      skrivLøype(course.name, null, course.lengthM, course.climbM, course.controlIds, course)
     }
   }
 
@@ -247,30 +255,75 @@ export function byggIofXml(event: EventData, meta: IofMeta): string {
     }
   }
 
-  // Stafettlag med etappefordeling når løypa har gafling og stafettoppsett.
+  // Hvem som løper hvilken gafling: løperlista når løypa har en, ellers
+  // stafettoppsettet (uten navn). Skjemaet vil ha løperne før lagene.
+  const lagfordeling: string[] = []
+  const gaflingen = (course: EventData['courses'][number], kode: string, inn: string) => [
+    `${inn}<CourseName>${xml(`${course.name} ${kode}`)}</CourseName>`,
+    `${inn}<CourseFamily>${xml(course.name)}</CourseFamily>`,
+  ]
   for (const course of løyper) {
-    if (!harGafling(course) || !course.stafett || course.stafett.lag <= 0) continue
-    const fordeling = stafettFordeling(alleVarianter(event, course), course.stafett)
-    for (const lag of fordeling) {
-      linjer.push(
-        '    <TeamCourseAssignment>',
-        `      <BibNumber>${lag.lagNr}</BibNumber>`,
-      )
+    if (!harGafling(course)) continue
+    const varianter = alleVarianter(event, course)
+    const koder = new Set(varianter.map((v) => v.kode))
+    const fordelt = (meta.løperlister?.[course.id] ?? []).filter((l) => l.gafling && koder.has(l.gafling))
+    if (fordelt.length > 0) {
+      for (const lag of lagene(fordelt)) {
+        // Uten etapper er laget en klubb, og løperne står hver for seg.
+        const iStafett = lag.filter((l) => l.etappe)
+        for (const l of lag) if (!l.etappe) linjer.push(...løperlinjer(l, gaflingen(course, l.gafling!, '      ')))
+        if (iStafett.length === 0) continue
+        const første = iStafett[0]!
+        // Nummeret står på laget når alle har det samme, ellers på hver løper.
+        const felles = iStafett.every((l) => l.startnr === første.startnr)
+        lagfordeling.push(
+          '    <TeamCourseAssignment>',
+          ...(felles && første.startnr ? [`      <BibNumber>${xml(første.startnr)}</BibNumber>`] : []),
+          ...(første.lag ? [`      <TeamName>${xml(første.lag)}</TeamName>`] : []),
+        )
+        for (const l of [...iStafett].sort((a, b) => a.etappe! - b.etappe!)) {
+          lagfordeling.push(
+            '      <TeamMemberCourseAssignment>',
+            ...(!felles && l.startnr ? [`        <BibNumber>${xml(l.startnr)}</BibNumber>`] : []),
+            `        <Leg>${l.etappe}</Leg>`,
+            ...(l.navn ? [`        <TeamMemberName>${xml(l.navn)}</TeamMemberName>`] : []),
+            ...gaflingen(course, l.gafling!, '        '),
+            '      </TeamMemberCourseAssignment>',
+          )
+        }
+        lagfordeling.push('    </TeamCourseAssignment>')
+      }
+      continue
+    }
+    if (!course.stafett || course.stafett.lag <= 0) continue
+    for (const lag of stafettFordeling(varianter, course.stafett)) {
+      lagfordeling.push('    <TeamCourseAssignment>', `      <BibNumber>${lag.lagNr}</BibNumber>`)
       for (const e of lag.etapper) {
-        linjer.push(
+        lagfordeling.push(
           '      <TeamMemberCourseAssignment>',
           `        <Leg>${e.etappe}</Leg>`,
-          `        <CourseName>${xml(`${course.name} ${e.variantKode}`)}</CourseName>`,
-          `        <CourseFamily>${xml(course.name)}</CourseFamily>`,
+          ...gaflingen(course, e.variantKode, '        '),
           '      </TeamMemberCourseAssignment>',
         )
       }
-      linjer.push('    </TeamCourseAssignment>')
+      lagfordeling.push('    </TeamCourseAssignment>')
     }
   }
+  linjer.push(...lagfordeling)
 
   linjer.push('  </RaceCourseData>', '</CourseData>', '')
   return linjer.join('\n')
+}
+
+/** En løper alene med gaflingen sin. */
+function løperlinjer(l: Listeløper, gafling: string[]): string[] {
+  return [
+    '    <PersonCourseAssignment>',
+    ...(l.startnr ? [`      <BibNumber>${xml(l.startnr)}</BibNumber>`] : []),
+    ...(l.navn ? [`      <PersonName>${xml(l.navn)}</PersonName>`] : []),
+    ...gafling,
+    '    </PersonCourseAssignment>',
+  ]
 }
 
 /** Løypene som en blob, klar til nedlasting fra appen. */
@@ -293,9 +346,14 @@ function tall(verdi: number): string {
   return String(Math.round(verdi * 100) / 100)
 }
 
-/** Tegn som ikke kan stå fritt i XML-innhold eller i en attributt. */
-function xml(tekst: string): string {
+/**
+ * Tegn som ikke kan stå fritt i XML-innhold eller i en attributt. Styretegn
+ * kan ikke stå i XML i det hele tatt, og tas bort.
+ */
+export function xml(tekst: string): string {
   return tekst
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')

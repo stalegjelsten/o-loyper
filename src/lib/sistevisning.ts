@@ -9,6 +9,10 @@
  *
  * Alt dette lagres hver gang det endres, ikke når appen lukkes. En app som
  * kastes ut av minnet får ikke noe varsel om det.
+ *
+ * Den som selv går ut til lista, kommer også tilbake dit hen var, når det
+ * samme arrangementet åpnes derfra. Da ligger visningen på arrangementet
+ * (`hentVisning` og `lagreVisning` i lib/db.ts), så hvert løp husker sitt.
  */
 
 /** Hvor kartet står: midtpunktet i kartets millimeter, og zoomnivået. */
@@ -18,6 +22,10 @@ export interface Kartutsnitt {
   zoom: number
 }
 
+/** Områdene i appen, slik de lagres. Uten feltet er det Poster (`felt`). */
+const OMRÅDER = ['kart', 'løyper', 'layout', 'felt', 'spor', 'eksport'] as const
+export type Visningsområde = (typeof OMRÅDER)[number]
+
 export interface SisteVisning {
   /** Arrangementet som var åpent. */
   eventId: string
@@ -25,8 +33,10 @@ export interface SisteVisning {
   listefane: 'poster' | 'kommentarer'
   /** Løypa som var valgt, eller «alle». */
   courseId: string
-  /** Om brukeren sto i Spor-området (avspilling) i hovedappen. */
-  område?: 'felt' | 'spor'
+  /** Området brukeren sto i. Uten feltet: Poster. Hvor det åpnes, avgjør `områdeVedÅpning`. */
+  område?: Visningsområde
+  /** Løypa som var åpen i løypeleggeren (Løyper og Utskrift). */
+  redigererløype?: string
   /**
    * Utsnittet, og kartversjonen det gjaldt. En annen kartfil kan ha et annet
    * nullpunkt, og da peker de samme millimeterne et annet sted.
@@ -36,6 +46,9 @@ export interface SisteVisning {
 
 const endelig = (v: unknown): v is number =>
   typeof v === 'number' && Number.isFinite(v)
+
+const erOmråde = (v: unknown): v is Visningsområde =>
+  (OMRÅDER as readonly unknown[]).includes(v)
 
 /** Leser det som er lagret, og gir `null` for alt som ikke ser riktig ut. */
 export function lesSisteVisning(lagret: unknown): SisteVisning | null {
@@ -63,9 +76,28 @@ export function lesSisteVisning(lagret: unknown): SisteVisning | null {
     view: v.view === 'liste' ? 'liste' : 'kart',
     listefane: v.listefane === 'kommentarer' ? 'kommentarer' : 'poster',
     courseId: typeof v.courseId === 'string' && v.courseId ? v.courseId : 'alle',
-    ...(v.område === 'spor' ? { område: 'spor' as const } : {}),
+    ...(erOmråde(v.område) && v.område !== 'felt' ? { område: v.område } : {}),
+    ...(typeof v.redigererløype === 'string' && v.redigererløype
+      ? { redigererløype: v.redigererløype }
+      : {}),
     utsnitt,
   }
+}
+
+/**
+ * Området arrangementet åpnes i igjen.
+ *
+ * En telefon åpner aldri rett i en redigerer (Kart, Løyper og Utskrift): den
+ * leser et kart til, og den som tar fram telefonen, skal som regel ut til
+ * postene. Der er det Poster.
+ */
+export function områdeVedÅpning(
+  sist: Pick<SisteVisning, 'område'> | null | undefined,
+  bredSkjerm: boolean,
+): Visningsområde {
+  const område = sist?.område ?? 'felt'
+  if (bredSkjerm) return område
+  return område === 'kart' || område === 'løyper' || område === 'layout' ? 'felt' : område
 }
 
 /**

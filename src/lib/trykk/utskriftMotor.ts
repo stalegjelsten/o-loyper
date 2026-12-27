@@ -45,6 +45,7 @@ export type Forespørsel =
   | { t: 'arkivkart'; id: number; georef: Georef; område: Boks | null; kvalitet: number }
   | { t: 'løypebilde'; id: number; side: Sidevalg | null; georef: Georef; maksPiksler: number }
   | { t: 'bilde'; id: number; format: 'png' | 'jpeg'; dpi: number; relieff?: Kartbilderelieff }
+  | { t: 'svg'; id: number; sider: Sidevalg[] }
   | { t: 'arkbilder'; id: number; sider: Sidevalg[]; samleark?: Samleark; format: 'png' | 'jpeg'; dpi: number }
   | { t: 'farger'; id: number }
   | { t: 'symboler'; id: number }
@@ -61,6 +62,7 @@ export type Svar =
       lag?: { kart: ImageBitmap; layout: ImageBitmap }
     }
   | { t: 'pdf'; id: number; ok: true; pdf: Uint8Array; advarsler: string[][] }
+  | { t: 'svg'; id: number; ok: true; svg: string[]; advarsler: string[][] }
   | { t: 'klokkebilder'; id: number; ok: true; bilder: [string, Uint8Array][] }
   | { t: 'klokkefliser'; id: number; ok: true; fliser: [string, Uint8Array][] }
   | { t: 'garminkart'; id: number; ok: true; kmz: Uint8Array; fliser: number; mpp: number }
@@ -77,6 +79,7 @@ export type Svar =
       t:
         | 'forhånd'
         | 'pdf'
+        | 'svg'
         | 'klokkebilder'
         | 'klokkefliser'
         | 'garminkart'
@@ -205,6 +208,8 @@ export interface Utskriftsmotor {
     tittel: string,
     samleark?: Samleark,
   ): Promise<{ pdf: Uint8Array; advarsler: string[][] }>
+  /** Én SVG per side, til løypetrykket uten kart, se svgSkriver.ts. */
+  lagSvg?(sider: Sidevalg[]): Promise<{ svg: string[]; advarsler: string[][] }>
   /** Grunnkartet rundt hver post, som PNG — til Garmin-klokka. */
   klokkebilder(flate: Klokkeflate, utsnitt: Klokkeutsnitt[]): Promise<Map<string, Uint8Array>>
   /**
@@ -265,16 +270,27 @@ export interface Utskriftsmotor {
   avslutt(): void
 }
 
+/** Det som venter på en arbeider som avsluttes med vilje, får denne feilen. */
+class Avsluttet extends Error {
+  constructor() {
+    super('Utskriften ble lukket.')
+  }
+}
+
+interface Arbeider {
+  spør(lag: (id: number) => Forespørsel): Promise<Svar>
+  avslutt(): void
+}
+
 /**
- * En motor som kjører i en worker. Kartet hentes og leses der, én gang. Med
- * `kropp` (arbeidsområdet) tegnes bare kartet innenfor, i utskriften og i
- * bildet av hele kartet.
+ * Én arbeider med kartet lest. Feiler kartet eller arbeideren, er den død: alt
+ * den blir spurt om etterpå, får den samme feilen.
  */
-export function workerMotor(
+function startArbeider(
   hentKart: () => Promise<ArrayBuffer>,
   raster?: Rasterplassering,
   kropp?: Kartkropp | null,
-): Utskriftsmotor {
+): Arbeider {
   const worker = new Worker(new URL('./utskrift.worker.ts', import.meta.url), { type: 'module' })
   let neste = 1
   const venter = new Map<number, { resolve: (s: Svar) => void; reject: (e: Error) => void }>()
@@ -310,15 +326,93 @@ export function workerMotor(
     },
   )
 
-  const send = async (lag: (id: number) => Forespørsel): Promise<Svar> => {
-    await kartet
-    if (kartFeil) throw kartFeil
-    const id = neste++
-    return new Promise((resolve, reject) => {
-      venter.set(id, { resolve, reject })
-      worker.postMessage(lag(id))
+  return {
+    async spør(lag) {
+      await kartet
+      if (kartFeil) throw kartFeil
+      const id = neste++
+      return new Promise((resolve, reject) => {
+        venter.set(id, { resolve, reject })
+        worker.postMessage(lag(id))
+      })
+    },
+    avslutt() {
+      stoppAlle(new Avsluttet())
+      worker.terminate()
+    },
+  }
+}
+
+/**
+ * Pausen før en ny arbeider startes. Mister iOS forbindelsen til databasen,
+ * får `db.ts` vite det like etter at lesingen feilet, og åpner den da på nytt.
+ */
+const PAUSE_FØR_NYTT_FORSØK_MS = 250
+
+/**
+ * En arbeider som byttes ut når den feiler, så det som ble spurt om, prøves én
+ * gang til før feilen kommer ut. Den nye starter med tomt minne og leser kartet
+ * på nytt, så det som skyldtes minnet på en telefon eller en lesing som glapp,
+ * kan gå da. Det andre som ventet på den gamle, spør den nye uten at det teller
+ * som et forsøk.
+ */
+function medNyttForsøk(start: () => Arbeider): Arbeider {
+  let arbeider = start()
+  let klar = Promise.resolve()
+  let bytter = false
+  let lukket = false
+
+  const bytt = () => {
+    bytter = true
+    arbeider.avslutt()
+    klar = new Promise<void>((ferdig) => setTimeout(ferdig, PAUSE_FØR_NYTT_FORSØK_MS)).then(() => {
+      if (!lukket) arbeider = start()
+      bytter = false
     })
   }
+
+  return {
+    async spør(lag) {
+      let harFeilet = false
+      for (;;) {
+        await klar
+        if (lukket) throw new Avsluttet()
+        const brukt = arbeider
+        try {
+          return await brukt.spør(lag)
+        } catch (feil) {
+          if (lukket) throw feil
+          if (!(feil instanceof Avsluttet)) {
+            if (harFeilet) throw feil
+            harFeilet = true
+            console.warn('[utskrift] prøver på nytt med en ny arbeider:', feil)
+          }
+          if (brukt === arbeider && !bytter) bytt()
+        }
+      }
+    },
+    avslutt() {
+      lukket = true
+      arbeider.avslutt()
+    },
+  }
+}
+
+/**
+ * En motor som kjører i en worker. Kartet hentes og leses der, én gang. Med
+ * `kropp` (arbeidsområdet) tegnes bare kartet innenfor, i utskriften og i
+ * bildet av hele kartet. Med `nyttForsøk` prøves det som feiler, én gang til i
+ * en ny arbeider; `hentKart` må da gi en ny buffer hver gang.
+ */
+export function workerMotor(
+  hentKart: () => Promise<ArrayBuffer>,
+  raster?: Rasterplassering,
+  kropp?: Kartkropp | null,
+  { nyttForsøk = false }: { nyttForsøk?: boolean } = {},
+): Utskriftsmotor {
+  const start = () => startArbeider(hentKart, raster, kropp)
+  const arbeider = nyttForsøk ? medNyttForsøk(start) : start()
+  const send = arbeider.spør
 
   return {
     async forhåndsvis(side, område, piksler, lag) {
@@ -340,6 +434,11 @@ export function workerMotor(
       const s = await send((id) => ({ t: 'pdf', id, sider, tittel, ...(samleark ? { samleark } : {}) }))
       if (s.t !== 'pdf' || !s.ok) throw new Error('Uventet svar.')
       return { pdf: s.pdf, advarsler: s.advarsler }
+    },
+    async lagSvg(sider) {
+      const s = await send((id) => ({ t: 'svg', id, sider }))
+      if (s.t !== 'svg' || !s.ok) throw new Error('Uventet svar.')
+      return { svg: s.svg, advarsler: s.advarsler }
     },
     async klokkebilder(flate, utsnitt) {
       const s = await send((id) => ({ t: 'klokkebilder', id, flate, utsnitt }))
@@ -401,9 +500,6 @@ export function workerMotor(
       if (s.t !== 'mørke' || !s.ok) throw new Error('Uventet svar.')
       return s.mørke
     },
-    avslutt() {
-      stoppAlle(new Error('Utskriften ble lukket.'))
-      worker.terminate()
-    },
+    avslutt: arbeider.avslutt,
   }
 }

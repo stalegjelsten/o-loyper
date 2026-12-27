@@ -8,7 +8,9 @@ import {
   type Postregister,
   type Registerfilter,
 } from './postregister'
-import { legNøkkel, legOppslag, projiser, punktLangs } from './legs'
+import { legNøkkel, projiser, punktLangs } from './legs'
+import { strekkmål } from './strekkmal'
+import { medBesteVei, medLovligeVeier, medVeivalgIder, avrundetStigning, utenLovligVei, veivalgtekst } from './veivalg'
 export { punktLangs }
 import { KIND_LABEL } from './control'
 import { klypestrekk, klyperI, MAKS_KLYPER, medNyeIder, parIRekken, ryddKlyper } from './klypeo'
@@ -52,6 +54,7 @@ import type {
   Kartsymbol,
   Leg,
   Løypeart,
+  Lengdemåling,
   Løypetype,
   Merking,
   Nummereringsstil,
@@ -134,6 +137,7 @@ function med(utkast: Løypeutkast, nytt: EventData): Løypeutkast {
     event.controls !== før.controls ||
     event.courses !== før.courses ||
     event.legs !== før.legs ||
+    event.veivalg !== før.veivalg ||
     event.mapScale !== før.mapScale
   const ny = { ...utkast, event: påvirkerLengde ? medLengder(event) : event }
   if (event.symboler === før.symboler || !event.symboler) return ny
@@ -158,16 +162,15 @@ function utenLøseKlyper(før: EventData, event: EventData): EventData {
   return endret ? { ...event, courses } : event
 }
 
-/** Løypene med lengden målt på nytt langs strekkene. */
+/** Løypene med lengden målt på nytt, slik hver av dem er satt til å måles. */
 export function medLengder(event: EventData): EventData {
   const perId = new Map(event.controls.map((c) => [c.id, c]))
-  const legs = event.legs ?? []
   let endret = false
   const courses = event.courses.map((løype) => {
     const lengthM =
       løype.art === 'poeng'
         ? 0
-        : courseLength(løype.controlIds, perId, event.mapScale, legOppslag(legs, løype.id))
+        : courseLength(løype.controlIds, perId, event.mapScale, strekkmål(event, løype))
     if (lengthM === løype.lengthM) return løype
     endret = true
     return { ...løype, lengthM }
@@ -333,6 +336,9 @@ export function slettPost(utkast: Løypeutkast, id: string): Løypeutkast {
     ...(event.legs
       ? { legs: event.legs.filter((s) => s.fromId !== id && s.toId !== id) }
       : {}),
+    ...(event.veivalg
+      ? { veivalg: event.veivalg.filter((s) => s.fromId !== id && s.toId !== id) }
+      : {}),
   })
 }
 
@@ -355,6 +361,9 @@ export function slettUbruktePoster(utkast: Løypeutkast): Løypeutkast {
     controls: event.controls.filter((c) => !fjernes.has(c.id)),
     ...(event.legs
       ? { legs: event.legs.filter((s) => !fjernes.has(s.fromId) && !fjernes.has(s.toId)) }
+      : {}),
+    ...(event.veivalg
+      ? { veivalg: event.veivalg.filter((s) => !fjernes.has(s.fromId) && !fjernes.has(s.toId)) }
       : {}),
   })
 }
@@ -523,6 +532,9 @@ export function byttUtPost(
     ...event,
     courses,
     ...(legs ? { legs } : {}),
+    ...(event.veivalg
+      ? { veivalg: medVeivalgIder(event.veivalg, (id) => (id === fraId ? tilId : id)) }
+      : {}),
   })
   if (slettGammel) neste = slettPost(neste, fraId)
   return neste
@@ -548,6 +560,8 @@ function eneste(event: EventData, kind: ControlKind): Control | undefined {
 export function nyLøype(
   utkast: Løypeutkast,
   navn: string,
+  /** Hvordan lengden på den nye løypa måles, se `lengdeForNyLøype`. */
+  lengdemåling?: Lengdemåling,
 ): { utkast: Løypeutkast; id: string } {
   const nr = utkast.sisteLøype + 1
   const start = eneste(utkast.event, 'start')
@@ -557,6 +571,7 @@ export function nyLøype(
     name: navn.trim() || `Løype ${nr}`,
     controlIds: [start?.id, mål?.id].filter((id): id is string => Boolean(id)),
     lengthM: 0,
+    ...(lengdemåling ? { lengdemåling } : {}),
   }
   return {
     utkast: {
@@ -854,8 +869,9 @@ export function nyLøypeFraPlan(
   utkast: Løypeutkast,
   navn: string,
   klasser: string[],
+  lengdemåling?: Lengdemåling,
 ): { utkast: Løypeutkast; id: string } {
-  const ny = nyLøype(utkast, ledigLøypenavn(utkast.event, navn.trim()))
+  const ny = nyLøype(utkast, ledigLøypenavn(utkast.event, navn.trim()), lengdemåling)
   return { utkast: settKlasser(ny.utkast, ny.id, klasser), id: ny.id }
 }
 
@@ -893,6 +909,9 @@ export function endreLøype(
     name?: string
     undertittel?: string
     climbM?: number
+    /** Stigning regnet av høydemodellen; `climbM` følger den. */
+    regnetStigning?: { m: number; grunnlag: string }
+    lengdemåling?: Lengdemåling
     beskrivelsesmodus?: Beskrivelsesmodus
     art?: Løypeart
     nummereringsstil?: Nummereringsstil
@@ -904,7 +923,16 @@ export function endreLøype(
     const ny = { ...l }
     if (felt.name !== undefined && felt.name.trim()) ny.name = felt.name.trim()
     if ('undertittel' in felt) ny.undertittel = felt.undertittel?.trim() || undefined
-    if ('climbM' in felt) ny.climbM = felt.climbM && felt.climbM > 0 ? felt.climbM : undefined
+    if ('climbM' in felt) {
+      ny.climbM = felt.climbM && felt.climbM > 0 ? felt.climbM : undefined
+      // Et tall noen har skrevet, er ikke regnet lenger.
+      delete ny.regnetStigning
+    }
+    if (felt.regnetStigning) {
+      ny.regnetStigning = felt.regnetStigning
+      ny.climbM = avrundetStigning(felt.regnetStigning.m) || undefined
+    }
+    if (felt.lengdemåling) ny.lengdemåling = felt.lengdemåling
     if ('beskrivelsesmodus' in felt) {
       if (felt.beskrivelsesmodus && felt.beskrivelsesmodus !== 'symboler') {
         ny.beskrivelsesmodus = felt.beskrivelsesmodus
@@ -1889,6 +1917,7 @@ export function oppsummer(før: EventData, etter: EventData): string {
         g.name !== l.name ||
         (g.undertittel ?? '') !== (l.undertittel ?? '') ||
         (g.climbM ?? 0) !== (l.climbM ?? 0) ||
+        g.lengdemåling !== l.lengdemåling ||
         (g.beskrivelsesmodus ?? 'symboler') !== (l.beskrivelsesmodus ?? 'symboler') ||
         JSON.stringify(g.tekstlinjer ?? []) !== JSON.stringify(l.tekstlinjer ?? []) ||
         JSON.stringify(g.kartbytter ?? []) !== JSON.stringify(l.kartbytter ?? []) ||
@@ -1912,6 +1941,7 @@ export function oppsummer(før: EventData, etter: EventData): string {
     layoutEndret(før, etter) ? 'knekk, klipp og layout endret' : null,
     utskriftEndret(før, etter) ? 'utsnitt til utskrift endret' : null,
     utseendeEndret(før, etter) ? 'utseende på påtrykket endret' : null,
+    veivalgtekst(før) !== veivalgtekst(etter) ? 'veivalg endret' : null,
   ].filter(Boolean)
   return deler.length > 0 ? `Løypelegging i appen: ${deler.join(', ')}` : 'Løypelegging i appen'
 }
@@ -1999,6 +2029,8 @@ export function erEndret(før: EventData, etter: EventData): boolean {
           l.controlIds,
           l.undertittel ?? '',
           l.climbM ?? 0,
+          l.regnetStigning ?? null,
+          l.lengdemåling ?? '',
           l.beskrivelsesmodus ?? 'symboler',
           l.tekstlinjer ?? [],
           l.kartbytter ?? [],
@@ -2038,6 +2070,7 @@ export function erEndret(før: EventData, etter: EventData): boolean {
       )
     if (strekk(før) !== strekk(etter)) return true
   }
+  if (før.veivalg !== etter.veivalg && veivalgtekst(før) !== veivalgtekst(etter)) return true
   if (!objekterLikt(før.objekter, etter.objekter)) return true
   if (
     før.symboler !== etter.symboler &&
@@ -2195,6 +2228,38 @@ function endreStrekk(
     else neste[i] = ny
   } else if (!tom) neste.push(ny)
   return med(utkast, { ...utkast.event, legs: neste })
+}
+
+// --- Veivalg (lib/veivalg.ts) -----------------------------------------------
+
+/** Setter det beste veivalget på et strekk, eller tar det bort med `null`. */
+export function settBesteVei(
+  utkast: Løypeutkast,
+  fraId: string,
+  tilId: string,
+  punkter: Punkt[] | null,
+): Løypeutkast {
+  const event = medBesteVei(utkast.event, fraId, tilId, punkter)
+  return event === utkast.event ? utkast : med(utkast, event)
+}
+
+/** Legger inn lovlige veier som er regnet for løypa, og måler løypene på nytt. */
+export function settLovligeVeier(
+  utkast: Løypeutkast,
+  løypeId: string,
+  veier: Parameters<typeof medLovligeVeier>[2],
+): Løypeutkast {
+  const løype = utkast.event.courses.find((l) => l.id === løypeId)
+  if (!løype || veier.length === 0) return utkast
+  return med(utkast, medLovligeVeier(utkast.event, løype, veier))
+}
+
+/** Tar bort den lovlige veien på et strekk, så den blir regnet av kartet igjen. */
+export function fjernLovligVei(utkast: Løypeutkast, løypeId: string, fraId: string, tilId: string): Løypeutkast {
+  const løype = utkast.event.courses.find((l) => l.id === løypeId)
+  if (!løype) return utkast
+  const event = utenLovligVei(utkast.event, løype, fraId, tilId)
+  return event === utkast.event ? utkast : med(utkast, event)
 }
 
 /** Legger en knekk på strekket, på riktig plass blant dem som alt er der. */

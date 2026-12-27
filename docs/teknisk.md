@@ -135,8 +135,99 @@ eldre filer er 705 merket løype mens det i nyere er forbindelseslinja. Er
 merkinga tegnet som en fri strek uten postene i objektstrengen, kobles den til
 strekket ut fra hvor den begynner og slutter.
 
-Løypelengden måles langs linja slik den er tegnet, altså om knekkene. Det er den
-lengden løypeleggeren har oppgitt.
+Løypelengden måles langs linja slik den er tegnet, altså om knekkene, eller langs
+korteste lovlige vei når løypa er satt til det (se under).
+
+### Lengde, veivalg og stigning
+
+Et strekk har to veier ved siden av streken: det **beste veivalget**, som
+løypeleggeren tegner, og den **korteste lovlige veien**, som regnes av kartet.
+IOF måler lengden som rett linje «deviating for, and only for, physically
+impassable obstructions (high fences, lakes, impassable cliffs etc.),
+prohibited areas and marked routes» (16.3), og stigningen «along the shortest
+sensible route» (16.4). Derfor går lengden langs den lovlige veien når løypa er
+satt til det (`Course.lengdemåling`), og stigningen langs det beste veivalget.
+
+Begge er lagret som knekkpunkter på postparet (`EventData.veivalg`,
+`lib/veivalg.ts`), ikke per løype, så løyper som deler et strekk, deler veien. Har
+en løype egne forbudte områder, får den sin egen lovlige vei (`courseId`). I .ppen
+står de på `<leg>`, og Purple Pen leser forbi dem:
+
+| Attributt | Innhold |
+| --- | --- |
+| `layout-best-route` | Punktene i det beste veivalget, «x,y x,y», eller `-` når det er rett fram |
+| `layout-legal-route` | «løype:grunnlag:slag:punkter», skilt med `;`. Tom løype gjelder alle; slaget er `n` (ingen vei) eller `h` (tegnet for hånd) |
+| `layout-length` på `<course>` | `legal` eller `straight`; mangler det, er det langs strekene |
+| `layout-climb` på `<course>` | «meter:grunnlag» når stigningen i `climb` er regnet av appen |
+
+`grunnlag` sier hva veien er regnet av: kartversjonen (`kartmerke`) og versjonen av
+reglene (`REGLER`) foran punktumet, og bak det et merke for postene, merkingen og
+påtrykket i nærheten. Er det bakerste endret, regnes veien på nytt av seg selv mens
+løypa legges. Er bare kartet eller reglene nye, spør appen først, så lengden aldri
+endrer seg uten at noen har rørt løypa.
+Flyttes en post uten at veien regnes på nytt, som i felt, følger enden av den med.
+Alt som måler et strekk, går gjennom `strekkmål` (`lib/strekkmal.ts`), så
+postbeskrivelsen, `$(CourseLength)`, dragene, delene, kuttingene, variantene, IOF
+XML og klokkeløpene har den samme lengden, også på en enhet som ikke har regnet
+den. En OCAD-løypefil har ikke plass til noe av dette, og gjøres om til Purple Pen
+når det tas i bruk.
+
+**Korteste lovlige vei** regnes i en egen arbeider (`lib/veivalg.worker.ts`):
+
+1. `lib/passerbarhet.ts` sier for hvert symbol om det er et hinder, en vei
+   gjennom et hinder, eller ingen av delene. Navnet går foran nummeret, siden
+   norske kart nummererer ulikt; uten et navn som sier noe, avgjør nummeret i
+   ISOM 2000/ISSOM 2007 eller ISOM 2017-2/ISSprOM 2019-2. Bare det som ikke kan
+   eller får passeres, er et hinder. Kamp og myr er lovlig.
+2. `lib/hinderkart.ts` tegner hindrene rundt strekket inn i ruter på 0,1 mm, i
+   samme rekkefølge som fargene ligger på kartet: en vei tegnet over vannet er
+   ei bru, et overbygg oppå huset en passasje. Murer og gjerder åpnes bare av et
+   kryssingspunkt. Så kommer påtrykket i løypa. Blankt papir utenfor kartet er
+   stengt (`lib/kartdekning.ts`). En undergang åpner ingenting: den er en
+   forbindelse under det som er tegnet, fra munning til munning (`Hopp` i
+   `rutesok.ts`), med flere baner side om side når den er bred. Munningen er den
+   første åpne ruta utenfor portalmuren, siden strekene ofte slutter midt i den.
+3. `lib/rutesok.ts` søker med Lazy Theta*, og strammer veien. Alt innenfor en
+   halv rute fra en strek er stengt, og veien går bare gjennom ruter som deler
+   en side, så en tynn mur aldri lekker, mens en åpning på 0,25 mm er nok.
+   Vinduet vokser til det rommer alle veier som kunne vært kortere.
+
+Kartet viser det øverste planet. Er en undergang ikke tegnet med tunnelsymbolet,
+finnes den ikke for appen, og derfor kan den lovlige veien også tegnes for hånd.
+Et forbudt område over veien stenger undergangen bare når det dekker en munning.
+Et kryss for forbudt rute er bare et punkt, og stenger ingenting. Et farlig
+område regnes som stengt.
+
+Sida av posten (kolonne G) avgjør hvor løperen står når posten er tegnet på et
+hinder. Retningen er den hjørnet peker, så ved et innvendig hjørne (12.4) står
+løperen på motsatt side.
+
+Løypeleggeren skal kunne se etter at lengden er riktig. I Løyper tegnes derfor
+veiene lengden er målt langs, i kartet (`lengdevei-…` i `veivalgstreker`), og
+`strekklengder` gir lista «Per strekk» med luftlinja ved siden av. Begge leser det
+samme som lengden: den lagrede veien og `strekkmål`, aldri et søk som er på vei.
+Med «Velg» velger et trykk på en slik vei strekket i verktøyet «Veivalg»
+(`lengdeveiVed`), og først da kan den dras i, som postene: en panorering som
+begynner på streken, skal ikke flytte noe. Et drag hvor som helst i den valgte
+veien gir den et punkt der (`veistrøk`). Veien appen fant, vises med færre punkter
+når den skal rettes (`grovere`, 0,2 mm), og blir løypeleggerens egen (`egen`) ved
+den første endringen.
+
+Regnet mot en uavhengig kontroll (hindrene tegnet av utskriftsmotoren, og veien
+funnet med en bølgefront i ruter på 0,05 mm) var alle de 205 strekkene i fire
+ekte løp innenfor 3 %, og summene innenfor 1 %.
+
+Purple Pen hopper over attributtene våre og måler langs strekene. Fila som lastes
+ned, får derfor den lovlige lengden i Purple Pens eget felt (`course-length`,
+`lib/ppenLengde.ts`).
+
+**Stigningen** (`lib/stigning.ts`) leses av Kartverkets høydemodell, den samme som
+gir relieffet (`hentDtm` i `lib/trykk/relieff.ts`), i et rektangel rundt løypa. En
+stigning teller først når den er over 1 m, og det telles over hele løypa i den
+rekkefølgen den løpes: uten terskelen ville ujevnhetene i modellen gitt langt for
+mye, og telte man strekk for strekk, ville slake bakker blitt borte. Summen
+fordeles på strekkene etterpå. Tallet rundes til nærmeste 5 m. Et tall noen har
+skrevet, byttes bare når brukeren ber om det.
 
 ### Merket løype, kryssingspunkt og påtrykk i løypeleggeren
 
@@ -476,7 +567,13 @@ bygges opp på nytt fra det appen klarte å tolke.
 Arrangementer fra før dette blir tatt vare på, har ingen løypefil å gi tilbake,
 og da er nedlastingsknappen borte framfor å gi en feil når den trykkes.
 
-Navn og dato kan endres i versjonsdialogen; filnavnene følger med.
+Navn og dato kan endres i versjonsdialogen; filnavnene følger med. Er løpet
+lagret på serveren, synkes de med de andre enhetene og laget (`synkNavn` i
+`src/lib/deltarrangement.ts`): den siste som sender, vinner, og startsida tar
+dem inn fra lista over arrangementene uten at løpet åpnes (`taImotNavn`).
+Serveren husker når de sist ble endret (`navnEndret`). Står det tomt, er et
+annet navn på en enhet et bytte fra før navnet ble synket, og enheten sender
+det; ellers tar enheten inn navnet på serveren.
 
 Verdien ligger ikke i opplastingen, men i sammenlikningen. Før en ny
 løypeversjon tas i bruk, viser appen hva som skiller den fra den gjeldende:
@@ -666,7 +763,8 @@ lånt fra Purple Pen, fordi det er den løypeleggerne i klubben kan fra før:
 Postene får neste ledige kode — fra postregisteret når arrangementet har et, så
 posten som settes finnes i kassa, ellers fra 31 og oppover. Koden,
 postbeskrivelsen, løypas navn, klasser (undertittelen i Purple Pen) og stigning
-rettes i sidespalta. Lengden regnes ut underveis.
+rettes i sidespalta. Lengden regnes ut underveis, og stigningen når man ber om det
+(se «Lengde, veivalg og stigning»).
 
 Det som lages er et **utkast**. Det lagres på enheten for hvert grep og kan
 angres steg for steg, men laget ser ingenting til det før det lagres som en
@@ -719,6 +817,14 @@ Begrensninger:
 - **Løyper med gafling** kan ikke få rekkefølgen endret med pilene: postene
   settes inn og tas ut i treet i postlista (`Strukturliste`), der plassen neste
   post får, er et ledd i grafen (`Innsettingspunkt` i `lib/gafling.ts`).
+- **Løperlista** til en gaflet løype (`lib/loperliste.ts`) står på
+  arrangementet, ikke i løypefila: Purple Pen har bare antall lag og etapper
+  (`<relay>`). På serveren er den kolonnen `loperlister` på arrangementet, sendt
+  som `løperlister` i `PUT /api/events/:kode` med retten `løyper`: høyst 1000
+  løpere per løype, og `null` tar dem bort. Den siste som sender, vinner.
+  Gjester får `null`. Fordelingen (`lib/gaflingsfordeling.ts`) velger for ett
+  lag om gangen, med flere forsøk per lag, siden det første valget kan stenge
+  for et bedre siste.
 - **Tsjekkisk stafett** (`lib/tsjekkisk.ts`) er vanlige løyper med flere
   starter og mål etter hverandre. Hvordan de er laget av grunnløypa, står i
   attributtet `layout-czech-relay` på `<course>` til grunnløypa
@@ -778,6 +884,132 @@ kanten (`Kartobjekt.toppfelt`, `layout-heading-points` i .ppen).
 RGB, og skrives som RGB (`Farge.skjermfarge`). Regnet rett fram til CMYK ble
 klubbgrønt til blågrønt. Kartet, løypetrykket og svart er CMYK som før.
 
+## Kartet på skjermen
+
+Skjermkartet er MapLibre med to mulige tegnere, valgt på enheten med «Rask
+karttegning» i kartmenyen (`src/lib/karttegner.ts`, på som standard):
+
+- **MapLibres egne lag.** `ocadMap.worker.ts` og `omapMap.worker.ts` gjør
+  kartet om til GeoJSON og ett lag per symbol (150–350 lag). MapLibre deler det
+  i ruter og lager dem på nytt for hvert zoomnivå. Det er mottaket av de ferdige
+  rutene på hovedtråden som får en svak maskin til å henge.
+- **Den raske tegneren.** Arbeideren lager tegnelista utskriften bruker
+  (`tegnOcad`/`tegnOmap`, se under), og `karttrekanter.ts` gjør den om til
+  trekanter. Alt i et o-kart har en fast størrelse på papiret, så trekantene
+  er de samme på alle zoomnivåer: de regnes ut og lastes opp én gang, og siden
+  endres bare plasseringen. `karttegnelag.ts` er et eget lag i MapLibre som
+  tegner dem, farge for farge i rekkefølgen fra fargetabellen, bare rutene
+  (40 mm) som synes.
+
+Kameraet, bakgrunnskartene, postene, sporene og alt annet påtrykk er MapLibre
+uansett. Byttet skjer i `kartgrunnlag` (ocadStil.ts), som setter av plassen til
+laget i stilen, og `kobleKartdeler` (kartdeler.ts), som legger det der. Alle
+kartvisningene går gjennom de to, så noe nytt som viser kartet, må også gjøre det.
+
+Hvert hjørne er 12 byte: plassen som to float32 og forskyvningen ut fra
+midtlinja som to int16, med siden i det laveste bitet. Avstanden til kanten
+gir kantutjevningen i skyggeleggeren, siden maskinvarens (MSAA) gjorde det
+tregere enn før uten skjermkort. Formene ligger i seks slag (`Slag`): flater,
+kantene rundt dem, streker, runde ender på tynne streker, og en grov utgave av
+flatene og strekene til oversiktsbilder. Kantene lages ikke på en skjerm med
+2,5 piksler per punkt eller mer. Skravur og mønster klippes til flata når
+trekantene lages (`Klippflate`).
+
+Lar den raske tegneren seg ikke starte — skyggeleggerne eller minnet på
+skjermkortet — slår appen den av på enheten og leser kartet på nytt
+(`girOppRaskTegner`). Kan arbeideren ikke lage trekantene, gir den kartdataene
+til MapLibre i stedet, og resten av appen merker ikke forskjell.
+
+I kartredigereren merkes formene med objektet de kommer fra (`medObjekter` i
+`tegnOcad`), så `Kartgeometri.objekter` sier hvilke indekser hvert objekt har.
+Et objekt som slettes eller endres, skjules ved at indeksene dets nulles ut på
+skjermkortet (`settSkjulte`), og de nye og endrede objektene tegnes av
+arbeideren som en liten geometri for seg (`settUtkast`), flettet inn i hvert
+sitt fargelag. Resten av kartet røres ikke. Med et bakgrunnskart under tones
+hele kartet samlet (`settDekkevne`), gjennom en tekstur. Endringene tas i bruk i
+neste `render`, siden MapLibre eier tilstanden i WebGL ellers. Med MapLibres lag
+gjør redigereren det samme med et filter og et ekstra lag per symbol. Stilen har
+ellers bare lag for symbolene kartet bruker. Arbeideren lager derfor lag for
+resten også, merket så de bare brukes til utkastet (`utkastlag.ts`); uten dem er
+et nytt objekt usynlig til kartversjonen lages.
+
+MapLibre tegner heldekkende flater før alle andre lag, også når de ligger øverst
+i stilen, og lar dybden avgjøre hva som synes. Det hvite rundt et arbeidsområde
+(laget `kropp` i MapView) er en slik flate. `Karttegnelag.render` må derfor la
+dybdetesten stå slik MapLibre har satt den.
+
+### Ferdige kart på enheten
+
+Når den raske tegneren har regnet ut et kart, husker enheten trekantene, og neste
+åpning leser dem rett inn i stedet for å lese kartfila (`src/lib/ferdigkart.ts`,
+kalt fra `lesKart` i `AppHjelpere.tsx`). Det samme gjelder mørket bak
+postnumrene (`morkekartHenter.ts`), som ellers leser hele kartfila en gang til i
+utskriftsarbeideren halvannet sekund etter åpningen.
+
+- Det er bare en hurtigbuffer, i en egen base (`o-loyper-ferdigkart`). Kartfila
+  ligger urørt i `controlcheck`, og brukes til redigering, utskrift og eksport.
+  Mangler noe, eller svarer ikke basen, leses kartet av fila.
+- Avtrykket har byggnummeret, utsnittet og om kantene er med. Etter en ny versjon
+  av appen leses hvert kart av fila én gang. Under utvikling (`vite dev`) er
+  bufferen av, siden koden der endres uten at byggnummeret gjør det.
+- Hver kartversjon har høyst tre: hele kartet, utsnittet og mørket. Til sammen
+  får de ta 200 MB, og ett kart 120 MB; de som er brukt for lengst siden, viker.
+  Er det lite plass igjen på enheten, lagres ingenting.
+- Bufferne lagres i biter på 4 MB med pauser mellom, for nettleseren kopierer dem
+  på hovedtråden. Raden i oversikten skrives til slutt, så en avbrutt lagring
+  aldri ser hel ut.
+- **Et låst kart fra kartarkivet lagres aldri** (`erLåst`): trekantene er kartet i
+  ny form. Det spørres både før og etter lagringen, og `ryddKartfilerEtterRett`
+  sletter det som ble husket før retten ble borte. Avspillingen fra «Se sporene»
+  leser fra minnet og husker heller ingenting.
+
+Målt i et ferdig bygg med hele nettleserprosessen strupet omtrent fem ganger (ny
+prosess for hver måling, midtverdien av tre). «Stort» er et sprintkart på 20,7 MB
+med 100 000 objekter, «vanlig» et skogskart på 7,3 MB med 29 000. Utsnittet er
+1,2 × 1,2 km. Minnet er toppen over en tom side, uten struping.
+
+| Chromium, ms | Stort | Stort, utsnitt | Vanlig | Vanlig, utsnitt |
+| --- | ---: | ---: | ---: | ---: |
+| Lese fila fra IndexedDB | 58 | 57 | 20 | 20 |
+| Starte arbeideren | 57 | 58 | 57 | 57 |
+| Lese OCAD (`lesOcadFil`) | 304 | 358 | 132 | 129 |
+| Sile og klippe | 37 | 148 | 18 | 54 |
+| Kartindeksen | 545 | 94 | 263 | 75 |
+| Tegnelista (`tegnOcad`) | 510 | 76 | 191 | 74 |
+| Trekantene (`byggKartgeometri`) | 2161 | 376 | 640 | 172 |
+| Utstrekning og overføring | 91 | 4 | 35 | 17 |
+| Opplasting til skjermkortet | 56 | 10 | 18 | 15 |
+| MapLibre og første bilde | 133 | 131 | 153 | 117 |
+| **Av kartfila** | **3951** | **1317** | **1524** | **716** |
+| **Husket på enheten** | **567** | **190** | **342** | **152** |
+| Minnetopp av fila / husket, MB | 637 / 264 | 264 / 43 | 246 / 77 | 142 / 27 |
+
+| WebKit | Stort | Stort, utsnitt | Vanlig | Vanlig, utsnitt |
+| --- | ---: | ---: | ---: | ---: |
+| Av kartfila, ms | 4361 | 2142 | 1842 | 1055 |
+| Husket på enheten, ms | 376 | 282 | 245 | 172 |
+| Minnetopp av fila / husket, MB | 1125 / 313 | 591 / 40 | 465 / 91 | 184 / 27 |
+
+Mørket bak postnumrene tok 10,4 s for det store kartet i Chromium og 2,5 s i
+WebKit, med en egen minnetopp på 403 og 694 MB; husket er det 3 MB å hente.
+Strupingen i utviklerverktøyene (`Emulation.setCPUThrottlingRate`) gjelder bare
+hovedtråden, ikke arbeiderne der kartet leses. En måling av åpningen må derfor
+bremse hele prosessen.
+
+Første gang et arrangement hentes, er det nedlastingen som tar tid. Serveren
+sender derfor kart- og løypefiler komprimert (`strømFil` i
+`server/src/ruter/felles.ts`): 20,7 MB blir 8,5 og 7,3 MB blir 2,8. Størrelsen på
+selve fila står i `x-filstorrelse`, til framdriften.
+
+Tekst og bilder i kartfila vises ikke i noen av dem.
+Overtrykk i fargetabellen vises heller ikke på skjermen, bare i utskriften.
+
+Målt på et skogskart med 29 000 objekter i et ferdig bygg, med prosessoren
+strupet til en sjettedel, gikk zoom i Løyper fra 38 til 59 bilder i sekundet, og
+det lengste rykket ved panorering fra 200 til 17 ms. I kartredigereren gikk det
+lengste rykket når et objekt ble flyttet, fra 650 til 50 ms. Helt uten skjermkort
+(SwiftShader) er den også raskere, men tallene svinger der.
+
 ## Kartet som PDF til trykk
 
 Skjermkartet duger ikke på papir. Det går via GeoJSON og MapLibre, og på veien
@@ -797,6 +1029,13 @@ Rendreren har tre ledd, og det midterste vet hverken hva OCAD eller PDF er:
 3. **`pdfSkriver.ts`** skriver lista som én PDF-side, pakket med deflate.
 
 `kartPdf` gir kartet alene, `løypePdf` kartet med en løype på.
+
+Utskrift tegner i en arbeider som leser kartet én gang (`workerMotor` i
+`utskriftMotor.ts`). Feiler kartet eller arbeideren, er den ubrukelig, og alt den
+blir spurt om etterpå, feiler også. Utskrift ber derfor om `nyttForsøk`: det som
+feiler, prøves én gang til i en ny arbeider med kartet lest på nytt, og først når
+det også feiler, vises feilen. Det gjelder forhåndsvisningen, PDF-en og bildene av
+arket. Den første feilen skrives i konsollen.
 
 Det som avgjør om kartet blir riktig:
 
@@ -1056,6 +1295,54 @@ består av streker og tekst i én font, de fjorten standardfontene ligger i
 leseren, og et PWA-bygg som skal lastes ned av en telefon i skogkanten har ikke
 råd til hundrevis av kilobyte for det. Det som skrives der er derfor bevisst
 snevert: A4, Helvetica, en tabell med faste kolonner.
+
+### Bildene av løypene, og filene til Livelox
+
+**Plasseringen er inne i bildet, og ved siden av.** Hvert georeferert bilde ut av
+appen (Eksport og Utskrift) har world-fil og `.prj`, og hjørnene sine inne i
+fila (`lib/innebygdGeoref.ts`): en PNG som bildene Livelox selv laster ned (JSON
+med `livelox.cornerCoordinates` i EXIF-feltet UserComment), en JPEG som
+QuickRoute (`ImageCornerPositions` i APP0). World-fila er det kartprogrammene
+leser, men den blir fort borte når bildet sendes videre alene.
+
+**Til kartarkivet** (`lib/trykk/loypebildeEksport.ts`) blir hver løype tegnet med
+trykket den har i Utskrift, uten nordlinjer og postbeskrivelse som standard. En
+gaflet løype får ett bilde per variant, og postene i greinene varianten ikke går,
+står halvt gjennomsiktige i greinas farge med bokstaven (`Løypevalg.andreGreiner`,
+`Farge.dekning`). Alle bildene av løypa har samme ark. Kartet uten løype heter
+`… .blank`, som i DOMA.
+
+**Til Livelox** (`lib/trykk/livelox.ts`) er ZIP-en delt i `Kart/` og `Løyper/`,
+etter de to sidene filene lastes opp på der. Valgene følger
+[veiledningen deres](https://www.livelox.com/Documentation/EventOrganisers/Courses#importcourseprint)
+og det Purple Pen gjør når det publiserer dit:
+
+- Livelox legger trykket på plass slik: det finner starttrekanten i trykket, regner
+  ut hvor de andre postene står i det av `MapPosition` i XML-fila og målestokken
+  til kartet, og tilpasser de punktene til GPS-posisjonene. Regnet ut av tre
+  løyper som ble lagt feil, i desember 2026: avviket var 0,1 %.
+- **`MapPosition` har derfor y oppover**, som i Purple Pen, selv om standarden sier
+  nedover. Med y nedover ble trykket dreid og for stort, siden en speilvendt løype
+  aldri passer.
+- Løypetrykket er én SVG (`lib/trykk/svgSkriver.ts`) eller PDF per løype, i samme
+  målestokk som kartet i ZIP-en (`liveloxMålestokk`, `Sidevalg.feltmålestokk`),
+  beskåret til løypa og uten postbeskrivelse, ramme og tekst. I SVG-en er én enhet
+  én millimeter, og numrene er bokstavformer i Nimbus
+  Sans (`lib/trykk/skrifter/nimbusSans.ts`, laget av `scripts/nimbusformer.mjs`),
+  URWs utgave av Helvetica: de ser ut som i PDF-en, uansett hvilke skrifter
+  leseren har. Lisensen er AGPL, som appen. Arimo og Liberation Sans har de samme
+  målene, men en fot under ettallet.
+- Banene i SVG-en er skrevet som OCAD skriver dem: `M138.5,71.94 L141.2,70 C…`,
+  med luft foran hver bokstav, komma i punktet og uten `Z`, og hver ring og strek
+  er sin egen `<path>`. Livelox deler banen på luft og komma, og `L10 20C30 40`
+  ga feilen «Invalid number of vertexStrings».
+- Starttrekanten er de tre hjørnene og tilbake til det første, som i OCAD, uten
+  andre punkter. Ellers finner ikke Livelox den.
+- IOF XML har GPS-posisjon på postene, men ikke kuttede ringer og flyttede
+  numre. De er i trykket, så de to sammen gir begge deler. En `.ppen` har ingen
+  georeferering.
+- Oppløsningen Livelox anbefaler, er 0,75 piksler per meter i terrenget, og 2,5
+  for sprint.
 
 ## Georeferering
 
@@ -1870,8 +2157,8 @@ løyper, svarer det 404 med koden `ingen-løype`.
 `S1` og `F1`, passeringspunkter `X1` — løypene med lengde, stigning og
 strekklengder målt om knekkene, og én `ClassCourseAssignment` per klasse
 løypeleggeren har ført på løypa. Kartbytte og kartutdeling er ikke poster i
-IOFs forstand og utelates. Posisjonene står i kartmillimeter (`MapPosition`,
-målt fra øvre venstre hjørne av rammen rundt postene), ikke i lengde- og
+IOFs forstand og utelates. Posisjonene står i kartets millimeter (`MapPosition`,
+med y oppover, som i Purple Pen og Livelox), ikke i lengde- og
 breddegrad: georefereringen lever på enheten og når aldri serveren. En løype
 uten poster utelates, for skjemaet krever minst én. Fila er validert mot IOFs
 eget skjema (`IOF.xsd`, versjon 3.0) med `xmllint`.
@@ -1885,6 +2172,12 @@ versjonen slik den er, altså fila kartene trykkes fra. `?felt=1` skriver i
 tillegg inn det som er rettet i skogen — koden som faktisk henger på enheten,
 ringen dratt dit posten står. Det er utgaven tidtakeren vil ha: løperen
 stempler koden som henger der, ikke den som sto i planen.
+
+Resultatene i et klokkeløp kan lastes ned i dialogen som IOF XML 3.0
+`ResultList` (`src/lib/klokkelopeksport.ts`), med strekktidene, plassen og for
+gaflede løyper løypa hver løper løp. En post godkjent uten tid er en `SplitTime`
+uten `Time`, en løper som er ute, er `Active` (og lista er da `Snapshot`), og
+poster tatt i feil rekkefølge gir `MissingPunch`.
 
 #### Pinget om ny versjon
 
@@ -2139,7 +2432,10 @@ av nivået i et arrangement i `lukket` ikke slår inn.
   `kart` er arkivkartet til arrangementet løpet hører til, `null` til det
   finnes. `tider` er sekunder fra start (`start`, sekunder siden 1970) til
   hver kode i `stemplingsposter`, `null` uten stempling; posisjonen står ved
-  koden i `poster`. `klubb` er `null` når løperen ikke har oppgitt noen. Alle
+  koden i `poster`. En post klokka ikke stemplet, men som er funnet igjen i
+  sporet, har tiden derfra. I en gaflet løype er hver gafling en løype for seg
+  i `loyper`, med variantkoden bak id-en og navnet, og alle har bildet av den
+  gaflede løypa. `klubb` er `null` når løperen ikke har oppgitt noen. Alle
   resultatene er med, også brikketidene fra Eventor og spor fra filer, hver
   med sin egen `id`. `bilde` står bare på en løype som har et løypebilde, med
   bildets egne hjørner (andre enn arkivkartets); det er valgfritt, så
@@ -2520,6 +2816,9 @@ src/lib/
   courseFile.ts   velger parser ut fra filinnhold
   revisions.ts    versjoner av løype og kart, og hva som skiller dem
   ocadMap.ts      lasting av bakgrunnskart (web worker)
+  karttegner.ts   valget av tegner på enheten
+  karttrekanter.ts  kartet som trekanter, av tegnelista til utskriften
+  karttegnelag.ts   laget i MapLibre som tegner trekantene (WebGL)
   trykk/          kartet som vektor-PDF til trykk, tegnet rett fra OCAD-symbolene
   clipGeoJson.ts  kutter kartgeometri ved kanten av kartområdet
   geo.ts          koordinatsystemer og georeferering
@@ -2527,6 +2826,10 @@ src/lib/
   gpx.ts          postene som veipunkter til en GPS-klokke
   kartnorm.ts     mål fra kartnormen for løypepåtrykk
   legs.ts         strekk mellom poster: knekk og merking
+  strekkmal.ts    hvor langt et strekk er, slik løypa er satt til å måles
+  veivalg.ts      beste veivalg og korteste lovlige vei på strekkene
+  hinderkart.ts   det som ikke kan passeres i kartet, og veien utenom (med passerbarhet.ts og rutesok.ts)
+  stigning.ts     stigningen regnet av høydemodellen
   control.ts      postkode og rolle, med feltrettelser tatt hensyn til
   skjerm.ts       skjermbredde, for oppsettet på større skjermer
   iof.ts          IOF-symbolkoder til norsk tekst
@@ -2553,6 +2856,7 @@ src/lib/
   ocadSkriv.ts    patching av .ocd: objekter, koder og kolonner
   opprydding.ts   når gamle filer ryddes bort — delt med serveren
   db.ts           lokal lagring (IndexedDB)
+  ferdigkart.ts   ferdige trekanter, husket til neste åpning
   sync.ts         deling mot andre enheter
   server.ts       klient mot vår egen server
   deling.ts       delingsnøkkelen og delelenka

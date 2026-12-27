@@ -2,6 +2,7 @@ import { memo, useMemo, useState } from 'react'
 import { describeControl } from '../lib/iof'
 import { beskrivPost } from '../lib/merking'
 import { endretKode, kortKode, sorterEtterAvstand } from '../lib/control'
+import { nummerIListe } from '../lib/etikett'
 import {
   STATE_LABEL,
   framdrift,
@@ -18,7 +19,8 @@ export interface ControlListProps {
   /** Arrangementet, så merking og avstand til mål kan stå i beskrivelsen. */
   event?: EventData
   statuses: Map<string, ControlStatus>
-  sequence: Map<string, number>
+  /** Løpenumrene i løypa: flere når løypa er innom posten flere ganger, eller er gaflet. */
+  sequence: ReadonlyMap<string, readonly number[]>
   /** Trinnene arrangementet bruker, i rekkefølge. Se lib/status.ts. */
   steg: ControlState[]
   /** Alle kommentarer og notat i arrangementet, til merkene på hver rad. */
@@ -257,7 +259,7 @@ export const ControlList = memo(function ControlList({
             </h2>
             {rows.map((control) => {
               const distance = avstander?.get(control.id) ?? null
-              const n = sequence.get(control.id)
+              const numre = sequence.get(control.id)
               const status = statuses.get(control.id)
               const gammelKode = endretKode(control, status)
               const beskrivelser = status?.descriptions ?? control.descriptions
@@ -281,8 +283,8 @@ export const ControlList = memo(function ControlList({
                       ? beskrivPost(event, control, beskrivelser)
                       : describeControl(beskrivelser, control.kind)}
                     <small>
-                      {n !== undefined && control.kind === 'normal'
-                        ? `${n}. post`
+                      {numre?.length && control.kind === 'normal'
+                        ? `${nummerIListe(numre)}. post`
                         : ''}
                       {/* En endret kode er verdt å se i lista: det er den
                           eneste måten å oppdage at to poster har byttet. */}

@@ -28,6 +28,7 @@ import type { DeltGeoref } from '../../src/lib/georefsynk.ts'
 import type { ControlStatus, Georef } from '../../src/lib/types.ts'
 import type { Kartinfo } from '../../src/lib/kartinfo.ts'
 import type { Fargejustering } from '../../src/lib/fargejustering.ts'
+import type { Løperlister } from '../../src/lib/loperliste.ts'
 import type { Modul } from '../../src/lib/moduler.ts'
 import type { Trinnoppsett } from '../../src/lib/trinnoppsett.ts'
 import type { DelteUtgaver } from '../../src/lib/trykk/delteUtgaver.ts'
@@ -111,6 +112,18 @@ export interface DelingsArrangement {
    * som modulene, og den siste som sender, vinner. `null` er ingen serie.
    */
   serie: string | null
+  /**
+   * Løperlistene til de gaflede løypene, se src/lib/loperliste.ts. Skrives fra
+   * appen som modulene. `null` er ingen løpere.
+   */
+  løperlister: Løperlister | null
+  /**
+   * Når navnet eller datoen sist ble endret på serveren, eller `null` når de
+   * står som da arrangementet ble lagt opp. Appen leser det for å skille et
+   * nytt navn fra laget og et navn som ble byttet på enheten før navnet ble
+   * synket, se `synkNavn` i src/lib/deltarrangement.ts.
+   */
+  navnEndret: string | null
 }
 
 const SKJEMA = `
@@ -527,6 +540,12 @@ export class Store implements Sporlagring {
     if (!kolonner.some((k) => k.name === 'serie')) {
       this.#db.exec('alter table events add column serie text')
     }
+    if (!kolonner.some((k) => k.name === 'loperlister')) {
+      this.#db.exec('alter table events add column loperlister text')
+    }
+    if (!kolonner.some((k) => k.name === 'navn_endret')) {
+      this.#db.exec('alter table events add column navn_endret text')
+    }
   }
 
   close() {
@@ -622,6 +641,7 @@ export class Store implements Sporlagring {
         | 'kartkropp'
         | 'utskriftsutgaver'
         | 'serie'
+        | 'løperlister'
       >
     >,
   ): DelingsArrangement | null {
@@ -629,13 +649,17 @@ export class Store implements Sporlagring {
     if (!nåværende) return null
 
     const neste = { ...nåværende, ...felt }
+    const nå = new Date().toISOString()
+    const nyttNavn =
+      neste.title !== nåværende.title || neste.eventDate !== nåværende.eventDate
     this.#db
       .prepare(
         `update events set title = ?, event_date = ?, course_rev_id = ?,
                            map_rev_id = ?, control_count = ?, updated_at = ?,
                            plan = ?, postregister = ?, kartinfo = ?,
                            kartfarger = ?, kartkropp = ?, utskriftsutgaver = ?,
-                           moduler = ?, trinnoppsett = ?, serie = ?
+                           moduler = ?, trinnoppsett = ?, serie = ?, loperlister = ?,
+                           navn_endret = ?
          where share_code = ?`,
       )
       .run(
@@ -644,7 +668,7 @@ export class Store implements Sporlagring {
         neste.courseRevId,
         neste.mapRevId,
         neste.controlCount,
-        new Date().toISOString(),
+        nå,
         neste.plan ? JSON.stringify(neste.plan) : null,
         neste.postregister ? JSON.stringify(neste.postregister) : null,
         neste.kartinfo ? JSON.stringify(neste.kartinfo) : null,
@@ -654,10 +678,23 @@ export class Store implements Sporlagring {
         neste.moduler ? JSON.stringify(neste.moduler) : null,
         neste.trinnoppsett ? JSON.stringify(neste.trinnoppsett) : null,
         neste.serie ?? null,
+        neste.løperlister ? JSON.stringify(neste.løperlister) : null,
+        nyttNavn ? nå : nåværende.navnEndret,
         shareCode,
       )
     this.#bump(nåværende.id, 'event')
     return this.finnArrangement(shareCode)
+  }
+
+  /**
+   * Arrangementene med løperlister, til innsyn og sletting per løper
+   * (`/api/personvern`).
+   */
+  medLøperlister(): DelingsArrangement[] {
+    const rader = this.#db
+      .prepare('select * from events where loperlister is not null and slettet is null')
+      .all() as Record<string, unknown>[]
+    return rader.map(tilArrangement)
   }
 
   // --- Feltstatus ----------------------------------------------------------
@@ -1775,5 +1812,7 @@ function tilArrangement(rad: Record<string, unknown>): DelingsArrangement {
       ? (JSON.parse(rad.utskriftsutgaver as string) as DelteUtgaver)
       : null,
     serie: (rad.serie as string | null | undefined) ?? null,
+    løperlister: rad.loperlister ? (JSON.parse(rad.loperlister as string) as Løperlister) : null,
+    navnEndret: (rad.navn_endret as string | null | undefined) ?? null,
   }
 }

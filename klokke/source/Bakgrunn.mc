@@ -63,6 +63,11 @@ class Bakgrunn extends System.ServiceDelegate {
                 "h" => d["h"],
                 "f" => d["f"]
             } as Lang.Dictionary<Lang.Object, Lang.Object>;
+            // Når løperen gikk ut på hvert drag (LopDrag.mc).
+            var av = d["av"];
+            if (av instanceof Lang.Array) {
+                kropp.put("a", av);
+            }
             if (navn.length() > 0) {
                 kropp.put("navn", navn);
             } else if (d["nv"] instanceof Lang.String && (d["nv"] as Lang.String).length() > 0) {

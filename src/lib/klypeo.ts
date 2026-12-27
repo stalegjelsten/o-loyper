@@ -16,8 +16,9 @@
  * det et strekk videre til hver av de neste.
  */
 // Endelsene står med vilje: `gjestelenke.ts` importerer denne fila rett i Node.
-import { legNøkkel, strekklengdeMm } from './legs.ts'
-import type { Control, Course, EventData, Klypepost, Leg, Punkt, Ringklipp } from './types.ts'
+import { legNøkkel } from './legs.ts'
+import type { Strekkmål } from './strekkmal.ts'
+import type { Control, Course, EventData, Klypepost, Punkt, Ringklipp } from './types.ts'
 
 /**
  * Stiplingen i strekkene til ekstraposten, i millimeter i normen. Kortere enn i
@@ -141,14 +142,13 @@ export function klypeomveiM(
   k: Klypepost,
   nesteId: string,
   poster: ReadonlyMap<string, Control>,
-  legs: ReadonlyMap<string, Leg>,
+  mm: Strekkmål,
   målestokk: number,
 ): number | null {
   const a = poster.get(k.post)
   const x = poster.get(k.ekstra)
   const b = poster.get(nesteId)
   if (!a || !x || !b) return null
-  const mm = (fra: Control, til: Control) => strekklengdeMm(fra, til, legs.get(legNøkkel(fra.id, til.id)))
   return Math.round(((mm(a, x) + mm(x, b) - mm(a, b)) * målestokk) / 1000)
 }
 

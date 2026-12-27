@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lesSisteVisning, utsnittFor } from './sistevisning'
+import { lesSisteVisning, områdeVedÅpning, utsnittFor } from './sistevisning'
 
 describe('lesSisteVisning', () => {
   it('leser det som ble lagret', () => {
@@ -46,6 +46,38 @@ describe('lesSisteVisning', () => {
       courseId: 'alle',
       utsnitt: null,
     })
+  })
+})
+
+describe('området arrangementet åpnes i igjen', () => {
+  it('leser området og løypa som var åpen i løypeleggeren', () => {
+    expect(lesSisteVisning({ eventId: 'a1', område: 'layout', redigererløype: 'l2' })).toMatchObject({
+      område: 'layout',
+      redigererløype: 'l2',
+    })
+  })
+
+  it('ser bort fra et område som ikke finnes', () => {
+    expect(lesSisteVisning({ eventId: 'a1', område: 'ukjent', redigererløype: 3 })).toEqual(
+      lesSisteVisning('a1'),
+    )
+  })
+
+  it('er det samme på en bred skjerm', () => {
+    expect(områdeVedÅpning({ område: 'layout' }, true)).toBe('layout')
+    expect(områdeVedÅpning({ område: 'spor' }, true)).toBe('spor')
+  })
+
+  it('er Poster uten noe husket', () => {
+    expect(områdeVedÅpning(null, true)).toBe('felt')
+    expect(områdeVedÅpning({}, false)).toBe('felt')
+  })
+
+  it('er aldri en redigerer på en telefon', () => {
+    for (const område of ['kart', 'løyper', 'layout'] as const) {
+      expect(områdeVedÅpning({ område }, false)).toBe('felt')
+    }
+    expect(områdeVedÅpning({ område: 'spor' }, false)).toBe('spor')
   })
 })
 

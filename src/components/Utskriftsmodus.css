@@ -431,7 +431,11 @@
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(5.4rem, 1fr));
+  /* Krysset og luften rundt, og så mye som koden trenger. */
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, max(5.4rem, calc(3.4rem + var(--kodelengde, 1) * 0.66rem))), 1fr)
+  );
   gap: 2px;
   max-height: 11rem;
   overflow-y: auto;
@@ -453,8 +457,7 @@
   text-align: left;
   font-size: 0.82rem;
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .variantrutenett svg {
@@ -1062,8 +1065,20 @@
   margin: 0;
 }
 
-.utskrift-pdflinje .misvisningsvarsel button {
+.misvisningsvarsel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 var(--rom-2);
+  padding-block: var(--rom-1);
+}
+
+.misvisningsvarsel button {
+  flex: none;
   min-width: 0;
+  min-height: 0;
+  padding: 0;
 }
 
 .utskrift-panel:has(> .utskrift-pdflinje) {
@@ -1525,4 +1540,17 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: 'hode' 'flate' 'panel' 'fot';
   }
+}
+
+/* Løperlista til en gaflet løype, i raden for løypa. */
+.gaflingsløpere {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-1) var(--rom-2);
+}
+
+.gaflingsløpere .hjelp {
+  flex: 1 1 100%;
+  margin: 0;
 }

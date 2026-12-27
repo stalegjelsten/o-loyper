@@ -245,7 +245,8 @@ Med brukere følger arrangementene brukeren, ikke enheten. Et nytt arrangement
 lastes aldri opp uten at brukeren har sagt ja (`LagringDialog`, eller «Lagre på
 serveren» i `ShareDialog`). Å lagre er ikke å dele: det opprettes med
 `privat`, som setter lenkenivået til `ingen`, så nøkkelen slipper ingen inn før
-eieren deler det. Startsida viser det brukeren har tilgang til og som ikke
+eieren deler det. Så lenge ingen andre kommer inn, får eieren `MinTilgang.privat`
+fra serveren, og appen sier «privat», ikke «delt». Startsida viser det brukeren har tilgang til og som ikke
 ligger på enheten (`GET /api/mine-arrangementer`), merket «På serveren», i
 den samme lista som det enheten har (se «Startsida» under). I
 `TilgangDialog` søker eieren i medlemslista til klubben (`GET /api/medlemmer`,
@@ -513,7 +514,11 @@ dialog de en gang havnet i. Appen er delt i fem arbeidsområder:
 
 Det som gjelder selve arrangementet (navn og dato, deling og synk, tilkobling,
 innlogging), ligger i en meny bak tittelen. Appen åpner i Poster (i koden
-heter området fortsatt `felt`).
+heter området fortsatt `felt`) første gang; et arrangement som åpnes igjen fra
+lista eller etter en omlasting, står der brukeren forlot det
+(`lib/sistevisning.ts`: området, løypa og utsnittet, `lagreVisning` per
+arrangement når man går ut til lista). En telefon åpner aldri rett i en
+redigerer (`områdeVedÅpning`), og da lover heller ikke `ForlatDialog` det.
 
 **Navnet på arrangementet** (`StoredEvent.title`, «Navn og dato») er også
 tittelen i løypene: løypeleggeren legger det over tittelen fra løypefila
@@ -522,7 +527,11 @@ postbeskrivelsen og `$(EventTitle)` følger et navnebytte. `lagVersjonAvLøyper`
 skriver det i `<title>` i en .ppen, og nedlastingene som lager en ny fil, får
 det med. I en OCAD-løypefil skrives det ikke, siden det er uvisst hvor OCAD
 har det. `erEndret` ser bort fra tittelen, så et navnebytte alene gir
-ingen ny versjon.
+ingen ny versjon. Navnet og datoen deles med laget (`tittelUsendt`,
+`datoUsendt`, `synkNavn` i `lib/deltarrangement.ts`, retten `løyper`), og
+endres bare gjennom `lagreArrangement` i App, som setter merkene. Serverens
+`navnEndret` skiller et nytt navn fra laget og et som ble byttet på enheten
+før navnet ble synket.
 
 **Navnet ditt** kommer fra innloggingen når serveren kjenner brukeren
 (Eventor eller lokal bruker: `personFraInnlogging` i `lib/user.ts`, satt i
@@ -543,6 +552,14 @@ tilbake der den sto (`ControlStatus.førProblem`, `trinnFørProblem`). Det som
 hører til planleggingen — beskrivelsesrutene, «Flytt ring», ansvar og utstyr —
 ligger bak «Mer om posten», åpen på bred skjerm. Noe nytt som gjøres på hver
 post i skogen, skal inn over handlingslinja; resten hører til under «Mer».
+
+**En gaflet løype vises med alle gaflingene** i Poster, Spor, Eksport og for
+publikum (`gafletVisning` i `lib/gafletvisning.ts`): `Course.controlIds` er
+bare den første, og den som setter ut etter den, går forbi postene i de andre
+greinene. `controls`, `sequence` og `listeposter` i App er derfor bygget av
+visningen, og `strekkPar` må gis kartet sammen med dem. `listeposter` har hver
+post én gang, også når løypa er innom den flere ganger. Noe nytt i App som
+gjelder postene i løypa, skal bruke dem, ikke `course.controlIds`.
 
 **Sjekklister og trinnoppsett.** Sjekkpunktene (`lib/oppgaver.ts`, i koden
 `Oppgave`) hører til et trinn og kan avgrenses til poster, start eller mål
@@ -587,7 +604,11 @@ alt er georeferert, Løyper når løypefila alt har løyper, og Synk når løpet
 alt er delt på serveren (lest når veiviseren åpner, så et steg ikke
 forsvinner mens man står i det; avslutningen står da på det siste steget), og løypesteget har ingen ferdige maler med løyper eller
 klasser: løypene skrives inn eller lages i løypeleggeren. «Løpet» er bare
-med for den med retten `løyper` (se «Klubbprofilen»).
+med for den med retten `løyper` (se «Klubbprofilen»), og et nytt løp åpner
+veiviseren der (`setVeiviser({ steg: 'lopstype' … })` i App): det avgjør
+trinnene og utskriften, og skal aldri hoppes over. Det samme arrangementet
+leses inn på nytt når en ny versjon tas i bruk (`openEvent`), og da står
+veiviseren; den lukkes bare når et annet arrangement åpnes.
 Modulene endres under «Moduler» i menyen bak tittelen (`ModulerDialog`); et
 løp må ha Postutsetting eller Løypelegging, og raden er for den med retten
 `løyper`. Modulene deles med laget som kartets farger (`modulerUsendt`,
@@ -625,6 +646,14 @@ av den samme løypeleggeren (`modus: 'løyper' | 'layout'`), og Poster er
 utsettingen. På bred skjerm står de fire som en veksler i toppbaren, med
 Eksport som en egen knapp ved siden av — det er veien ut av appen, ikke en
 femte kartmodus. På telefon står de som en linje nederst, se «Telefon» under.
+
+**Fanene står stille** på bred skjerm (`.hovedbar` i styles.css): de, Eksport og
+«?» er festet til høyre i toppbaren, og alt som hører til et område
+(løypevelgeren, knappene i Spor, sidepanelknappen), står i den venstre delen
+(`midt` i `toppbar`), som brekker på to linjer før fanene flytter seg. En fane er
+like bred valgt som ikke valgt (`.fanenavn`), og pila og det gule merket tar
+ingen bredde. Noe nytt i toppbaren skal inn til venstre. Toppbaren står også
+mens en redigerer lastes (`lasterVisning(hode)`).
 
 Bare Kart har en meny for området (kartfil og kartversjoner, kalibrering,
 kartopplysninger, arbeidsområde, endringer til karttegneren …). På bred skjerm
@@ -686,6 +715,29 @@ feltene, så `useHelskjerm` gjør siden litt høyere enn skjermen og ruller den
 ned (`html.helskjerm`, samme grep som i kartarkivet). Skriftstørrelsen i felt er
 16 px på telefon: med mindre zoomer Safari inn og blir stående.
 
+**Kartet på skjermen har to tegnere** (`lib/karttegner.ts`, «Rask
+karttegning» i kartmenyen, på enheten, på som standard): MapLibres egne lag av
+GeoJSON, og den raske, som tegner trekanter regnet ut én gang av den samme
+tegnelista som utskriften (`lib/karttrekanter.ts` i arbeideren,
+`lib/karttegnelag.ts` som eget lag i MapLibre). `OcadMapResult.geometri` er
+satt når den raske er i bruk, og da er `style`, `data` og `deler` tomme: kode
+som viser kartet, skal gå gjennom `kartgrunnlag`/`byggKartstil` og
+`kobleKartdeler`, aldri lese `mapData.style` selv. En feil i hvordan et symbol
+tegnes, rettes i `ocadTegner.ts`/`omapTegner.ts`, så skjermen og arket er like.
+I
+kartredigereren skjules og erstattes enkeltobjekter gjennom `karttegnelaget(kart)`
+(`settSkjulte`, `settUtkast`); noe nytt der må virke med begge tegnerne. Se «Kartet på skjermen» i
+`docs/teknisk.md`.
+
+**Et kart som er regnet ut, huskes på enheten** (`lib/ferdigkart.ts`): `lesKart`
+henter de ferdige trekantene, og `useMørkekart` mørket bak numrene, i stedet for
+å lese kartfila igjen. Det er bare en hurtigbuffer: kartfila ligger urørt i
+`db.ts`, og alt annet enn visningen bruker den. Avtrykket har byggnummeret, så en
+endring i tegningen trenger ikke noe eget versjonstall. **Et låst kart
+(`erLåst`) skal aldri dit**, og noe nytt som lagrer noe regnet ut av kartfila,
+skal spørre det samme, både før og etter lagringen. Et kart som bare åpnes én
+gang (sammenligningen), leses med `lesKart(id, utsnitt, false)`.
+
 **OCAD-løypefiler** åpnes i løypeleggeren og blir værende OCAD så lenge det
 går (`lib/ocadKonvertering.ts`). Løypeskriveren (`skrivLøyperOcad` i
 `lib/ocadLoypeSkriv.ts`, OCAD 9 og 12/2018) skriver poster, koder,
@@ -715,6 +767,8 @@ løypefila skrives om så den peker på kartet under det navnet
 OCAD kartet når filene ligger i samme mappe. Purple Pen leser ikke
 SVG-bilder, så en .ppen som lastes ned, får dem som PNG
 (`ppenTilPurplePen` i `lib/ppenBilder.ts`); appens egen fil beholder SVG.
+Måles en løype langs korteste lovlige vei, får fila den lengden i Purple Pens
+eget felt (`ppenMedOppgittLengde` i `lib/ppenLengde.ts`).
 Purple Pen tegner et layoutobjekt likt i alle løypene, så den samme fila får
 også layouten slik appen viser den i hver løype (`ppenMedLayoutPerLøype` i
 `lib/ppenLayout.ts`, i `ppenForPurplePen` i App): det som `layoutPåArket`
@@ -822,8 +876,12 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   det står på. **Gafling** (`lib/gafling.ts`:
   gafling, sommerfugl og diamant, i Purple Pens grafmodell `Course.ledd`) vises
   i postlista som et tre nedover (`Strukturliste`, `løypestruktur`): stammen er
-  postene alle løper, greinene står innrykket under posten de går fra, hver i
-  sin farge, til de møtes. Raden har nummeret fra kartet (`nummerIListe`: «6/7»
+  postene alle løper, og greinene deler seg under posten de går fra, hver i sin
+  farge, til de møtes. Greinene står i spalter ved siden av hverandre, som i
+  Purple Pen, når lista er bred nok (`greinoppsett` i `lib/gaflingsspalter.ts`,
+  regnet av den målte bredden; en gafling inne i en grein deler spalta videre),
+  ellers innrykket under hverandre. `radplass` sier hva en rad har plass til:
+  noe nytt på raden må tåle `smal`, der bare nummeret og koden står. Raden har nummeret fra kartet (`nummerIListe`: «6/7»
   når variantene har ulikt). En løype der en post står flere ganger på rad med poster
   imellom (36–37–52–36–53–54–36), er en sommerfugl lagt ut som én variant:
   panelet for posten foreslår «Lag sommerfugl av sløyfene»
@@ -843,6 +901,34 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   `<name>` i .ppen, «Høyst antall varianter» i løypeskjemaet):
   `alleVarianter` gir da et utvalg der greinene kommer med like ofte
   (`utvalg`), og utskriften, stafettfordelingen og eksporten bruker bare det.
+  **Løperlista** (`lib/loperliste.ts`, `StoredEvent.løperlister`, per løype-id)
+  sier hvem som løper hvilken gafling: navn, startnummer, lag, etappe og
+  variantkoden, der det som ikke er kjent, mangler (en rad uten navn er et
+  startnummer kartet alt kan trykkes til). `Løperliste` (`Loperliste.tsx`) er
+  det ene skjemaet for den, i `LøperlisteDialog` («Løpere» ved siden av
+  varianten i Løyper og Utskrift, øverst i gaflingsgruppa, og «Legg inn løpere
+  …» der «Lag PDF til løperne» kommer) og i klokkeløpet
+  (`Gaflingstildeling`). Innlimingen (`lib/loperinnliming.ts`) leser kolonnene
+  av overskriften eller innholdet, og fletter på startnummer og navn
+  (`flettLøpere`), så gaflingen står. `fordelPåLøperne`
+  (`lib/gaflingsfordeling.ts`) gir de på samme lag ulike greiner, hver gafling
+  like mange løpere, og sprer dem så mye som mulig: likheten mellom to
+  gaflinger (`lib/gaflingslikhet.ts`, greinene de har felles) teller for hvert
+  par, siden greiner brukt like ofte ikke hindrer at to løper nesten det samme.
+  `jevntUtvalg` bruker den samme spredningen (`spredteGaflinger`). Nye løpere
+  får en gafling med en gang. Lista deles med
+  laget som modulene (`løperlisterUsendt`, `synkLøperlister`, retten `løyper`),
+  gjester får den ikke, `/api/personvern` finner og sletter radene, og den
+  følger løypa når id-ene byttes (`medNyeLøypeIder`). Den brukes av «Lag PDF
+  til løperne» (`lagLøperPdf`: ett ark per rad, `Sidevalg.løper` og
+  plassholderne `$(Runner)`, `$(BibNumber)`, `$(TeamName)`, `$(RelayLeg)`; i
+  all annen utskrift og i forhåndsvisningen er de tomme, og kartet viser et
+  navn bare med én variant valgt, `eksempelløper`, ellers plassholderen
+  svakt, `tekstIKartet`), av
+  et nytt klokkeløp (`tildelingAvLista`) og av IOF XML-fila i Eksport
+  (`IofMeta.løperlister`); fila serveren gir ut, er uten navn. Noe nytt som
+  gjelder hvem som løper hva, skal lese lista, ikke `Course.stafett`, som bare
+  er Purple Pens oppsett uten navn.
   Postbeskrivelsen viser aldri variantkoden (`beskrivelsesark` bruker løypas
   eget navn); den settes på arket med `$(Variation)` i en tekst, som
   «Variantkode på arket …» i Utskrift legger ut. **Kutting** («Kutting»,
@@ -944,6 +1030,29 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   (`Kartobjekt`) skjules på kartet — bare den stiplede arkrammen vises som
   størrelseshjelp i valgt arkstørrelse og målestokk, uten å kunne dras.
   Løypeskjemaet lenker til Utskrift for å flytte arket.
+- **Lengde, veivalg og stigning** (`lib/veivalg.ts`, verktøyet «Veivalg», R,
+  under «Mål i kartet», og `LengdeOgStigning` bak «Innstillinger»): et strekk
+  har et beste veivalg, som løypeleggeren tegner og stigningen regnes langs, og
+  en korteste lovlig vei, regnet av kartet, som lengden måles langs når
+  `Course.lengdemåling` er `lovlig` (det nye løyper på et sprintkart får,
+  `lengdeForNyLøype`; en løype fra før valget har ikke feltet, og måles som
+  før). Begge er knekkpunkter på postparet i `EventData.veivalg` (`layout-…` på
+  `<leg>` i .ppen), aldri per løype — bortsett fra den lovlige når løypa har
+  egne forbud (`courseId`) — og de skrives aldri på arket. Veien lengden er målt
+  langs, skal alltid kunne ses: i kartet i Løyper (`useVisLovlig`) og strekk for
+  strekk (`Strekklengder`, av `strekklengder`). **Alt som måler et
+  strekk, skal gå gjennom `strekkmål`** (`lib/strekkmal.ts`), ikke
+  `strekklengdeMm`, ellers får løypa to lengder. `grunnlag` sier hva en vei er
+  regnet av: `useVeivalg` (`veivalgHook.ts`) regner av seg selv når en post
+  eller påtrykket er endret, i steget som alt er gjort (`byttUt`), men spør når
+  det er kartet som er nytt. Søket går i `veivalg.worker.ts`: `passerbarhet.ts`
+  sier hva et symbol er (hinder, vei gjennom, eller ingenting),
+  `hinderkart.ts` tegner det inn i ruter i fargerekkefølgen, og `rutesok.ts`
+  finner veien. En undergang er en forbindelse mellom munningene, aldri et hull i
+  hindrene. Et hinder skal aldri lekke; en ny regel der skal ha en test på
+  det, og `REGLER` i `veivalg.ts` høynes. Stigningen (`lib/stigning.ts`) er
+  Kartverkets høydemodell med 1 m terskel over hele løypa. Et tall brukeren har
+  skrevet, byttes aldri uten at hen ber om det (`stigningskilde`).
 - **Utskrift** samler alt som gjelder arket og utskriften: layoutverktøyene
   (`Kartobjekt`: hvitt felt/nøkkelhull, ramme, linje, ellipse, tekst, bilde/logo
   og postbeskrivelse på kartet), pluss klipp i ring/strekk og flytting av
@@ -1128,7 +1237,12 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   står alltid framme der — det er ingen egen knapp for å forhåndsvise eller
   skrive ut. På bred skjerm står den som en rute mellom kartet og sidespalta
   (`innebygd`, `visForhånd` i Loypelegger): tegn og juster til venstre, se
-  arket slik det skrives ut i midten. Linja mellom dem kan dras (`kartandel`,
+  arket slik det skrives ut i midten. Forhåndsvisningen får mest av plassen
+  (`VANLIG_ANDEL`), og viser bare litt av kartet rundt arket (`SYNLIG_RUNDT`),
+  men tegner mer (`OMGIVELSER`), så det er klart når kartet dras. Kartet
+  zoomes til hele arket når Utskrift åpnes (`zoomTilArket`, også C uten noe
+  valgt), og Løyper og Utskrift husker hvert sitt utsnitt på bred skjerm
+  (`utsnittIModus` i Loypelegger). Linja mellom dem kan dras (`kartandel`,
   huskes på enheten), og en pil legger ruta sammen til en smal stripe
   (`sammen`), og da tegnes den ikke. Sidespalta viser utskriftsvalgene og
   layoutvalgene under hverandre, uten faner, og ruller samlet. Rekkefølgen
@@ -1160,18 +1274,38 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   `arkbilder` i arbeideren), og et ark med én løype får world-fil (.pgw/.jgw)
   og .prj (`lib/worldfil.ts`, `arketIKartet`). Eksport har det samme for
   hele kartet uten løyper («Kartet som georeferert bilde»). «Til Livelox» i
-  Eksport (`liveloxFiler` i `lib/trykk/livelox.ts`) gir løypetrykket uten
-  kart per løype, IOF XML og kartet: arket til «Alle poster» som PNG i 300
-  dpi med world-fil (`liveloxKartside`, `Sidevalg.utenLøype`: kartet og
+  Eksport (`liveloxFiler` i `lib/trykk/livelox.ts`) gir en ZIP med mappene
+  `Kart/` og `Løyper/`, etter de to sidene i Livelox: kartet uten løyper,
+  løypetrykket uten kart per løype (SVG, PDF eller ingen) og løypene (IOF XML,
+  .ppen eller ingen). Kartet er arket til «Alle poster» som PNG i 300 dpi,
+  eller i oppløsningen Livelox anbefaler (`anbefaltDpi`), med world-fil
+  (`liveloxKartside`, `Sidevalg.utenLøype`: kartet og
   layouten som står i alle løypene, uten poster, strekk, påtrykk og
   postbeskrivelse, og med `$(CourseName)` tomt). Kartet kan i stedet følge
   arket til en løype eller en utgave, eller et eget utsnitt dratt ut i kartet
   i Eksport (`lib/trykk/eksportutsnitt.ts`, husket på enheten per
   arrangement; bare kartet, uten layouten på arket), og er uten nordlinjer
-  til «Nordlinjer» krysses av (`utenNordlinjer`). «Løypene som bilder, til
+  til «Nordlinjer» krysses av (`utenNordlinjer`). Løypetrykket er etter
+  veiledningen til Livelox i målestokken til kartet (`feltmålestokk`),
+  beskåret til løypa og uten postbeskrivelse, ramme og tekst; SVG-en skrives
+  av `lib/trykk/svgSkriver.ts` (`lagSvg` i motoren), med banene skrevet som
+  OCAD gjør det, siden Livelox ellers ikke kan lese dem, og starttrekanten som
+  bare de tre hjørnene: Livelox legger trykket på plass etter den og
+  `MapPosition` i IOF XML-fila, som derfor har y oppover.
+  «Løypene som bilder, til
   kartarkivet» (`løypebildeFiler` i `lib/trykk/loypebildeEksport.ts`) gir
   de samme sidene med kartet under (`Liveloxvalg.medKart`): ett
-  georeferert bilde per løype, PNG eller JPEG, i en ZIP. Bildene av kartet
+  georeferert bilde per løype med trykket fra Utskrift (`trykketIBildet`),
+  PNG eller JPEG, i en ZIP. Nordlinjene og postbeskrivelsen er av til de
+  krysses av (`utenPostbeskrivelse` tar også det hvite feltet bak den), og
+  kartet uten løype («… .blank») kan følge med. Bildene av en gaflet løype
+  (`Gaflingsbilder`) har samme ark alle sammen: ett per variant, med postene
+  i de andre greinene tonet ned i greinas farge (`Løypevalg.andreGreiner`,
+  `Farge.dekning`) eller uten dem, og ett felles med alle greinene (på som
+  standard, `medSamlet`, det samme som «alle gaflinger» i Utskrift); variantene
+  er de som er valgt i Utskrift. Alle georefererte bilder får også hjørnene
+  inne i fila (`lib/innebygdGeoref.ts`: som Livelox i PNG, som QuickRoute i
+  JPEG), gjennom `georeferertBilde`. Bildene av kartet
   — Livelox-kartet, hele kartet og løypebildene — kan få høyderelieff under
   seg (en velger ved hver, huskes på enheten for hver for seg,
   `useRelieffvalg` i `Eksportpanel`):
@@ -1409,7 +1543,72 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   `klokkestrekk` i `lib/klokkestrekk.ts`): postene flyttet dit sporet var
   nærmest (`medNærmestePasseringer` med de manuelle låst), og tiden bak og
   plassen per strekk i klassen. Resultatene på serveren beholder klokkas
-  tider. «Pip ved poster» i løpemenyen (`Modell.pipPost`,
+  tider. **En post klokka ikke stemplet, finnes igjen i sporet**: klokka venter på
+  den neste posten, så én GPS-bom tok før med seg alle postene etter. Når
+  løpet er ferdig og sporet er kommet, leter serveren (`finnISporet`,
+  `finnManglende` i `lib/stempling.ts`; innenfor radiusen eller høyst
+  `SLINGRING_M` utenfor), lagrer funnene i kolonnen `funnet` ved siden av det
+  klokka sendte, og `medFunnet` legger dem til når resultatet leses
+  (`Løpsresultat.fraSpor`, merket ≈). Noe nytt som skriver et resultat tilbake,
+  må gå ut fra det klokka sendte (`#fraKlokka`), ikke det som er lest.
+  **Gaflede løyper**: hver gafling er en egen `Løpsløype` i løpet, med `gafling`
+  (løypa den er en variant av, `id` er `gaflingId`), så klokka velger den som en
+  løype, uten noe nytt i klokkeappen. Dialogen velger hvilke som er med
+  (`lib/klokkelopgafling.ts`; standard er de som sist ble krysset av i
+  Utskrift). Det som gjelder løypa i løypefila — løypebildet, gjestelenka,
+  klassene, arkivet — går over `grunnløype`/`grunnløyper`, aldri `l.id`.
+  Resultatene samles i én gruppe (`Resultatgruppe.varianter`), og et strekk
+  sammenlignes med dem som løp mellom de samme postene (`strekknøkler`); i
+  avspillingen er hver gafling en løype for seg (`løypaTil`). Verten kan gi
+  løperne hver sin (`Klokkeløp.tildeling`, `Gaflingstildeling`; løperlista i
+  arrangementet følger med når løpet lages): den står først
+  på klokka som har navnet (`rekkefølgeFor`), og rekkefølgen huskes per klokke
+  (`påKlokka`), for klokka sier «løype n» om sin egen liste. Løp løperen en
+  annen gafling enn den som ble valgt, retter `lesSporet` det av sporet
+  (`valgtGafling`). **Drag** (`Løpsløype.drag`) er postene der et nytt drag
+  begynner, og `Løpsresultat.avgang` når løperen gikk fra dem. Klokka måler det
+  selv (`klokke/source/LopDrag.mc`: `d` til klokka, `a` i `Løpsmelding`), og
+  sporet fyller ut det den ikke har (`medFunnet`); en eldre klokkeapp og en fil
+  har bare sporet. Ved en slik post blir løperen stående, så tiden der er da hen
+  kom (`kommet` i `lib/stempling.ts`), aldri der sporet var nærmest.
+  `dragliste` gir tiden på hvert drag. Et resultat har pausene med i `tider`;
+  `sammenlign` og alt den gir, er uten (`utenPauser`).
+  **Verten retter resultatene** med blyanten i dialogen (`Resultatretting`,
+  `lib/resultatretting.ts`): navn, løype, klasse, tider og poster godkjent
+  uten tid. En `Rettelse` ligger i sin egen tabell og legges til til slutt når
+  resultatet leses (`tilResultat`: det klokka sendte, løypa verten har satt, funnene
+  i sporet, resten av rettelsene), så den står når klokka eller Eventor sender på nytt.
+  Et slettet resultat fra en klokke huskes på id-en (`erSlettet`), og det klokka
+  sender etterpå, tas ikke imot. Merkene ved en post (`*`, `≈`, `‡`, `✓`) kommer
+  fra `postmerke`.
+  **Dialogen viser én del av et løp om gangen**: «Resultater» (med brikketidene
+  over), «Oppslag» eller «Innstillinger» (`KlokkelopInnstillinger`: navnet, når koden går
+  ut, radiusen, hjelpen, gaflingene til løperne, hvem som ser og laster opp, og
+  treningsbiblioteket). Noe nytt verten setter ved et løp, hører til i
+  innstillingene, og kan det settes før løpet lages, også i «Nytt løp», bak
+  «Flere valg», med det samme feltet (`Radiusfelt`, `Hjelpfelt` …). Navnet,
+  radiusen, `utløper` og hjelpen endres med PATCH (`Løpsendring`,
+  `settFelt`). En ny radius leser sporene om igjen (`regnOm`), og et spor
+  verten har ført i en annen løype, blir der (`Løpsresultat.løypeSatt`). Klokka
+  får radiusen når løypa velges, men navnet og hjelpen bare når koden tastes.
+  **Resultatene som fil** (`lib/klokkelopeksport.ts`, knappene over tabellene i
+  «Resultater»): CSV (`resultattabell`) og IOF XML 3.0 `ResultList`
+  (`resultatXml`), begge bygget av de samme gruppene som dialogen viser. Et nytt
+  utfall uten plass i dialogen må også inn i `utfall` der. XML-en leses tilbake
+  med `lesResultatliste` i testene.
+  **Oppslaget** til samlingsplassen (`KlokkelopOppslag`, `lib/trykk/oppslagPdf.ts`)
+  er en PDF laget i appen: koden, fremgangsmåten, løypene (`oppslagsløyper`) og
+  en QR-kode til resultatsida (`lib/qrkode.ts`, egen koder for høyst 106
+  bytes). Gaflingene på løperne er navn på et sted alle ser dem, så de er på
+  egne ark og av til verten krysser av hver gang. Endres stegene på klokka,
+  må `stegene` rettes.
+  **Flyttede poster**: løypene i løpet er et øyeblikksbilde, så dialogen
+  sammenligner dem med løypene slik de er nå (`FlyttedePoster`,
+  `flyttedePoster`), og «Oppdater løpet» sender dem (`løyper` i PATCH).
+  Serveren tar bare nye plasser og koder (`medFlyttedePoster`): løypene, rekkefølgen
+  og antall poster er som før, siden klokkene og resultatene viser til dem på
+  plassen. Så leses sporene om igjen (`regnOm`).
+  «Pip ved poster» i løpemenyen (`Modell.pipPost`,
   `pip` i innstillingene på klokka) gjør stemplingen av poster og mål stille
   (`dirrPost`, `dirrMaal`), for den som stempler med brikke og bare sporer
   løpet. **Fri rekkefølge** (`Lop.fri`, «Fri rekkefølge» i løpemenyen) lar
@@ -1431,7 +1630,10 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   analysen i `lib/strekkanalyse.ts` (idealløperen, `bom` mot løperens
   vanlige forhold til beste strekk, plassen underveis, tid per km). Sidene
   under `/lop` er lyse eller mørke etter enheten (`prefers-color-scheme`),
-  med fargene som variabler øverst i `ramme`. På smal skjerm står bare navnekolonna
+  med fargene som variabler øverst i `ramme`. Sida henter seg selv
+  hvert halve minutt og bytter ut `#resultater`, så skjemaet, rullingen og
+  visningen står; et klikk i tabellene må derfor lyttes etter på dokumentet, eller
+  settes i `visResultater`. På smal skjerm står bare navnekolonna
   fast, og radene er like høye (navnet kortes inn, `navnedeler`). Ruta
   for å lage løp krever `styre`, som gjestelenkene.
 - **Løpsspor og avspilling** (`lib/lopsspor.ts`, `server/src/lopsspor.ts`,
@@ -1545,10 +1747,25 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   ellers under linja. Overskriften i ruta legger den sammen (`listeSammen`);
   spill, tidslinja og tiden står alltid. Adressen gjør at visningen kjennes
   igjen før tilgangen er hentet, og at gjesten slipper å skrive navnet sitt.
+  **Drag for drag** (`valg.drag`, `iDrag`) står i linja når sporene er løpt i en
+  intervalløype: ett drag om gangen, kuttet fra løperen gikk ut på det
+  (`Passeringer.drag`), så pausene er borte og alle starter samtidig. Drag n er
+  det samme i alle gaflingene. Kartet zoomer til draget, og resten av løypa
+  står svakt (`utenforDraget`). Et strekk ut fra en slik post begynner også når
+  løperen gikk (`strekktid`). Er løperne i flere løyper eller gaflinger, bytter
+  velgeren i linja øverst mellom dem, for strekkene og dragene.
   Kartet tegner avspillingen i to lag, så den går
   jevnt: linjene bak løperne (`spor`) byttes høyst hvert `TEGNEPAUSE_MS`, og
   først når forrige utgave står i kartet, mens biten fra der de slutter fram
   til løperen, prikken og lappen (`spor-hode`) tegnes for hvert bilde.
+  Linjene og løperne tegnes av en utjevnet kopi av sporet (`jevntSpor` i
+  `lib/jevnspor.ts`): den samme veien og de samme tidene, uten rykkene fra
+  GPS-en. Bare tegningen (`løpere` i `useSporlag`) bruker den; tidene,
+  strekktabellen, vegvalgene og kameraet regnes av sporet slik det ble tatt
+  opp, og noe nytt som måler, skal gjøre det samme.
+  I en gaflet løype står gaflingen til løperen som følges, eller til strekket
+  som er valgt, fram (`framhevetGafling`, `gafletIKartet` i App), og postene og
+  strekkene i de andre greinene svakt (`svakt` i MapView, `dekning` i lagene).
   − og + på tastaturet endrer farten.
   Øyet ved hver løper i lista skjuler hen i kartet (`Avspillingsvalg.skjult`).
   Blyanten bak gir løperen nytt navn (`navngi` i `Avspilling`, `navngiLøper`
@@ -1595,8 +1812,10 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   (`settBrikketider`). `brikkekobling` finner løperen med brikke bak et
   resultat fra klokka eller en fil i samme løype: på navnet, ellers på
   tidene (`brikkeavstand`: midtverdien av avstanden ved starten og postene,
-  høyst `BRIKKE_SLINGRING_S`, én klokke per løper), siden klokkene ofte bare
-  heter «Løper». `medBrikketider` slår dem sammen til raden fra brikka, og
+  høyst `BRIKKE_SLINGRING_S`, én klokke og én fil per løper), siden klokkene
+  ofte bare heter «Løper». Tidene alene skiller ikke to som løper tett i en
+  fellesstart, så navnet må kunne være det samme (`kanHeteDet`): en løper for
+  mye i lista er bedre enn en som forsvinner. `medBrikketider` slår dem sammen til raden fra brikka, og
   `passeringer` gir avspillingen brikketidene og navnet fra Eventor
   (`Passeringer.kilde`, `Passeringer.navn`, som lista over løpsspor bruker).
     **Løpsarkivet** `/lop` (`løpsarkiv` i `lopsside.ts`, `Klokkeløplager.alle`)
@@ -1698,9 +1917,10 @@ Status: toppbaren, områdene og arrangementsmenyen er bygget i `src/App.tsx`
   en dreining kartet har fått før er med), og magnetisk nord på løpsdagen
   regnes med World Magnetic Model 2025 (`magnetiskNord`, koeffisientene i
   fila, uten nett). Rettingen foreslås bare fra `MINSTE_RETTING_GRADER`
-  (2°), og bare for et georeferert vektorkart. Er den ikke slått på, står
-  en advarsel ved «Lag PDF» og under «Nordlinjer» (`misvisningsvarsel` i
-  Utskriftsmodus). Slått på legges den til
+  (2°), og bare for et georeferert vektorkart. Er avviket over
+  `VARSEL_OVER_GRADER` (4°, `børVarsles`) og rettingen ikke slått på, står
+  en advarsel ved «Lag PDF», på én linje, og under «Nordlinjer», der
+  forklaringen er (`misvisningsvarsel` i Utskriftsmodus). Slått på legges den til
   dreiningen (`medRetting`, `formFor` i Utskriftsmodus, med desimaler),
   kartets egne nordlinjer tegnes ikke (`utenEgneNordlinjer` i tegnerne, men
   de teller i utstrekningen), og `løypetegning` tegner nye av rutenettet
@@ -2009,9 +2229,12 @@ hjem; andre steder viser verdien og lenker dit.
   (`MapRevision.arkivkart`, arvet av versjoner fra kartredigereren og delt med
   laget med versjonen), og da står de anbefalte først.
 - **Pre-klippet lettvekts visningsformat for telefon i felt.** Når et stort
-  OCAD-kart (f.eks. 20 MB) er avgrenset med `kartkropp`, skal serveren kunne
-  levere et eget klippet visningsformat til telefoner med dårlig dekning, mens
-  selve `.ocd`-fila forblir helt urørt for redigering og eksport.
+  OCAD-kart (f.eks. 20 MB) er avgrenset med `kartkropp`, kunne serveren levert
+  et eget klippet visningsformat til telefoner med dårlig dekning, mens selve
+  `.ocd`-fila forblir helt urørt for redigering og eksport. Det haster ikke:
+  enheten husker det ferdige kartet, og fila sendes komprimert, så det som er
+  igjen å vinne, er den første nedlastingen (målt i «Ferdige kart på enheten» i
+  `docs/teknisk.md`).
 - **Redigere bakgrunnskartet (OCAD-fila) i appen**, med funksjonaliteten i
   OpenOrienteering Mapper som utgangspunkt. Hører til i Kart. Første trinn er
   bygget: velge, flytte, slette, bytte symbol, flytte/legge til/fjerne punkter

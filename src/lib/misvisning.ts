@@ -34,6 +34,12 @@ import type { Kartform } from './trykk/dreining'
  */
 export const MINSTE_RETTING_GRADER = 2
 
+/**
+ * Avviket må være over dette før det varsles ved «Lag PDF». Mellom de to
+ * grensene kan misvisningen rettes, men ingen blir mast på om det.
+ */
+export const VARSEL_OVER_GRADER = 4
+
 /** Årene modellen gjelder for. */
 export const WMM_FRA = 2025
 export const WMM_TIL = 2030
@@ -302,6 +308,11 @@ export function misvisningFor(georef: Georef | null | undefined, punkt: Punkt, d
 /** Om rettingen er stor nok til å foreslås. */
 export function børRettes(m: Misvisning | null | undefined): m is Misvisning {
   return Boolean(m && Math.abs(m.retting) >= MINSTE_RETTING_GRADER)
+}
+
+/** Om misvisningen er så stor at det skal sies fra før kartet skrives ut. */
+export function børVarsles(m: Misvisning | null | undefined): m is Misvisning {
+  return Boolean(m && Math.abs(m.retting) > VARSEL_OVER_GRADER)
 }
 
 /** Grader med én desimal og komma, og retningen: «2,7° øst». */

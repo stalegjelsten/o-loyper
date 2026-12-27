@@ -34,12 +34,13 @@ import {
   nordlinjefelt,
   objekterIVisningen,
   parallellLinje,
+  type Kartløper,
 } from '../layoutverktoy'
 import { symbolgeometri } from '../kartsymboler'
 import { tekstoppsett } from '../tekstoppsett'
 import { erInnebygd, skriftbane } from './skrifter'
 import { erPoengløype, postEtikettPåKart } from '../etikett'
-import { alleVarianterVisning, GREINFARGER, greinfarger, harGafling, variantLøype } from '../gafling'
+import { alleVarianterVisning, GREINFARGER, greinfarger, greinPerPost, harGafling, variantLøype } from '../gafling'
 import { oversiktsstrekk, PILARM_ANDEL, strekkpil } from '../gaflingsoversikt'
 import { kuttKryssinger, legNøkkel, legOppslag, strekkbiter } from '../legs'
 import {
@@ -121,6 +122,8 @@ export interface Løypevalg {
   kartinfo?: Kartinfo | null
   /** Løpsdatoen (`ÅÅÅÅ-MM-DD`), til plassholderen `$(EventDate)`. */
   løpsdato?: string | null
+  /** Løperen kartet er til, til plassholderne i tekst. */
+  løper?: Kartløper
   /**
    * Tegn bare layouten, ikke poster, strekk, numre eller påtrykk: til
    * layouten som står én gang på et ark med flere kart. Løypa og delen gjelder
@@ -137,6 +140,12 @@ export interface Løypevalg {
   strekk?: { fra: number; til: number }
   /** Karthusk: ruta strekket står i, med merket i hjørnet og en tynn strek rundt. */
   rute?: { boks: { minX: number; minY: number; maxX: number; maxY: number }; merke?: string; kant?: boolean }
+  /**
+   * Én variant av en gaflet løype: tegn også postene i de andre greinene, uten
+   * strekk, i greinas farge (`GREINFARGER`) og med bokstaven til greina. Tallet
+   * er hvor mye de dekker kartet, fra 0 til 1.
+   */
+  andreGreiner?: number
   /** Golf, smultring eller blinde strekk: hvitt over kartet ut fra løypa, se `teknikkmaske.ts`. */
   maske?: Teknikkmaske
   /**
@@ -200,6 +209,8 @@ export const FARGE_LILLA_OVRE = -107
 export const FARGE_NUMMEROMRISS = -108
 /** Linjene foran greinene i postbeskrivelsen med alle gaflingene: ett nummer per farge, herfra og nedover. */
 const FARGE_ARKGREIN = -110
+/** Postene i greinene en variant ikke går, ett nummer per farge, herfra og nedover. */
+export const FARGE_ANDRE_GREINER = -130
 /** Nordlinjene oppå hvite felt som slipper dem gjennom. */
 const FARGE_NORDLINJER = -150
 /** Kuttingen får nummer herfra og nedover, ett per farge (og ett til over hvite felt). */
@@ -862,6 +873,68 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
     if (omriss > 0) liste.tekst(FARGE_NUMMEROMRISS, { ...nummertekst, omriss })
   }
 
+  // --- Postene i greinene denne varianten ikke går ---------------------------
+
+  if (valg.andreGreiner && løype && valg.variant && harGafling(løype) && !valg.bareLayout && !valg.strekk) {
+    const bokstaver = greinPerPost(løype)
+    const farge = greinfarger(løype).poster
+    const med = new Set(allePoster.map((c) => c.id))
+    const andre = event.controls.filter((c) => c.kind === 'normal' && bokstaver.has(c.id) && !med.has(c.id))
+    // Plassene til løypas egne numre er bestemt; bokstavene holder seg unna dem.
+    const bokstavskrift = skrift * KODEANDEL
+    const merker = plasserNumre(
+      [
+        ...allePoster.map((c) => ({ id: c.id, ...posisjon(c), r: radiusKartMm(c.kind, paatrykk), label: tekstFor(c) })),
+        ...andre.map((c) => ({
+          id: c.id,
+          ...posisjon(c),
+          r: radiusKartMm(c.kind, paatrykk),
+          label: bokstaver.get(c.id)!,
+          skala: KODEANDEL,
+        })),
+      ],
+      skrift,
+      luft,
+      Object.fromEntries([...plasser].map(([id, p]) => [id, p.midt])),
+      løypeGeo?.strekk ?? [],
+    )
+    const brukt = new Map<number, number>()
+    for (const post of andre) {
+      // En post i flere greiner har ikke én farge, og får løypas egen.
+      const plass = farge.get(post.id) ?? -1
+      let nummer = brukt.get(plass)
+      if (nummer === undefined) {
+        nummer = FARGE_ANDRE_GREINER - brukt.size
+        brukt.set(plass, nummer)
+        farger.push({
+          nummer,
+          navn: `Andre greiner ${GREINFARGER[plass]?.navn ?? 'lilla'}`,
+          cmyk: plass < 0 ? lillaCmyk : (GREINFARGER[plass]!.cmyk.split(',').map(Number) as Farge['cmyk']),
+          // Rett under løypa, så den står klart fram der de møtes.
+          orden: lillaOrden + 1e-4 + brukt.size * 1e-6,
+          dekning: valg.andreGreiner,
+        })
+      }
+      const p = posisjon(post)
+      const ring: Bane = []
+      sirkel(p.x, p.y, mm(norm.postring) / 2, ring)
+      liste.strek(nummer, ring, strek, ENDE_BUTT, HJØRNE_RUNDT)
+      const sted = merker.get(post.id)
+      if (!sted) continue
+      liste.tekst(nummer, {
+        x: p.x + sted.midt.x,
+        y: p.y + sted.midt.y - (bokstavskrift * SIFFERHØYDE) / 2,
+        vinkel: 0,
+        størrelse: bokstavskrift,
+        linjeavstand: bokstavskrift,
+        linjer: [bokstaver.get(post.id)!],
+        fet: true,
+        kursiv: false,
+        juster: 'midt',
+      })
+    }
+  }
+
   // --- Annet påtrykk: forbudte områder, kryssingspunkter, drikke ------------
 
   for (const symbol of valg.bareLayout ? [] : (event.symboler ?? [])) {
@@ -1093,6 +1166,7 @@ export function tegnLøype(liste: Tegneliste, farger: Farge[], valg: Løypevalg)
       variant: valg.variant,
       kartinfo: valg.kartinfo,
       løpsdato: valg.løpsdato,
+      løper: valg.løper,
       ...(valg.utenLøype ? { utenLøype: true } : {}),
     })
   }

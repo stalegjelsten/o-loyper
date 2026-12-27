@@ -76,10 +76,12 @@ const OVERSKRIFTER = [
  * som virker likt i Excel på Windows og på Mac.
  */
 export function tilCsv(rader: OversiktRad[]): string {
-  const linjer = [OVERSKRIFTER, ...rader.map(celler)].map((rad) =>
-    rad.map(csvFelt).join(SKILLE),
-  )
-  return `${linjer.join('\r\n')}\r\n`
+  return tabellTilCsv([OVERSKRIFTER, ...rader.map(celler)])
+}
+
+/** En hvilken som helst tabell som CSV, skrevet som oversikten. Overskriften er første rad. */
+export function tabellTilCsv(rader: readonly (readonly string[])[]): string {
+  return `${rader.map((rad) => rad.map(csvFelt).join(SKILLE)).join('\r\n')}\r\n`
 }
 
 /**
@@ -108,9 +110,16 @@ function csvFelt(verdi: string): string {
  * til «LÃ¸ype», og det er nok til at fila ser ødelagt ut for den som får den.
  */
 export function csvBlob(rader: OversiktRad[]): Blob {
-  return new Blob(['﻿', tilCsv(rader)], {
-    type: 'text/csv;charset=utf-8',
-  })
+  return somCsvBlob(tilCsv(rader))
+}
+
+/** Som `csvBlob`, for en hvilken som helst tabell. */
+export function tabellBlob(rader: readonly (readonly string[])[]): Blob {
+  return somCsvBlob(tabellTilCsv(rader))
+}
+
+function somCsvBlob(csv: string): Blob {
+  return new Blob(['﻿', csv], { type: 'text/csv;charset=utf-8' })
 }
 
 /** Kolonnene i PDF-en, i punkt. Til sammen bredden på et liggende A4 minus marg. */

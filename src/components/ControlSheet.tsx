@@ -16,6 +16,7 @@ import {
   type Kartindeks,
 } from '../lib/kartgjenkjenning'
 import { KIND_LABEL, endretKode, erEndretBeskrivelse, visningskode } from '../lib/control'
+import { nummerIListe } from '../lib/etikett'
 import { beskrivPost } from '../lib/merking'
 import {
   STATE_LABEL,
@@ -110,8 +111,8 @@ export interface ControlSheetProps {
   /** Romindeks over OCAD-kartdetaljene, til forslag for postbeskrivelse. */
   kartindeks?: Kartindeks
   status: ControlStatus | undefined
-  /** Løpenummer i valgt løype, hvis posten inngår i en. */
-  sequenceNumber?: number
+  /** Løpenumrene i valgt løype, hvis posten inngår i en: flere når løypa er innom den flere ganger eller er gaflet. */
+  numre?: readonly number[]
   /** Trinnene arrangementet bruker, i rekkefølge. Se lib/status.ts. */
   steg: ControlState[]
   /** Oppgavene laget gir hverandre på hvert trinn, se lib/oppgaver.ts. */
@@ -198,7 +199,7 @@ export function ControlSheet({
   klyper = [],
   kartindeks,
   status,
-  sequenceNumber,
+  numre,
   steg,
   oppgaver,
   annotations,
@@ -472,8 +473,8 @@ export function ControlSheet({
           onEditCode={bareLes ? undefined : onEditCode}
         />
         <span className="panel-rolle">
-          {sequenceNumber !== undefined && control.kind === 'normal'
-            ? `${sequenceNumber}. post`
+          {numre?.length && control.kind === 'normal'
+            ? `${nummerIListe(numre)}. post`
             : KIND_LABEL[control.kind]}
           {moved ? ' · flyttet' : ''}
         </span>

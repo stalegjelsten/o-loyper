@@ -455,10 +455,43 @@ textarea {
   border-radius: 0 7px 7px 0;
 }
 
+/* Fanene er like brede enten de er valgt eller ikke, så de står stille når
+   området byttes: navnet tar plassen det har i fet skrift, pila står i lufta
+   ved siden av navnet, og det gule merket i hjørnet av fanen. */
+.fanenavn {
+  display: inline-grid;
+}
+
+.fanenavn::after {
+  content: attr(data-navn);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  font-weight: 600;
+}
+
+.veksler.områder .fane > button,
+.toppbar .utskriftsknapp {
+  position: relative;
+}
+
+.veksler.områder .fane > button .varselprikk,
+.toppbar .utskriftsknapp .varselprikk {
+  position: absolute;
+  top: 0.2rem;
+  right: 0.2rem;
+}
+
+.veksler.områder .fane.med-pil > button {
+  padding-inline: 1.1rem;
+}
+
 .veksler.områder .fanepil {
+  position: absolute;
+  top: calc(50% - 0.4rem);
+  right: 0.15rem;
   width: 0.9rem;
   height: 0.9rem;
-  margin-left: calc(-1 * var(--rom-0));
   transition: transform 0.15s;
 }
 
@@ -2441,6 +2474,11 @@ p.krav-oppgaver {
   margin-top: var(--rom-2);
 }
 
+/* En forklaring som hører til valgene over den. */
+.eksportvalg-valg + small {
+  margin-top: var(--rom-1);
+}
+
 /* Sikkerhetskopien er et valg, ikke en knapp: boksen står først, og hele
    raden kan trykkes. Ingen strek under, den står for seg etter hjelpeteksten. */
 .eksportvalg.avkryssing {
@@ -4339,8 +4377,38 @@ p.krav-oppgaver {
     font-size: 1rem;
   }
 
-  .veksler.områder {
-    margin-left: auto;
+  /*
+   * Toppbaren over alle områdene: det som hører til arrangementet og området til
+   * venstre, og fanene, Eksport og «?» festet til høyre. Er det trangt, kortes
+   * tittelen og så brekker den venstre delen, aldri fanene.
+   */
+  .toppbar.hovedbar {
+    flex-wrap: nowrap;
+    align-items: flex-start;
+  }
+
+  .hovedbar-venstre {
+    display: flex;
+    flex: 1 1 0;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: inherit;
+    min-width: 0;
+  }
+
+  /* Kanten rundt fanene gjør dem to piksler høyere enn knappene ved siden av. */
+  .hovedbar-venstre,
+  .hovedbar > button {
+    margin-top: 1px;
+  }
+
+  .toppbar.hovedbar .tittelknapp {
+    flex: 1 1 5rem;
+    max-width: max-content;
+  }
+
+  .hovedbar .tittelknapp .tittel {
+    max-width: 15rem;
   }
 
   .toppbar select {
@@ -4972,6 +5040,13 @@ button.liten.pa {
 /* Løypevelgeren gir seg før raden brekker på et smalt vindu. */
 .løypelegger .toppbar.verktøyrad select {
   min-width: 4.5rem;
+}
+
+/* Knappene i Spor med minst å si: bare tegnet når det er trangt. */
+@media (max-width: 1399px) {
+  .hovedbar .kan-kortes > span {
+    display: none;
+  }
 }
 
 /* Eksport står for seg ved siden av de fire arbeidsmåtene. */
@@ -5758,6 +5833,28 @@ button.liten.pa {
   background: var(--bg-2);
 }
 
+/* Utskrift har femten verktøy, og de fikk ikke plass i høyden: paletten la seg
+   over 1:1 og målestokken nederst, og i et lavt vindu lå de siste under
+   skjermkanten. Lavere knapper først, så to kolonner. Paletten kan ikke rulle,
+   for da ville menyene som åpnes ved siden av den, blitt kuttet. */
+@media (max-height: 950px) {
+  .kart-knapper.palett:has(> button:nth-of-type(13)) > button {
+    height: 36px;
+    min-height: 36px;
+  }
+}
+
+@media (max-height: 850px) {
+  .kart-knapper.palett:has(> button:nth-of-type(13)) {
+    display: grid;
+    grid-template-columns: repeat(2, 40px);
+  }
+
+  .kart-knapper.palett:has(> button:nth-of-type(13)) > .kart-knapper-skille {
+    grid-column: 1 / -1;
+  }
+}
+
 .kart-knapper-skille {
   height: 1px;
   margin: 3px 6px;
@@ -6473,9 +6570,9 @@ button.liten.pa {
 }
 
 .rapport-filtre button[aria-pressed='true'] {
-  background: var(--aksent);
+  background: var(--lilla-mork);
   color: #fff;
-  border-color: var(--aksent);
+  border-color: var(--lilla-mork);
 }
 
 .rapport-sjekk {
@@ -6824,6 +6921,9 @@ button.liten.pa {
 .kart.strøk-over .maplibregl-canvas-container.maplibregl-interactive,
 .kart.strøk-over .maplibregl-canvas-container.maplibregl-interactive:active {
   cursor: grab;
+}
+.kart.strøk-trykk .maplibregl-canvas-container.maplibregl-interactive {
+  cursor: pointer;
 }
 .kart.strøk-drar .maplibregl-canvas-container.maplibregl-interactive,
 .kart.strøk-drar .maplibregl-canvas-container.maplibregl-interactive:active {
@@ -7814,6 +7914,11 @@ ol.velkomst-deler li::before {
 .loype-status-venstre {
   flex: 1 1 auto;
   overflow: hidden;
+}
+
+/* Tipset til venstre kortes, aldri zoomknappene: kartet er smalt i Utskrift. */
+.loype-status-hoyre {
+  flex: none;
 }
 
 .loype-status-verktoy {
@@ -9868,6 +9973,141 @@ ol.velkomst-deler li::before {
   width: 4.5rem;
 }
 
+.klokkelop-poeng details {
+  flex: 1 1 100%;
+}
+
+.klokkelop-poeng p.hjelp {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.klokkelop-gaflingskoder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem 0.9rem;
+  padding: 0.3rem 0;
+}
+
+.klokkelop-poeng .klokkelop-gaflingskoder input {
+  width: auto;
+}
+
+/* Filene med resultatene, på én linje over tabellene. */
+.klokkelop-filer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-1) var(--rom-2);
+  margin: var(--rom-2) 0;
+  font-size: 0.86rem;
+}
+
+/* Resultatene og innstillingene til et løp, én av dem om gangen. */
+.klokkelop-deler {
+  margin: var(--rom-2) 0;
+}
+
+.klokkelop-innstillinger section {
+  margin-top: var(--rom-3);
+  padding-top: var(--rom-3);
+  border-top: 1px solid var(--kant);
+}
+
+.klokkelop-innstillinger h4 {
+  margin: 0 0 var(--rom-2);
+}
+
+/* Lista ellers holder knappene på én linje; her står det et felt ved siden av. */
+.klokkelop-innstillinger .knapperad {
+  flex-wrap: wrap;
+}
+
+.klokkelop-innstillinger .knapperad input {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.klokkelop-dialog .felt > .avkryss {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+  font-size: 0.95rem;
+  color: inherit;
+}
+
+.dialog .klokkelop-flere,
+.dialog .klokkelop-slik,
+.dialog .klokkelop-brikke {
+  margin: var(--rom-2) 0;
+}
+
+/* Blyanten ved navnet i resultatlista, og skjemaet den åpner under tabellen. */
+.klokkelop-rett {
+  padding: 0.25rem;
+  margin: -0.25rem 0.25rem -0.25rem -0.25rem;
+  border: 0;
+  background: none;
+  vertical-align: middle;
+}
+
+.klokkelop-rett svg {
+  display: block;
+  width: 0.95rem;
+  height: 0.95rem;
+}
+
+.klokkelop-retting {
+  margin: 0.6rem 0;
+  padding: 0.75rem;
+  max-width: none;
+}
+
+.klokkelop-retting-felt {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.klokkelop-retting-felt label {
+  flex: 1 1 11rem;
+}
+
+.klokkelop-retting-poster {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr));
+  gap: 0.6rem;
+  margin: 0.75rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.klokkelop-retting-poster li {
+  padding: 0;
+  border: 0;
+}
+
+.klokkelop-retting-poster li > input {
+  width: 100%;
+}
+
+.klokkelop-retting-poster input[aria-invalid='true'] {
+  border-color: var(--raud);
+}
+
+.klokkelop-flyttet {
+  margin: 0.5rem 0;
+  padding: 0.6rem 0.8rem;
+}
+
+.klokkelop-flyttet p {
+  margin: 0.2rem 0 0.5rem;
+}
+
+.klokkelop-flyttet p:last-child {
+  margin-bottom: 0;
+}
+
 .klokkelop-tabell {
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
@@ -10606,6 +10846,21 @@ a.knapp {
 .avspilling-strekktittel small {
   color: var(--tekst-svak);
   font-size: 0.78rem;
+}
+/* Løypa det blas i, når sporene er løpt i flere (som gaflingene): ser ut som teksten rundt. */
+.avspilling-strekktittel select {
+  display: inline-block;
+  width: auto;
+  max-width: 11rem;
+  min-height: 0;
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 1px dotted currentColor;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-overflow: ellipsis;
 }
 .avspilling-strekktittel .avspilling-strekktom {
   display: block;
@@ -12223,13 +12478,85 @@ a.knapp {
   width: 5.5rem;
 }
 
+/* Lengde og stigning i løypeskjemaet: tallet, andelen av lengden og knappen på én rad. */
+.stigningsrad {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-3);
+}
+.stigningsrad input {
+  flex: 0 1 6rem;
+  min-width: 0;
+}
+.stigningsprosent {
+  color: var(--tekst-svak);
+  font-variant-numeric: tabular-nums;
+}
+.stigningsrad button {
+  margin-left: auto;
+}
+.strekkstigning table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+.strekkstigning th,
+.strekkstigning td {
+  padding: 0.2rem 0.4rem;
+  text-align: right;
+  font-weight: normal;
+  border-bottom: 1px solid var(--kant);
+}
+.strekkstigning thead th {
+  color: var(--tekst-svak);
+}
+.strekkstigning th:first-child {
+  text-align: left;
+}
+.strekklengder {
+  margin-top: var(--rom-2);
+}
+.strekklengder td:last-child {
+  white-space: nowrap;
+}
+.strekklengder small {
+  display: block;
+  color: var(--tekst-svak);
+}
+.strekklengder tfoot th,
+.strekklengder tfoot td {
+  border-bottom: 0;
+  font-weight: 600;
+}
+
+/* Verktøyet «Veivalg»: strekket med pil til det forrige og neste, og lengdene. */
+.veivalg-strekk {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rom-2);
+}
+.veivalg-strekk strong {
+  min-width: 4.5rem;
+  text-align: center;
+}
+.veivalg-lengder {
+  color: var(--tekst-svak);
+  font-variant-numeric: tabular-nums;
+}
+.verktøyvalg.veivalg .knapperad {
+  margin: 0;
+}
+
 /* Gaflinger i postlista (Strukturliste): et tre nedover. Stammen er postene
-   alle variantene løper; en gafling deler seg i greiner, innrykket og med hver
-   sin farge, til de møtes igjen. Mellom radene står plassene der en post kan
-   settes inn, og den som gjelder, er merket. */
+   alle variantene løper; en gafling deler seg i greiner med hver sin farge, til
+   de møtes igjen. Greinene står i spalter ved siden av hverandre når lista er
+   bred nok (greinoppsett i lib/gaflingsspalter.ts), ellers innrykket under
+   hverandre. Mellom radene står plassene der en post kan settes inn, og den
+   som gjelder, er merket. */
 .postliste.struktur {
   --greinfarge: var(--lilla-mork);
-  --tre-akse: 1.6rem; /* midten av merket på raden */
+  --tre-akse: 1.4rem; /* midten av merket på raden */
   padding: 0.2rem 0;
 }
 .postliste.struktur .postrad {
@@ -12268,7 +12595,7 @@ a.knapp {
   font-size: 0.74rem;
 }
 .postliste.struktur .postrad-knapp {
-  padding-left: 0.4rem;
+  padding-left: 0.2rem;
 }
 .postliste.struktur .postrad-merke.spesial {
   background: var(--bg);
@@ -12314,6 +12641,7 @@ a.knapp {
 }
 .treplass-tekst {
   min-width: 0;
+  line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -12381,10 +12709,11 @@ a.knapp {
   cursor: grab;
 }
 
-/* Gaflingen: en ramme som henger på stammen, med greinene under hverandre. */
+/* Gaflingen: en ramme som henger på stammen, med greinene under hverandre. Med
+   plass til spalter (.spalter, under) er det linjene som holder den sammen. */
 .gaffel {
   position: relative;
-  margin: 0 var(--rom-2) 0 var(--tre-akse);
+  margin: 0 var(--rom-2) 0 calc(var(--tre-akse) - 1px);
   border-left: 2px solid color-mix(in srgb, var(--greinfarge) 45%, transparent);
 }
 .gaffel-hode,
@@ -12521,6 +12850,202 @@ a.knapp {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Greinene ved siden av hverandre. Den første fortsetter rett ned fra
+   stammen, og de andre går ut fra en tverrlinje øverst og samles i en nederst.
+   Merkene i en spalte står like langt inne som i stammen, så linjene møtes
+   også når det står en gafling inne i en grein. */
+.gaffel.spalter {
+  --stammelinje: color-mix(in srgb, var(--greinfarge) 45%, var(--bg));
+  --tverr: 0.55rem; /* høyden på bøyen fra tverrlinja til greina */
+  margin: 0;
+  border-left: 0;
+}
+.gaffel.spalter > .gaffel-hode,
+.gaffel.spalter > .gaffel-fot {
+  position: relative;
+  padding-left: calc(var(--tre-akse) + 0.75rem);
+  padding-right: var(--rom-1);
+}
+.gaffel.spalter > .gaffel-hode::before,
+.gaffel.spalter > .gaffel-fot::before,
+.gaffel.spalter > .gaffel-greiner > .gaffelgrein > .gaffelgrein-hode::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--tre-akse);
+  width: 2px;
+  transform: translateX(-50%);
+  background: color-mix(in srgb, var(--greinfarge) 45%, var(--bg));
+  pointer-events: none;
+}
+.gaffel.spalter > .gaffel-hode > svg {
+  position: absolute;
+  left: var(--tre-akse);
+  transform: translateX(-50%);
+  box-sizing: content-box;
+  padding: 1px 0;
+  background: var(--bg);
+}
+.gaffel.spalter > :is(.gaffel-hode, .gaffel-fot) {
+  white-space: nowrap;
+}
+.gaffel.spalter .gaffel-navn {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gaffel-hode button.liten svg {
+  display: block;
+  width: 0.8rem;
+  height: 0.8rem;
+  color: inherit;
+}
+.gaffel.spalter > .gaffel-greiner {
+  display: grid;
+}
+.gaffel.spalter > .gaffel-greiner > .gaffelgrein {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  padding-block: var(--tverr);
+  border: 0;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--greinfarge) 5%, var(--bg));
+}
+.gaffel.spalter > .gaffel-greiner > .gaffelgrein::before,
+.gaffel.spalter > .gaffel-greiner > .gaffelgrein::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: var(--tverr);
+  background:
+    linear-gradient(var(--stammelinje), var(--stammelinje)) 0 var(--tverrkant) / 100% 2px no-repeat,
+    linear-gradient(var(--stammelinje), var(--stammelinje)) calc(var(--tre-akse) - 1px) 0 / 2px 100% no-repeat;
+  pointer-events: none;
+}
+.gaffel.spalter > .gaffel-greiner > .gaffelgrein::before {
+  --tverrkant: 0%;
+  top: 0;
+}
+.gaffel.spalter > .gaffel-greiner > .gaffelgrein::after {
+  --tverrkant: 100%;
+  bottom: 0;
+}
+.gaffel.spalter > .gaffel-greiner > .gaffelgrein:first-child::before,
+.gaffel.spalter > .gaffel-greiner > .gaffelgrein:first-child::after {
+  left: calc(var(--tre-akse) - 1px);
+  background-position:
+    0 var(--tverrkant),
+    0 0;
+}
+.gaffel.spalter > .gaffel-greiner > .gaffelgrein:last-child::before,
+.gaffel.spalter > .gaffel-greiner > .gaffelgrein:last-child::after {
+  right: auto;
+  box-sizing: border-box;
+  width: calc(var(--tre-akse) + 1px);
+  border: 0 solid var(--stammelinje);
+  border-right-width: 2px;
+  background: none;
+}
+.gaffel.spalter > .gaffel-greiner > .gaffelgrein:last-child::before {
+  border-top-width: 2px;
+  border-top-right-radius: var(--tverr);
+}
+.gaffel.spalter > .gaffel-greiner > .gaffelgrein:last-child::after {
+  border-bottom-width: 2px;
+  border-bottom-right-radius: var(--tverr);
+}
+/* Bare innholdet tones ned: linjene hører til hele gaflingen. */
+.gaffel.spalter > .gaffel-greiner > .gaffelgrein.utenfor {
+  opacity: 1;
+}
+.gaffel.spalter > .gaffel-greiner > .gaffelgrein.utenfor > * {
+  opacity: 0.5;
+}
+.gaffel.spalter > .gaffel-greiner > .gaffelgrein > .gaffelgrein-hode {
+  position: relative;
+  flex-wrap: nowrap;
+  padding: 0 0 0 calc(var(--tre-akse) - 0.625rem);
+  background: none;
+}
+.gaffel.spalter > .gaffel-greiner > .gaffelgrein > .gaffelgrein-hode > .gaffelgrein-bokstav {
+  position: relative;
+  flex: none;
+}
+.gaffel.spalter > .gaffel-greiner > .gaffelgrein > .gaffelgrein-poster {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+/* Linja går videre til den lengste greina er slutt. */
+.gaffel.spalter > .gaffel-greiner > .gaffelgrein > .gaffelgrein-poster::after {
+  content: '';
+  flex: 1;
+  background: linear-gradient(
+      color-mix(in srgb, var(--greinfarge) 45%, var(--bg)),
+      color-mix(in srgb, var(--greinfarge) 45%, var(--bg))
+    )
+    calc(var(--tre-akse) - 1px) 0 / 2px 100% no-repeat;
+}
+
+/* Radene i en spalte (.i-spalte), og i en smal der bare nummeret og koden får
+   plass (.i-smal). Knappene ligger over beskrivelsen mens man peker på raden,
+   så koden ikke flytter seg. */
+.postrad:is(.i-spalte, .i-smal) {
+  gap: 0;
+  padding-right: 0;
+}
+.postrad:is(.i-spalte, .i-smal) .postrad-knapp {
+  gap: 0.35rem;
+  padding-right: 0;
+}
+.postrad:is(.i-spalte, .i-smal) .postrad-info {
+  gap: 0 0.4rem;
+}
+.postrad:is(.i-spalte, .i-smal) .postrad-tittel {
+  min-width: 0;
+}
+.postrad.i-smal .postrad-knapp {
+  gap: 0.25rem;
+}
+.postrad.i-smal .postrad-info {
+  flex-direction: column;
+  align-items: flex-start;
+}
+.postrad.i-smal .postrad-merkelapp {
+  padding: 0 2px;
+  font-size: 0.62rem;
+}
+.postrad.i-smal .postrad-tittel {
+  flex-wrap: wrap;
+  gap: 0 0.35rem;
+}
+.postrad:is(.i-spalte, .i-smal) .postrad-hoyre {
+  position: absolute;
+  inset: 0 0 0 auto;
+}
+.postrad:is(.i-spalte, .i-smal) .postrad-handlinger {
+  align-self: stretch;
+  background: color-mix(in srgb, var(--greinfarge) 10%, var(--bg));
+}
+.postrad.i-smal .postrad-handlinger button.ta-ut {
+  min-width: 18px;
+  padding: 0;
+}
+@media (hover: hover) and (pointer: fine) {
+  .postrad:is(.i-spalte, .i-smal):not(:hover, :has(:focus-visible)) .postrad-handlinger {
+    display: none;
+  }
+}
+@media not ((hover: hover) and (pointer: fine)) {
+  .postrad:is(.i-spalte, .i-smal):not([aria-current='true']) .postrad-handlinger {
+    display: none;
+  }
 }
 
 /* Lengdene med kutting i panelet for en kutting: per farge og i kombinasjon. */
