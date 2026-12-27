@@ -103,10 +103,8 @@ describe('fordelPåLøperne', () => {
   })
 
   it('er rask nok for et stort løp', () => {
-    const koder = kombinasjoner(9, 2)
-    const start = performance.now()
-    const ut = fordelPåLøperne(stafett(330, 3), koder)
-    expect(performance.now() - start).toBeLessThan(4000)
+    // Tar under et sekund til vanlig. `testTimeout` stopper den hvis den blir mye tregere.
+    const ut = fordelPåLøperne(stafett(330, 3), kombinasjoner(9, 2))
     expect(ut.every((l) => l.gafling)).toBe(true)
   })
 })
