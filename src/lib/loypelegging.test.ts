@@ -943,7 +943,7 @@ describe('layout på kartet', () => {
       art: 'tekst',
       punkter: [{ x: 0, y: 10 }, { x: 40, y: 0 }],
       tekst: '$(EventTitle)',
-      skrift: { navn: 'Noto Sans SemiCondensed', fet: true, høyde: 5 },
+      skrift: { navn: 'Noto Sans SemiCondensed', fet: true, kursiv: false, høyde: 5 },
       krymp: true,
       juster: 'slutt',
     })
@@ -995,6 +995,11 @@ describe('layout på kartet', () => {
     expect(pensel.text).toContain('layout-corridor-brush="true"')
     expect(pensel.event.objekter!.find((o) => o.id === id)).toMatchObject({ art: 'korridor', pensel: true })
     expect(skrivLøyperPpen(pensel.text, u.event).text).not.toContain('layout-corridor-brush')
+    // Bare hvitt langs korridoren, når den er på deler av løypa.
+    const belte = skrivLøyperPpen(text, endreObjekt(u, id, { belte: 6 }).event)
+    expect(belte.text).toContain('layout-corridor-belt="6"')
+    expect(belte.event.objekter!.find((o) => o.id === id)).toMatchObject({ art: 'korridor', belte: 6 })
+    expect(skrivLøyperPpen(belte.text, u.event).text).not.toContain('layout-corridor-belt')
     // En vanlig linje blir ikke en korridor.
     const linje = leggTilObjekt(start(), { art: 'linje', punkter, linje: { slag: 'single', bredde: 0.35 } })
     const somLinje = skrivLøyperPpen(FIL, linje.utkast.event)
@@ -1033,6 +1038,41 @@ describe('layout på kartet', () => {
     expect(kantet.text).toContain('layout-text-path-straight="true"')
     expect(kantet.text).not.toContain('layout-text-align')
     expect(kantet.event.objekter!.find((o) => o.id === id)).toMatchObject({ art: 'linjetekst', kantet: true })
+  })
+
+  it('lagrer et innfelt kart som en ramme, så Purple Pen kan åpne fila', () => {
+    const punkter = [{ x: 0, y: 40 }, { x: 60, y: 0 }]
+    const { utkast: u, id } = leggTilObjekt(start(), {
+      art: 'ramme',
+      punkter,
+      farge: 'purple',
+      linje: { slag: 'single', bredde: 0.5, hjørne: 3 },
+      innfelt: { midt: { x: -12.5, y: 0 }, målestokk: 5000 },
+    })
+    const { text, event } = skrivLøyperPpen(FIL, u.event)
+    expect(text).toMatch(/<special-object [^>]*kind="rectangle"[^>]*layout-inset-scale="5000"/)
+    const lest = event.objekter!.find((o) => o.id === id)!
+    expect(lest).toMatchObject({ art: 'ramme', punkter, linje: { bredde: 0.5, hjørne: 3 } })
+    expect(lest.innfelt).toEqual({ midt: { x: -12.5, y: 0 }, målestokk: 5000 })
+    const valg = { midt: { x: 1, y: 2 }, målestokk: 2500, allePoster: true as const, utenMålestokk: true as const }
+    const medValg = skrivLøyperPpen(text, endreObjekt(u, id, { innfelt: valg }).event)
+    expect(medValg.event.objekter!.find((o) => o.id === id)!.innfelt).toEqual(valg)
+    // Eget kartinnhold: et tomt utvalg er et vanlig kart, ikke det samme som kartet rundt.
+    for (const filter of [{ skjul: ['vann', 'stier'] as const }, { skjul: [] as const }, { skjul: [] as const, gråtoner: true }]) {
+      const eget = { midt: { x: 1, y: 2 }, målestokk: 2500, filter: { ...filter, skjul: [...filter.skjul] } }
+      const medInnhold = skrivLøyperPpen(text, endreObjekt(u, id, { innfelt: eget }).event)
+      expect(medInnhold.event.objekter!.find((o) => o.id === id)!.innfelt).toEqual(eget)
+      expect(skrivLøyperPpen(medInnhold.text, u.event).text).not.toContain('layout-inset-filter')
+    }
+    // Formen på ramma: Purple Pen ser boksen rundt den.
+    const kurve = [{ x: 1, y: 0.5, hx: 0, hy: 0.25 }, { x: 0.5, y: 1, myk: true }, { x: 0, y: 0 }]
+    const formet = skrivLøyperPpen(text, endreObjekt(u, id, { kurve, kartform: true }).event)
+    expect(formet.event.objekter!.find((o) => o.id === id)).toMatchObject({ art: 'ramme', punkter, kurve, kartform: true })
+    expect(skrivLøyperPpen(formet.text, u.event).text).not.toContain('layout-map-')
+    // Tas kartet bort, står en vanlig ramme igjen.
+    const uten = skrivLøyperPpen(medValg.text, endreObjekt(u, id, { innfelt: undefined }).event)
+    expect(uten.text).not.toContain('layout-inset')
+    expect(uten.event.objekter!.find((o) => o.id === id)!.innfelt).toBeUndefined()
   })
 
   it('lagrer et område med eget kartinnhold som en lukket, hvit linje', () => {
@@ -1560,7 +1600,7 @@ describe('bueRundtPost', () => {
       { id: 'a', kind: 'normal', code: '31', x: 20, y: 1, descriptions: [{ box: 'D', ref: '1.1' }] },
       { id: 'm', kind: 'finish', x: 20, y: 30, descriptions: [] },
     ],
-    courses: [{ id: 'c', name: 'A', controlIds: ['s', 'b', 'a', 'm'] }],
+    courses: [{ id: 'c', name: 'A', controlIds: ['s', 'b', 'a', 'm'], lengthM: 890 }],
     legs: [],
   })
 

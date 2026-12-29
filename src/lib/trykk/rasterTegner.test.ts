@@ -30,7 +30,7 @@ const DREID: Rasterplassering = {
 }
 
 /** Så mye av en JPEG som trengs for å lese målene: start, rammehode, slutt. */
-function jpeg(bredde: number, høyde: number): Uint8Array {
+function jpeg(bredde: number, høyde: number): Uint8Array<ArrayBuffer> {
   return new Uint8Array([
     0xff, 0xd8,
     0xff, 0xc0, 0x00, 0x11, 0x08,

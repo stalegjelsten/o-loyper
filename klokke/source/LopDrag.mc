@@ -5,11 +5,19 @@ using Toybox.Time;
 // Dragene i en intervalløype.
 //
 // En start- og stopp-post er slutten på et drag, pausen, og starten på det
-// neste. Draget slutter når posten stemples, som en vanlig post. Så går
-// pausen til løperen løper ut av ringen, regnet fra sist hen var innenfor —
-// slik tida starter i starttrekanten. Kommer hen tilbake i ringen før neste
-// post er stemplet, går pausen videre, og den siste utgangen gjelder. LAP og
-// så START starter draget med en gang, og låser det.
+// neste. Draget slutter når posten stemples, som en vanlig post, eller da
+// løperen stoppet, når hen blir stående og vente like utenfor ringen. Så går
+// pausen til hen løper fra stedet: å stå utenfor ringen, eller at GPS-en
+// driver ut av den, er ikke nok. Tida på det neste draget regnes fra da hen
+// sist sto stille, eller passerte posten etterpå (`gikk`), også når klokka
+// først er sikker noen sekunder senere. Kommer løperen tilbake i ringen, eller
+// blir stående like ved, før neste post er stemplet, går pausen videre. Det
+// samme gjelder starten på det første draget. LAP og så START starter draget
+// med en gang, og låser det.
+//
+// Serveren gjør det samme med hele sporet når det er sendt, og går da foran
+// det klokka fant underveis (src/lib/dragpause.ts), unntatt for et drag som er
+// startet for hånd.
 //
 // `Lop.tider` er sekunder fra start med pausene i, og avgangene sendes ved
 // siden av (`a` i `Lop.melding`): serveren regner dragene av dem (se `drag` og
@@ -20,7 +28,8 @@ module Drag {
     // Plassene i `Lop.poster` der et drag slutter og det neste begynner,
     // eller `null` i en vanlig løype.
     var plasser as Lang.Array<Lang.Number> or Null = null;
-    // Når løperen gikk ut på et nytt drag: [plass, sekunder fra start].
+    // Når løperen gikk ut på et nytt drag: [plass, sekunder fra start], og 1 til
+    // slutt når det ble startet for hånd.
     var avgang as Lang.Array<Lang.Array<Lang.Number>> = [] as Lang.Array<Lang.Array<Lang.Number>>;
     // Posten pausen er ved, og var ved til neste post er stemplet; ellers -1.
     var ved as Lang.Number = -1;
@@ -28,8 +37,6 @@ module Drag {
     // Stedet løperen må løpe ut fra: posten, eller der hen sto da den ble
     // stemplet for hånd et stykke unna.
     var sted as Lang.Array or Null = null;
-    // Sist løperen var der (sekunder siden 1970), eller 0 før det er sett.
-    var sistVed as Lang.Number = 0;
     // Draget er startet for hånd: da begynner ikke pausen igjen i ringen.
     var laast as Lang.Boolean = false;
 
@@ -40,6 +47,35 @@ module Drag {
     const STAA_S = 20;
     var forlatt as Lang.Boolean = false;
     var stoVed as Lang.Number = 0;
+    // Så langt (meter) utenfor ringen er løperen framme når hen blir stående.
+    // Som SLINGRING_M i src/lib/stempling.ts.
+    const UTENFOR_M = 15;
+
+    // Om løperen står: hen har vært høyst STILLE_M fra `her` i STILLE_S
+    // sekunder. `her` flyttes når hen er lenger unna, og `stoFra` er når hen
+    // stoppet, også om GPS-en har drevet litt imens. Tidene er sekunder siden 1970.
+    const STILLE_M = 8;
+    const STILLE_S = 10;
+    const SAMME_STED_M = 15;
+    var her as Lang.Array or Null = null;
+    var herFra as Lang.Number = 0;
+    var herSist as Lang.Number = 0;
+    var stoFra as Lang.Number = 0;
+    // Farten (m/s) som er løping, og hvor mange posisjoner på rad den må holde
+    // (`fort`), så en som går rolig ut av ringen, ikke starter draget. Tida
+    // regnes uansett fra da løperen gikk.
+    const LOPER_MS = 1.5;
+    const LOPER_N = 3;
+    var fort as Lang.Number = 0;
+
+    // Sist løperen sto stille ved posten draget går fra, og sist hen var
+    // nærmest den: et nytt nærmeste må komme minst FRAMME_M nærmere enn hen har
+    // vært siden det forrige. 0 før det er sett.
+    const FRAMME_M = 5;
+    var stille as Lang.Number = 0;
+    var naermestT as Lang.Number = 0;
+    var naermest as Lang.Double = 0.0d;
+    var lengst as Lang.Double = 0.0d;
 
     function aktiv() as Lang.Boolean {
         return plasser != null;
@@ -99,10 +135,19 @@ module Drag {
         ved = -1;
         pause = false;
         sted = null;
-        sistVed = 0;
         laast = false;
         forlatt = false;
         stoVed = 0;
+        her = null;
+        fort = 0;
+        glemSted();
+    }
+
+    function glemSted() as Void {
+        stille = 0;
+        naermestT = 0;
+        naermest = 0.0d;
+        lengst = 0.0d;
     }
 
     // Dragene fra serveren (`d` i svaret), for en løype med `antall` poster.
@@ -124,6 +169,69 @@ module Drag {
         }
     }
 
+    // --- Om løperen står eller løper --------------------------------------------
+
+    // Kalles for hver posisjon, før resten av løpet sjekkes.
+    function folg() as Void {
+        if (plasser == null) {
+            return;
+        }
+        var naa = Time.now().value();
+        var h = her;
+        var d = h == null ? null : Lop.avstand(h);
+        if (d == null || d > STILLE_M) {
+            if (d == null || d > SAMME_STED_M || !staar()) {
+                stoFra = naa;
+            }
+            her = [ "", Modell.lat, Modell.lon, "p" ] as Lang.Array;
+            herFra = naa;
+        }
+        herSist = naa;
+        var fart = Modell.fart;
+        fort = fart == null ? LOPER_N : (fart >= LOPER_MS ? fort + 1 : 0);
+        // Posten draget går fra: den pausen er ved, eller starten før første post.
+        var s = ved >= 0 ? sted : (Lop.harStempletPost() ? null : Lop.startPost);
+        var ds = s == null ? null : Lop.avstand(s);
+        if (ds == null) {
+            return;
+        }
+        if (ds <= Lop.radius ? staar() : venter(ds)) {
+            stille = naa;
+        }
+        if (ds <= Lop.radius && (naermestT == 0 || ds < naermest || ds <= lengst - FRAMME_M)) {
+            naermestT = naa;
+            naermest = ds;
+            lengst = ds;
+        }
+        if (ds > lengst) {
+            lengst = ds;
+        }
+    }
+
+    function staar() as Lang.Boolean {
+        return her != null && herSist - herFra >= STILLE_S;
+    }
+
+    // Om løperen har stått så lenge, `d` meter fra posten, at hen venter der.
+    function venter(d as Lang.Double) as Lang.Boolean {
+        return plasser != null && staar() && herSist - stoFra >= STAA_S && d <= Lop.unna();
+    }
+
+    // Om løperen, `d` meter fra posten og utenfor ringen, har løpt derfra.
+    function loper(d as Lang.Double) as Lang.Boolean {
+        if (plasser == null || d > Lop.unna()) {
+            return true;
+        }
+        return !staar() && fort >= LOPER_N;
+    }
+
+    // Når løperen gikk fra posten: sist hen sto stille der, eller passerte den
+    // etterpå. `ellers` når ingen av delene er sett.
+    function gikk(ellers as Lang.Number) as Lang.Number {
+        var t = stille > naermestT ? stille : naermestT;
+        return t > 0 ? t : ellers;
+    }
+
     // --- Underveis ------------------------------------------------------------
 
     // Posten `i` er stemplet. `true` når draget sluttet der, og pausen går.
@@ -134,6 +242,7 @@ module Drag {
         }
         ved = -1;
         pause = false;
+        glemSted();
         if (Lop.friRekke() || pl.indexOf(i) < 0) {
             return false;
         }
@@ -141,7 +250,12 @@ module Drag {
         pause = true;
         sted = (Lop.poster as Lang.Array<Lang.Array>)[i];
         // Stemplet for hånd kan løperen være utenfor ringen: se `sjekk`.
-        sistVed = manuell ? 0 : Time.now().value();
+        if (!manuell) {
+            var d = Lop.avstand(sted as Lang.Array);
+            naermestT = Time.now().value();
+            naermest = d == null ? 0.0d : d;
+            lengst = naermest;
+        }
         laast = false;
         return true;
     }
@@ -157,30 +271,41 @@ module Drag {
         if (d == null) {
             return false;
         }
-        var naa = Time.now().value();
-        if (d <= Lop.radius) {
+        if (d <= Lop.radius || venter(d)) {
             if (!pause && !laast) {
-                // Tilbake i ringen før neste post: pausen går videre.
+                // Tilbake i ringen, eller stående like ved, før neste post:
+                // pausen går videre, også i runden som begynte.
                 pause = true;
+                Opptak.merkRunde();
                 Lop.dirrKlar();
                 Lop.lagre();
             }
-            sistVed = naa;
             return false;
         }
         if (!pause) {
             return false;
         }
-        if (sistVed == 0) {
+        var naa = Time.now().value();
+        if (gikk(0) == 0) {
             // Stemplet for hånd et stykke unna (eller appen ble åpnet igjen):
             // pausen varer til løperen løper herfra.
             sted = [ "", Modell.lat, Modell.lon, "p" ] as Lang.Array;
-            sistVed = naa;
+            naermestT = naa;
             Lop.lagre();
             return false;
         }
-        begynn(sistVed, false);
+        if (!loper(d) && !vedNeste()) {
+            return false;
+        }
+        begynn(gikk(naa), false);
         return true;
+    }
+
+    // Om løperen er framme ved neste post, uten å ha løpt fort dit.
+    function vedNeste() as Lang.Boolean {
+        var p = Lop.nestePost();
+        var d = p == null ? null : Lop.avstand(p);
+        return d != null && d <= Lop.radius && !staar();
     }
 
     // LAP og START i pausen: draget starter nå.
@@ -203,6 +328,9 @@ module Drag {
             sek = kom;
         }
         var ny = [ ved, sek ] as Lang.Array<Lang.Number>;
+        if (manuell) {
+            ny.add(1);
+        }
         var n = avgang.size();
         if (n > 0 && avgang[n - 1][0] == ved) {
             avgang[n - 1] = ny;
@@ -212,15 +340,15 @@ module Drag {
         Lop.klarTil = 0;
         // Satte løperen aktiviteten på pause imens, går den igjen. Pausen blir
         // en egen runde i Garmin Connect.
-        Opptak.startMed("O-løp");
-        Opptak.runde();
+        Opptak.startMedRunde();
         Lop.dirrStart();
         Modell.visBeskjed("Drag " + nr());
         Lop.endret();
     }
 
-    // Med poster igjen i draget: er løperen ved posten det slutter ved? 0 nei,
-    // 1 ja, men ikke lenge nok, 2 posten er stemplet, fra da løperen kom.
+    // Er løperen ved posten draget slutter ved, med poster igjen i det, eller
+    // stående like utenfor ringen? 0 nei, 1 i nærheten, men ikke lenge nok, 2
+    // posten er stemplet, fra da løperen kom.
     function sjekkSlutt() as Lang.Number {
         var i = nesteSlutt();
         if (i < 0) {
@@ -230,13 +358,21 @@ module Drag {
         if (d == null) {
             return 0;
         }
-        if (d > Lop.radius) {
+        if (d > Lop.unna()) {
             stoVed = 0;
-            if (!forlatt && d > Lop.unna()) {
+            if (!forlatt) {
                 forlatt = true;
                 Lop.lagre();
             }
             return 0;
+        }
+        if (d > Lop.radius) {
+            stoVed = 0;
+            // Målet kan være like ved: det er ikke over før det siste draget.
+            if (!forlatt || d > Lop.radius + UTENFOR_M || !venter(d)) {
+                return 1;
+            }
+            stoVed = stoFra;
         }
         if (!forlatt) {
             return 1;
@@ -253,12 +389,12 @@ module Drag {
         return 2;
     }
 
-    // Posten draget slutter ved, når klokka venter på en post før den; ellers -1.
+    // Posten draget løperen er på, slutter ved, eller -1 i det siste.
     function nesteSlutt() as Lang.Number {
         var pl = plasser;
         for (var k = 0; pl != null && k < pl.size(); k++) {
             if (pl[k] >= Lop.neste) {
-                return pl[k] > Lop.neste ? pl[k] : -1;
+                return pl[k];
             }
         }
         return -1;

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { Løpsløype } from '../lib/klokkelop'
 import type { KlokkeløpMedResultater } from '../lib/server'
 import { KlokkelopDialog } from './KlokkelopDialog'
 import { somLokalTid } from './KlokkelopInnstillinger'
@@ -331,13 +332,13 @@ describe('oppslaget til samlingsplassen', () => {
 })
 
 describe('poster flyttet etter at løpet ble laget', () => {
-  const løype = (lat: number) => ({
+  const løype = (lat: number): Løpsløype => ({
     id: '3',
     navn: 'Lang',
     lengde: 1000,
-    poster: [['S', 58, 8, 's'], ['31', lat, 8, 'p'], ['M', 58.002, 8, 'm']] as never,
+    poster: [['S', 58, 8, 's'], ['31', lat, 8, 'p'], ['M', 58.002, 8, 'm']],
   })
-  const visMed = (nå: ReturnType<typeof løype> | null) =>
+  const visMed = (nå: Løpsløype | null) =>
     render(
       <KlokkelopDialog
         config={{ url: 'https://eksempel.no' } as never}
@@ -365,7 +366,7 @@ describe('poster flyttet etter at løpet ble laget', () => {
     await screen.findByText('123456')
     expect(screen.queryByText(/siden løpet ble laget|andre poster nå/)).toBeNull()
     unmount()
-    visMed({ ...løype(58.001), poster: løype(58.001).poster.slice(1) as never })
+    visMed({ ...løype(58.001), poster: løype(58.001).poster.slice(1) })
     expect(await screen.findByText(/«Lang» har andre poster nå/)).toBeTruthy()
     expect(screen.queryByText('Oppdater løpet')).toBeNull()
   })

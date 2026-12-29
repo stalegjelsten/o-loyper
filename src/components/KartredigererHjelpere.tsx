@@ -22,8 +22,10 @@ import { underlag } from '../lib/bakgrunnskart'
 import type { Paatrykk } from '../lib/kartnorm'
 import type {
 Kartendringer,
-Kartutkast
+Kartutkast,
+Utkastkonflikt
 } from '../lib/kartobjekt'
+import type { Kartutkastkobling, Koblingsbilde } from '../lib/kartutkastkobling'
 import { lesStreng,skrivStreng } from '../lib/lagring'
 import type { Kartsymbol } from '../lib/ocadMap'
 import type { Georef } from '../lib/types'
@@ -72,10 +74,12 @@ export interface Props {
   /** Kartversjonen som redigeres. */
   kartRevId: string
   hentKart: () => Promise<ArrayBuffer>
-  /** Utkastet som lå lagret på enheten, om det hører til denne kartversjonen. */
-  start: Kartutkast | null
-  onUtkast: (utkast: Kartutkast | null) => void
-  onLagre: (buffer: ArrayBuffer, endringer: Kartendringer) => Promise<void>
+  /** Utkastet på denne kartversjonen, med angringen og synken med laget. */
+  kobling: Kartutkastkobling
+  /** Nummeret på kartversjonen som redigeres, til tekstene om konflikter. */
+  versjon?: number
+  /** Lager kartversjonen. `skrevet` er utkastet som er skrevet inn i fila. */
+  onLagre: (buffer: ArrayBuffer, endringer: Kartendringer, skrevet: Kartutkast) => Promise<void>
   nesteVersjon: number
   paatrykk: Paatrykk
   visMålestokk: boolean
@@ -136,11 +140,74 @@ export type Dreiing = { cx: number; cy: number; fra: number; grader: number; til
 /** Shift under dreiingen låser den til hele 15 grader. */
 export const DREIESTEG = 15
 export const INGEN_KOMMENTARER: Annotation[] = []
+export const INGEN_KONFLIKTER: Utkastkonflikt[] = []
+
+/** «Karis», «Hans’». */
+export const eiendoms = (navn: string) => {
+  const fornavn = navn.split(' ')[0]!
+  return /[sxz]$/i.test(fornavn) ? `${fornavn}’` : `${fornavn}s`
+}
+
+/**
+ * Hva konflikten går ut på. `denne` er kartversjonen, «v5». `eier` er den som har
+ * utgaven som venter, når det er en annen enn brukeren (`null`).
+ */
+export function konflikttekst(k: Utkastkonflikt, denne: string, eier: string | null = null): string {
+  // «Kari N.» har alt et punktum.
+  return konfliktsetning(k, denne, eier).replace(/\.\.$/, '.')
+}
+
+function konfliktsetning(k: Utkastkonflikt, denne: string, eier: string | null): string {
+  const hvem = eier ?? 'Du'
+  if (k.grunn === 'symbol') return `Symbolet finnes ikke i ${denne}.`
+  if (k.grunn === 'egen') return `${hvem} har endret det på to måter i to utkast.`
+  if (k.art === 'slettet') {
+    return `${hvem} slettet det. ${k.av ? `${k.av} har endret det` : `Det er endret i ${denne}`}.`
+  }
+  if (k.grunn === 'slettet') {
+    return `${hvem} endret det. ${k.av ? `${k.av} har slettet det` : `Det finnes ikke i ${denne}`}.`
+  }
+  return `Endret både av ${eier ?? 'deg'} og ${k.av ? `av ${k.av}` : `i ${denne}`}.`
+}
+
+/** Hvordan det står til med det felles utkastet, i få ord, med en forklaring. */
+export function delingsstatus(
+  b: Koblingsbilde,
+  andres: number,
+): { tekst: string; hjelp: string } | null {
+  const usendt = `${b.usendt} ${b.usendt === 1 ? 'endring' : 'endringer'} ikke sendt`
+  switch (b.deling) {
+    case 'av':
+      return null
+    case 'frakoblet':
+      return {
+        tekst: b.usendt > 0 ? `Uten kontakt · ${usendt}` : 'Uten kontakt',
+        hjelp: 'Det du tegner, ligger på enheten, og sendes til de andre når det er kontakt med serveren.',
+      }
+    case 'lukket':
+      return {
+        tekst: `${b.lukketAv ?? 'Du'} lager en kartversjon …`,
+        hjelp: 'Det du tegner nå, følger med over på den nye versjonen.',
+      }
+    case 'eldre':
+      return {
+        tekst: 'Ikke felles',
+        hjelp: 'Laget bruker en annen kartversjon enn denne. Det du tegner her, ser bare du.',
+      }
+    default:
+      return {
+        tekst: andres > 0 ? `Felles utkast · ${andres} fra andre` : 'Felles utkast',
+        hjelp: 'De andre som retter i kartet, ser det du tegner etter noen sekunder, og du ser det de tegner.',
+      }
+  }
+}
 export const INGEN_SYMBOLER: Kartsymbol[] = []
 export const TOM: FeatureCollection = { type: 'FeatureCollection', features: [] }
 
 export const UTKASTKILDE = 'kart-utkast'
 export const MERKEKILDE = 'kart-merke'
+/** Det de andre har endret i utkastet, og det de har valgt nå, i fargene deres. */
+export const ANDREKILDE = 'kart-andre'
 /** Hvor nær et trykk må være for å treffe, i skjermpiksler. */
 export const TREFF_PX = 9
 /**
@@ -241,6 +308,7 @@ export const BAKGRUNNSVALG = 'kartredigerer.bakgrunn'
 export const BAKGRUNN_JUSTERING = 'kartredigerer.bakgrunn.justering'
 export const KARTDEKKEVNE = 'kartredigerer.kartdekkevne'
 export const VIS_KOMMENTARER = 'kartredigerer.kommentarer'
+export const VIS_ANDRES = 'kartredigerer.andres'
 export const RETTINGSMODUS = 'kartredigerer.kartretting'
 
 /** «Kartretting» er av til den slås på, og valget huskes på enheten. */
@@ -271,6 +339,11 @@ export function lestBakgrunnJustering(): BakgrunnJustering {
  * Kartkommentarene er av til de slås på, og valget huskes på enheten: de
  * dekker kartet man retter, og trengs bare når man går gjennom dem.
  */
+/** Om det de andre har tegnet, er merket med fargene deres. På til det slås av. */
+export function lestVisAndres(): boolean {
+  return lesStreng(VIS_ANDRES) !== 'av'
+}
+
 export function lestVisKommentarer(): boolean {
   return lesStreng(VIS_KOMMENTARER) === 'på'
 }
@@ -448,6 +521,7 @@ export const HURTIGTASTER: Tastegruppe[] = [
       ['+  ·  −', 'Zoom inn og ut'],
       [`0  ·  ${MOD}0`, 'Tilpass hele kartet'],
       ['1', 'Zoom til valgt objekt'],
+      ['U', 'Vis / skjul hvem som har tegnet hva i det felles utkastet'],
       ['L', 'Vis / skjul bakgrunnskart'],
       ['W  ·  ⇧L', 'Skjul / vis O-kartet over bakgrunnskartet'],
       [',  ·  .', 'Mindre / mer opasitet på O-kartet'],

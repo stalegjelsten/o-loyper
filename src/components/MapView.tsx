@@ -19,14 +19,21 @@ import {
   type Posisjonsmarkører,
 } from './kartlagPosisjon'
 import { AVSPILLING_POSTFARGE, labelFor, usePostlag, viserKode } from './kartlagPoster'
+import { visHender, type AndresPost } from './kartlagHender'
 import type { Minuttmerke } from '../lib/engangsspor'
+import { useSammenligningslag } from './kartlagSammenligning'
+import type { Sporkartlag } from '../lib/sporkartlag'
+import { type Terrengstatus, type Terrengvalg, useTerreng } from './kartlagTerreng'
 import { type Kartstempling, useMinuttall, useSporlag, useStemplingsmerker } from './kartlagSpor'
+import { useVeivalgslapper, type Veivalgslapp } from './kartlagVeivalg'
 import { Navigation2, RotateCcw, RotateCw, RulerDimensionLine } from 'lucide-react'
 import { dekketAvAvspillingen } from './Avspilling'
 import {
   Map as MapLibreMap,
   Marker,
+  MercatorCoordinate,
   type ExpressionSpecification,
+  type FilterSpecification,
   type LayerSpecification,
   type MapMouseEvent,
   type StyleSpecification,
@@ -111,7 +118,16 @@ import type { Beskrivelsesark } from '../lib/beskrivelsesark'
 import { tekstoppsett } from '../lib/tekstoppsett'
 import { erInnebygd, skriftSvg } from '../lib/trykk/skrifter'
 import { NORDLINJER_UT_MM, nordlinjerIFelter, type Nordlinjegitter } from '../lib/nordlinjer'
-import { hvittRundtKorridorer, meterTilKartMm, midtlinje, STANDARD_KORRIDORBREDDE_M } from '../lib/korridor'
+import {
+  bareBelter,
+  flaterAvRinger,
+  korridorfelt,
+  meterTilKartMm,
+  midtlinje,
+  STANDARD_KORRIDORBREDDE_M,
+  type Sirkel,
+} from '../lib/korridor'
+import { erInnfelt, områdeomriss, rammeomriss } from '../lib/innfelt'
 import { glyferLangsLinje, linjetekstboks, linjetekststørrelse, type Glyf } from '../lib/linjetekst'
 import type { Kartutsnitt } from '../lib/sistevisning'
 import type {
@@ -179,6 +195,20 @@ const SPOR_OPASITET = 0.75
 const SPORKANT = '#1a1a1a'
 const SPORKANT_OPASITET = 0.55
 /**
+ * Farges sporet etter farten, er ytterkanten (`kant`) i løperens farge, så
+ * løperne kan skilles. Den er hul (`line-gap-width`), så fargen til løperen
+ * ikke blandes med fartsfargen, og litt av den mørke kanten står mellom dem:
+ * en grønn løper kan også løpe fort.
+ */
+const LØPERKANT_BREDDE = 2.5
+const LØPERKANT_HULL = SPOR_BREDDE + 1.5
+const LØPERKANT_OPASITET = 0.95
+const HAR_LØPERKANT: ExpressionSpecification = ['has', 'kant']
+/** Linjene som får en kant. Bitene i fartsfargen har den fra en egen linje for hele sporet (`fartslinjer`). */
+const SPORKANTER: FilterSpecification = ['all', ['==', ['geometry-type'], 'LineString'], ['!=', ['get', 'utenKant'], true]]
+/** Linjene selv, uten dem som bare er en kant. */
+const SPORLINJER: FilterSpecification = ['all', ['==', ['geometry-type'], 'LineString'], ['!=', ['get', 'bareKant'], true]]
+/**
  * Tidsmerket langs sporet i avspillingen: en tynn strek på tvers av sporet,
  * litt bredere enn det, i fargen til kanten. Den viser hvor løperen var hvert
  * 15. sekund uten å stikke seg ut slik hvite prikker gjorde.
@@ -207,11 +237,48 @@ function tidsmerkebilde(): { width: number; height: number; data: Uint8Array } {
   return { width, height, data }
 }
 
+/** Løperen i avspillingen: en pil i løpsretningen, i løperens farge. Navnet på bildet har fargen bak. */
+export const LØPERPIL_BILDE = 'avspilling-pil:'
+const LØPERPIL_PX = 30
+
+/** Bildet av pila, pekende opp, i dobbel oppløsning; dreies med `icon-rotate`. */
+function løperpilbilde(farge: string): ImageData | null {
+  const lerret = document.createElement('canvas')
+  lerret.width = lerret.height = LØPERPIL_PX * 2
+  const g = lerret.getContext('2d')
+  if (!g) return null
+  g.scale(2, 2)
+  g.translate(LØPERPIL_PX / 2, LØPERPIL_PX / 2)
+  g.beginPath()
+  g.moveTo(0, -11)
+  g.lineTo(8.5, 9)
+  g.lineTo(0, 4.5)
+  g.lineTo(-8.5, 9)
+  g.closePath()
+  g.lineJoin = 'round'
+  // Hvit kant med en tynn mørk ytterst, så pila synes i både skog og åpent lende.
+  g.strokeStyle = 'rgba(26, 26, 26, 0.6)'
+  g.lineWidth = 6.5
+  g.stroke()
+  g.strokeStyle = '#ffffff'
+  g.lineWidth = 4.5
+  g.stroke()
+  g.fillStyle = farge
+  g.fill()
+  return g.getImageData(0, 0, lerret.width, lerret.height)
+}
+
 /** Sporene som spilles av, med klokka de følger. Se lib/avspilling.ts. */
 export interface Avspillingslag {
   spor: Avspillingsspor[]
   valg: Avspillingsvalg
   klokke: Avspillingsklokke
+  /** Hvor mye større løperne tegnes, på en TV (`tvSkala` i lib/kamera.ts). */
+  skala?: number
+  /** Hvor postene står (id i løypefila → kartets mm), til merket når en løper stempler. */
+  postplass?: ReadonlyMap<string, { x: number; y: number }>
+  /** Det sammenligningen av løperne legger i kartet, se lib/sporkartlag.ts. */
+  sammenligning?: Sporkartlag
   /**
    * Løperen kartet skal følge (`valg.følg`) er byttet: et trykk på
    * navnelappen, eller `null` når brukeren drar kartet et annet sted.
@@ -425,6 +492,8 @@ export interface MapViewProps {
   onTomtTrykk?: (x: number, y: number, leggTil: boolean) => void
 
   selectedId?: string | null
+  /** Postene de andre i laget holder på med: ringen merkes i fargen deres, med hånd og navn. */
+  andresPoster?: AndresPost[]
   onSelect?: (id: string | null) => void
   /** Når på, tegnes den valgte posten som en post som flyttes. */
   moveMode?: boolean
@@ -538,6 +607,11 @@ export interface MapViewProps {
    * nederst som noe ligger over (avspillingslinja), så området havner over det.
    */
   fokus?: Kartfokus | null
+  /**
+   * 3D i avspillingen: kartet over terrenget (`useTerreng`), med knappen under
+   * dreieknappene. Uten kan ikke kartet vises i 3D.
+   */
+  terreng?: (Terrengvalg & { status: Terrengstatus | null; onVeksle: () => void }) | null
   /**
    * Kartet kan dreies: med to fingre, med høyre museknapp (eller Ctrl og
    * dra), og med knappene øverst til venstre, der kompasset setter nord opp
@@ -655,6 +729,9 @@ export interface MapViewProps {
   måleTotalEtikett?: string | null
   /** Kalles ved dobbeltklikk i kartet (slår samtidig av zoom på dobbeltklikk). */
   onDobbeltklikk?: (x: number, y: number) => void
+  /** Lappene ved veivalgene i løypeleggeren: bokstav, lengde og stigning. */
+  veivalgslapper?: readonly Veivalgslapp[]
+  onVelgVeivalg?: (id: string) => void
 }
 
 /**
@@ -705,6 +782,7 @@ export const MapView = memo(function MapView({
   onVelgObjekt,
   onTomtTrykk,
   selectedId = null,
+  andresPoster = INGEN_ANDRES,
   onSelect = INGEN_HANDLING,
   moveMode = false,
   ownPosition = null,
@@ -716,6 +794,8 @@ export const MapView = memo(function MapView({
   onFollowGpsAvbrutt,
   onPickPoint,
   onPeker,
+  veivalgslapper,
+  onVelgVeivalg,
   onStrøk,
   sikte = null,
   panorerMedMellomrom = false,
@@ -723,6 +803,7 @@ export const MapView = memo(function MapView({
   onKart,
   startUtsnitt = null,
   fokus = null,
+  terreng = null,
   dreibart = false,
   onUtsnitt,
   nummerplass,
@@ -1012,7 +1093,9 @@ export const MapView = memo(function MapView({
         // dreier MapLibre kartet tilbake til nord etter hvert drag og zoom når
         // dreiningen er under 7° — som grivasjonen nesten alltid er.
         bearingSnap: 0,
-        pitchWithRotate: false,
+        // Kartet ligger flatt, også for to fingre som dras nedover. I 3D i
+        // avspillingen løftes taket (`useTerreng`).
+        maxPitch: 0,
         dragRotate: false,
         touchZoomRotate: true,
         attributionControl: false,
@@ -1035,6 +1118,10 @@ export const MapView = memo(function MapView({
     map.setMissingStyleImageResolver((id) => {
       if (id === TIDSMERKE_BILDE && !map.hasImage(TIDSMERKE_BILDE)) {
         map.addImage(TIDSMERKE_BILDE, tidsmerkebilde(), { pixelRatio: 2 })
+      }
+      if (id.startsWith(LØPERPIL_BILDE) && !map.hasImage(id)) {
+        const bilde = løperpilbilde(id.slice(LØPERPIL_BILDE.length))
+        if (bilde) map.addImage(id, bilde, { pixelRatio: 2 })
       }
     })
 
@@ -1469,7 +1556,8 @@ export const MapView = memo(function MapView({
     // Alt regnes i pikslene kartet har nå, og dreies derfra: uten
     // skråstilling er avbildningen en ren dreining og forstørring.
     const b0 = map.getBearing()
-    const px = fokus.punkter.map((p) => map.project(mmToSynth(p.x, p.y, mapData.crs)))
+    const flatt = flattKart(map)
+    const px = fokus.punkter.map((p) => flatt.project(mmToSynth(p.x, p.y, mapData.crs)))
     const dreid = (bearing: number) => {
       const d = ((bearing - b0) * Math.PI) / 180
       const c = Math.cos(d)
@@ -1495,8 +1583,8 @@ export const MapView = memo(function MapView({
     let valgt = dreid(papirnord(mapData.crs))
     if (fokus.retning) {
       const [fra, til] = fokus.retning
-      const a = map.project(mmToSynth(fra.x, fra.y, mapData.crs))
-      const b = map.project(mmToSynth(til.x, til.y, mapData.crs))
+      const a = flatt.project(mmToSynth(fra.x, fra.y, mapData.crs))
+      const b = flatt.project(mmToSynth(til.x, til.y, mapData.crs))
       const mm = Math.hypot(til.x - fra.x, til.y - fra.y)
       if (mm > 0) {
         // Vinkelen strekket har på skjermen nå, med klokka fra rett opp.
@@ -1519,9 +1607,10 @@ export const MapView = memo(function MapView({
       }
     }
     map.easeTo({
-      center: map.unproject(valgt.midt),
+      center: flatt.unproject(valgt.midt),
       zoom: Math.min(map.getMaxZoom(), map.getZoom() + Math.log2(valgt.forstørring)),
       bearing: valgt.bearing,
+      padding: { top: 0, bottom: 0, left: 0, right: 0 },
       offset: [-dekket.høyre / 2, (dekket.topp - dekket.bunn) / 2],
       duration: 600,
     })
@@ -1631,11 +1720,20 @@ export const MapView = memo(function MapView({
       }
     }
   }, [dreibart, mapData])
+  // Kameraet bak løperen snur kartet selv, for hvert bilde: knappene her gir oversikten i stedet.
+  // I 3D slippes løperen, og kartet blir stående skrått.
+  const slippKursen = () => {
+    if (!avspilling?.valg.følg) return
+    if (avspilling.valg.kamera === 'bakfra') avspilling.onFølgRetning?.(false)
+    else if (avspilling.valg.kamera === '3d') avspilling.onFølg?.(null)
+  }
   const drei = (grader: number) => {
+    slippKursen()
     const map = mapRef.current
     map?.easeTo({ bearing: map.getBearing() + grader, duration: 200 })
   }
   const nordOpp = () => {
+    slippKursen()
     mapRef.current?.easeTo({ bearing: papirnord(mapData.crs), duration: 300 })
   }
 
@@ -1774,11 +1872,16 @@ export const MapView = memo(function MapView({
   // samme terrenget ved enhver zoom, og en ramme er like tykk som på papir.
   // Skissen under tegning har egne kilder, så pekerbevegelser ikke bygger om
   // alle statiske layoutobjekter i 60 fps.
+  const medKorridor = objekter.some((o) => o.art === 'korridor') || skisse.some((o) => o.art === 'korridor')
+  const korridorringer = useMemo<Sirkel[]>(
+    () => (medKorridor ? controls.map((c) => ({ ...positionOf(c), r: radiusKartMm(c.kind, paatrykk) })) : []),
+    [medKorridor, controls, positionOf, paatrykk],
+  )
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
-    const { flater, linjer } = byggObjektGeoJson(objekter, mapData.crs, paatrykk)
-    const nordlinjer = byggNordlinjeGeoJson(objekter, mapData.nordlinjer, mapData.crs, paatrykk)
+    const { flater, linjer } = byggObjektGeoJson(objekter, mapData.crs, paatrykk, korridorringer)
+    const nordlinjer = byggNordlinjeGeoJson(objekter, mapData.nordlinjer, mapData.crs, paatrykk, korridorringer)
     const apply = (): boolean => {
       const a = settKildedata(map, 'objekt-flater', {
         type: 'FeatureCollection',
@@ -1800,12 +1903,12 @@ export const MapView = memo(function MapView({
     return () => {
       map.off('load', apply)
     }
-  }, [objekter, mapData, paatrykk])
+  }, [objekter, mapData, paatrykk, korridorringer])
 
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
-    const { flater, linjer } = byggObjektGeoJson(skisse, mapData.crs, paatrykk)
+    const { flater, linjer } = byggObjektGeoJson(skisse, mapData.crs, paatrykk, korridorringer)
     const apply = (): boolean => {
       const a = settKildedata(map, 'skisse-flater', {
         type: 'FeatureCollection',
@@ -1826,7 +1929,7 @@ export const MapView = memo(function MapView({
     return () => {
       map.off('load', apply)
     }
-  }, [skisse, mapData, paatrykk])
+  }, [skisse, mapData, paatrykk, korridorringer])
 
   // --- Layout: tekst, bilder og postbeskrivelse ---
   //
@@ -2053,6 +2156,32 @@ export const MapView = memo(function MapView({
     ekstraPoster,
     svakt,
   })
+
+  // --- Postene de andre holder på med ---
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || andresPoster.length === 0) return
+    const synlige = new Map([...ekstraPoster, ...controls].map((c) => [c.id, c]))
+    // Rett utenfor postringen, så den fortsatt synes.
+    const radius = (kartMm(normmål(paatrykk).postring, paatrykk) / 2) * 1.2
+    return visHender(
+      map,
+      andresPoster.flatMap((a) => {
+        const post = synlige.get(a.post)
+        if (!post) return []
+        const p = positionOf(post)
+        return [
+          {
+            id: a.enhet,
+            navn: a.navn,
+            farge: a.farge,
+            lngLat: mmToSynth(p.x, p.y, mapData.crs) as [number, number],
+            ring: { kant: mmToSynth(p.x + radius, p.y, mapData.crs) as [number, number] },
+          },
+        ]
+      }),
+    )
+  }, [andresPoster, controls, ekstraPoster, positionOf, paatrykk, mapData])
 
   // --- Flytt kartet til posten som velges ---
   //
@@ -2478,9 +2607,13 @@ export const MapView = memo(function MapView({
   usePosisjonslag(mapRef, posisjonsmarkørerRef, { ownPosition, lagPosisjoner, mapData })
 
   // --- Loggsporene og avspillingen ---
+  // Før sporene: kameraet bak løperen spør om terrenget.
+  useTerreng(mapRef, terreng, mapData, dreibart ? null : papirnord(mapData.crs))
   useSporlag(mapRef, følgZoomRef, { spor, avspilling, mapData })
+  useSammenligningslag(mapRef, avspilling?.sammenligning, avspilling?.klokke, mapData)
   useMinuttall(mapRef, avspilling ? undefined : spor, mapData)
   useStemplingsmerker(mapRef, stemplingsmerker, mapData)
+  useVeivalgslapper(mapRef, veivalgslapper, onVelgVeivalg, mapData)
 
   // Slås målestokken på, er elementene nye og må fylles før kartet rører seg.
   useEffect(() => {
@@ -2735,7 +2868,31 @@ export const MapView = memo(function MapView({
           <button onClick={() => drei(-DREIESTEG)} aria-label="Drei kartet med klokka" title="Drei kartet med klokka">
             <RotateCw aria-hidden="true" />
           </button>
+          {terreng && (
+            <button
+              className={terreng.på ? 'kart-3d på' : 'kart-3d'}
+              onClick={terreng.onVeksle}
+              aria-pressed={terreng.på}
+              aria-label="Vis kartet i 3D"
+              title={
+                terreng.på
+                  ? 'Legg kartet flatt igjen'
+                  : 'Kartet over terrenget, i 3D. Dra med høyre museknapp, eller to fingre opp og ned, for å snu og vippe det.'
+              }
+            >
+              3D
+            </button>
+          )}
         </div>
+      )}
+      {terreng?.på && terreng.status && !problem && (
+        <p className="kart-terreng" role="status">
+          {terreng.status === 'henter'
+            ? 'Henter terrenget …'
+            : terreng.status === 'flatt'
+              ? 'Fikk ikke hentet høydene fra Kartverket, så kartet vises flatt.'
+              : 'Høyder: © Kartverket'}
+        </p>
       )}
       {visMålestokk && !problem && (
         <div
@@ -2846,6 +3003,29 @@ function synesIKartet(map: MapLibreMap, sted: [number, number]): boolean {
   )
 }
 
+/**
+ * Plassen på skjermen som om kartet lå flatt: når det er skråstilt i 3D, er ikke
+ * avbildningen en ren dreining og forstørring, og et utsnitt kan ikke måles i den.
+ */
+function flattKart(map: MapLibreMap) {
+  const verden = 512 * 2 ** map.getZoom()
+  const r = (map.getBearing() * Math.PI) / 180
+  const [c, s] = [Math.cos(r), Math.sin(r)]
+  const midt = MercatorCoordinate.fromLngLat(map.getCenter())
+  const { clientWidth: b, clientHeight: h } = map.getContainer()
+  return {
+    project: (lonLat: [number, number]) => {
+      const p = MercatorCoordinate.fromLngLat(lonLat)
+      const [x, y] = [(p.x - midt.x) * verden, (p.y - midt.y) * verden]
+      return { x: b / 2 + x * c + y * s, y: h / 2 - x * s + y * c }
+    },
+    unproject: ([px, py]: [number, number]) => {
+      const [x, y] = [px - b / 2, py - h / 2]
+      return new MercatorCoordinate(midt.x + (x * c - y * s) / verden, midt.y + (x * s + y * c) / verden).toLngLat()
+    },
+  }
+}
+
 /** Det avspillingen og linjene på en telefon dekker av kartet, målt fra kanten av kartet. */
 function dekketAvKartet(container: HTMLElement) {
   const linjer = dekketAvLinjene(container)
@@ -2859,6 +3039,7 @@ function dekketAvKartet(container: HTMLElement) {
 
 const INGEN_SYMBOLER: Kartsymbol[] = []
 const INGEN_POSTER: Control[] = []
+const INGEN_ANDRES: AndresPost[] = []
 const INGEN_OBJEKTER: Kartobjekt[] = []
 const INGEN_VALGTE: readonly string[] = []
 const INGEN_STATUSER: Map<string, ControlStatus> = new Map()
@@ -3088,6 +3269,16 @@ function buildStyle(
       },
       paint: { 'icon-opacity': dekning(0.5) },
     },
+    // «To og to» i avspillingen, under sporene: streker mellom der de to var
+    // like lenge etter at de skilte lag, i fargen til den som er raskest.
+    {
+      id: 'spor-duell-streker',
+      type: 'line',
+      source: 'spor-duell',
+      filter: ['==', ['get', 'slag'], 'strek'],
+      paint: { 'line-color': ['get', 'farge'], 'line-width': 2, 'line-opacity': ['get', 'dekning'] },
+      layout: { 'line-cap': 'round' },
+    },
     // Loggsporene til laget: under målingen, over kartet og påtrykket. Hvit
     // kant så de synes i mørk skog, og litt gjennomsiktige så kartet under
     // fortsatt kan leses.
@@ -3095,14 +3286,24 @@ function buildStyle(
       id: 'spor-kant',
       type: 'line',
       source: 'spor',
-      filter: ['==', ['geometry-type'], 'LineString'],
+      filter: SPORKANTER,
       // Under avspillingen (`hode`) er sporet bak løperen bredt, i en klar
       // farge og litt gjennomsiktig, med en mørk kant på utsiden: det skal
       // skille seg tydelig fra kartet, men kartet under skal kunne leses.
       paint: {
-        'line-color': ['case', ['==', ['get', 'hode'], true], SPORKANT, '#ffffff'],
-        'line-width': ['case', ['==', ['get', 'hode'], true], SPOR_BREDDE + 3, ['==', ['get', 'fart'], true], 7, 5],
-        'line-opacity': ['case', ['==', ['get', 'hode'], true], SPORKANT_OPASITET, 0.7],
+        'line-color': ['case', HAR_LØPERKANT, ['get', 'kant'], ['==', ['get', 'hode'], true], SPORKANT, '#ffffff'],
+        'line-width': [
+          'case',
+          HAR_LØPERKANT,
+          LØPERKANT_BREDDE,
+          ['==', ['get', 'hode'], true],
+          SPOR_BREDDE + 3,
+          ['==', ['get', 'fart'], true],
+          7,
+          5,
+        ],
+        'line-gap-width': ['case', HAR_LØPERKANT, LØPERKANT_HULL, 0],
+        'line-opacity': ['case', HAR_LØPERKANT, LØPERKANT_OPASITET, ['==', ['get', 'hode'], true], SPORKANT_OPASITET, 0.7],
       },
       layout: { 'line-cap': 'round', 'line-join': 'round' },
     },
@@ -3110,7 +3311,7 @@ function buildStyle(
       id: 'spor-linje',
       type: 'line',
       source: 'spor',
-      filter: ['==', ['geometry-type'], 'LineString'],
+      filter: SPORLINJER,
       paint: {
         'line-color': ['get', 'farge'],
         'line-width': ['case', ['==', ['get', 'hode'], true], SPOR_BREDDE, ['==', ['get', 'fart'], true], 4.5, 3],
@@ -3124,15 +3325,20 @@ function buildStyle(
       id: 'spor-hode-kant',
       type: 'line',
       source: 'spor-hode',
-      filter: ['==', ['geometry-type'], 'LineString'],
-      paint: { 'line-color': SPORKANT, 'line-width': SPOR_BREDDE + 3, 'line-opacity': SPORKANT_OPASITET },
+      filter: SPORKANTER,
+      paint: {
+        'line-color': ['case', HAR_LØPERKANT, ['get', 'kant'], SPORKANT],
+        'line-width': ['case', HAR_LØPERKANT, LØPERKANT_BREDDE, SPOR_BREDDE + 3],
+        'line-gap-width': ['case', HAR_LØPERKANT, LØPERKANT_HULL, 0],
+        'line-opacity': ['case', HAR_LØPERKANT, LØPERKANT_OPASITET, SPORKANT_OPASITET],
+      },
       layout: { 'line-cap': 'butt', 'line-join': 'round' },
     },
     {
       id: 'spor-hode-linje',
       type: 'line',
       source: 'spor-hode',
-      filter: ['==', ['geometry-type'], 'LineString'],
+      filter: SPORLINJER,
       paint: { 'line-color': ['get', 'farge'], 'line-width': SPOR_BREDDE, 'line-opacity': SPOR_OPASITET },
       layout: { 'line-cap': 'butt', 'line-join': 'round' },
     },
@@ -3154,6 +3360,32 @@ function buildStyle(
         paint: { 'icon-opacity': 0.75 },
       }),
     ),
+    // Sporet til den raskeste av de to, tykkere jo mer hen vinner, og biten av
+    // et spor der løperen tapte mest (gult).
+    {
+      id: 'spor-duell-bredt',
+      type: 'line',
+      source: 'spor-duell',
+      filter: ['==', ['get', 'slag'], 'spor'],
+      paint: { 'line-color': ['get', 'farge'], 'line-width': ['get', 'bredde'], 'line-opacity': 0.9 },
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+    },
+    {
+      id: 'spor-pek-kant',
+      type: 'line',
+      source: 'spor-pek',
+      filter: ['==', ['geometry-type'], 'LineString'],
+      paint: { 'line-color': SPORKANT, 'line-width': SPOR_BREDDE + 5 },
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+    },
+    {
+      id: 'spor-pek-bit',
+      type: 'line',
+      source: 'spor-pek',
+      filter: ['==', ['geometry-type'], 'LineString'],
+      paint: { 'line-color': '#ffe600', 'line-width': SPOR_BREDDE + 1 },
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+    },
     {
       id: 'spor-hode-ende',
       type: 'circle',
@@ -3161,12 +3393,26 @@ function buildStyle(
       // Tidsmerkene er også punkter: uten `merke` ble hvert merke i biten en
       // stor prikk, og når biten er hele halen (første bilde etter at valgene
       // er endret), hoppet prikken gjennom halen.
-      filter: ['all', ['==', ['geometry-type'], 'Point'], ['!=', ['get', 'merke'], true]],
+      // Løperen er en pil mens hen løper (`pil`), og en prikk når hen venter, eller er i mål.
+      filter: ['all', ['==', ['geometry-type'], 'Point'], ['!=', ['get', 'merke'], true], ['!', ['has', 'pil']]],
       paint: {
         'circle-radius': 8,
         'circle-color': ['get', 'farge'],
         'circle-stroke-color': '#ffffff',
         'circle-stroke-width': 2.5,
+      },
+    },
+    {
+      id: 'spor-hode-pil',
+      type: 'symbol',
+      source: 'spor-hode',
+      filter: ['has', 'pil'],
+      layout: {
+        'icon-image': ['get', 'pil'],
+        'icon-rotate': ['get', 'vinkel'],
+        'icon-rotation-alignment': 'map',
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
       },
     },
     {
@@ -3179,6 +3425,19 @@ function buildStyle(
         'circle-color': ['get', 'farge'],
         'circle-stroke-color': '#ffffff',
         'circle-stroke-width': ['case', ['==', ['get', 'hode'], true], 2.5, 1.5],
+      },
+    },
+    // Der løperne var på stedet det pekes på i grafen.
+    {
+      id: 'spor-pek-punkt',
+      type: 'circle',
+      source: 'spor-pek',
+      filter: ['==', ['geometry-type'], 'Point'],
+      paint: {
+        'circle-radius': 7,
+        'circle-color': ['get', 'farge'],
+        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': 2.5,
       },
     },
     // Avstand- og arealmålingen ligger øverst, i en farge som ikke finnes i
@@ -3288,6 +3547,14 @@ function buildStyle(
         type: 'geojson',
         data: { type: 'FeatureCollection', features: [] },
       },
+      'spor-duell': {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      },
+      'spor-pek': {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
+      },
       'måling-flate': {
         type: 'geojson',
         tolerance: 0,
@@ -3312,6 +3579,7 @@ function byggNordlinjeGeoJson(
   gitter: Nordlinjegitter | undefined,
   crs: OcadMapResult['crs'],
   paatrykk: Paatrykk,
+  ringer: readonly Sirkel[],
 ): GeoJSON.Feature[] {
   if (!gitter) return []
   // Kartets millimeter som normmillimeter, enheten `symbolLinjebredde` venter.
@@ -3320,8 +3588,9 @@ function byggNordlinjeGeoJson(
   const med = hvite.filter((o) => o.nordlinjer).map((o) => nordlinjefelt(o.punkter))
   const korridorer = liste.filter((o) => o.art === 'korridor' && o.punkter.length > 0)
   if (korridorer.some((k) => k.nordlinjer)) {
-    const ringer = hvittRundtKorridorer(korridorer, meterTilKartMm(STANDARD_KORRIDORBREDDE_M, paatrykk.kartmålestokk))
-    if (ringer.length > 0) med.push({ ringer, kanter: ringer.slice(1) })
+    const standard = meterTilKartMm(STANDARD_KORRIDORBREDDE_M, paatrykk.kartmålestokk)
+    const { hvitt } = korridorfelt(korridorer, standard, ringer)
+    if (hvitt.length > 0) med.push({ ringer: hvitt, kanter: bareBelter(korridorer) ? hvitt : hvitt.slice(1) })
   }
   if (med.length === 0) return []
   // Felt som ikke slipper dem gjennom (margen og tittelfeltet i en arkmal),
@@ -3347,6 +3616,8 @@ function byggObjektGeoJson(
   liste: readonly Kartobjekt[],
   crs: OcadMapResult['crs'],
   paatrykk: Paatrykk,
+  /** Postringene i løypa, i kartets millimeter: kartet synes inne i dem i en korridor på deler av løypa. */
+  ringer: readonly Sirkel[] = [],
 ): { flater: GeoJSON.Feature[]; linjer: GeoJSON.Feature[] } {
   const flater: GeoJSON.Feature[] = []
   const linjer: GeoJSON.Feature[] = []
@@ -3363,23 +3634,20 @@ function byggObjektGeoJson(
   // Korridorene er én åpning i det hvite, se lib/korridor.ts.
   const korridorer = liste.filter((o) => o.art === 'korridor' && o.punkter.length > 0)
   if (korridorer.length > 0) {
-    const [ytre, ...kanter] = hvittRundtKorridorer(
+    const { hvitt, kanter } = korridorfelt(
       korridorer,
       meterTilKartMm(STANDARD_KORRIDORBREDDE_M, paatrykk.kartmålestokk),
+      ringer,
     )
-    const lukket = (r: Punkt[]) => [...r, r[0]!].map(tilKart)
-    const fortegn = (r: Punkt[]) => r.reduce((s, a, i) => s + a.x * r[(i + 1) % r.length]!.y - r[(i + 1) % r.length]!.x * a.y, 0)
-    if (ytre) {
-      // Kanten rundt et belte går mot klokka og er et hull i det hvite. En øy
-      // av hvitt midt i en sløyfe går med klokka, og er sin egen flate.
+    // Kanten rundt en korridor er et hull i det hvite, og en øy av hvitt midt i
+    // en sløyfe er sin egen flate.
+    const rundt = bareBelter(korridorer) ? hvitt : [hvitt[0] ?? [], ...hvitt.slice(1).map((r) => [...r].reverse())]
+    for (const flate of flaterAvRinger(rundt)) {
       flater.push({
         type: 'Feature',
         properties: { svak: true },
-        geometry: { type: 'Polygon', coordinates: [lukket(ytre), ...kanter.filter((r) => fortegn(r) > 0).map(lukket)] },
+        geometry: { type: 'Polygon', coordinates: flate.map((r) => [...r, r[0]!].map(tilKart)) },
       })
-      for (const øy of kanter.filter((r) => fortegn(r) <= 0)) {
-        flater.push({ type: 'Feature', properties: { svak: true }, geometry: { type: 'Polygon', coordinates: [lukket(øy)] } })
-      }
     }
     // Midtlinja er bare til å gripe i her: den kommer ikke med på arket. Et
     // strøk med skrapepenselen viser den ikke; der er det åpningen som teller.
@@ -3401,7 +3669,7 @@ function byggObjektGeoJson(
           linjer.push({
             type: 'Feature',
             properties: { bredde: Math.max(0.1, kant.bredde) * normPerMm, farge: objektfarge(k.farge ?? 'black') },
-            geometry: { type: 'LineString', coordinates: lukket(r) },
+            geometry: { type: 'LineString', coordinates: r.map(tilKart) },
           })
         }
         break
@@ -3450,6 +3718,25 @@ function byggObjektGeoJson(
     const linje = o.linje ?? { slag: 'single' as const, bredde: 0.35 }
     const omrissListe = objektOmriss(o, tilKartMm)
     if (omrissListe.length === 0) continue
+    // Et innfelt kart: det svakt hvite viser hva ramma dekker, og det stiplede
+    // hvor i kartet den viser. Selve kartet i den ser man i forhåndsvisningen.
+    if (erInnfelt(o)) {
+      const ramme = rammeomriss(o, tilKartMm)
+      flater.push({
+        type: 'Feature',
+        properties: { svak: true },
+        geometry: { type: 'Polygon', coordinates: [[...ramme, ramme[0]!].map(tilKart)] },
+      })
+      const område = områdeomriss(o, paatrykk.utskriftsmålestokk, paatrykk.kartmålestokk)
+      for (const bit of stiplet([...område, område[0]!], 2.5 * tilKartMm, 1.2 * tilKartMm)) {
+        if (bit.length < 2) continue
+        linjer.push({
+          type: 'Feature',
+          properties: { bredde: 0.4 * normPerMm, farge: FILTEROMRÅDEFARGE },
+          geometry: { type: 'LineString', coordinates: bit.map(tilKart) },
+        })
+      }
+    }
     const biter =
       linje.slag === 'dashed'
         ? omrissListe.flatMap((omriss) =>
@@ -3496,6 +3783,11 @@ function objektOmriss(o: Kartobjekt, tilKartMm: number): Punkt[][] {
   if (o.art !== 'ramme' && o.art !== 'ellipse') return []
   const [a, b] = o.punkter
   if (!a || !b) return []
+  if (erInnfelt(o) && o.kurve) {
+    const rundt = rammeomriss(o, tilKartMm)
+    const lukket = [...rundt, rundt[0]!]
+    return d > 0 ? [parallellLinje(lukket, d, true), parallellLinje(lukket, -d, true)] : [lukket]
+  }
   const x0 = Math.min(a.x, b.x)
   const x1 = Math.max(a.x, b.x)
   const y0 = Math.min(a.y, b.y)

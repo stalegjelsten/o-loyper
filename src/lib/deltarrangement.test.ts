@@ -51,6 +51,9 @@ const kartrev = (): MapRevision => ({
   byteLength: 4,
 })
 
+/** Det serveren ser i en versjon: løypa er borte i den slanke lista, og et kart har ingen. */
+type Serverrevisjon = { id: string; event?: unknown }
+
 /**
  * En server som svarer fra minnet.
  *
@@ -60,7 +63,7 @@ const kartrev = (): MapRevision => ({
  */
 function fakeServer(opts: { arrangement?: Record<string, unknown> } = {}) {
   const filer = new Map<string, ArrayBuffer>()
-  const revisjoner: Record<string, unknown>[] = []
+  const revisjoner: Serverrevisjon[] = []
   let arrangement = opts.arrangement ?? null
   const opplastet: string[] = []
   /** Hvordan lista er spurt om: «slank» eller «full». */
@@ -89,7 +92,7 @@ function fakeServer(opts: { arrangement?: Record<string, unknown> } = {}) {
 
       if (sti.endsWith('/revisions')) {
         if (init?.method === 'POST') {
-          const rev = JSON.parse(init.body as string) as Record<string, unknown>
+          const rev = JSON.parse(init.body as string) as Serverrevisjon
           revisjoner.push(rev)
           return svar(rev, 201)
         }
@@ -101,7 +104,7 @@ function fakeServer(opts: { arrangement?: Record<string, unknown> } = {}) {
           revisjoner.map(({ event, ...rest }) => ({
             ...rest,
             ...(slank ? {} : { event }),
-            hasFile: filer.has(rest.id as string),
+            hasFile: filer.has(rest.id),
           })),
         )
       }
@@ -112,7 +115,7 @@ function fakeServer(opts: { arrangement?: Record<string, unknown> } = {}) {
         const rev = revisjoner.find((r) => r.id === enkel[1])
         if (!rev) return svar({ error: 'Ukjent versjon.' }, 404)
         enkeltkall.push(enkel[1])
-        return svar({ ...rev, hasFile: filer.has(rev.id as string) })
+        return svar({ ...rev, hasFile: filer.has(rev.id) })
       }
 
       if (sti === '/api/events' && init?.method === 'POST') {
@@ -826,6 +829,22 @@ describe('versjoner etter den første delingen', () => {
     expect((await lagret()).moduler).toBeUndefined()
   })
 
+  it('deler postmarkeringen: den som blir med får den, og den siste som sender, vinner', async () => {
+    const { db, fjern } = await bleMedOgFikkV2({ ekstra: { postmarkering: 'emitag' } })
+    const { synkRevisjoner } = await import('./deltarrangement')
+    const lagret = async () => (await db.getEvent('ev-delt'))!
+    expect((await lagret()).postmarkering).toBe('emitag')
+
+    fjern.settArrangement({ postmarkering: 'ekt' })
+    expect((await synkRevisjoner(CONFIG, NØKKEL, 'ev-delt')).register).toBe(true)
+    expect((await lagret()).postmarkering).toBe('ekt')
+
+    await db.saveEvent({ ...(await lagret()), postmarkering: 'merkebånd', postmarkeringUsendt: true })
+    expect((await synkRevisjoner(CONFIG, NØKKEL, 'ev-delt')).register).toBe(false)
+    expect(fjern.arrangement!.postmarkering).toBe('merkebånd')
+    expect((await lagret()).postmarkeringUsendt).toBeUndefined()
+  })
+
   it('den som blir med, får trinnene laget bruker', async () => {
     const { db } = await bleMedOgFikkV2({
       ekstra: {
@@ -1048,7 +1067,7 @@ describe('versjoner etter den første delingen', () => {
   })
 
   it('drar ingen tilbake til en versjon enheten alt hadde valgt bort', async () => {
-    const { db, v2 } = await bleMedOgFikkV2({ medFil: true })
+    const { db } = await bleMedOgFikkV2({ medFil: true })
     const { synkRevisjoner } = await import('./deltarrangement')
 
     // Første synk tar versjon 2 i bruk …
@@ -1157,6 +1176,145 @@ describe('versjoner etter den første delingen', () => {
  * lenger. Det er nettopp originalfila som gjør at feltrettelser kan skrives
  * tilbake i løypefila, så en enhet uten den er en enhet som ikke kan bidra.
  */
+describe('en versjon som lastes opp mens enheten synker', () => {
+  const v2løype = (): CourseRevision => ({ ...løyperev(), id: '33333333-3333-4333-8333-333333333333', eventId: 'ev-delt', n: 2 })
+  const v2kart = (): MapRevision => ({ ...kartrev(), id: '44444444-4444-4444-8444-444444444444', eventId: 'ev-delt', n: 2 })
+  const fil = (...b: number[]) => new Uint8Array(b).buffer
+
+  /** En enhet som er med på versjon 1, og har synket én gang. */
+  async function medPåV1() {
+    const db = await import('./db')
+    const { hentDeltArrangement, synkRevisjoner } = await import('./deltarrangement')
+    const fjern = fakeServer({
+      arrangement: {
+        id: 'ev-delt',
+        shareCode: NØKKEL,
+        title: 'Sommercup',
+        eventDate: '2026-08-01',
+        courseRevId: løyperev().id,
+        mapRevId: kartrev().id,
+        controlCount: 2,
+        updatedAt: '2026-07-01T10:00:00.000Z',
+      },
+    })
+    fjern.revisjoner.push(løyperev(), kartrev())
+    fjern.filer.set(løyperev().id, fil(1, 2, 3))
+    fjern.filer.set(kartrev().id, fil(4, 5, 6, 7))
+    await hentDeltArrangement(CONFIG, NØKKEL)
+    const synk = () => synkRevisjoner(CONFIG, NØKKEL, 'ev-delt')
+    await synk()
+    return { db, fjern, synk }
+  }
+
+  it('tar i bruk kartet når laget bytter, også når versjonen alt var kommet inn', async () => {
+    const { db, fjern, synk } = await medPåV1()
+    // Den som laster opp, sender opplysningene først, så fila, og bytter til slutt.
+    fjern.revisjoner.push(v2kart())
+    expect((await synk()).ibruk).toEqual([])
+    expect((await db.getEvent('ev-delt'))!.mapRevId).toBe(kartrev().id)
+
+    fjern.filer.set(v2kart().id, fil(8, 9))
+    expect((await synk()).ibruk).toEqual([])
+
+    fjern.settArrangement({ mapRevId: v2kart().id })
+    expect((await synk()).ibruk.map((r) => r.id)).toEqual([v2kart().id])
+    expect((await db.getEvent('ev-delt'))!.mapRevId).toBe(v2kart().id)
+    expect(new Uint8Array((await db.getMap(v2kart().id))!.buffer)).toEqual(new Uint8Array([8, 9]))
+    // Bare den ene gangen.
+    expect((await synk()).ibruk).toEqual([])
+  })
+
+  it('gjør det samme for løypene', async () => {
+    const { db, fjern, synk } = await medPåV1()
+    fjern.revisjoner.push(v2løype())
+    await synk()
+    fjern.filer.set(v2løype().id, fil(8, 9))
+    fjern.settArrangement({ courseRevId: v2løype().id })
+    expect((await synk()).ibruk.map((r) => r.id)).toEqual([v2løype().id])
+    expect((await db.getEvent('ev-delt'))!.courseRevId).toBe(v2løype().id)
+    expect(await db.getCourseFile(v2løype().id)).toBeDefined()
+  })
+
+  it('venter med kartet til fila er der, og bytter da', async () => {
+    const { db, fjern, synk } = await medPåV1()
+    fjern.revisjoner.push(v2kart())
+    fjern.settArrangement({ mapRevId: v2kart().id })
+    expect((await synk()).ibruk).toEqual([])
+    expect((await db.getEvent('ev-delt'))!.mapRevId).toBe(kartrev().id)
+
+    fjern.filer.set(v2kart().id, fil(8, 9))
+    expect((await synk()).ibruk.map((r) => r.id)).toEqual([v2kart().id])
+  })
+
+  it('lar den som har gått tilbake, være i fred til laget bytter igjen', async () => {
+    const { db, fjern, synk } = await medPåV1()
+    fjern.revisjoner.push(v2kart())
+    fjern.filer.set(v2kart().id, fil(8, 9))
+    fjern.settArrangement({ mapRevId: v2kart().id })
+    await synk()
+    await db.saveEvent({ ...(await db.getEvent('ev-delt'))!, mapRevId: kartrev().id })
+    expect((await synk()).ibruk).toEqual([])
+    expect((await synk()).ibruk).toEqual([])
+    expect((await db.getEvent('ev-delt'))!.mapRevId).toBe(kartrev().id)
+
+    const v3 = { ...v2kart(), id: '55555555-5555-4555-8555-555555555555', n: 3 }
+    fjern.revisjoner.push(v3)
+    fjern.filer.set(v3.id, fil(1))
+    fjern.settArrangement({ mapRevId: v3.id })
+    expect((await synk()).ibruk.map((r) => r.id)).toEqual([v3.id])
+  })
+
+  it('skriver ikke over det brukeren gjør mens kartfila lastes ned', async () => {
+    const { db, fjern, synk } = await medPåV1()
+    fjern.revisjoner.push(v2kart())
+    await synk()
+    fjern.filer.set(v2kart().id, fil(8, 9))
+    fjern.settArrangement({ mapRevId: v2kart().id })
+    const egen = await db.addCourseRevision('ev-delt', { fileName: 'sommercup.ppen', event: tomtLøp(), source: 'app' })
+    const ekte = globalThis.fetch
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      // Løypeleggeren lagrer en ny løypeversjon mens kartet er på vei ned.
+      if (String(url).endsWith('/file')) {
+        await db.saveEvent({ ...(await db.getEvent('ev-delt'))!, courseRevId: egen.id })
+      }
+      return ekte(url, init)
+    })
+    await synk()
+    expect(await db.getEvent('ev-delt')).toMatchObject({ mapRevId: v2kart().id, courseRevId: egen.id })
+  })
+
+  it('drar ingen med seg første gang, når enheten står på en annen versjon enn laget', async () => {
+    const { db, fjern, synk } = await medPåV1()
+    fjern.revisjoner.push(v2kart())
+    fjern.filer.set(v2kart().id, fil(8, 9))
+    fjern.settArrangement({ mapRevId: v2kart().id })
+    await synk()
+    // Som en enhet fra før appen husket hva laget brukte.
+    await db.setMeta('lagetspek:ev-delt', undefined)
+    await db.saveEvent({ ...(await db.getEvent('ev-delt'))!, mapRevId: kartrev().id })
+    expect((await synk()).ibruk).toEqual([])
+  })
+
+  it('sier fra om byttet selv om originalfila til løypene ryker underveis', async () => {
+    const { db, fjern, synk } = await medPåV1()
+    fjern.revisjoner.push(v2løype())
+    await synk()
+    fjern.filer.set(v2løype().id, fil(8, 9))
+    fjern.settArrangement({ courseRevId: v2løype().id })
+    const ekte = globalThis.fetch
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith('/file')) throw new TypeError('Ingen dekning')
+      return ekte(url, init)
+    })
+    // Uten svaret ville appen vist de gamle løypene til den ble åpnet på nytt.
+    expect((await synk()).ibruk.map((r) => r.id)).toEqual([v2løype().id])
+
+    vi.stubGlobal('fetch', ekte)
+    expect((await synk()).filer.map((r) => r.id)).toEqual([v2løype().id])
+    expect(await db.getCourseFile(v2løype().id)).toBeDefined()
+  })
+})
+
 describe('originalfila som kom sent', () => {
   const flyttetLøp = (): EventData => ({
     ...tomtLøp(),

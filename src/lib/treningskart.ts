@@ -52,9 +52,9 @@ export function trykketErTreningskart(t: Trykkvalg | undefined): boolean {
 }
 
 /**
- * Om det er tegnet en korridor, eller et område med eget kartinnhold, i
+ * Om det er tegnet en korridor, et område med eget kartinnhold eller et innfelt kart i
  * løypefila: da står verktøyene og valgene framme.
  */
-export function harKorridor(event: { objekter?: Array<{ art: string }> }): boolean {
-  return (event.objekter ?? []).some((o) => o.art === 'korridor' || o.art === 'filterområde')
+export function harKorridor(event: { objekter?: Array<{ art: string; innfelt?: unknown }> }): boolean {
+  return (event.objekter ?? []).some((o) => o.art === 'korridor' || o.art === 'filterområde' || o.innfelt !== undefined)
 }

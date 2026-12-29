@@ -30,11 +30,13 @@ greinBokstaver,
 harGafling,
 kanLageDiamant,
 løypestruktur,
+medILøypa,
 sammePunkt,
 sisteLeddIGrein,
 sløyferRundtPost,
 variantantall,
 variantLøype,
+variantMedPost,
 dragradFor,
 kanFlyttes,
 type Innsettingspunkt,
@@ -53,7 +55,8 @@ import {
 kartMmTilMeter,
 korridorbredde,
 meterTilKartMm,
-MINSTE_KORRIDORBREDDE
+MINSTE_KORRIDORBREDDE,
+STANDARD_BELTE_M
 } from '../lib/korridor'
 import {
 KUTTFARGE,
@@ -65,10 +68,8 @@ type Kuttoversikt
 import {
 objektfarge
 } from '../lib/layoutverktoy'
+import { draglengde,dragoversikt,dragposter } from '../lib/drag'
 import {
-draglengde,
-dragoversikt,
-dragposter,
 løypedeler,
 midtpunktPåStrekk
 } from '../lib/loypedeler'
@@ -115,6 +116,7 @@ settRetning,
 slettPost,
 slettSymbol,
 taMedIgjen,
+taUtAvLøypa,
 taUtLedd,
 ubruktePoster,
 type Løypeutkast,
@@ -136,7 +138,7 @@ import type {
 Beskrivelsesmodus,
 Control,
 EventData,
-KartbyttePåPost,
+Løypeledd,
 Kartobjekt,
 Kartsymbol
 } from '../lib/types'
@@ -153,7 +155,8 @@ IkonPost,
 IkonStart
 } from './ikoner'
 import { bekreftSlettPost,BREDDER,OMRÅDENAVN,STANDARD_KORRIDOR_MM,SYMBOLNAVN } from './loypeleggerHjelpere'
-import { Delvalg,Fargevelger,Løypevalg,Retningsvalg,Valgknapper } from './LoypeleggerLayoutPaneler'
+import { Delvalg,Fargevelger,Løypevalg,Retningsvalg } from './LoypeleggerLayoutPaneler'
+import { Valgknapper } from './Valgknapper'
 import { OriginalfilVarsel } from './OriginalfilVarsel'
 
 
@@ -204,15 +207,18 @@ export function Postpanel({
 }) {
   const erGaflet = Boolean(løype && harGafling(løype))
   /**
-   * Varianten panelet regner plassen i. Vises alle variantene, er det den
-   * første som løper posten: en post i grein B er med i løypa, selv om den
-   * første varianten ikke har den.
+   * Varianten panelet regner plassen i: den som vises når den har posten, ellers
+   * den første som løper den. En post i grein A er med i løypa også når variant
+   * B vises, og skal ikke tas med en gang til.
    */
   const variant = useMemo(() => {
     if (!løype || !erGaflet) return null
-    if (valgtVariant) return valgtVariant
-    const alle = alleVarianter(utkast.event, løype)
-    return (alle.find((v) => v.controlIds.includes(post.id)) ?? alle[0])?.kode ?? null
+    return (
+      variantMedPost(utkast.event, løype, post.id, valgtVariant) ??
+      valgtVariant ??
+      alleVarianter(utkast.event, løype)[0]?.kode ??
+      null
+    )
   }, [løype, erGaflet, valgtVariant, utkast.event, post.id])
   const aktivLøype =
     løype && variant && erGaflet ? variantLøype(utkast.event, løype, variant) : løype
@@ -462,7 +468,15 @@ export function Postpanel({
             onChange={(rad) => gjør(settBeskrivelse(utkast, post.id, rad))}
           />
           {løype && aktivLøype && (vis?.drag || vis?.kartbytte) && plass > 0 && plass < aktivLøype.controlIds.length - 1 && (() => {
-            const nåBytte = aktivLøype.kartbytter?.find((k) => k.plass === plass)
+            // Midten i en sommerfugl passeres flere ganger, og byttet kan skje
+            // mellom sløyfene: det leses av grafen, ikke av plassen i varianten.
+            const midten =
+              splitLedd?.gafling?.type === 'sløyfe'
+                ? løype.ledd?.find((l) => l.id === splitLedd.gafling!.greiner[0])
+                : undefined
+            const nåBytte = midten?.kartbytte ? midten : aktivLøype.kartbytter?.find((k) => k.plass === plass)
+            const antallSløyfer = midten ? midten.gafling!.greiner.length - 1 : 0
+            const etterSløyfe = midten?.kartbytte ? midten.etterSløyfe : undefined
             const verdi = !nåBytte
               ? 'ingen'
               : nåBytte.drag
@@ -497,12 +511,44 @@ export function Postpanel({
                           aktiv: v !== 'ingen',
                           vending: v === 'vending',
                           ...(v === 'drag' ? { drag: rad } : {}),
+                          etterSløyfe,
                         },
                         variant,
                       ),
                     )
                   }
                 />
+                {midten && nåBytte && !nåBytte.drag && antallSløyfer > 0 && (
+                  <Valgknapper
+                    navn={nåBytte.vending ? 'Vendes' : 'Byttes'}
+                    verdi={String(etterSløyfe ?? antallSløyfer)}
+                    valg={Array.from({ length: antallSløyfer + 1 }, (_, i) => [
+                      String(i),
+                      i === 0
+                        ? 'Før sløyfene'
+                        : i === antallSløyfer
+                          ? 'Etter sløyfene'
+                          : antallSløyfer === 2
+                            ? 'Mellom sløyfene'
+                            : `Etter ${i}. sløyfe`,
+                    ])}
+                    onChange={(v) =>
+                      gjør(
+                        settKartbyttePåPost(
+                          utkast,
+                          løype.id,
+                          plass,
+                          {
+                            aktiv: true,
+                            vending: Boolean(nåBytte.vending),
+                            ...(Number(v) < antallSløyfer ? { etterSløyfe: Number(v) } : {}),
+                          },
+                          variant,
+                        ),
+                      )
+                    }
+                  />
+                )}
                 {nåBytte && (
                   <p className="hjelp">
                     {nåBytte.drag
@@ -510,11 +556,21 @@ export function Postpanel({
                       : nåBytte.vending
                       ? 'Løypa deles her for kartvending (tosidig ark). Posten får trekant i ring på neste side.'
                       : 'Løypa deles i kartdeler her. Posten får trekant i ring som start på neste kart.'}
+                    {etterSløyfe !== undefined &&
+                      (etterSløyfe === 0
+                        ? ' Det skjer når løperen kommer til posten første gang.'
+                        : ` Det skjer når løperen er tilbake etter ${etterSløyfe === 1 ? 'den første sløyfa' : `${etterSløyfe} sløyfer`}, uansett hvilken sløyfe hen løp først.`)}
                   </p>
                 )}
               </>
             )
           })()}
+          {(vis?.drag || vis?.kartbytte) && ekstraFor.length === 0 && plass >= 0 && plass === (aktivLøype?.controlIds.length ?? 0) - 1 && (
+            <p className="hjelp">
+              {vis.kartbytte ? 'Kartet kan ikke byttes' : 'Et nytt drag kan ikke begynne'} på den siste posten i
+              løypa. Sett ut neste post eller målet først, så kommer valget her.
+            </p>
+          )}
         </>
       )}
 
@@ -574,7 +630,7 @@ export function Postpanel({
               </option>
             ))}
           </select>
-          {erGaflet && !valgtVariant && (
+          {erGaflet && gjentaVariant !== valgtVariant && (
             <p className="hjelp">
               Plassene er fra variant {gjentaVariant}. Velg en annen variant øverst for å sette
               posten inn i en bestemt grein eller sløyfe.
@@ -889,21 +945,24 @@ export function Postpanel({
           </p>
         )}
 
+      {løype && valgtVariant && variant !== valgtVariant && (
+        <p className="hjelp">
+          Posten er ikke med i {løype.name} {valgtVariant}, som vises nå. Valgene her gjelder{' '}
+          {løype.name} {variant}.
+        </p>
+      )}
       <div className="knapperad løypelegger-postknapper">
-        {løype && plass >= 0 && (
+        {løype && medILøypa(løype, post.id) && (
           <button
-            onClick={() =>
-              gjør(
-                erGaflet && variant
-                  ? fjernFraVariant(utkast, løype.id, variant, plass)
-                  : fjernFraLøype(utkast, løype.id, plass),
-              )
-            }
+            onClick={() => {
+              const uten = taUtAvLøypa(utkast, løype.id, post.id, valgtVariant)
+              if (uten) gjør(uten)
+            }}
           >
-            Ta ut av {erGaflet && variant ? `${løype.name} ${variant}` : løype.name}
+            Ta ut av {erGaflet && variant && plass >= 0 ? `${løype.name} ${variant}` : løype.name}
           </button>
         )}
-        {løype && plass < 0 && ekstraFor.length === 0 && (
+        {løype && !medILøypa(løype, post.id) && ekstraFor.length === 0 && (
           <button
             className="primar"
             onClick={() => gjør(settInnILøype(utkast, løype.id, post.id))}
@@ -1021,8 +1080,56 @@ export function Korridorvalg({
           ? 'Samme bredde hele veien.'
           : `Bredden varierer fra ${smalest} til ${bredest} m. Et tall her setter alle punktene likt.`}{' '}
         Dra i knottene på kanten av korridoren for å gjøre den smalere eller bredere ved ett
-        punkt. Alt utenfor korridorene i løypa blir hvitt på arket.
+        punkt.
       </p>
+      )}
+      {!pensel && (
+        <>
+          <div className="felt">
+            <label htmlFor="korridorhvitt">Hvitt utenfor korridoren</label>
+            <select
+              id="korridorhvitt"
+              value={objekt.belte ? 'belte' : 'arket'}
+              onChange={(e) =>
+                endre({
+                  belte: e.target.value === 'belte' ? meterTilKartMm(STANDARD_BELTE_M, kartmålestokk) : undefined,
+                })
+              }
+            >
+              <option value="arket">På hele arket</option>
+              <option value="belte">Bare langs korridoren</option>
+            </select>
+          </div>
+          {objekt.belte ? (
+            <>
+              <div className="felt">
+                <label htmlFor="korridorbelte">Hvitt på hver side (meter i terrenget)</label>
+                <input
+                  id="korridorbelte"
+                  type="number"
+                  min={5}
+                  max={1000}
+                  step={5}
+                  key={`${objekt.id}:${objekt.belte}`}
+                  defaultValue={Math.round(kartMmTilMeter(objekt.belte, kartmålestokk))}
+                  onBlur={(e) => {
+                    const m = Number(e.target.value)
+                    if (!(m > 0) || m === Math.round(kartMmTilMeter(objekt.belte!, kartmålestokk))) return
+                    endre({ belte: meterTilKartMm(m, kartmålestokk) })
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.currentTarget.blur()
+                  }}
+                />
+              </div>
+              <p className="hjelp">
+                Kartet synes ellers i løypa. En annen korridor i løypa med hvitt på hele arket går foran.
+              </p>
+            </>
+          ) : (
+            <p className="hjelp">Alt utenfor korridorene i løypa blir hvitt på arket.</p>
+          )}
+        </>
       )}
       {!pensel && (
         <label className="løypelegger-kryss">
@@ -1040,7 +1147,7 @@ export function Korridorvalg({
           checked={objekt.utenStrekk ?? false}
           onChange={(e) => endre({ utenStrekk: e.target.checked || undefined })}
         />
-        Ingen streker mellom postene på arket
+        {objekt.belte ? 'Ingen strek mellom postene korridoren går mellom' : 'Ingen streker mellom postene på arket'}
       </label>
       <label className="løypelegger-kryss">
         <input
@@ -1662,8 +1769,14 @@ export function antallPoster(event: EventData, ider: string[]): number {
 }
 
 /** Det som skjer ved en post i postlista: et nytt drag, et kartbytte eller en kartvending. */
-function Byttelapp({ bytte, kort }: { bytte: Pick<KartbyttePåPost, 'drag' | 'vending'>; kort?: boolean }) {
-  const hele = bytte.drag ? 'Nytt drag' : bytte.vending ? 'Kartvending' : 'Kartbytte'
+function Byttelapp({ bytte, kort }: { bytte: Pick<Løypeledd, 'drag' | 'vending' | 'etterSløyfe'>; kort?: boolean }) {
+  const slag = bytte.drag ? 'Nytt drag' : bytte.vending ? 'Kartvending' : 'Kartbytte'
+  const hele =
+    bytte.etterSløyfe === undefined
+      ? slag
+      : bytte.etterSløyfe === 0
+        ? `${slag} før sløyfene`
+        : `${slag} etter ${bytte.etterSløyfe}. sløyfe`
   if (kort) {
     return (
       <span className="postrad-merkelapp" title={hele}>
@@ -2191,6 +2304,9 @@ export function Løypeskjema({
   veimotor,
   sprint,
   onVeivalg,
+  veivalgspanel,
+  onVeivalgspanel,
+  veivalgsliste,
   visVeivalg,
   onVisVeivalg,
   visLovlig,
@@ -2234,6 +2350,10 @@ export function Løypeskjema({
   sprint: boolean
   /** Åpner verktøyet «Veivalg» i kartet. */
   onVeivalg: () => void
+  /** «Veivalg» står framme i stedet for postene, og åpnes eller lukkes. */
+  veivalgspanel: boolean
+  onVeivalgspanel: (på: boolean) => void
+  veivalgsliste: ReactNode
   visVeivalg: boolean
   onVisVeivalg: (på: boolean) => void
   visLovlig: boolean
@@ -2243,7 +2363,13 @@ export function Løypeskjema({
   const navnetErTatt = (navn: string) =>
     ledigLøypenavn(utkast.event, navn.trim(), løype.id) !== navn.trim()
   const [navnefeil, setNavnefeil] = useState(false)
-  const [visning, setVisning] = useState<'liste' | 'ark'>('liste')
+  const [valgtVisning, setVisning] = useState<'liste' | 'ark'>('liste')
+  const medVeivalg = !erPoengløype(løype)
+  const visning = veivalgspanel && medVeivalg ? 'veivalg' : valgtVisning
+  const visPostene = (v: 'liste' | 'ark') => {
+    setVisning(v)
+    if (veivalgspanel) onVeivalgspanel(false)
+  }
   const [drarIndeks, setDrarIndeks] = useState<number | null>(null)
   const [slippIndeks, setSlippIndeks] = useState<number | null>(null)
   // Fast referanse, så IOF-arket ikke tegnes på nytt for hver bevegelse i et drag.
@@ -2358,12 +2484,23 @@ export function Løypeskjema({
             ].join(' · ')}
           </span>
           <div className="veksler" role="tablist" aria-label="Visning av løypa">
-            <button role="tab" aria-selected={visning === 'liste'} onClick={() => setVisning('liste')}>
+            <button role="tab" aria-selected={visning === 'liste'} onClick={() => visPostene('liste')}>
               Liste
             </button>
-            <button role="tab" aria-selected={visning === 'ark'} onClick={() => setVisning('ark')}>
+            <button role="tab" aria-selected={visning === 'ark'} onClick={() => visPostene('ark')}>
               IOF-ark
             </button>
+            {medVeivalg && (
+              <button
+                role="tab"
+                aria-selected={visning === 'veivalg'}
+                onClick={() => onVeivalgspanel(true)}
+                title="Veivalgene på hvert strekk, med lengde og stigning (R)"
+                data-omvisning="veivalgsfane"
+              >
+                Veivalg
+              </button>
+            )}
           </div>
         </div>
         <Dragliste
@@ -2477,7 +2614,10 @@ export function Løypeskjema({
                 Kartbytte eller kartvending underveis
               </label>
               {vis.kartbytte && !harKartbytte(løype) && (
-                <p className="hjelp">Trykk på posten der kartet byttes, og velg «Kartbytte» i panelet.</p>
+                <p className="hjelp">
+                  Trykk i postlista på posten der kartet byttes, og velg «Kartbytte» eller «Kartvending»
+                  ved «Ved posten» i panelet for den.
+                </p>
               )}
             </div>
             <div className="felt">
@@ -2754,7 +2894,9 @@ export function Løypeskjema({
         )
       )}
 
-      {visning === 'ark' ? (
+      {visning === 'veivalg' ? (
+        veivalgsliste
+      ) : visning === 'ark' ? (
         <BeskrivelsesarkPanel
           løype={løype}
           variant={variant}

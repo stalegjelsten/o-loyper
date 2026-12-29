@@ -18,7 +18,6 @@ class HovedView extends WatchUi.View {
     const KOMPASS_MS = 250;
 
     var uiTimer as Timer.Timer or Null = null;
-    var erRundSkjerm as Lang.Boolean = false;
     // Cache for kappet beskrivelsestekst, så onUpdate ikke allokerer strenger.
     var cacheId as Lang.String or Null = null;
     var cacheTekst as Lang.String = "";
@@ -26,7 +25,6 @@ class HovedView extends WatchUi.View {
 
     function initialize() {
         View.initialize();
-        erRundSkjerm = System.getDeviceSettings().screenShape == System.SCREEN_SHAPE_ROUND;
     }
 
     var spurTimer as Timer.Timer or Null = null;
@@ -49,6 +47,8 @@ class HovedView extends WatchUi.View {
             (spurTimer as Timer.Timer).stop();
             spurTimer = null;
         }
+        // En knapp åpnet noe annet: da er kvitteringen sett.
+        Modell.slippKvittering();
         frigiDreielerret();
     }
 
@@ -74,7 +74,7 @@ class HovedView extends WatchUi.View {
         } else if (Modell.poster.size() > 0) {
             Sider.modusSpurt = true;
             if (!Opptak.begynt) {
-                Opptak.begynn("Postutsetting");
+                Opptak.begynn();
             }
         }
     }
@@ -123,7 +123,10 @@ class HovedView extends WatchUi.View {
     function tikkPoster() as Void {
         if (Modell.nokkel != null) {
             (Application.getApp() as KlokkeApp).getKartbilder().tikk();
-            if (Modell.lat != null && ((System.getTimer() & 768) == 0 || !Modell.visKart || (Modell.kursOpp && kanDreieKart()))) {
+            // Kvitteringen skal bort når tida er ute, også uten GPS.
+            if (Modell.kvitteringTil != 0) {
+                WatchUi.requestUpdate();
+            } else if (Modell.lat != null && ((System.getTimer() & 768) == 0 || !Modell.visKart || (Modell.kursOpp && kanDreieKart()))) {
                 WatchUi.requestUpdate();
             }
         }
@@ -140,7 +143,7 @@ class HovedView extends WatchUi.View {
         var fg = lys ? Graphics.COLOR_BLACK : Graphics.COLOR_WHITE;
         var dempet = lys ? Graphics.COLOR_DK_GRAY : Graphics.COLOR_LT_GRAY;
         var varsel = lys ? Graphics.COLOR_ORANGE : Graphics.COLOR_YELLOW;
-        var okFarge = lys ? Graphics.COLOR_DK_GREEN : Graphics.COLOR_GREEN;
+        var okFarge = Skjerm.gronn(lys);
 
         if (Modell.nokkel == null) {
             dc.setColor(fg, bg);
@@ -164,19 +167,28 @@ class HovedView extends WatchUi.View {
         var w = dc.getWidth();
         var h = dc.getHeight();
         var midt = w / 2;
-        var lys = Modell.lystTema;
+
+        if (Modell.harKvittering()) {
+            dc.setColor(fg, bg);
+            dc.clear();
+            Skjerm.topp(dc, synk);
+            tegnStatus(dc, midt, h, synk, dempet, varsel);
+            tegnKvittering(dc, fg, bg, dempet, varsel);
+            return;
+        }
 
         var post = Modell.maal();
         if (post == null) {
             dc.setColor(fg, bg);
             dc.clear();
-            tegnKlokkeOgGps(dc, midt, h, dempet);
+            Skjerm.topp(dc, synk);
             tegnStatus(dc, midt, h, synk, dempet, varsel);
 
             var tekst = "";
+            var dine = Modell.bareMine && Modell.harMine() && Modell.antallGjenstaarUtenFilter() > 0;
             if (Modell.poster.size() == 0) {
                 tekst = synk.feil != null ? (synk.feil as Lang.String) : "Henter poster...";
-            } else if (Modell.bareMine && Modell.harMine() && Modell.antallGjenstaarUtenFilter() > 0) {
+            } else if (dine) {
                 tekst = "Alle dine er ferdige.\nMeny: slå av Bare mine";
             } else {
                 tekst = Modell.modusFerdigTekst(Modell.modus);
@@ -185,24 +197,20 @@ class HovedView extends WatchUi.View {
             // du finner bilen også på en klokke uten kart.
             var start = Modell.poster.size() > 0 ? Modell.startpunkt() : null;
             if (start != null) {
-                tegnTilStart(dc, midt, h, start as Lang.Array, tekst, fg, dempet, okFarge);
+                tegnTilStart(dc, midt, h, start as Lang.Array, [ tekst, dine ? "Dine ferdige" : "Alle ferdige" ],
+                    fg, dempet, okFarge);
                 return;
             }
             dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-            tegnAvsnitt(dc, midt, h / 2, Graphics.FONT_SMALL, tekst);
+            Skjerm.avsnitt(dc, h / 2, Graphics.FONT_SMALL, tekst);
             // Økta er ikke over fordi postene er ferdige: kartet og
             // treningsdataene er der fortsatt, og aktiviteten tas opp til du
             // avslutter med BACK — på vei tilbake til bilen, for eksempel.
             if (Modell.poster.size() > 0) {
                 dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-                dc.drawText(midt, (h * 0.74).toNumber(), Graphics.FONT_XTINY,
-                    (WatchUi has :MapView) || Sider.visesFliser() ? "OPP/NED: kart og data" : "OPP/NED: treningsdata",
-                    Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
-                if (Opptak.erIGang()) {
-                    dc.drawText(midt, (h * 0.83).toNumber(), Graphics.FONT_XTINY,
-                        Opptak.erPause() ? "Aktiviteten står på pause" : "Aktiviteten tas opp",
-                        Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
-                }
+                Skjerm.enAv(dc, (h * 0.76).toNumber(), Graphics.FONT_XTINY,
+                    [ (WatchUi has :MapView) || Sider.visesFliser() ? "OPP/NED: kart og data" : "OPP/NED: treningsdata" ]);
+                Skjerm.opptak(dc);
             }
             return;
         }
@@ -214,7 +222,7 @@ class HovedView extends WatchUi.View {
         var andel = null as Lang.Float or Null;
 
         // Kartbildet rundt posten, når telefonen har tegnet det. Sjekkes før
-        // kompassvisningen tegnes så vi unngår dobbelt `clear()` og dobbel `statusTekst()`.
+        // kompassvisningen tegnes så vi unngår dobbelt `clear()` og dobbel statuslinje.
         if (Modell.visKart && Modell.kart != null) {
             var kartbilder = (Application.getApp() as KlokkeApp).getKartbilder();
             var pid0 = post[Modell.ID] as Lang.String;
@@ -228,106 +236,143 @@ class HovedView extends WatchUi.View {
 
         dc.setColor(fg, bg);
         dc.clear();
-        tegnKlokkeOgGps(dc, midt, h, dempet);
+        Skjerm.topp(dc, synk);
         tegnStatus(dc, midt, h, synk, dempet, varsel);
-        // Framdriften for kartbildet: en tynn bue langs kanten, med klokka fra toppen.
-        if (andel != null) {
-            tegnFramdrift(dc, midt, h / 2, (w < h ? w : h) / 2 - 3, andel as Lang.Float);
+        Skjerm.opptak(dc);
+        var beskr = post[Modell.BESKRIVELSE] instanceof Lang.String
+            ? (post[Modell.BESKRIVELSE] as Lang.String) : "";
+        var kort = kortCached(dc, post[Modell.ID] as Lang.String, beskr, (w * 0.64).toNumber());
+        var gjor = Modell.modusKnapp(Modell.modus);
+        if (framme) {
+            tegnFramme(dc, h, kode, utstyr, kort, fg, dempet, varsel, okFarge);
+            Skjerm.knapp(dc, Skjerm.START, gjor, okFarge, true);
+            return;
         }
 
-        // Koden øverst: det er den du leser av mot enheten du har i hånda.
-        dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt, (h * 0.27).toNumber(), Graphics.FONT_LARGE, kode,
-            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
-
+        // Pila mellom koden og avstanden, med plass til «N» i ringen både
+        // øverst og nederst. Står utstyret under koden, er det mindre plass.
+        var pilY = 0.495;
+        var pilR = 0.12;
+        var avstandY = 0.73;
         if (utstyr != null) {
-            dc.setColor(varsel, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.36).toNumber(), Graphics.FONT_XTINY, utstyr,
-                Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+            pilY = 0.543;
+            pilR = 0.097;
+            avstandY = 0.74;
         }
-
-        var pilY = (h * (utstyr != null ? 0.53 : 0.50)).toNumber();
-        var pilR = (h * 0.13).toNumber();
+        pilY = (h * pilY).toNumber();
+        pilR = (h * pilR).toNumber();
 
         if (d == null) {
-            dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-            tegnAvsnitt(dc, midt, pilY, Graphics.FONT_SMALL, "Venter på GPS...");
-        } else if (framme) {
-            dc.setColor(okFarge, Graphics.COLOR_TRANSPARENT);
-            dc.fillCircle(midt, pilY, pilR);
-            dc.setColor(lys ? Graphics.COLOR_WHITE : Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, pilY, Graphics.FONT_MEDIUM, "HER",
-                Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+            dc.setColor(varsel, Graphics.COLOR_TRANSPARENT);
+            Skjerm.avsnitt(dc, (h * 0.55).toNumber(), Graphics.FONT_MEDIUM, "Venter på GPS");
         } else {
             var peil = Modell.peiling(post);
             if (peil != null) {
                 tegnPil(dc, midt, pilY, pilR, peil, dempet);
+                // Kartbildet er på vei fra telefonen: kompassringen fylles.
+                if (andel != null) {
+                    tegnFramdrift(dc, midt, pilY, pilR * 118 / 100, andel as Lang.Float);
+                }
             }
         }
 
-        if (d != null) {
-            tegnAvstand(dc, midt, (h * 0.72).toNumber(), d, framme ? okFarge : fg);
+        // Koden øverst: det er den du leser av mot enheten du har i hånda.
+        // Etter pila, så ringen aldri ligger oppå.
+        dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
+        if (Skjerm.ordVannrett()) {
+            // Et vannrett ord ved START står på den samme linja.
+            dc.drawText(w * 40 / 100, h * 275 / 1000, Graphics.FONT_LARGE, kode, Skjerm.SENTER);
+        } else {
+            Skjerm.linje(dc, h * 275 / 1000, Graphics.FONT_LARGE, kode);
         }
 
-        var pid = post[Modell.ID] as Lang.String;
-        var beskr = post[Modell.BESKRIVELSE] instanceof Lang.String
-            ? (post[Modell.BESKRIVELSE] as Lang.String) : "";
+        if (utstyr != null) {
+            dc.setColor(varsel, Graphics.COLOR_TRANSPARENT);
+            Skjerm.linjeVedBue(dc, (h * 0.36).toNumber(), Graphics.FONT_XTINY, utstyr);
+        }
+
+        if (d != null) {
+            dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
+            Skjerm.avstand(dc, (h * avstandY).toNumber(), d as Lang.Double, false, Graphics.FONT_NUMBER_MILD);
+        }
         dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt, (h * 0.85).toNumber(), Graphics.FONT_XTINY,
-            kortCached(dc, pid, beskr, (w * 0.64).toNumber()),
-            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        dc.drawText(midt, (h * 0.845).toNumber(), Graphics.FONT_XTINY, kort, Skjerm.SENTER);
+
+        Skjerm.knapp(dc, Skjerm.START, gjor, dempet, false);
+        // Posten er valgt for hånd: BACK går tilbake til den nærmeste. Et
+        // vannrett ord ville stått oppå avstanden.
+        if (Modell.valgt != null && !Skjerm.ordVannrett()) {
+            Skjerm.knapp(dc, Skjerm.BACK, "nærmeste", dempet, false);
+        }
+    }
+
+    // Framme ved posten: koden stort, det er den du leser av mot enheten du har i
+    // hånda, og hva START gjør, i grønt.
+    (:arrangor)
+    function tegnFramme(dc as Graphics.Dc, h as Lang.Number, kode as Lang.String, utstyr as Lang.String or Null,
+            beskr as Lang.String, fg as Lang.Number, dempet as Lang.Number, varsel as Lang.Number,
+            okFarge as Lang.Number) as Void {
+        dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
+        Skjerm.stort(dc, (h * 0.39).toNumber(), kode, true,
+            BekreftView.erTall(kode) ? Graphics.FONT_NUMBER_HOT : Graphics.FONT_LARGE);
+        dc.setColor(okFarge, Graphics.COLOR_TRANSPARENT);
+        Skjerm.linje(dc, (h * 0.61).toNumber(), Graphics.FONT_SMALL, "Du er framme");
+        var y = 0.72;
+        if (utstyr != null) {
+            dc.setColor(varsel, Graphics.COLOR_TRANSPARENT);
+            Skjerm.linje(dc, (h * y).toNumber(), Graphics.FONT_XTINY, utstyr);
+            y = 0.80;
+        }
+        dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
+        Skjerm.linje(dc, (h * y).toNumber(), Graphics.FONT_XTINY, beskr);
     }
 
     // Ferdigskjermen: hva som er ferdig øverst, og pil og avstand tilbake til
     // der økta startet. Nærmere enn `PAA_POSTEN_M` er du framme.
     (:arrangor)
     function tegnTilStart(dc as Graphics.Dc, midt as Lang.Number, h as Lang.Number, start as Lang.Array,
-            tekst as Lang.String, fg as Lang.Number, dempet as Lang.Number, okFarge as Lang.Number) as Void {
-        dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        tegnAvsnitt(dc, midt, (h * 0.245).toNumber(), Graphics.FONT_XTINY, tekst);
-
-        var pilY = (h * 0.49).toNumber();
+            tekster as Lang.Array<Lang.String>, fg as Lang.Number, dempet as Lang.Number, okFarge as Lang.Number) as Void {
+        var pilY = (h * 0.495).toNumber();
         var pilR = (h * 0.12).toNumber();
         var d = Modell.avstand(start);
         var peil = Modell.peiling(start);
         if (d == null || peil == null) {
             dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-            tegnAvsnitt(dc, midt, pilY, Graphics.FONT_SMALL, "Venter på GPS...");
+            Skjerm.avsnitt(dc, pilY, Graphics.FONT_SMALL, "Venter på GPS...");
         } else if (d <= Modell.PAA_POSTEN_M) {
             dc.setColor(okFarge, Graphics.COLOR_TRANSPARENT);
-            tegnAvsnitt(dc, midt, pilY, Graphics.FONT_MEDIUM, "Ved start");
+            Skjerm.avsnitt(dc, pilY, Graphics.FONT_MEDIUM, "Ved start");
         } else {
             tegnPil(dc, midt, pilY, pilR, peil as Lang.Double, dempet);
-            tegnAvstand(dc, midt, (h * 0.72).toNumber(), d as Lang.Double, fg);
+            dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
+            Skjerm.avstand(dc, (h * 0.73).toNumber(), d as Lang.Double, false, Graphics.FONT_NUMBER_MILD);
             dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.86).toNumber(), Graphics.FONT_XTINY,
-                Opptak.erPause() ? "til start (pause)" : "til start",
-                Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+            dc.drawText(midt, (h * 0.845).toNumber(), Graphics.FONT_XTINY, "til start", Skjerm.SENTER);
         }
+        Skjerm.opptak(dc);
+        // Etter pila, som koden på postskjermen.
+        dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
+        Skjerm.enAv(dc, (h * 0.245).toNumber(), Graphics.FONT_XTINY, tekster);
     }
 
-    // En svak ring rundt hele skjermen, og en tydelig bue for det som er hentet.
+    // Det som er hentet av kartbildet, som en tydelig bue på kompassringen, med
+    // klokka fra toppen.
     (:arrangor)
     function tegnFramdrift(dc as Graphics.Dc, x as Lang.Number, y as Lang.Number, r as Lang.Number,
             andel as Lang.Float) as Void {
-        if (dc has :setPenWidth) {
-            dc.setPenWidth(3);
-        }
-        dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
-        dc.drawCircle(x, y, r);
         var grader = (andel * 360).toNumber();
-        if (grader > 0) {
-            dc.setColor(Graphics.COLOR_BLUE, Graphics.COLOR_TRANSPARENT);
-            if (grader >= 360) {
-                dc.drawCircle(x, y, r);
-            } else {
-                // drawArc teller mot klokka fra klokka tre; start på tolv.
-                dc.drawArc(x, y, r, Graphics.ARC_CLOCKWISE, 90, 90 - grader);
-            }
+        if (grader <= 0) {
+            return;
         }
-        if (dc has :setPenWidth) {
-            dc.setPenWidth(1);
+        dc.setPenWidth(3);
+        dc.setColor(Graphics.COLOR_BLUE, Graphics.COLOR_TRANSPARENT);
+        if (grader >= 360) {
+            dc.drawCircle(x, y, r);
+        } else {
+            // drawArc teller mot klokka fra klokka tre; start på tolv.
+            dc.drawArc(x, y, r, Graphics.ARC_CLOCKWISE, 90, 90 - grader);
         }
+        dc.setPenWidth(1);
     }
 
     // Kartbildet rundt posten, med trådkors der posten skal stå og en prikk
@@ -346,7 +391,7 @@ class HovedView extends WatchUi.View {
         utstyr as Lang.String or Null
     ) as Void {
         var synk = (Application.getApp() as KlokkeApp).getSynk();
-        var okFarge = Graphics.COLOR_GREEN;
+        var okFarge = Skjerm.gronn(false);
         var mx = w / 2;
         var my = h / 2;
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_BLACK);
@@ -431,7 +476,7 @@ class HovedView extends WatchUi.View {
                 var sy = paaSkjerm * (dy * cosD - dx * sinD);
                 dx = sx;
                 dy = sy;
-                if (erRundSkjerm) {
+                if (Skjerm.erRund()) {
                     var radius = (w < h ? w : h) / 2 - 10;
                     var avstand = Math.sqrt(dx * dx + dy * dy);
                     if (avstand * k > radius) {
@@ -494,40 +539,77 @@ class HovedView extends WatchUi.View {
 
         // Teksten står på en svart lapp over kartet: en tynn kant rundt
         // bokstavene drukner i et tett o-kart.
-        var tid = System.getClockTime();
-        var topp = tid.hour.format("%02d") + ":" + tid.min.format("%02d") + "  " + statusTekst();
         var beskjed = Modell.gjeldendeBeskjed();
-        if (beskjed != null) {
-            topp = beskjed as Lang.String;
-        }
-        tekstPaaLapp(dc, mx, (h * 0.12).toNumber(), Graphics.FONT_XTINY, topp,
-            beskjed != null || synk.feil != null ? Graphics.COLOR_YELLOW : Graphics.COLOR_WHITE);
+        var tekster = beskjed != null ? [ beskjed ] as Lang.Array<Lang.String>
+            : synk.kobler ? [ synk.KOBLER ] as Lang.Array<Lang.String> : statustekster();
+        tegnTopplapper(dc, mx, h, tekster,
+            beskjed != null || synk.feil != null ? Graphics.COLOR_YELLOW : Graphics.COLOR_WHITE, utstyr);
 
+        // Koden og avstanden, med aktiviteten foran: en rød prikk når den går,
+        // to streker på pause, og en hul prikk når den ikke er startet.
         var bunn = kode;
-        if (d != null) {
-            bunn = bunn + "  " + (framme ? "HER" : (d < 1000.0 ? (d as Lang.Double).toNumber().toString() + " m" : ((d as Lang.Double) / 1000.0).format("%.1f") + " km"));
-        } else {
+        if (d == null) {
             bunn = bunn + "  venter på GPS";
+        } else if (framme) {
+            bunn = bunn + "  framme";
+        } else {
+            bunn = bunn + "  " + Skjerm.meter(d as Lang.Double);
         }
-        tekstPaaLapp(dc, mx, (h * 0.86).toNumber(), Graphics.FONT_TINY, bunn,
-            framme ? okFarge : Graphics.COLOR_WHITE);
-        if (utstyr != null) {
-            tekstPaaLapp(dc, mx, (h * 0.19).toNumber(), Graphics.FONT_XTINY, utstyr, Graphics.COLOR_YELLOW);
+        var bunnY = (h * 0.86).toNumber();
+        var s4 = Skjerm.maal(dc, 4);
+        var kant = tekstPaaLapp(dc, mx + 2 * s4, bunnY, Graphics.FONT_TINY, bunn,
+            framme ? okFarge : Graphics.COLOR_WHITE, 5 * s4);
+        dc.setColor(Opptak.erPause() ? Graphics.COLOR_YELLOW : Opptak.erIGang() ? Graphics.COLOR_RED
+            : Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+        if (Opptak.erPause()) {
+            Skjerm.pausestreker(dc, kant, bunnY);
+        } else if (Opptak.erIGang()) {
+            dc.fillCircle(kant - s4, bunnY, s4);
+        } else {
+            dc.drawCircle(kant - s4, bunnY, s4);
         }
-
-        var gpsFarge = Graphics.COLOR_RED;
-        if (Modell.kvalitet >= Position.QUALITY_GOOD) {
-            gpsFarge = Graphics.COLOR_GREEN;
-        } else if (Modell.kvalitet >= Position.QUALITY_USABLE) {
-            gpsFarge = Graphics.COLOR_YELLOW;
-        } else if (Modell.kvalitet >= Position.QUALITY_POOR) {
-            gpsFarge = Graphics.COLOR_ORANGE;
+        if (framme) {
+            // Hva posten er, og hva START gjør, først når du trenger det: ellers
+            // dekker det kartet.
+            var beskr = post[Modell.BESKRIVELSE];
+            if (beskr instanceof Lang.String && beskr.length() > 0) {
+                tekstPaaLapp(dc, mx, (h * 0.75).toNumber(), Graphics.FONT_XTINY, beskr, Graphics.COLOR_WHITE, 0);
+            }
+            Skjerm.knappPaaKart(dc, Skjerm.START, Modell.modusKnapp(Modell.modus), okFarge);
         }
-        dc.setColor(gpsFarge, Graphics.COLOR_TRANSPARENT);
-        dc.fillCircle(mx, (h * 0.03).toNumber() + 2, 4);
     }
 
-    // Tekst på en svart, avrundet lapp, sentrert om (x, y).
+    // Øverst på kartbildet: klokkeslettet og GPS-en, så den første av statusene
+    // som får plass (eller en beskjed), og utstyret under.
+    (:arrangor)
+    function tegnTopplapper(dc as Graphics.Dc, x as Lang.Number, h as Lang.Number, tekster as Lang.Array<Lang.String>,
+            farge as Lang.Number, utstyr as Lang.String or Null) as Void {
+        var font = Graphics.FONT_XTINY;
+        var tid = System.getClockTime();
+        var klokka = tid.hour.format("%02d") + ":" + tid.min.format("%02d");
+        var b = dc.getTextWidthInPixels(klokka, font);
+        var g = Skjerm.maal(dc, 10);
+        var hoyde = dc.getFontHeight(font);
+        // Lappen begynner over skjermen, så bare de nedre hjørnene er runde.
+        dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
+        dc.fillRoundedRectangle(x - (b + 4 * g) / 2, -g, b + 4 * g, hoyde + g + 4, g);
+        dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(x - g, hoyde / 2 + 2, font, klokka, Skjerm.SENTER);
+        Skjerm.gps(dc, x - g + b / 2 + g / 2, hoyde / 2 + 2, false);
+
+        var y = (h * 0.13).toNumber();
+        var i = 0;
+        while (i < tekster.size() - 1 && dc.getTextWidthInPixels(tekster[i], font) > Skjerm.plass(dc, y, font) - 14) {
+            i++;
+        }
+        tekstPaaLapp(dc, x, y, font, tekster[i], farge, 0);
+        if (utstyr != null) {
+            tekstPaaLapp(dc, x, (h * 0.205).toNumber(), Graphics.FONT_XTINY, utstyr, Graphics.COLOR_YELLOW, 0);
+        }
+    }
+
+    // Tekst på en svart, avrundet lapp, sentrert om (x, y). `foran` er plass til
+    // et tegn foran teksten. Gir den høyre kanten av den plassen.
     (:arrangor)
     function tekstPaaLapp(
         dc as Graphics.Dc,
@@ -535,72 +617,28 @@ class HovedView extends WatchUi.View {
         y as Lang.Number,
         font as Graphics.FontType,
         tekst as Lang.String,
-        farge as Lang.Number
-    ) as Void {
+        farge as Lang.Number,
+        foran as Lang.Number
+    ) as Lang.Number {
         // Får ikke teksten plass i bredden skjermen har der, blir fonten
-        // mindre, og til slutt kortes teksten av med «…».
+        // mindre, og til slutt kuttes teksten på slutten.
         // Lappen tar `luft` på hver side av teksten.
         var luft = 6;
-        var plass = plassI(dc, y, font) - 2 * luft;
-        while (dc.getTextWidthInPixels(tekst, font) > plass && font != Graphics.FONT_XTINY) {
-            font = font == Graphics.FONT_SMALL ? Graphics.FONT_TINY : Graphics.FONT_XTINY;
-            plass = plassI(dc, y, font) - 2 * luft;
-        }
-        while (dc.getTextWidthInPixels(tekst, font) > plass && tekst.length() > 2) {
-            tekst = tekst.substring(0, tekst.length() - 2) + "…";
-        }
+        font = Skjerm.fontFor(dc, y, font, tekst, 2 * luft + foran);
+        tekst = Skjerm.kort(dc, tekst, font, Skjerm.plass(dc, y, font) - 2 * luft - foran);
 
         var just = Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER;
         var bredde = dc.getTextWidthInPixels(tekst, font) + 2 * luft;
         var hoyde = dc.getFontHeight(font) + 2;
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
-        dc.fillRoundedRectangle(x - bredde / 2, y - hoyde / 2, bredde, hoyde, hoyde / 3);
+        dc.fillRoundedRectangle(x - bredde / 2 - foran, y - hoyde / 2, bredde + foran, hoyde, hoyde / 3);
         dc.setColor(farge, Graphics.COLOR_TRANSPARENT);
         dc.drawText(x, y, font, tekst, just);
+        return x - bredde / 2;
     }
 
-    // Bredden en tekstlinje med midten i høyde `y` har: på en rund skjerm
-    // korden der linjen er smalest, med litt luft på hver side.
-    (:arrangor)
-    function plassI(dc as Graphics.Dc, y as Lang.Number, font as Graphics.FontType) as Lang.Number {
-        var w = dc.getWidth();
-        if (!erRundSkjerm) {
-            return w - 8;
-        }
-        var r = w / 2;
-        var dy = (y - dc.getHeight() / 2).abs() + dc.getFontHeight(font) / 2;
-        if (dy >= r) {
-            return 0;
-        }
-        return (2 * Math.sqrt(r * r - dy * dy)).toNumber() - 8;
-    }
-
-    // Øverst i buen: klokkeslett og en liten farget GPS-prikk.
-    (:arrangor)
-    function tegnKlokkeOgGps(dc as Graphics.Dc, midt as Lang.Number, h as Lang.Number, dempet as Lang.Number) as Void {
-        var tid = System.getClockTime();
-        var tekst = tid.hour.format("%02d") + ":" + tid.min.format("%02d");
-        var y = (h * 0.08).toNumber();
-        var bredde = dc.getTextWidthInPixels(tekst, Graphics.FONT_XTINY);
-        var xTekst = midt - 6;
-
-        dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(xTekst, y, Graphics.FONT_XTINY, tekst,
-            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
-
-        var gpsFarge = Graphics.COLOR_RED;
-        if (Modell.kvalitet >= Position.QUALITY_GOOD) {
-            gpsFarge = Graphics.COLOR_GREEN;
-        } else if (Modell.kvalitet >= Position.QUALITY_USABLE) {
-            gpsFarge = Graphics.COLOR_YELLOW;
-        } else if (Modell.kvalitet >= Position.QUALITY_POOR) {
-            gpsFarge = Graphics.COLOR_ORANGE;
-        }
-        dc.setColor(gpsFarge, Graphics.COLOR_TRANSPARENT);
-        dc.fillCircle(xTekst + bredde / 2 + 8, y, 4);
-    }
-
-    // Statuslinje: modus (når ikke utsetting), antall igjen, manuelt valg og kø.
+    // Statuslinja: modusen, hvor mange som er igjen, og det som venter på å bli
+    // sendt.
     (:arrangor)
     function tegnStatus(
         dc as Graphics.Dc,
@@ -610,38 +648,51 @@ class HovedView extends WatchUi.View {
         dempet as Lang.Number,
         varsel as Lang.Number
     ) as Void {
-        var tekst = statusTekst();
+        // En feil mot serveren står med ord, som i et klokkeløp. At telefonen
+        // eller nettet er borte, viser ikonet øverst: avkryssingene venter.
         var beskjed = Modell.gjeldendeBeskjed();
-        if (beskjed != null) {
-            tekst = beskjed as Lang.String;
+        if (beskjed == null && !synk.uteAvKontakt()) {
+            beskjed = synk.feil;
         }
-        dc.setColor(synk.feil != null || beskjed != null ? varsel : dempet, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt, (h * 0.16).toNumber(), Graphics.FONT_XTINY, tekst,
-            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        var y = (h * 0.16).toNumber();
+        if (beskjed != null) {
+            Skjerm.beskjed(dc, y, beskjed as Lang.String, varsel, Modell.lystTema);
+        } else if (synk.kobler) {
+            dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
+            Skjerm.linje(dc, y, Graphics.FONT_XTINY, synk.KOBLER);
+        } else {
+            dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
+            Skjerm.linjeVedKnapp(dc, y, Graphics.FONT_XTINY, statustekster(), true,
+                Modell.modusKnapp(Modell.modus).length());
+        }
     }
 
-    // Modus (når ikke utsetting), antall igjen, manuelt valg og kø.
+    // «UTSETTING · 4 igjen · 2 venter», og kortere for de små skjermene. Er en post
+    // valgt for hånd, står det, med plassen den har fra den nærmeste.
     (:arrangor)
-    function statusTekst() as Lang.String {
+    function statustekster() as Lang.Array<Lang.String> {
         var igjen = Modell.antallGjenstaar();
-        var tekst = "";
-        var kortModus = Modell.modusKort(Modell.modus);
-        if (kortModus.length() > 0) {
-            tekst = kortModus + " ";
-        }
-        if (Modell.valgt != null && igjen > 0) {
+        var antall = igjen + " igjen";
+        var maal = Modell.maal();
+        var d = maal != null ? Modell.avstand(maal) : null;
+        // Klokka velger selv posten du er framme ved.
+        if (Modell.valgt != null && igjen > 0 && (d == null || d > Modell.PAA_POSTEN_M)) {
             var plass = Modell.valgtPlass();
-            tekst = tekst + (plass > 0 ? (plass.toString() + "/" + igjen.toString()) : (igjen.toString() + " igjen"));
-        } else {
-            tekst = tekst + igjen.toString() + " igjen";
+            if (plass > 0) {
+                antall = "valgt " + plass + "/" + igjen;
+            }
         }
-        if (Modell.bareMine && Modell.harMine()) {
-            tekst = tekst + " (mine)";
+        var mine = Modell.bareMine && Modell.harMine() ? " (mine)" : "";
+        var venter = Modell.ko.size() > 0 ? " · " + Modell.ko.size() + " venter" : "";
+        var modus = Modell.modusTittel(Modell.modus) + " · ";
+        var kort = Modell.modusKort(Modell.modus) + " · ";
+        if (venter.length() > 0) {
+            // At noe venter, er viktigere enn modusen: den ser du også på det
+            // START gjør.
+            return [ modus + antall + mine + venter, modus + antall + venter, kort + antall + venter,
+                antall + venter, Modell.ko.size() + " venter" ] as Lang.Array<Lang.String>;
         }
-        if (Modell.ko.size() > 0) {
-            tekst = tekst + " *" + Modell.ko.size().toString();
-        }
-        return tekst;
+        return [ modus + antall + mine, modus + antall, kort + antall, antall ] as Lang.Array<Lang.String>;
     }
 
     function tegnKobling(
@@ -653,19 +704,25 @@ class HovedView extends WatchUi.View {
         dempet as Lang.Number,
         varsel as Lang.Number
     ) as Void {
+        // Overskriften står under ordet ved START.
+        var ned = Skjerm.ordVannrett() ? 3 : 0;
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt, (h * 0.22).toNumber(), Graphics.FONT_MEDIUM, "Koble klokka",
-            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
-        dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-        tegnAvsnitt(dc, midt, (h * 0.48).toNumber(), Graphics.FONT_XTINY, koblingshjelp());
-        dc.setColor(synk.feil != null ? varsel : fg, Graphics.COLOR_TRANSPARENT);
+        Skjerm.enAv(dc, h * (39 + ned) / 100, Graphics.FONT_MEDIUM, [ "Koble klokka", "Koble til" ]);
+        var y = h * (62 + ned) / 100;
+        if (synk.kobler) {
+            Skjerm.linje(dc, y, Graphics.FONT_SMALL, synk.KOBLER);
+            return;
+        }
         // Uten gyldig serveradresse (verken i Connect IQ eller fra byggingen)
         // kan ingen kode brukes, så det sies tydelig før koden tastes.
-        var startHint = synk.serverUrl().length() == 0
-            ? (ServerUrl.erUgyldig() ? "Ugyldig serveradresse\ni Connect IQ." : "Sett serveradressen\ni Connect IQ.")
-            : harForrigeLop() ? "START: forrige / ny kode" : "START: tast koden";
-        tegnAvsnitt(dc, midt, (h * 0.78).toNumber(), Graphics.FONT_XTINY,
-            synk.feil != null ? (synk.feil as Lang.String) : startHint);
+        var utenServer = synk.serverUrl().length() == 0;
+        var feil = utenServer ? serverfeil() : synk.feil;
+        dc.setColor(feil != null ? varsel : dempet, Graphics.COLOR_TRANSPARENT);
+        Skjerm.avsnitt(dc, y, Graphics.FONT_XTINY, feil != null ? feil as Lang.String : koblingshjelp());
+        if (!utenServer) {
+            Skjerm.knapp(dc, Skjerm.START, harForrigeLop() ? "velg løp" : "tast kode",
+                Skjerm.gronn(Modell.lystTema), true);
+        }
     }
 
     // Pila mot posten, omgitt av en diskret kompassring med «N» for nord.
@@ -683,14 +740,7 @@ class HovedView extends WatchUi.View {
 
         // Kompassring og nord-markør («N») så o-løpere ser nord mot papirkartet.
         var ringR = (r * 1.18).toNumber();
-        dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-        dc.setPenWidth(1);
-        dc.drawCircle(x, y, ringR);
-        var nordVinkel = retning != null ? -(retning as Lang.Double) : 0.0;
-        var nx = x + Math.sin(nordVinkel) * (ringR + 9);
-        var ny = y - Math.cos(nordVinkel) * (ringR + 9);
-        dc.drawText(nx.toNumber(), ny.toNumber(), Graphics.FONT_XTINY, "N",
-            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        Skjerm.kompassring(dc, x, y, ringR, retning != null ? -(retning as Lang.Double) : 0.0, dempet);
 
         var punkter = [ [0.0d, -1.0d], [0.60d, 0.72d], [0.0d, 0.36d], [-0.60d, 0.72d] ];
         var s = Math.sin(vinkel);
@@ -701,39 +751,7 @@ class HovedView extends WatchUi.View {
             var py = (punkter[i][1] as Lang.Double) * r;
             ut[i] = [ (x + px * c - py * s).toNumber(), (y + px * s + py * c).toNumber() ] as Graphics.Point2D;
         }
-        // Rødt når pila følger kompasset, grått når den bare peker med nord opp.
-        dc.setColor(retning != null ? Graphics.COLOR_RED : dempet, Graphics.COLOR_TRANSPARENT);
-        dc.fillPolygon(ut);
-    }
-
-    // Avstand med tallfont for tallet og tekstfont for enheten («m» / «km»).
-    // Garmin sine `FONT_NUMBER_*`-fonter mangler bokstaver som «m» og «k».
-    (:arrangor)
-    function tegnAvstand(
-        dc as Graphics.Dc,
-        midt as Lang.Number,
-        y as Lang.Number,
-        d as Lang.Double,
-        farge as Lang.Number
-    ) as Void {
-        var tall = "";
-        var enhet = "";
-        if (d < 1000.0) {
-            tall = d.toNumber().toString();
-            enhet = " m";
-        } else {
-            tall = (d / 1000.0).format("%.1f");
-            enhet = " km";
-        }
-        var wTall = dc.getTextWidthInPixels(tall, Graphics.FONT_NUMBER_MILD);
-        var wEnhet = dc.getTextWidthInPixels(enhet, Graphics.FONT_SMALL);
-        var startX = midt - (wTall + wEnhet) / 2;
-
-        dc.setColor(farge, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(startX, y, Graphics.FONT_NUMBER_MILD, tall,
-            Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
-        dc.drawText(startX + wTall, y + 3, Graphics.FONT_SMALL, enhet,
-            Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
+        Skjerm.pil(dc, ut, retning != null, dempet);
     }
 
     // Teksten kappet én gang per post så den får plass på én linje.
@@ -749,27 +767,8 @@ class HovedView extends WatchUi.View {
         }
         cacheId = id;
         cacheTekst = tekst;
-        if (dc.getTextWidthInPixels(tekst, Graphics.FONT_XTINY) <= bredde) {
-            cacheKort = tekst;
-            return cacheKort;
-        }
-        var ut = tekst;
-        while (ut.length() > 4 && dc.getTextWidthInPixels(ut + "...", Graphics.FONT_XTINY) > bredde) {
-            ut = ut.substring(0, ut.length() - 1) as Lang.String;
-        }
-        cacheKort = ut + "...";
+        cacheKort = Skjerm.kort(dc, tekst, Graphics.FONT_XTINY, bredde);
         return cacheKort;
-    }
-
-    function tegnAvsnitt(
-        dc as Graphics.Dc,
-        x as Lang.Number,
-        y as Lang.Number,
-        font as Graphics.FontType,
-        tekst as Lang.String
-    ) as Void {
-        dc.drawText(x, y, font, tekst,
-            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
     }
 }
 
@@ -785,17 +784,15 @@ class HovedDelegate extends SideDelegate {
     function kortStart() as Void {
         if (Modell.nokkel == null) {
             var synk = (Application.getApp() as KlokkeApp).getSynk();
-            if (synk.serverUrl().length() == 0) {
-                synk.feil = ServerUrl.erUgyldig()
-                    ? "Ugyldig serveradresse\ni Connect IQ."
-                    : "Sett serveradressen\ni Connect IQ.";
+            // Uten serveradresse, og mens koden sendes, er det ingenting å velge.
+            if (synk.kobler || synk.serverUrl().length() == 0) {
                 WatchUi.requestUpdate();
                 return;
             }
             if (harForrigeLop()) {
                 visForrigeLopValg(WatchUi.SLIDE_LEFT);
             } else {
-                var velger = new TallView("Kode", "000000");
+                var velger = new TallView(kodetittel(), "000000");
                 WatchUi.pushView(velger, new TallDelegate(velger, method(:onKode)), WatchUi.SLIDE_LEFT);
             }
             return;
@@ -809,6 +806,7 @@ class HovedDelegate extends SideDelegate {
 
     (:arrangor)
     function bekreftMaal() as Void {
+        Modell.slippKvittering();
         var post = Modell.maal();
         if (post != null) {
             var pid = post[Modell.ID] as Lang.String;
@@ -821,6 +819,9 @@ class HovedDelegate extends SideDelegate {
     }
 
     function onBack() as Lang.Boolean {
+        if (angreKvittering()) {
+            return true;
+        }
         if (Modell.valgt != null) {
             Modell.valgt = null;
             WatchUi.requestUpdate();
@@ -830,24 +831,46 @@ class HovedDelegate extends SideDelegate {
     }
 }
 
-// Det koblingsskjermen sier om hva koden er til.
+function serverfeil() as Lang.String {
+    return ServerUrl.erUgyldig() ? "Ugyldig serveradresse\ni Connect IQ." : "Sett serveradressen\ni Connect IQ.";
+}
+
+// Det koblingsskjermen sier om hvilken kode det er, og tittelen når den tastes.
 (:hel)
 function koblingshjelp() as Lang.String {
-    var navn = Modell.hentLopernavn();
-    return navn.length() > 0
-        ? ("Løper: " + navn + "\nKoble klokke eller\ntast kode til løp.")
-        : "Koble klokke i appen,\neller koden til\net klokkeløp.";
+    return lopernavnlinje() + "Tast koden fra appen\neller fra løpet.";
+}
+
+(:hel)
+function kodetittel() as Lang.String {
+    return "Kode fra appen eller løpet";
 }
 
 (:ikkeLoper)
 function koblingshjelp() as Lang.String {
-    return "Koble klokke i appen,\nog tast koden her.";
+    return "Tast koden fra appen.";
+}
+
+(:ikkeLoper)
+function kodetittel() as Lang.String {
+    return "Kode fra appen";
 }
 
 (:ikkeArrangor)
 function koblingshjelp() as Lang.String {
+    return lopernavnlinje() + "Tast koden til løpet.";
+}
+
+(:ikkeArrangor)
+function kodetittel() as Lang.String {
+    return "Kode til løpet";
+}
+
+// Hvem klokka løper for, når navnet er satt.
+(:loper)
+function lopernavnlinje() as Lang.String {
     var navn = Modell.hentLopernavn();
-    return (navn.length() > 0 ? "Løper: " + navn + "\n" : "") + "Tast koden til\net klokkeløp.";
+    return navn.length() > 0 ? "Løper: " + navn + "\n" : "";
 }
 
 // Om klokka husker et løp fra før, som kan velges uten å taste koden.
@@ -876,7 +899,7 @@ function leggTilForrigeLop(meny as WatchUi.Menu2) as Void {
 // «Løp en løype» i menyen i postutsettingen: forrige løp, eller koden.
 (:loper)
 function leggTilLop(meny as WatchUi.Menu2) as Void {
-    meny.addItem(new WatchUi.MenuItem("Løp en løype", "Kode til klokkeløp", :lop, {}));
+    meny.addItem(new WatchUi.MenuItem("Løp en løype", "Kode til løpet", :lop, {}));
 }
 
 (:loper)
@@ -892,14 +915,13 @@ function visLopskode() as Void {
 // Foreslår forrige løpskode med navn og dato, eller å taste ny kode.
 (:loper)
 function lagForrigeLopMeny() as WatchUi.Menu2 {
-    var meny = new WatchUi.Menu2({ :title => "Samme løp?" });
+    var meny = Skjerm.meny("Samme løp?");
     var kode = Lop.sistKode != null ? Lop.sistKode as Lang.String : "";
     var tittel = Lop.sistTittel.length() > 0 ? Lop.sistTittel : "Forrige løp";
     var under = Lop.sistDato.length() > 0 ? (Lop.sistDato + " · " + kode) : kode;
     meny.addItem(new WatchUi.MenuItem(tittel, under, :sammeLop, {}));
-    meny.addItem(new WatchUi.MenuItem("Ny kode", "Tast ny arrangementskode", :nyKode, {}));
-    var navnNaa = Modell.hentLopernavn();
-    meny.addItem(new WatchUi.MenuItem("Navnet ditt", navnNaa.length() > 0 ? navnNaa : "Ikke satt", :navn, {}));
+    meny.addItem(new WatchUi.MenuItem("Ny kode", Modell.nokkel == null ? kodetittel() : "Kode til løpet", :nyKode, {}));
+    leggTilNavn(meny);
     return meny;
 }
 
@@ -922,7 +944,8 @@ class ForrigeLopDelegate extends WatchUi.Menu2InputDelegate {
             return;
         }
         if (id == :nyKode) {
-            var velger = new TallView("Kode", "000000");
+            // Er klokka alt koblet til et arrangement, er det et løp som mangler.
+            var velger = new TallView(Modell.nokkel == null ? kodetittel() : "Kode til løpet", "000000");
             WatchUi.switchToView(velger, new TallDelegate(velger, method(:onNyKode)), WatchUi.SLIDE_LEFT);
             return;
         }
@@ -941,9 +964,8 @@ class ForrigeLopDelegate extends WatchUi.Menu2InputDelegate {
 
 // Menyen når klokka ikke er koblet ennå: sett løpernavn, se serveradresse og lyst tema.
 function visKoblingsmeny() as Void {
-    var meny = new WatchUi.Menu2({ :title => "Innstillinger" });
-    var navnNaa = Modell.hentLopernavn();
-    meny.addItem(new WatchUi.MenuItem("Navnet ditt", navnNaa.length() > 0 ? navnNaa : "Ikke satt", :navn, {}));
+    var meny = Skjerm.meny("Innstillinger");
+    leggTilNavn(meny);
     var serverVis = ServerUrl.visningsnavn();
     var serverUnder = ServerUrl.erUgyldig()
         ? "Ugyldig (endre i Connect IQ)"
@@ -983,7 +1005,7 @@ class KoblingsmenyDelegate extends WatchUi.Menu2InputDelegate {
 // Menyen, på langt trykk på OPP fra alle skjermene.
 (:arrangor)
 function visHovedmeny() as Void {
-    var meny = new WatchUi.Menu2({ :title => Modell.tittel.length() > 0 ? Modell.tittel : "Meny" });
+    var meny = Skjerm.meny(Modell.tittel.length() > 0 ? Modell.tittel : "Meny");
 
     var moduser = Modell.tilgjengeligeModuser();
     if (moduser.size() > 1) {
@@ -1016,8 +1038,8 @@ function visHovedmeny() as Void {
         meny.addItem(new WatchUi.MenuItem("Angre " + Modell.sistKode, "Tilbake til forrige status", :angre, {}));
     }
 
-    var navnNaa = Modell.hentLopernavn();
-    meny.addItem(new WatchUi.MenuItem("Navnet ditt", navnNaa.length() > 0 ? navnNaa : "Ikke satt", :navn, {}));
+    leggTilKnappene(meny);
+    leggTilNavn(meny);
     meny.addItem(new WatchUi.ToggleMenuItem("Lyst tema", "Bedre i sollys", :lys, Modell.lystTema, {}));
     meny.addItem(new WatchUi.ToggleMenuItem("Del posisjon", "Vis deg for klubben", :posisjon, Modell.delPosisjon, {}));
     meny.addItem(new WatchUi.MenuItem("Synkroniser nå", null, :synk, {}));
@@ -1036,10 +1058,35 @@ function visJaNei(
     jaUnder as Lang.String,
     handling as Lang.Symbol
 ) as Void {
-    var meny = new WatchUi.Menu2({ :title => tittel });
+    var meny = Skjerm.meny(tittel);
     meny.addItem(new WatchUi.MenuItem("Nei", "Tilbake", :nei, {}));
     meny.addItem(new WatchUi.MenuItem(jaTekst, jaUnder, handling, {}));
     WatchUi.pushView(meny, new JaNeiDelegate(), WatchUi.SLIDE_UP);
+}
+
+// «Lagre og lukk appen», fra en meny. Er et løp i gang, spør klokka en gang
+// til: løpet er ikke tapt, men ingenting stemples mens appen er lukket.
+function lagreOgLukk() as Void {
+    if (Lop.iGang()) {
+        var meny = Skjerm.meny("Lukke midt i løpet?");
+        meny.addItem(new WatchUi.MenuItem("Nei", "Tilbake", :nei, {}));
+        meny.addItem(new WatchUi.MenuItem("Lagre og lukk appen", "Stemplingen stopper", :lagreJa, {}));
+        WatchUi.switchToView(meny, new JaNeiDelegate(), WatchUi.SLIDE_LEFT);
+        return;
+    }
+    glemFerdigLop();
+    Modell.glemStart();
+    Opptak.lagre();
+    System.exit();
+}
+
+// Å forkaste kan ikke angres, og «Forkast» står rett under «Lagre»: klokka spør
+// en gang til, med «Nei» først og valgt.
+function sporOmForkast() as Void {
+    var meny = Skjerm.meny("Forkaste?");
+    meny.addItem(new WatchUi.MenuItem("Nei", "Tilbake", :nei, {}));
+    meny.addItem(new WatchUi.MenuItem("Forkast aktiviteten", "Kan ikke angres", :forkastJa, {}));
+    WatchUi.switchToView(meny, new JaNeiDelegate(), WatchUi.SLIDE_LEFT);
 }
 
 class JaNeiDelegate extends WatchUi.Menu2InputDelegate {
@@ -1049,25 +1096,24 @@ class JaNeiDelegate extends WatchUi.Menu2InputDelegate {
 
     function onSelect(item as WatchUi.MenuItem) as Void {
         var id = item.getId();
-        if (id == :avslutt || id == :lagre || id == :forkastJa) {
+        if (id == :lagre) {
+            lagreOgLukk();
+            return;
+        }
+        if (id == :avslutt || id == :lagreJa || id == :forkastJa) {
             glemFerdigLop();
         }
         if (id == :avslutt) {
             Modell.glemStart();
             System.exit();
         }
-        if (id == :lagre) {
+        if (id == :lagreJa) {
             Modell.glemStart();
             Opptak.lagre();
             System.exit();
         }
-        // Å forkaste kan ikke angres, og «Forkast» står rett under «Lagre»:
-        // spør en gang til, med «Nei» først og valgt.
         if (id == :forkast) {
-            var meny = new WatchUi.Menu2({ :title => "Forkaste økta?" });
-            meny.addItem(new WatchUi.MenuItem("Nei", "Tilbake", :nei, {}));
-            meny.addItem(new WatchUi.MenuItem("Forkast", "Kan ikke angres", :forkastJa, {}));
-            WatchUi.switchToView(meny, new JaNeiDelegate(), WatchUi.SLIDE_LEFT);
+            sporOmForkast();
             return;
         }
         if (id == :forkastJa) {
@@ -1094,6 +1140,10 @@ class MenyDelegate extends WatchUi.Menu2InputDelegate {
         var id = item.getId();
         var synk = (Application.getApp() as KlokkeApp).getSynk();
 
+        if (id == :knappene) {
+            visKnappene();
+            return;
+        }
         if (id == :modus) {
             WatchUi.switchToView(lagModusvalg(), new ModusDelegate(), WatchUi.SLIDE_LEFT);
             return;
@@ -1170,10 +1220,7 @@ class MenyDelegate extends WatchUi.Menu2InputDelegate {
             return;
         }
         if (id == :angre) {
-            if (Modell.angreSiste(synk.sendt)) {
-                Modell.dirrBekreft();
-                synk.kjorNaa();
-            }
+            angreSistePost();
             WatchUi.popView(WatchUi.SLIDE_DOWN);
             return;
         }
@@ -1183,7 +1230,7 @@ class MenyDelegate extends WatchUi.Menu2InputDelegate {
             return;
         }
         if (id == :opptak) {
-            Opptak.begynn("Postutsetting");
+            Opptak.begynn();
             WatchUi.popView(WatchUi.SLIDE_DOWN);
             return;
         }
@@ -1209,7 +1256,7 @@ class MenyDelegate extends WatchUi.Menu2InputDelegate {
 (:arrangor)
 function lagPostliste(alle as Lang.Boolean) as WatchUi.Menu2 {
     var tittel = alle ? "Alle poster" : Modell.modusNavn(Modell.modus) + ": igjen";
-    var liste = new WatchUi.Menu2({ :title => tittel });
+    var liste = Skjerm.meny(tittel);
     var rekke = Modell.indekserEtterKode();
     for (var i = 0; i < rekke.size(); i++) {
         var gjen = Modell.gjenstaarIndeks(rekke[i]);
@@ -1220,7 +1267,7 @@ function lagPostliste(alle as Lang.Boolean) as WatchUi.Menu2 {
         var under = Modell.statusNavn(post[Modell.STATUS] as Lang.String);
         var d = Modell.avstand(post);
         if (d != null) {
-            under = under + "  " + (d < 1000.0 ? d.toNumber().toString() + " m" : (d / 1000.0).format("%.1f") + " km");
+            under = under + "  " + Skjerm.meter(d);
         }
         if (alle && !gjen) {
             under = under + " (ferdig)";
@@ -1262,7 +1309,7 @@ class PosterDelegate extends WatchUi.Menu2InputDelegate {
 // Trinnene arrangementet bruker, med den aktive valgt.
 (:arrangor)
 function lagModusvalg() as WatchUi.Menu2 {
-    var sub = new WatchUi.Menu2({ :title => "Hva gjør du?" });
+    var sub = Skjerm.meny("Hva gjør du?");
     var moduser = Modell.tilgjengeligeModuser();
     var aktiv = 0;
     for (var i = 0; i < moduser.size(); i++) {
@@ -1290,7 +1337,7 @@ class ModusDelegate extends WatchUi.Menu2InputDelegate {
             Modell.settModus(id);
             // Modusen er valgt: nå tas aktiviteten opp, med beskjed.
             if (!Opptak.begynt) {
-                Opptak.begynn("Postutsetting");
+                Opptak.begynn();
             }
         }
         WatchUi.popView(WatchUi.SLIDE_RIGHT);

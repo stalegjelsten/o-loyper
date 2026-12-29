@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Avspilling } from './Avspilling'
 import { Avspillingsklokke, type Avspillingsspor, type Avspillingsvalg, gliderFraFart } from '../lib/avspilling'
@@ -58,6 +59,26 @@ describe('Avspilling', () => {
     await userEvent.click(screen.getByRole('button', { name: /1 løper/ }))
     expect(screen.getByRole('button', { name: /^Fart/ })).toBeTruthy()
     expect(screen.getByText('Kari Kartleser')).toBeTruthy()
+  })
+
+  it('har det man ellers gjør med sporene i ruta med løperne, også strekk for strekk', async () => {
+    const klokke = new Avspillingsklokke()
+    klokke.settGrenser(0, 60_000)
+    const ruta = (valg: Avspillingsvalg) => (
+      <Avspilling
+        klokke={klokke}
+        spor={medStrekk}
+        alleSpor={medStrekk}
+        vegvalg={[]}
+        valg={valg}
+        onValg={vi.fn()}
+        handlinger={<button>Velg og last opp spor</button>}
+      />
+    )
+    const { rerender } = render(ruta({ felles: true, hale: null }))
+    expect(within(screen.getByRole('region', { name: 'Løperne' })).getByText('Velg og last opp spor')).toBeTruthy()
+    rerender(ruta({ felles: true, hale: null, strekk: { løype: 'l1', i: 0 } }))
+    expect(within(screen.getByRole('region', { name: 'Strekktider' })).getByText('Velg og last opp spor')).toBeTruthy()
   })
 
   it('har bare det viktigste i linja: farten, felles start og modusen', async () => {
@@ -217,5 +238,238 @@ describe('Avspilling', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Kursen opp' }))
     expect(onValg).toHaveBeenLastCalledWith(expect.objectContaining({ følgRetning: false }))
+  })
+})
+
+describe('starten og strekkene på tidslinja', () => {
+  const to = [
+    medStrekk[0],
+    { ...medStrekk[0], id: 'b', navn: 'Ola Nordmann', passeringer: { ...medStrekk[0].passeringer!, tider: [0, 25_000, 45_000, 58_000] } },
+  ]
+
+  it('gir felles start fra hver post når løperne har postene felles', async () => {
+    const { onValg } = vis({ felles: true, hale: null }, to)
+    await userEvent.click(screen.getByRole('button', { name: 'Fellesstart fra hver post' }))
+    expect(onValg).toHaveBeenLastCalledWith(expect.objectContaining({ felles: true, samle: true }))
+    cleanup()
+    vis({ felles: true, hale: null }, medStrekk)
+    expect(screen.queryByRole('button', { name: 'Fellesstart fra hver post' })).toBeNull()
+  })
+
+  it('viser strekkene under tidslinja, og går til det som trykkes på', async () => {
+    const { onValg } = vis({ felles: true, hale: null, følg: 'a' }, to)
+    const stripe = screen.getByRole('group', { name: 'Strekkene til Kari Kartleser på tidslinja' })
+    expect(stripe.querySelectorAll('button')).toHaveLength(3)
+    await userEvent.click(screen.getByRole('button', { name: 'Strekk 2: 31 → 32' }))
+    expect(onValg).toHaveBeenLastCalledWith(expect.objectContaining({ strekk: { løype: 'l1', i: 1 } }))
+  })
+
+  it('justerer starten til løperen som følges', async () => {
+    const klokke = new Avspillingsklokke()
+    klokke.settGrenser(0, 60_000)
+    const justertStart = { ms: { a: -5000 }, sett: vi.fn(), herfra: vi.fn() }
+    render(
+      <Avspilling
+        klokke={klokke}
+        spor={to}
+        alleSpor={to}
+        vegvalg={[]}
+        valg={{ felles: true, hale: null, følg: 'a' }}
+        onValg={() => {}}
+        justertStart={justertStart}
+      />,
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Juster starten til Kari Kartleser' }))
+    expect(screen.getByLabelText('Starten er flyttet').textContent).toBe('−5 s')
+    await userEvent.click(screen.getByRole('button', { name: '+10 s' }))
+    expect(justertStart.sett).toHaveBeenLastCalledWith('a', 5000)
+    await userEvent.click(screen.getByRole('button', { name: 'Startet der hen er nå' }))
+    expect(justertStart.herfra).toHaveBeenCalledWith('a')
+    expect(screen.queryByRole('button', { name: 'Juster starten til Ola Nordmann' })).toBeNull()
+  })
+})
+
+describe('skjulte løpere', () => {
+  const alle: Avspillingsspor[] = [
+    { ...medStrekk[0], id: 'a', navn: 'Kari Kartleser' },
+    { ...medStrekk[0], id: 'b', navn: 'Ola Nordmann' },
+    { ...medStrekk[0], id: 'c', navn: 'Per Post' },
+  ]
+  /** Som App: et spor som er skjult for alle, tas ut av `spor` og står i `skjulte`. */
+  function Vert({ start }: { start?: Partial<Avspillingsvalg> }) {
+    const [valg, setValg] = useState<Avspillingsvalg>({ felles: true, hale: null, ...start })
+    const [skjulte, setSkjulte] = useState<string[]>([])
+    const [klokke] = useState(() => {
+      const k = new Avspillingsklokke()
+      k.settGrenser(0, 60_000)
+      return k
+    })
+    const spor = alle.filter((s) => !skjulte.includes(s.id))
+    return (
+      <Avspilling
+        klokke={klokke}
+        spor={spor}
+        alleSpor={spor}
+        vegvalg={[]}
+        valg={valg}
+        onValg={setValg}
+        navngi={{
+          kan: () => true,
+          gi: async () => {},
+          skjul: async (id, skjult) => setSkjulte((l) => (skjult ? [...l, id] : l.filter((x) => x !== id))),
+          slett: async () => {},
+          skjulte: alle.filter((s) => skjulte.includes(s.id)).map(({ id, navn }) => ({ id, navn })),
+        }}
+      />
+    )
+  }
+  const skjulForAlle = async (navn: string) => {
+    await userEvent.click(screen.getByRole('button', { name: `Endre navn, skjul eller slett sporet til ${navn}` }))
+    await userEvent.click(screen.getByRole('button', { name: 'Skjul for alle' }))
+  }
+
+  it('lar den som er skjult for alle, stå åpent i ruta, og tar hen fram igjen', async () => {
+    render(<Vert />)
+    await skjulForAlle('Ola Nordmann')
+    expect(screen.getByRole('button', { name: /2 løpere · 1 skjult/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Vis Ola Nordmann for alle igjen' })).toBeTruthy()
+    // Også strekk for strekk, der lista over løperne er byttet ut med tidene.
+    await userEvent.click(screen.getByRole('button', { name: 'Strekk for strekk' }))
+    expect(screen.getByRole('button', { name: 'Vis Ola Nordmann for alle igjen' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Hele løpet' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Vis Ola Nordmann for alle igjen' }))
+    expect(screen.getByRole('button', { name: /^3 løpere$/ })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Skjult for alle' })).toBeNull()
+  })
+
+  it('kan angres øverst i ruta med en gang', async () => {
+    render(<Vert />)
+    await skjulForAlle('Per Post')
+    expect(screen.getByRole('status').textContent).toContain('Per Post er skjult for alle.')
+    await userEvent.click(screen.getByRole('button', { name: 'Angre' }))
+    expect(screen.getByRole('button', { name: /^3 løpere$/ })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Angre' })).toBeNull()
+  })
+
+  it('sier øverst at en løper er skjult, fra den første, og viser hen igjen med ett trykk', async () => {
+    render(<Vert />)
+    await userEvent.click(screen.getByRole('button', { name: 'Skjul Kari Kartleser i kartet' }))
+    expect(screen.getByRole('button', { name: /3 løpere · 1 skjult/ })).toBeTruthy()
+    expect(screen.getByText('Kari Kartleser er skjult i kartet')).toBeTruthy()
+    // `.skjult` i styles.css er bare for skjermlesere: med den på raden var løperen borte på skjermen.
+    const rad = screen.getByTitle('Vis løperen i kartet igjen').closest('li')!
+    expect(rad.classList.contains('skjult')).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: 'Vis igjen' }))
+    expect(screen.getByRole('button', { name: /^3 løpere$/ })).toBeTruthy()
+
+    // Raden selv gjør det samme, og flere vises igjen samlet.
+    await userEvent.click(screen.getByRole('button', { name: 'Skjul Kari Kartleser i kartet' }))
+    await userEvent.click(screen.getByTitle('Vis løperen i kartet igjen'))
+    expect(screen.queryByText(/er skjult i kartet/)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Skjul Kari Kartleser i kartet' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Skjul Per Post i kartet' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Vis alle igjen' }))
+    expect(screen.getByRole('button', { name: /^3 løpere$/ })).toBeTruthy()
+  })
+
+  it('viser den skjulte igjen også fra strekktidene', async () => {
+    render(<Vert start={{ strekk: { løype: 'l1', i: 0 }, skjult: ['a'] }} />)
+    expect(screen.getByText('Kari Kartleser er skjult i kartet')).toBeTruthy()
+    const rad = screen.getByRole('rowheader', { name: /Kari Kartleser/ })
+    expect(rad.classList.contains('skjult')).toBe(false)
+    await userEvent.click(within(rad).getByRole('button', { name: 'Vis igjen' }))
+    expect(screen.queryByText('Kari Kartleser er skjult i kartet')).toBeNull()
+  })
+
+  describe('3D', () => {
+    const medKamera = (kan3D: boolean, kamera: 'oversikt' | '3d' = 'oversikt') => {
+      const klokke = new Avspillingsklokke()
+      klokke.settGrenser(0, 60_000)
+      const onKamera = vi.fn()
+      render(
+        <Avspilling
+          klokke={klokke}
+          spor={spor}
+          alleSpor={spor}
+          vegvalg={[]}
+          valg={{ felles: true, hale: null, følg: 'a' }}
+          onValg={vi.fn()}
+          kamera={{ kamera, slag: 'rolig', høyder: 1 }}
+          onKamera={onKamera}
+          kan3D={kan3D}
+        />,
+      )
+      return onKamera
+    }
+
+    it('velges ved siden av «Bakfra», og høydene kan overdrives', async () => {
+      const onKamera = medKamera(true)
+      await userEvent.click(screen.getByRole('button', { name: '3D' }))
+      expect(onKamera).toHaveBeenCalledWith({ kamera: '3d', slag: 'rolig', høyder: 1 })
+      await userEvent.click(screen.getByRole('button', { name: 'Visning' }))
+      await userEvent.selectOptions(screen.getByLabelText(/Høyder i 3D/), '1.5')
+      expect(onKamera).toHaveBeenLastCalledWith({ kamera: 'oversikt', slag: 'rolig', høyder: 1.5 })
+    })
+
+    it('finnes ikke der kartet ikke har høyder: da er det «Bakfra»', async () => {
+      medKamera(false, '3d')
+      expect(screen.queryByRole('button', { name: '3D' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Bakfra' }).getAttribute('aria-pressed')).toBe('true')
+      await userEvent.click(screen.getByRole('button', { name: 'Visning' }))
+      expect(screen.queryByLabelText(/Høyder i 3D/)).toBeNull()
+    })
+  })
+
+  describe('grafen med fart og puls', () => {
+    beforeEach(() => localStorage.removeItem('avspilling.graf'))
+    const løper = (id: string, navn: string, puls: boolean): Avspillingsspor => ({
+      id,
+      navn,
+      farge: '#e6194b',
+      punkter: Array.from({ length: 61 }, (_, i) => ({
+        x: i,
+        y: 0,
+        t: i * 1000,
+        m: i * 4,
+        v: 4,
+        ...(puls ? { p: 150 + (i % 10) } : {}),
+      })),
+    })
+    const to = [løper('a', 'Kari', false), løper('b', 'Ola', true)]
+
+    it('åpnes med G, viser løperen med puls, og huskes', async () => {
+      vis(undefined, to)
+      expect(screen.queryByRole('group', { name: /^Fart og puls for/ })).toBeNull()
+      await userEvent.keyboard('g')
+      const graf = screen.getByRole('group', { name: 'Fart og puls for Ola' })
+      expect(within(graf).getByText('4:10')).toBeTruthy()
+      expect(within(graf).getByText(/^Snitt 4:10 \/km · 15\d slag\/min \(høyest 159\)$/)).toBeTruthy()
+      cleanup()
+      vis(undefined, to)
+      expect(screen.getByRole('group', { name: 'Fart og puls for Ola' })).toBeTruthy()
+      await userEvent.click(screen.getByRole('button', { name: 'Graf med fart og puls', pressed: true, hidden: false }))
+      expect(screen.queryByRole('group', { name: /^Fart og puls for/ })).toBeNull()
+    })
+
+    it('viser løperen kartet følger, og bytter den sammen med grafen', async () => {
+      const { onValg } = vis({ felles: true, hale: null, følg: 'a' }, to)
+      await userEvent.keyboard('g')
+      const graf = screen.getByRole('group', { name: 'Fart og puls for Kari' })
+      expect(within(graf).queryByText('slag/min')).toBeNull()
+      await userEvent.selectOptions(within(graf).getByLabelText('Løperen i grafen'), 'b')
+      expect(onValg).toHaveBeenCalledWith(expect.objectContaining({ følg: 'b' }))
+    })
+
+    it('flytter avspillingen dit den trykkes', async () => {
+      const { klokke } = vis(undefined, to)
+      await userEvent.keyboard('g')
+      const svg = screen.getByRole('img', { name: /^Farten og pulsen til Ola/ })
+      svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 320, height: 120, right: 320, bottom: 120, x: 0, y: 0, toJSON: () => '' })
+      // Midt mellom margene: 30 px til venstre og 8 til høyre.
+      fireEvent.pointerDown(svg, { button: 0, clientX: 171, pointerId: 1 })
+      expect(klokke.t).toBeCloseTo(30_000, -2)
+      fireEvent.pointerMove(svg, { clientX: 320, pointerId: 1 })
+      expect(klokke.t).toBe(60_000)
+    })
   })
 })

@@ -149,7 +149,7 @@ describe('Skjermsymboler', () => {
       [{ symNum: 512000, type: 2, status: 0, startSymElements: [vinge], endSymElements: [vinge] }],
       farger,
     )
-    const ut = s.utvid([{ sym: 512000, objType: 2, coordinates: [p(0, 0), p(0, 100), p(100, 100)] }])
+    const ut = s.utvid<Skjermobjekt>([{ sym: 512000, objType: 2, coordinates: [p(0, 0), p(0, 100), p(100, 100)] }])
     expect(ut.map((o) => [o.objType, [...o.coordinates[0]!], Math.round(o.ang!)])).toEqual([
       [1, [0, 0], 900],
       [1, [100, 100], 0],
@@ -207,8 +207,8 @@ describe('Skjermsymboler', () => {
     expect(laget).toHaveLength(6)
     for (const l of laget) expect(id.some((i) => i.startsWith(`symbol-${l.symNum}`))).toBe(true)
     const geojson = ocadToGeoJson(fil as never, { applyCrs: false })
-    const elementer = geojson.features.filter((f) => 'element' in (f.properties ?? {}))
-    expect(elementer.map((f) => (f.properties as { element: string }).element)).toEqual(
+    const elementer = geojson.features.flatMap(({ properties: p }) => ('element' in p ? [p.element] : []))
+    expect(elementer).toEqual(
       expect.arrayContaining(
         laget.filter((l) => l.type === 1).map((l) => `${l.symNum}-element-0`),
       ),

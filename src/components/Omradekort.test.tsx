@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { Map as MapIcon } from 'lucide-react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Fanelinje, Kartvenstre, Kortfliser, Kortlagring, Områdekort } from './Omradekort'
@@ -30,6 +30,19 @@ describe('kortet over fanen', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: 'Versjoner, v7' }))
     expect(rekkefølge).toEqual(['lukk', 'åpne'])
+  })
+
+  it('deler flisene i bolker med overskrift', () => {
+    const flis = (navn: string, bolk?: string) => ({ id: navn, navn, bolk, ikon: MapIcon, onClick: vi.fn() })
+    render(
+      <Kortfliser
+        fliser={[flis('Gjør om'), flis('Navn og dato', 'Om løpet'), flis('Moduler', 'Om løpet'), flis('Hjelp', 'Appen')]}
+        onLukk={vi.fn()}
+      />,
+    )
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Om løpet', 'Appen'])
+    const omLøpet = within(screen.getByRole('region', { name: 'Om løpet' }))
+    expect(omLøpet.getAllByRole('button').map((k) => k.textContent)).toEqual(['Navn og dato', 'Moduler'])
   })
 })
 

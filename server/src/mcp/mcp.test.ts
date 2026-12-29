@@ -14,6 +14,8 @@ import { byggRuter } from '../api.ts'
 import { Portvakt } from '../auth.ts'
 import { Brukerlager } from '../brukere.ts'
 import type { Innloggingsmåte } from '../innloggingsmater.ts'
+import { lesLøpsmelding } from '../../../src/lib/klokkelop.ts'
+import { Klokkeløplager } from '../klokkelop.ts'
 import { Store } from '../store.ts'
 import { Mcplager, TOKEN_LEVETID_MS } from './lager.ts'
 import { erGyldigTilbakeadresse, lagMcp } from './server.ts'
@@ -190,8 +192,22 @@ async function verktøy(tilgang: string, name: string, args: Record<string, unkn
   return isError ? { feil: content[0].text } : { data: JSON.parse(content[0].text) }
 }
 
+/** Den enkle løypefila: start, 31 og mål. */
+const ENKEL = {
+  title: 'Sommercup',
+  mapFile: 'kart.ocd',
+  mapScale: 10000,
+  controls: [
+    { id: 's', kind: 'start', x: 0, y: 0, descriptions: [] },
+    { id: 'c1', kind: 'normal', code: '31', x: 30, y: 0, descriptions: [] },
+    { id: 'm', kind: 'finish', x: 30, y: 40, descriptions: [] },
+  ],
+  courses: [{ id: 'a', name: 'A', controlIds: ['s', 'c1', 'm'], lengthM: 700, klasser: ['H21'] }],
+  legs: [],
+}
+
 /** Kari eier et arrangement med en løypefil i bruk. */
-async function lagArrangement(kari: Hoder) {
+async function lagArrangement(kari: Hoder, event: object = ENKEL) {
   expect(
     (await be(kari, 'POST', '/api/events', { id: EVENT_ID, shareCode: KODE, title: 'Sommercup', eventDate: '2026-07-01' }))
       .status,
@@ -203,18 +219,7 @@ async function lagArrangement(kari: Hoder) {
     n: 1,
     fileName: 'sommercup.ppen',
     at: '2026-07-01T10:00:00.000Z',
-    event: {
-      title: 'Sommercup',
-      mapFile: 'kart.ocd',
-      mapScale: 10000,
-      controls: [
-        { id: 's', kind: 'start', x: 0, y: 0, descriptions: [] },
-        { id: 'c1', kind: 'normal', code: '31', x: 30, y: 0, descriptions: [] },
-        { id: 'm', kind: 'finish', x: 30, y: 40, descriptions: [] },
-      ],
-      courses: [{ id: 'a', name: 'A', controlIds: ['s', 'c1', 'm'], lengthM: 700, klasser: ['H21'] }],
-      legs: [],
-    },
+    event,
   }
   expect((await be(kari, 'POST', `/api/events/${KODE}/revisions`, rev)).status).toBe(201)
   expect((await be(kari, 'PUT', `/api/events/${KODE}`, { courseRevId: REV_ID })).status).toBe(200)
@@ -345,8 +350,10 @@ describe('verktøyene følger tilgangen', () => {
     expect(mine.data).toEqual([expect.objectContaining({ kode: KODE, tittel: 'Sommercup', nivå: 'Eier' })])
     const les = await verktøy(tilgang, 'les_arrangement', { kode: KODE })
     expect(les.data.løyper).toEqual([{ navn: 'A', lengdeM: 700, klasser: ['H21'], poster: ['S', '31', 'M'] }])
-    const status = await verktøy(tilgang, 'poststatus', { kode: KODE, post: '31' })
-    expect(status.data.poster).toEqual([expect.objectContaining({ post: '31', tilstand: 'planlagt', trinn: 'Planlagt' })])
+    const status = await verktøy(tilgang, 'poststatus', { kode: KODE })
+    expect(status.data.status).toEqual([
+      { tilstand: 'planlagt', trinn: 'Planlagt', antall: 3, poster: ['S', '31', 'M'] },
+    ])
   })
 
   it('gir ingenting i et arrangement brukeren ikke er med i', async () => {
@@ -406,5 +413,297 @@ describe('verktøyene følger tilgangen', () => {
   it('sier i økta hvor assistenten kobles til', async () => {
     const økt = await be(kari, 'GET', '/api/okt')
     expect(økt.body.mcp).toEqual({ adresse: `${base}/mcp` })
+  })
+})
+
+/**
+ * Fem poster på rekke, 100 m mellom hver, og fire slags løyper: gaflet mellom
+ * 32 og 33, intervaller med nytt drag ved 32, poeng, og en vanlig som er innom
+ * 31 to ganger.
+ */
+const ALLSLAGS = (() => {
+  const grein = { type: 'gafling', sluttLedd: '6', greiner: ['2', '3'] }
+  return {
+    ...ENKEL,
+    controls: [
+      { id: 's', kind: 'start', x: 0, y: 0, descriptions: [] },
+      {
+        id: 'c1',
+        kind: 'normal',
+        code: '31',
+        x: 10,
+        y: 0,
+        descriptions: [
+          { box: 'D', ref: '1.1' },
+          { box: 'G', ref: '', text: 'nordsida' },
+        ],
+      },
+      { id: 'c2', kind: 'normal', code: '32', x: 20, y: 0, descriptions: [] },
+      { id: 'c3', kind: 'normal', code: '33', x: 20, y: 10, descriptions: [] },
+      { id: 'c4', kind: 'normal', code: '34', x: 30, y: 0, descriptions: [] },
+      { id: 'm', kind: 'finish', x: 40, y: 0, descriptions: [] },
+    ],
+    courses: [
+      {
+        id: 'g',
+        name: 'Gaflet',
+        controlIds: ['s', 'c1', 'c2', 'c4', 'm'],
+        lengthM: 400,
+        førsteLedd: '1',
+        ledd: [
+          { id: '1', postId: 's', neste: '2' },
+          { id: '2', postId: 'c1', neste: '4', gafling: grein },
+          { id: '3', postId: 'c1', neste: '5', gafling: grein },
+          { id: '4', postId: 'c2', neste: '6' },
+          { id: '5', postId: 'c3', neste: '6' },
+          { id: '6', postId: 'c4', neste: '7' },
+          { id: '7', postId: 'm' },
+        ],
+      },
+      {
+        id: 'i',
+        name: 'Intervaller',
+        controlIds: ['s', 'c1', 'c2', 'c4', 'm'],
+        lengthM: 400,
+        kartbytter: [{ plass: 2, drag: 'kartbytte' }],
+      },
+      { id: 'p', name: 'Poeng', art: 'poeng', controlIds: ['s', 'c1', 'c2', 'm'], lengthM: 0, poeng: { c1: 10, c2: 20 } },
+      { id: 'v', name: 'Vanlig', controlIds: ['s', 'c1', 'c2', 'c1', 'm'], lengthM: 600 },
+    ],
+  }
+})()
+
+describe('løypene og postene', () => {
+  let kari: Hoder
+  let tilgang: string
+
+  beforeEach(async () => {
+    kari = await somBruker('kari')
+    await lagArrangement(kari, ALLSLAGS)
+    tilgang = (await kobl('kari', 'les', kari)).tilgang
+  })
+
+  const settStatus = async (status: object) =>
+    expect((await be(kari, 'POST', `/api/events/${KODE}/status`, [status])).status).toBeLessThan(300)
+
+  it('viser gaflinger, drag og poeng i løypene', async () => {
+    const { løyper } = (await verktøy(tilgang, 'les_arrangement', { kode: KODE })).data
+    const [gaflet, intervaller, poeng, vanlig] = løyper
+    // 31–32–34 er 200 m, 31–33–34 går om 33: to ganger 141 m.
+    expect(gaflet).toEqual({
+      navn: 'Gaflet',
+      type: 'gaflet',
+      lengdeM: { min: 400, maks: 483 },
+      poster: ['S', '31', { gafling: { A: ['32'], B: ['33'] } }, '34', 'M'],
+      varianter: { antall: 2, lengdeM: { A: 400, B: 483 } },
+    })
+    expect(intervaller).toMatchObject({
+      type: 'intervaller',
+      lengdeM: 400,
+      drag: [
+        { fra: 'S', til: '32', poster: 2, lengdeM: 200 },
+        { fra: '32', til: 'M', poster: 1, lengdeM: 200 },
+      ],
+    })
+    expect(intervaller).not.toHaveProperty('kartbytte')
+    expect(poeng).toMatchObject({ type: 'poeng', poeng: { 31: 10, 32: 20 }, poengsum: 30 })
+    expect(poeng).not.toHaveProperty('lengdeM')
+    expect(vanlig).toEqual({ navn: 'Vanlig', lengdeM: 600, poster: ['S', '31', '32', '31', 'M'] })
+  })
+
+  it('gir alt om én post, med det som er rettet i felt', async () => {
+    expect(
+      (await be(kari, 'POST', `/api/events/${KODE}/oppgaver`, [
+        { id: 'o1', eventId: EVENT_ID, trinn: 'utsatt', tekst: 'Flagget henger godt', n: 0, at: '2026-07-01T10:00:00.000Z' },
+        { id: 'o2', eventId: EVENT_ID, trinn: 'utsatt', tekst: 'Bare målet', gjelder: 'mål', n: 1, at: '2026-07-01T10:00:00.000Z' },
+      ])).status,
+    ).toBeLessThan(300)
+    const uten = (await verktøy(tilgang, 'les_post', { kode: KODE, post: '31' })).data
+    expect(uten).toMatchObject({ post: '31', tilstand: 'planlagt', kolonner: { 'G (Postenhetens plassering)': 'nordsida' } })
+    // Uten arkivkartet vet ikke serveren hvor i verden posten er.
+    expect(uten).not.toHaveProperty('sted')
+    expect(uten).not.toHaveProperty('iFila')
+
+    // Kartet appen tegner: 100 × 100 mm, der 1 mm er 0,0001 grader.
+    const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0xff, 0xd9]).toString('base64')
+    const kart = {
+      fv: 'a1',
+      bredde: 100,
+      hoyde: 100,
+      omrade: { minX: -50, minY: -50, maxX: 50, maxY: 50 },
+      hjorner: { nw: [58.005, 7.995], ne: [58.005, 8.005], se: [57.995, 8.005], sw: [57.995, 7.995] },
+      jpeg,
+    }
+    expect((await be(kari, 'PUT', `/api/events/${KODE}/arkivkart`, kart)).status).toBe(200)
+    await settStatus({
+      controlId: 'c1',
+      state: 'utsatt',
+      code: '55',
+      adjusted: { x: 10, y: 3 },
+      by: 'Kari N.',
+      at: '2026-07-01T11:00:00.000Z',
+      utført: { utsatt: { by: 'Kari N.', at: '2026-07-01T11:00:00.000Z' } },
+      avkrysset: { o1: { by: 'Kari N.', at: '2026-07-01T11:00:00.000Z' } },
+      tildelt: { kontrollert: 'Per P.' },
+      tagger: { Meldepost: { by: 'Kari N.', at: '2026-07-01T11:00:00.000Z' } },
+      enheter: 2,
+    })
+    const post = (await verktøy(tilgang, 'les_post', { kode: KODE, post: '55' })).data
+    expect(post).toMatchObject({
+      id: 'c1',
+      post: '55',
+      sted: { lat: 58.0003, lon: 8.001 },
+      iFila: { kode: '31', flyttetM: 30 },
+      tilstand: 'utsatt',
+      nesteTrinn: 'Post kontrollert',
+      utført: [{ trinn: 'Satt ut', av: 'Kari N.' }],
+      ansvar: { 'Post kontrollert': 'Per P.' },
+      sjekkliste: [{ trinn: 'Satt ut', punkter: [{ punkt: 'Flagget henger godt', gjort: { av: 'Kari N.' } }] }],
+      tagger: ['Meldepost'],
+      enheter: 2,
+    })
+    expect(post.løyper).toEqual([
+      { løype: 'Gaflet', nummer: [1], fraM: { S: 100 }, tilM: { 32: 100, 33: 141 } },
+      { løype: 'Intervaller', nummer: [1], fraM: { S: 100 }, tilM: { 32: 100 } },
+      { løype: 'Poeng', poeng: 10 },
+      { løype: 'Vanlig', nummer: [1, 3], fraM: { S: 100, 32: 100 }, tilM: { 32: 100, M: 300 } },
+    ])
+    // Greina, og draget som begynner der.
+    const c2 = (await verktøy(tilgang, 'les_post', { kode: KODE, post: '32' })).data.løyper
+    expect(c2[0]).toMatchObject({ løype: 'Gaflet', nummer: [2], grein: 'A' })
+    expect(c2[1]).toMatchObject({ løype: 'Intervaller', starterDrag: [2] })
+    // Koden i fila virker så lenge ingen annen post har fått den.
+    expect((await verktøy(tilgang, 'les_post', { kode: KODE, post: '31' })).data.id).toBe('c1')
+    await settStatus({ controlId: 'c2', state: 'utsatt', code: '31', by: 'Kari N.', at: '2026-07-01T12:00:00.000Z' })
+    expect((await verktøy(tilgang, 'les_post', { kode: KODE, post: '31' })).data.id).toBe('c2')
+    expect((await verktøy(tilgang, 'les_post', { kode: KODE, post: 'start' })).data.id).toBe('s')
+    expect((await verktøy(tilgang, 'les_post', { kode: KODE, post: '99' })).feil).toContain('Fant ingen post')
+  })
+
+  it('skiller to starter, og sier hva de heter', async () => {
+    const event = {
+      ...ENKEL,
+      controls: [...ENKEL.controls, { id: 's2', kind: 'start', x: 5, y: 5, descriptions: [] }],
+    }
+    const rev = { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', eventId: EVENT_ID, kind: 'løype', n: 2, fileName: 'to.ppen', at: '2026-07-02T10:00:00.000Z', event }
+    expect((await be(kari, 'POST', `/api/events/${KODE}/revisions`, rev)).status).toBe(201)
+    expect((await be(kari, 'PUT', `/api/events/${KODE}`, { courseRevId: rev.id })).status).toBe(200)
+    expect((await verktøy(tilgang, 'les_post', { kode: KODE, post: 'S2' })).data.id).toBe('s2')
+    expect((await verktøy(tilgang, 'les_post', { kode: KODE, post: 'S' })).feil).toContain('bruk S1 eller S2')
+  })
+
+  it('oppsummerer poststatusen, og gir en rad per post når noen ber om det', async () => {
+    const at = '2026-07-01T11:00:00.000Z'
+    await settStatus({ controlId: 'c1', state: 'utsatt', by: 'Kari N.', at, utført: { utsatt: { by: 'Kari N.', at } }, tagger: { Meldepost: { by: 'Kari N.', at } } })
+    await settStatus({ controlId: 'c2', state: 'problem', code: '45', by: 'Per P.', at: '2026-07-01T12:00:00.000Z', tagger: { 'Lån strøm': { by: 'Per P.', at, ordnes: true, ordnet: { by: 'Kari N.', at } } } })
+    await settStatus({ controlId: 'c3', state: 'planlagt', by: 'Per P.', at, tagger: { 'Lån strøm': { by: 'Per P.', at } } })
+    const { data } = await verktøy(tilgang, 'poststatus', { kode: KODE })
+    expect(data).toMatchObject({
+      antall: 6,
+      status: [
+        { tilstand: 'problem', antall: 1, poster: ['45'] },
+        { tilstand: 'planlagt', antall: 4, poster: ['S', '33', '34', 'M'] },
+        { tilstand: 'utsatt', antall: 1, poster: ['31'], av: { 'Kari N.': 1 } },
+      ],
+      tagger: { Meldepost: ['31'], 'Lån strøm': ['45', '33'] },
+      måOrdnes: { 'Lån strøm': { gjenstår: ['33'], ordnet: ['45'] } },
+      endretKode: [{ post: '45', kodeIFila: '32' }],
+      sistEndret: { post: '45', av: 'Per P.' },
+    })
+    expect(data).not.toHaveProperty('poster')
+    const rader = (await verktøy(tilgang, 'poststatus', { kode: KODE, detaljer: true })).data.poster
+    expect(rader).toHaveLength(6)
+    expect(rader[2]).toMatchObject({ id: 'c2', post: '45', kodeIFila: '32', tilstand: 'problem', måOrdnes: [{ navn: 'Lån strøm', ordnet: true }] })
+    const post = (await verktøy(tilgang, 'les_post', { kode: KODE, post: '45' })).data
+    expect(post).toMatchObject({ førProblemet: 'Planlagt', måOrdnes: [{ navn: 'Lån strøm', ordnet: { av: 'Kari N.' } }] })
+  })
+})
+
+describe('klokkeløpene', () => {
+  let kari: Hoder
+  let lager: Klokkeløplager
+
+  const N = 0.000009
+  const post = (kode: string, nord: number, art: 's' | 'p' | 'm') => [kode, 58 + nord * N, 8, art] as [string, number, number, typeof art]
+  const INTERVALL = {
+    id: 'i',
+    navn: 'Intervall',
+    lengde: 1200,
+    poster: [post('S1', 0, 's'), post('31', 300, 'p'), post('32', 600, 'p'), post('33', 900, 'p'), post('M', 1200, 'm')],
+    drag: [1],
+  }
+  const nytt = (tittel: string) =>
+    lager.opprett(
+      EVENT_ID,
+      { tittel, radius: 20, dager: 1, løyper: [INTERVALL], hjelp: true, visningFra: null, opplasting: 'klubb', offentlig: false },
+      () => false,
+    )
+  const melding = (t: (number | null)[], over: object = {}) =>
+    lesLøpsmelding({ n: 1, l: 0, st: 1_785_340_800, t, m: [], h: [], f: true, ...over }, () => 4)!
+
+  beforeEach(async () => {
+    kari = await somBruker('kari')
+    await lagArrangement(kari)
+    lager = new Klokkeløplager(store.db)
+  })
+
+  it('gir eieren resultatene, med strekktidene når noen ber om dem', async () => {
+    const løp = nytt('Tirsdagstrening')
+    lager.meld(løp, 'k1', 'Kari Nordmann', melding([80, 160, 420, 500], { a: [[1, 340]] }))
+    lager.meld(løp, 'k2', 'Ola Nordmann', melding([90, 190, 440, 530], { a: [[1, 350]] }))
+    lager.meld(løp, 'k3', 'Per Hansen', melding([85, null, 430, 520]))
+    const { tilgang } = await kobl('kari', 'les', kari)
+
+    const { data } = await verktøy(tilgang, 'klokkelop', { kode: KODE })
+    expect(data.løp).toMatchObject({ løpskode: løp.kode, tittel: 'Tirsdagstrening', åpent: true, offentlig: false, antallResultater: 3 })
+    expect(data.klasser).toHaveLength(1)
+    expect(data.klasser[0]).toMatchObject({ klasse: 'Intervall', lengdeM: 1200, antall: 3 })
+    // Tidene er uten pausen på 180 og 160 sekunder ved 32.
+    expect(data.klasser[0].resultater).toEqual([
+      {
+        plass: 1,
+        navn: 'Kari Nordmann',
+        tid: '5:20',
+        drag: [{ tid: '2:40', plass: 1 }, { tid: '2:40', plass: 1 }],
+        dragSum: '5:20',
+      },
+      expect.objectContaining({ plass: 2, navn: 'Ola Nordmann', tid: '6:10', bak: '+0:50' }),
+      expect.objectContaining({ navn: 'Per Hansen', status: 'Mangler post', mangler: ['32'] }),
+    ])
+
+    const ola = (await verktøy(tilgang, 'klokkelop', { kode: KODE, loper: 'ola' })).data.klasser[0].resultater
+    expect(ola).toHaveLength(1)
+    expect(ola[0]).toMatchObject({ plass: 2, kilde: 'Klokke' })
+    expect(ola[0].strekk).toEqual([
+      { post: '31', tid: '1:30', strekk: '1:30', plass: 3, bak: '+0:10' },
+      { post: '32', tid: '3:10', strekk: '1:40', plass: 2, bak: '+0:20' },
+      { post: '33', tid: '4:40', strekk: '1:30', plass: 2, bak: '+0:10' },
+      { post: 'M', tid: '6:10', strekk: '1:30', plass: 2, bak: '+0:10' },
+    ])
+    expect((await verktøy(tilgang, 'klokkelop', { kode: KODE, loper: 'ingen' })).data).toMatchObject({ klasser: [], merknad: expect.stringContaining('søket') })
+  })
+
+  it('lar assistenten velge når det er flere løp', async () => {
+    const { tilgang } = await kobl('kari', 'les', kari)
+    expect((await verktøy(tilgang, 'klokkelop', { kode: KODE })).data.løp).toEqual([])
+    nytt('Tirsdagstrening')
+    const to = nytt('Nattløp')
+    expect((await verktøy(tilgang, 'klokkelop', { kode: KODE })).data.løp).toHaveLength(2)
+    for (const lop of ['natt', to.kode]) {
+      expect((await verktøy(tilgang, 'klokkelop', { kode: KODE, lop })).data.løp.tittel).toBe('Nattløp')
+    }
+    expect((await verktøy(tilgang, 'klokkelop', { kode: KODE, lop: 'sprint' })).feil).toContain('Nattløp')
+  })
+
+  it('gir ingen resultater til den som ikke eier arrangementet', async () => {
+    const løp = nytt('Tirsdagstrening')
+    lager.meld(løp, 'k1', 'Kari Nordmann', melding([80, 160, 420, 500]))
+    const per = await somBruker('per')
+    expect((await be(per, 'GET', `/api/events/${KODE}/tilgang`)).status).toBe(200)
+    const { tilgang } = await kobl('per', 'les', per)
+    expect((await verktøy(tilgang, 'les_arrangement', { kode: KODE })).data.tittel).toBe('Sommercup')
+    const svar = await verktøy(tilgang, 'klokkelop', { kode: KODE })
+    expect(svar.feil).toContain('tilgang')
+    expect(JSON.stringify(svar)).not.toContain('Nordmann')
   })
 })

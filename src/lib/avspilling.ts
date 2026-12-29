@@ -5,6 +5,7 @@
  * på den og tegner seg selv, så resten av appen ikke tegnes på nytt mange
  * ganger i sekundet mens et spor spilles av.
  */
+import type { Kameraslag } from './kamera'
 import { gaflingId } from './klokkelop'
 import { SPOR_HULL_MS } from './loggspor'
 import { type Passeringer, sistFør, sporVed, type Tidspunkt } from './lopsspor'
@@ -31,6 +32,11 @@ export interface Avspillingsspor {
    * (`iStrekk`), så klasser som er slått sammen, kan sammenlignes.
    */
   poster?: readonly string[]
+  /**
+   * Når løperen ventet på de andre ved postene, i sporets tid: bare med felles
+   * start fra hver post (`samletVedPostene` i lib/avspillingstid.ts).
+   */
+  pauser?: readonly (readonly [number, number])[]
 }
 
 /** Løypa sporet ble løpt i. Er den gaflet, er hver gafling en løype for seg: strekkene er ulike. */
@@ -49,9 +55,46 @@ export interface Dragvalg {
   nr: number
 }
 
+/** Det resultatsida åpner avspillingen i: strekket eller draget som ble trykket i tabellen, eller ingen av dem. */
+export interface Avspillingsstart {
+  strekk: Strekkvalg | null
+  drag: Dragvalg | null
+}
+
+const heltall = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
+
+/**
+ * Leser strekket og draget fra resultatsida (`server/src/lopsside.ts`): fra
+ * meldingen den sender i forhåndsvisningen, `{ strekk: { løype, i } }` eller
+ * `{ drag: { løype, nr } }`. Det som ikke kan stemme, er `null`.
+ */
+export function lesAvspillingsstart(rå: unknown): Avspillingsstart {
+  const { strekk, drag } = (rå && typeof rå === 'object' ? rå : {}) as { strekk?: unknown; drag?: unknown }
+  const s = (strekk ?? {}) as Partial<Strekkvalg>
+  const d = (drag ?? {}) as Partial<Dragvalg>
+  return {
+    strekk: typeof s.løype === 'string' && heltall(s.i) ? { løype: s.løype, i: s.i } : null,
+    drag: typeof d.løype === 'string' && heltall(d.nr) ? { løype: d.løype, nr: d.nr } : null,
+  }
+}
+
+/** Det samme fra adressen til avspillingen: `?loype=…&strekk=…` eller `?loype=…&drag=…`. */
+export function avspillingsstartFraSøk(søk: string): Avspillingsstart {
+  const p = new URLSearchParams(søk)
+  const løype = p.get('loype') || undefined
+  const tall = (navn: string) => (p.get(navn) ? Number(p.get(navn)) : undefined)
+  return lesAvspillingsstart({ strekk: { løype, i: tall('strekk') }, drag: { løype, nr: tall('drag') } })
+}
+
 export interface Avspillingsvalg {
   /** Alle starter samtidig, framfor slik de faktisk løp. */
   felles: boolean
+  /**
+   * Felles start fra hver post (sammen med `felles`): løperne venter på
+   * hverandre ved postene de har felles, og tar fatt på neste strekk
+   * samtidig. Gjelder ikke sammen med et strekk, et drag eller et punkt.
+   */
+  samle?: boolean
   /** Bare de siste så mange ms av sporet, eller hele. */
   hale: number | null
   /**
@@ -77,6 +120,15 @@ export interface Avspillingsvalg {
    */
   følgRetning?: boolean
   /**
+   * Hvordan kartet følger løperen. `oversikt` (standard) står stille på de
+   * neste strekkene (`følgeutsnitt`), og `bakfra` følger hen hele tiden, med
+   * veien videre opp (lib/kamera.ts). `3d` er det samme, skrått ovenfra over
+   * terrenget (lib/terreng.ts).
+   */
+  kamera?: 'oversikt' | 'bakfra' | '3d'
+  /** Slaget når kameraet er bak løperen. Standard `rolig`. */
+  kameraslag?: Kameraslag
+  /**
    * Sanntidsmodus: henter nye punkter fra serveren automatisk og holder
    * avspillingen ved sanntid i 1× fart.
    */
@@ -89,6 +141,20 @@ export interface Avspillingsvalg {
    * (`fraPunkt`). Gjelder ikke sammen med et strekk.
    */
   startpunkt?: { x: number; y: number } | null
+  /**
+   * Sammenligningen i ruta med løperne (`Sporsammenligning`): flere løpere
+   * (`valgte`), eller to mot hverandre (`duell`). Kartet viser da bare dem,
+   * med hele sporet og hver sin farge. Uten: lista over løperne.
+   */
+  panel?: 'sammenlign' | 'duell' | null
+  valgte?: readonly string[]
+  duell?: readonly [string, string]
+}
+
+/** Løperne sammenligningen gjelder, eller `null` når ruta viser alle. */
+export function iPanelet(valg: Pick<Avspillingsvalg, 'panel' | 'valgte' | 'duell'> | null): readonly string[] | null {
+  if (valg?.panel === 'duell') return valg.duell ?? null
+  return valg?.panel === 'sammenlign' ? (valg.valgte ?? null) : null
 }
 
 /**
@@ -99,7 +165,9 @@ export interface Avspillingsvalg {
 export type Sporfarge = 'løper' | 'fart' | 'vegvalg' | 'plass'
 
 /** Fargen som gjelder: det som er valgt, ellers tiden på strekket eller løperen (også på et drag). */
-export function gjeldendeFarge(valg: Pick<Avspillingsvalg, 'farge' | 'strekk' | 'drag'>): Sporfarge {
+export function gjeldendeFarge(valg: Pick<Avspillingsvalg, 'farge' | 'strekk' | 'drag' | 'panel'>): Sporfarge {
+  // I sammenligningen er fargen løperen, som i tabellene og grafen.
+  if (valg.panel) return valg.farge === 'fart' ? 'fart' : 'løper'
   const f = valg.farge
   if (valg.strekk) return f ?? 'plass'
   if (valg.drag && f === 'plass') return f
@@ -112,19 +180,38 @@ export function gjeldendeFarge(valg: Pick<Avspillingsvalg, 'farge' | 'strekk' | 
  * ingen gul eller lys grønn, som forsvinner i åpent lende og skog.
  */
 export const AVSPILLINGSFARGER = [
+  // De fem første skilles i alle par også av den som er rød- eller grønnblind
+  // (ΔE minst 12), for så mange er med i sammenligningen til å begynne med.
   '#e6194b',
   '#0072ce',
-  '#1b9e3a',
   '#f57c00',
+  '#1a237e',
   '#00a3a3',
+  '#1b9e3a',
   '#8b4513',
   '#ff4fa3',
-  '#1a237e',
   '#7a8b00',
   '#c2185b',
   '#0097e6',
   '#5d4037',
 ] as const
+
+/**
+ * Fargene til løperne som sammenlignes: sine egne, men aldri to like så lenge
+ * det er nok av dem. Med mange løpere går fargene ellers igjen.
+ */
+export function ulikeFarger(spor: readonly Pick<Avspillingsspor, 'id' | 'farge'>[], ider: readonly string[]): Map<string, string> {
+  const ut = new Map<string, string>()
+  const brukt = new Set<string>()
+  for (const id of ider) {
+    const egen = spor.find((s) => s.id === id)?.farge
+    if (!egen) continue
+    const farge = brukt.has(egen) ? (AVSPILLINGSFARGER.find((f) => !brukt.has(f)) ?? egen) : egen
+    brukt.add(farge)
+    ut.set(id, farge)
+  }
+  return ut
+}
 
 /** Farge nummer `i`, også når det er flere løpere enn farger. */
 export function avspillingsfarge(i: number): string {
@@ -344,12 +431,59 @@ export function iSegmenter(punkter: readonly Tidspunkt[]): { x: number; y: numbe
   return segmenter.filter((s) => s.length > 0)
 }
 
-/** Hvor lenge løperen har vært ute ved tiden, når sporet har begynt. */
-export function løpstid(punkter: readonly Tidspunkt[], t: number, felles: boolean): number | null {
+/** Så mange meter bak og foran løperen regnes retningen over, så GPS-støyen ikke vrir pila. */
+const RETNING_M = 6
+/** Så mange punkter bak og foran letes det høyst i, når løperen står stille. */
+const RETNING_PUNKTER = 90
+
+/**
+ * Retningen løperen har ved tiden `t` (kartets mm, ikke normert): fra der
+ * sporet var `RETNING_M` bak, til der det er like langt foran. `null` når sporet
+ * ikke rører seg der.
+ */
+export function retningVed(
+  punkter: readonly Tidspunkt[],
+  t: number,
+  mmPerM: number,
+): { dx: number; dy: number } | null {
+  const i = sistFør(punkter, t)
+  if (i < 0) return null
+  const her = posisjonVedTid(punkter, t)
+  const r = RETNING_M * mmPerM
+  const langs = (fra: number, steg: 1 | -1) => {
+    let forrige: { x: number; y: number } = her
+    for (let k = fra, n = 0; k >= 0 && k < punkter.length && n < RETNING_PUNKTER; k += steg, n++) {
+      const p = punkter[k]
+      const d = Math.hypot(p.x - her.x, p.y - her.y)
+      if (d >= r) {
+        const d0 = Math.hypot(forrige.x - her.x, forrige.y - her.y)
+        const f = d > d0 ? (r - d0) / (d - d0) : 1
+        return { x: forrige.x + (p.x - forrige.x) * f, y: forrige.y + (p.y - forrige.y) * f }
+      }
+      forrige = p
+    }
+    return forrige
+  }
+  const bak = langs(i, -1)
+  const foran = langs(i + 1, 1)
+  const dx = foran.x - bak.x
+  const dy = foran.y - bak.y
+  return Math.hypot(dx, dy) > 1e-6 ? { dx, dy } : null
+}
+
+/** Hvor lenge løperen har vært ute ved tiden, når sporet har begynt. Ventingen ved postene (`pauser`) teller ikke. */
+export function løpstid(
+  punkter: readonly Tidspunkt[],
+  t: number,
+  felles: boolean,
+  pauser: Avspillingsspor['pauser'] = [],
+): number | null {
   if (punkter.length === 0) return null
   const absolutt = felles ? punkter[0].t + t : t
   if (sistFør(punkter, absolutt) < 0) return null
-  return Math.min(absolutt, punkter[punkter.length - 1].t) - punkter[0].t
+  const nå = Math.min(absolutt, punkter[punkter.length - 1].t)
+  const ventet = pauser.reduce((sum, [fra, til]) => sum + Math.max(0, Math.min(nå, til) - fra), 0)
+  return nå - punkter[0].t - ventet
 }
 
 /** «1:05:09» eller «5:09». */
@@ -427,6 +561,7 @@ export function utsnitt(punkter: readonly Tidspunkt[], fra: number, til: number)
       t,
       ...(a.m !== undefined && b.m !== undefined ? { m: a.m + (b.m - a.m) * andel } : {}),
       ...(b.v !== undefined ? { v: b.v } : {}),
+      ...(b.p !== undefined ? { p: b.p } : {}),
     }
   }
   const først = ved(fra)
@@ -436,11 +571,23 @@ export function utsnitt(punkter: readonly Tidspunkt[], fra: number, til: number)
 }
 
 /**
+ * Som `utsnitt`, men et spor som begynner etter `fra`, er med: løperen står på
+ * det første punktet til GPS-en kom i gang, så tiden stemmer.
+ */
+export function utsnittMedEnder(punkter: readonly Tidspunkt[], fra: number, til: number): Tidspunkt[] {
+  if (punkter.length === 0 || til <= fra) return []
+  const først = punkter[0]
+  if (fra >= først.t) return utsnitt(punkter, fra, til)
+  const stå = { ...først, t: fra }
+  return til <= først.t ? [stå, { ...først, t: til }] : [stå, ...utsnitt(punkter, først.t, til)]
+}
+
+/**
  * Tidene for strekket i et spor, eller `null` når en av postene ikke er
  * stemplet. `par` er postene i strekket (fra og til): et spor i en annen
  * løype som har de samme to postene etter hverandre, har løpt det samme.
  */
-function strekktid(s: Avspillingsspor, strekk: Strekkvalg, par: [string, string] | null): [number, number] | null {
+export function strekktid(s: Avspillingsspor, strekk: Strekkvalg, par: [string, string] | null): [number, number] | null {
   const p = s.passeringer
   if (!p) return null
   let i = strekk.i
@@ -451,7 +598,9 @@ function strekktid(s: Avspillingsspor, strekk: Strekkvalg, par: [string, string]
   }
   // Fra en post der et nytt drag begynner, løper hen når pausen er over.
   const etterPause = p.drag?.find(([plass]) => plass === i)
-  const fra = etterPause ? etterPause[1] : p.tider[i]
+  // Ventet hen på de andre ved posten (`samletVedPostene`), også da.
+  const ventet = s.pauser?.find(([kom]) => kom === p.tider[i])
+  const fra = etterPause ? etterPause[1] : ventet ? ventet[1] : p.tider[i]
   const til = p.tider[i + 1]
   if (fra === null || til === null || til === undefined || fra === undefined || til <= fra) return null
   // Tok løperen andre poster imellom (fri rekkefølge), er det ikke strekket.
@@ -460,7 +609,7 @@ function strekktid(s: Avspillingsspor, strekk: Strekkvalg, par: [string, string]
 }
 
 /** Postene i strekket, fra et spor i løypa som kjenner dem (`poster`). */
-function strekkpar(spor: readonly Avspillingsspor[], strekk: Strekkvalg): [string, string] | null {
+export function strekkpar(spor: readonly Avspillingsspor[], strekk: Strekkvalg): [string, string] | null {
   const kjent = spor.find((s) => s.passeringer && løypaTil(s.passeringer) === strekk.løype && s.poster)
   const fra = kjent?.poster?.[strekk.i]
   const til = kjent?.poster?.[strekk.i + 1]
@@ -468,18 +617,17 @@ function strekkpar(spor: readonly Avspillingsspor[], strekk: Strekkvalg): [strin
 }
 
 /**
- * Så lenge (ms) et spor kan begynne etter tiden ved posten, eller slutte før
- * den, og likevel være med på strekket. Starttiden (fra brikka, eller
- * klokka i det løperen forlater starttrekanten) ligger ofte litt før det
- * første punktet i sporet, og målet litt etter det siste.
+ * Så lenge (ms) et spor kan begynne etter tiden ved posten, og likevel være
+ * med på strekket. Starttiden (fra brikka, eller klokka i det løperen
+ * forlater starttrekanten) ligger ofte litt før det første punktet i sporet.
  */
 const SPORSLINGRING_MS = 2 * 60_000
 
 /**
  * Sporene som har løpt strekket, kuttet til det: i løypa strekket er valgt
  * i, og i andre løyper som har de samme to postene etter hverandre. Et spor
- * som begynner eller slutter litt innenfor strekket (`SPORSLINGRING_MS`),
- * er med fra der det har punkter.
+ * som begynner litt innenfor strekket (`SPORSLINGRING_MS`),
+ * er med: løperen står på det første punktet til da, så tiden på strekket stemmer.
  */
 export function iStrekk(spor: readonly Avspillingsspor[], strekk: Strekkvalg): Avspillingsspor[] {
   const par = strekkpar(spor, strekk)
@@ -491,12 +639,8 @@ export function iStrekk(spor: readonly Avspillingsspor[], strekk: Strekkvalg): A
 
 /** Sporet mellom to tider, eller ingenting når det ikke har punkter der. */
 function kuttet(s: Avspillingsspor, tider: [number, number]): Avspillingsspor[] {
-  if (s.punkter.length === 0) return []
-  const først = s.punkter[0].t
-  const sist = s.punkter[s.punkter.length - 1].t
-  const fra = tider[0] < først && først - tider[0] <= SPORSLINGRING_MS ? først : tider[0]
-  const til = tider[1] > sist && tider[1] - sist <= SPORSLINGRING_MS ? sist : tider[1]
-  const punkter = utsnitt(s.punkter, fra, til)
+  if (s.punkter.length === 0 || s.punkter[0].t - tider[0] > SPORSLINGRING_MS) return []
+  const punkter = utsnittMedEnder(s.punkter, tider[0], tider[1])
   return punkter.length > 1 ? [{ ...s, punkter }] : []
 }
 
@@ -793,9 +937,11 @@ function tilLinja(p: { x: number; y: number }, linje: readonly { x: number; y: n
     const dy = b.y - a.y
     const l2 = dx * dx + dy * dy
     const s = l2 > 0 ? Math.min(1, Math.max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0
-    best = Math.min(best, Math.hypot(p.x - (a.x + s * dx), p.y - (a.y + s * dy)))
+    const ex = p.x - (a.x + s * dx)
+    const ey = p.y - (a.y + s * dy)
+    best = Math.min(best, ex * ex + ey * ey)
   }
-  return best
+  return Math.sqrt(best)
 }
 
 /**
@@ -900,7 +1046,7 @@ function vegvalgnavn(k: number): string {
 }
 
 /** Interpolert posisjon ved absolutt tid `t`, klemt til endene av sporet. */
-function posisjonVedTid(punkter: readonly Tidspunkt[], t: number): Tidspunkt {
+export function posisjonVedTid(punkter: readonly Tidspunkt[], t: number): Tidspunkt {
   if (t <= punkter[0].t) return punkter[0]
   const sist = punkter[punkter.length - 1]
   if (t >= sist.t) return sist
@@ -1171,6 +1317,9 @@ const TEGN_MS = 80
  */
 export const LIVE_FORSINKELSE_MS = 60_000
 
+/** Så lenge (ms, veggtid) varer en pause der ingen løper, uansett hvor lang den var. */
+export const PAUSE_VARER_MS = 3_000
+
 /**
  * Tiden i avspillingen. `abonner` gir beskjed når tiden eller tilstanden
  * endres, høyst hvert `TEGN_MS` mens den går.
@@ -1182,6 +1331,8 @@ export class Avspillingsklokke {
   spiller = false
   live = false
   fart: number = 10
+  /** Tidene der ingen løper (`fellespauser`): dem går klokka fort gjennom. */
+  pauser: readonly (readonly [number, number])[] = []
   #lyttere = new Set<() => void>()
   #ramme: number | null = null
   #sist = 0
@@ -1217,6 +1368,11 @@ export class Avspillingsklokke {
       this.t = Math.min(Math.max(this.t, fra), til)
     }
     this.#meld()
+  }
+
+  /** Pausen tiden står i nå, eller `null` når noen løper. */
+  get pausenNå(): readonly [number, number] | null {
+    return this.live ? null : (this.pauser.find(([fra, til]) => this.t >= fra && this.t < til) ?? null)
   }
 
   settLive(på: boolean) {
@@ -1282,7 +1438,10 @@ export class Avspillingsklokke {
     // I sanntid holdes avspillingen minst 1 minutt bak veggklokka (når sporet
     // faktisk pågår nå), så pakkene fra Garmin Connect rekker fram i tide.
     const grense = this.live ? Math.max(this.fra, Math.min(this.til, Date.now() - LIVE_FORSINKELSE_MS)) : this.til
-    this.t = Math.min(grense, this.t + dt * this.fart)
+    const pause = this.pausenNå
+    this.t = pause
+      ? Math.min(pause[1], this.t + dt * Math.max(this.fart, (pause[1] - pause[0]) / PAUSE_VARER_MS))
+      : Math.min(grense, this.t + dt * this.fart)
     if (this.t >= this.til && !this.live) {
       this.spiller = false
       this.#ramme = null
@@ -1468,6 +1627,45 @@ export function egenKlasse(
     klasser.find((k) => k.løype === p.løype && k.klasse !== null && k.klasse === p.klasse) ??
     klasser.find((k) => k.løype === p.løype && k.klasse === null) ??
     null
+  )
+}
+
+/**
+ * Løypa (id-en i løypefila) kartet viser i avspillingen, i Spor og for
+ * publikum: den strekket eller draget som er valgt, hører til, så den løperen
+ * som følges, løp, så den de som sammenlignes, har felles, så klassens, og
+ * uten klasse den alle løp. `null` når løperne løp ulike løyper: da står alle
+ * postene, til en klasse eller en løper velges.
+ *
+ * Av `spor` brukes bare id-en og passeringene, så lista fra serveren holder
+ * før punktene er hentet.
+ */
+export function løypaIAvspillingen(
+  løyper: readonly { id: string }[],
+  valg: Pick<Avspillingsvalg, 'strekk' | 'drag' | 'følg' | 'panel' | 'valgte' | 'duell'> | null,
+  klasse: Pick<Avspillingsklasse, 'løype'> | null,
+  spor: readonly Pick<Avspillingsspor, 'id' | 'passeringer'>[],
+): string | null {
+  const finnes = (id: string | null | undefined): string | null => (id && løyper.some((l) => l.id === id) ? id : null)
+  const felles = (ider: readonly string[] | null): string | null => {
+    const løpt = new Set(
+      spor.flatMap((s) => (s.passeringer && (!ider || ider.includes(s.id)) ? [s.passeringer.løype] : [])),
+    )
+    return løpt.size === 1 ? finnes([...løpt][0]) : null
+  }
+  // Et strekk i en gaflet løype har id-en til gaflingen (`løypaTil`).
+  const strekk = valg?.strekk?.løype
+  const iStrekket = strekk ? spor.find((s) => s.passeringer && løypaTil(s.passeringer) === strekk) : undefined
+  const fulgt = valg?.følg ? spor.find((s) => s.id === valg.følg) : undefined
+  const sammenlignes = iPanelet(valg)
+  return (
+    finnes(iStrekket?.passeringer?.løype ?? strekk) ??
+    finnes(valg?.drag?.løype) ??
+    finnes(fulgt?.passeringer?.løype) ??
+    (sammenlignes ? felles(sammenlignes) : null) ??
+    finnes(klasse?.løype) ??
+    felles(null) ??
+    (løyper.length === 1 ? løyper[0]!.id : null)
   )
 }
 

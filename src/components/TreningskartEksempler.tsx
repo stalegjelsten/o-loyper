@@ -200,7 +200,7 @@ const EKSEMPLER: Eksempel[] = [
   },
   {
     navn: 'Korridor',
-    tekst: 'Kartet synes bare i et belte langs løypa. Tegn det selv med «Korridor» (K).',
+    tekst: 'Kartet synes bare i et belte langs løypa, eller en del av den. Tegn det selv med «Korridor» (K).',
     bilde: () => (
       <>
         <Maskert
@@ -218,6 +218,11 @@ const EKSEMPLER: Eksempel[] = [
         <Løype />
       </>
     ),
+  },
+  {
+    navn: 'Mikro-O',
+    tekst: 'En del av løypa i større målestokk på det samme arket, med «Innfelt kart» (N).',
+    bilde: () => <Mikro />,
   },
   {
     navn: 'Uten nord',
@@ -286,6 +291,33 @@ const EKSEMPLER: Eksempel[] = [
     bilde: () => <Karthusk />,
   },
 ]
+
+/** Et område av kartet forstørret i ei ramme, med tre poster til. */
+function Mikro() {
+  const id = useId()
+  const poster: [number, number][] = [[42, 18], [52, 27], [66, 22]]
+  return (
+    <>
+      <Kart />
+      <Løype />
+      <clipPath id={id}>
+        <rect x={62} y={46} width={54} height={40} rx={4} />
+      </clipPath>
+      <g clipPath={`url(#${id})`}>
+        <g transform="translate(89 66) scale(1.6) translate(-54 -23)">
+          <Kart />
+          <g fill="none" stroke={LILLA} strokeWidth="0.7">
+            {poster.map(([x, y], i) => (
+              <circle key={i} cx={x} cy={y} r={3.2} />
+            ))}
+            <path d="M44.8 20.4L49.2 24.6M55.1 26L62.9 23.1" />
+          </g>
+        </g>
+      </g>
+      <rect x={62} y={46} width={54} height={40} rx={4} fill="none" stroke={LILLA} strokeWidth="1" />
+    </>
+  )
+}
 
 /** Kartet og løypa dreid, klippet til en sirkel. */
 function UtenNord() {

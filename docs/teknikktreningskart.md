@@ -203,8 +203,12 @@ flowchart LR
 >   den ikke kjenner. I Purple Pen vises den som en lilla linje langs midten.
 > * Nordlinjene står 1 tomme ut fra korridoren, som i andre hvite felt — ikke
 >   over hele arket.
-> * Kantlinja er svart og 0,18 mm, av eller på. Farge og tykkelse kan ikke
->   velges ennå.
+> * «Strek langs kanten» er av eller på, med valgfri farge og tykkelse.
+> * **Korridor på deler av løypa:** velg «Fra» og «til» i verktøylinja, så går
+>   korridoren mellom de to postene, med postene underveis inni. Det er bare
+>   hvitt i et belte langs korridoren (`belte`, 60 m til å begynne med), og
+>   kartet synes ellers. Det hvite slutter rett på tvers i endene, så løperen
+>   har kartet når hen kommer ut, og kanten går fra postring til postring.
 > * Åpne sirkler ved start og mål kommer med golf-vinduene i fase 3; til da
 >   kan korridoren gjøres bredere i endene.
 
@@ -270,6 +274,13 @@ flowchart LR
 >     uten valgt variant. Valgene huskes på enheten, ikke i et
 >     utskriftsoppsett.
 > * Ikke bygget: kartfilteret i redigeringskartet.
+> * **Mikroorientering** («Innfelt kart», N, [innfelt.ts](../src/lib/innfelt.ts)):
+>   et område av kartet tegnes en gang til i større målestokk i ei ramme på det
+>   samme arket. Postene løypa både kommer til og går fra inne i området, står
+>   bare der. Det innfelte kartet kan ha sitt eget kartinnhold (kurvekart,
+>   uten stier, gråtoner …), og ramma kan være firkantet, oval eller formet med
+>   bézierpunkter. Ikke bygget: en markering av området på kartet rundt. I redigeringskartet vises bare ramma
+>   og omrisset av området; kartet i den står i forhåndsvisningen.
 
 Ting som er lette å henge på når grunnmuren fra fase 1–4 er på plass:
 * **Linje-O:** Valg på løypa for å skjule postringene og tegne en kontinuerlig, tynn linje gjennom punktene (med eller uten knekk/buer).

@@ -63,18 +63,26 @@ class RadarView extends WatchUi.View {
         var h = dc.getHeight();
         var cx = w / 2;
         var cy = h / 2;
-        var radius = (w < h ? w : h) / 2 - 20;
+        // Med plass til buene ved knappene utenfor.
+        var radius = (w < h ? w : h) / 2 - Skjerm.maal(dc, 30);
 
         var lys = Modell.lystTema;
         var bg = lys ? Graphics.COLOR_WHITE : Graphics.COLOR_BLACK;
         var fg = lys ? Graphics.COLOR_BLACK : Graphics.COLOR_WHITE;
         var dempet = lys ? Graphics.COLOR_DK_GRAY : Graphics.COLOR_LT_GRAY;
-        var maalFarge = lys ? Graphics.COLOR_DK_GREEN : Graphics.COLOR_GREEN;
-        var postFarge = Graphics.COLOR_PURPLE;
+        var maalFarge = Skjerm.gronn(lys);
+        // Lys lilla på svart: den mørke er vanskelig å se.
+        var postFarge = lys ? Graphics.COLOR_PURPLE : 0xFF55FF;
+        var stor = Skjerm.maal(dc, 8);
+        var prikk = Skjerm.maal(dc, 6);
 
         dc.setColor(fg, bg);
         dc.clear();
 
+        if (Modell.harKvittering()) {
+            tegnKvittering(dc, fg, bg, dempet, lys ? Graphics.COLOR_ORANGE : Graphics.COLOR_YELLOW);
+            return;
+        }
         if (Modell.lat == null || Modell.lon == null) {
             dc.drawText(cx, cy, Graphics.FONT_SMALL, "Venter på GPS...",
                 Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
@@ -141,13 +149,17 @@ class RadarView extends WatchUi.View {
             dc.setColor(erMaal ? maalFarge : postFarge, Graphics.COLOR_TRANSPARENT);
             if (d > maksM) {
                 // Utenfor rekkevidde: tegn hul prikk langs kanten.
-                dc.drawCircle(px, py, erMaal ? 5 : 4);
+                dc.setPenWidth(2);
+                dc.drawCircle(px, py, erMaal ? stor : prikk);
+                dc.setPenWidth(1);
             } else {
-                dc.fillCircle(px, py, erMaal ? 5 : 4);
+                dc.fillCircle(px, py, erMaal ? stor : prikk);
             }
             if (erMaal || d <= maksM) {
                 dc.setColor(erMaal ? maalFarge : fg, Graphics.COLOR_TRANSPARENT);
-                dc.drawText(px, py - 11, Graphics.FONT_XTINY, post[Modell.KODE] as Lang.String,
+                // Over prikken, eller under øverst på skjermen.
+                var ut = (erMaal ? stor : prikk) + dc.getFontHeight(Graphics.FONT_XTINY) / 2;
+                dc.drawText(px, py - ut < h * 12 / 100 ? py + ut : py - ut, Graphics.FONT_XTINY, post[Modell.KODE] as Lang.String,
                     Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
             }
         }
@@ -155,6 +167,13 @@ class RadarView extends WatchUi.View {
         // Deg selv i midten (peker rett opp når kompasset er aktivt).
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
         dc.fillPolygon([ [cx, cy - 7], [cx + 5, cy + 5], [cx - 5, cy + 5] ]);
+
+        // OPP går nærmere og NED lenger ut, som i klokkas eget kart.
+        Skjerm.knapp(dc, Skjerm.OPP, "+", dempet, false);
+        Skjerm.knapp(dc, Skjerm.NED, "-", dempet, false);
+        if (maalPost != null) {
+            Skjerm.knapp(dc, Skjerm.START, Modell.modusKnapp(Modell.modus), dempet, false);
+        }
     }
 }
 
@@ -169,16 +188,23 @@ class RadarDelegate extends WatchUi.BehaviorDelegate {
     }
 
     function onPreviousPage() as Lang.Boolean {
+        Modell.slippKvittering();
         view.zoom(-1);
         return true;
     }
 
     function onNextPage() as Lang.Boolean {
+        Modell.slippKvittering();
         view.zoom(1);
         return true;
     }
 
+    function onBack() as Lang.Boolean {
+        return angreKvittering();
+    }
+
     function onSelect() as Lang.Boolean {
+        Modell.slippKvittering();
         var post = Modell.maal();
         if (post != null) {
             var pid = post[Modell.ID] as Lang.String;

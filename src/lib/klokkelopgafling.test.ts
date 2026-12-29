@@ -216,6 +216,7 @@ describe('sporet i en gaflet løype', () => {
     const funn = lesSporet(av('AC'), alle, 20, sporGjennom(av('BD'), start), {
       start,
       tider: [75, null, null, null, 300],
+      manuelle: [],
     })
     expect(funn.løype).toMatchObject({ id: '3_BD', gafling: { kode: 'BD' } })
     const r = medFunnet(resultat('Kari', 'AC', [75, null, null, null, 300], { hjelp: [1] }), funn)
@@ -227,19 +228,19 @@ describe('sporet i en gaflet løype', () => {
 
   it('bytter ikke gafling når løperen bare hoppet over en post', () => {
     const uten: Løpsløype = { ...av('AC'), poster: av('AC').poster.filter((p) => p[0] !== '51') }
-    const funn = lesSporet(av('AC'), alle, 20, sporGjennom(uten, start), { start, tider: [75, 131, 187, null, 290] })
+    const funn = lesSporet(av('AC'), alle, 20, sporGjennom(uten, start), { start, tider: [75, 131, 187, null, 290], manuelle: [] })
     expect(funn.løype).toBeUndefined()
     expect(funn.tider).toEqual([])
   })
 
   it('leser når det neste draget begynte, etter pausen', () => {
     const spor = sporGjennom(av('AC'), start, 120)
-    const funn = lesSporet(av('AC'), alle, 20, spor, { start, tider: [75, 131, 187, 370, 425] })
+    const funn = lesSporet(av('AC'), alle, 20, spor, { start, tider: [75, 131, 187, 370, 425], manuelle: [] })
     const [[plass, avgang]] = funn.avgang!
     expect(plass).toBe(2)
-    // Framme ved 50 etter 187 s, og 120 s der før neste drag; ut av ringen tar 5 s.
+    // Framme ved 50 etter 187 s, og 120 s der før neste drag.
     expect(avgang).toBeGreaterThan(305)
-    expect(avgang).toBeLessThan(318)
+    expect(avgang).toBeLessThan(313)
   })
 
   it('finner gaflingen til et spor som lastes opp', () => {

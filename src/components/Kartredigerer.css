@@ -1281,3 +1281,74 @@ button.kartred-symbolvalg {
   flex-direction: column;
   gap: 0.6rem;
 }
+
+/* Det som ikke kunne følge med til en ny kartversjon, til brukeren har valgt. */
+.kartred-konflikter h3 svg {
+  width: 1rem;
+  height: 1rem;
+}
+
+.kartred-konflikter ul {
+  list-style: none;
+  margin: var(--rom-2) 0 0;
+  padding: 0;
+  display: grid;
+  gap: var(--rom-2);
+}
+
+.kartred-konflikter li {
+  border-left: 3px solid var(--kant);
+  padding-left: var(--rom-2);
+}
+
+.kartred-konflikter li.valgt {
+  border-left-color: #0a66ff;
+}
+
+.kartred-konflikter .kartred-konflikt-navn {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: var(--rom-1) 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.kartred-konflikter .kartred-konflikt-navn small {
+  display: block;
+  font-weight: 400;
+  color: var(--tekst-svak);
+}
+
+/* Fargene er de samme som i kartet; streken gjør dem lesbare i mørkt tema også. */
+.kartred-konflikt-min,
+.kartred-konflikt-deres {
+  color: var(--tekst);
+  text-decoration: underline 2px;
+  text-underline-offset: 2px;
+}
+
+.kartred-konflikt-min {
+  text-decoration-color: #0a66ff;
+}
+
+.kartred-konflikt-deres {
+  text-decoration-color: #e65100;
+}
+
+/* Hvordan det står til med det felles utkastet: i statuslinja, og i kortet på telefon. */
+.kartred-deling {
+  white-space: nowrap;
+  color: var(--tekst-svak);
+}
+
+.kartred-deling.frakoblet,
+.kartred-deling.lukket {
+  color: var(--gul);
+}
+
+p.kartred-deling {
+  margin: 0;
+  font-size: 0.85rem;
+}

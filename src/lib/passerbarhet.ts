@@ -158,3 +158,93 @@ export function passerbarhet(
 function hinder(slag: Geometrislag, ellers: Passerbarhet): Passerbarhet | null {
   return slag === 1 ? null : ellers
 }
+
+// --- Underlaget -------------------------------------------------------------
+
+/**
+ * Det løperen har under føttene, fra det raskeste til det tyngste. Tallene er
+ * hvor lang en meter er på hvert av dem mot en meter på asfalt. De er anslag,
+ * satt av hvordan sprintløpere velger: hardt underlag før sti, sti før gress,
+ * gress før hvit skog, og hvit skog før grønt. De brukes bare til å finne
+ * veivalgene. Korteste lovlige vei, som løypa måles langs, bryr seg ikke om
+ * underlaget, og lengdene appen viser, er alltid ekte meter.
+ */
+export const UNDERLAG = {
+  hvitt: 1.35,
+  hardt: 1,
+  sti: 1.05,
+  utydeligSti: 1.1,
+  trapp: 1.3,
+  gult: 1.12,
+  ujevntGult: 1.25,
+  sand: 1.3,
+  lysegrønt: 1.8,
+  mellomgrønt: 2.8,
+  mørkegrønt: 5,
+  myr: 1.7,
+  grunntVann: 2.2,
+} as const
+
+export type Underlag = keyof typeof UNDERLAG
+
+const HARDT = /\bpaved\b|asfalt|\bfast dekke|\bhardt underlag|\bbrostein|(?<!icke |inte )\bbelagd\b/
+const UTYDELIG = /less distinct|indistinct|utydelig|otydlig|\bnarrow ride|\brågång/
+const STI = /\bfootpath|\bpath\b|\btrack|\bsti\b|\bstig\b|traktor|\bkjerrevei|\bunpaved|\bobelagd|\bgrusvei/
+const MYR = /\bmarsh|\bmyr|sankmark|\bkärr/
+
+/**
+ * Nummeret i normen, for symboler navnet ikke sier noe om. ISOM 2000 og ISSOM
+ * 2007 er like opp til 410; etter det skiller de seg fra ISOM 2017-2 og ISSprOM
+ * 2019-2, som har åker, frukthage og vingård på 412–414.
+ */
+const FLATER: Record<number, Underlag> = {
+  401: 'gult',
+  402: 'gult',
+  403: 'ujevntGult',
+  404: 'ujevntGult',
+  405: 'hvitt',
+  406: 'lysegrønt',
+  407: 'lysegrønt',
+  408: 'mellomgrønt',
+  409: 'mellomgrønt',
+  410: 'mørkegrønt',
+  412: 'gult',
+  413: 'gult',
+  414: 'gult',
+}
+
+/**
+ * Hva slags underlag symbolet er, eller `null` når det ikke sier noe om det. Det
+ * er flatene og veiene som teller; strekene langs dem gjør det ikke.
+ */
+export function underlag(nummer: number, navn: string | undefined, slag: Geometrislag, gammel: boolean): Underlag | null {
+  if (slag === 1) return null
+  const n = (navn ?? '').toLowerCase()
+  if (KANTLINJE.test(n) && slag === 2) return null
+  if (nummer < 100) return VEI.test(n) ? 'hardt' : null
+  if (nummer >= 600) return null
+  if (nummer >= 500) {
+    if (passerbarhet(nummer, navn, slag, gammel) !== 'vei') return null
+    if (TRAPP.test(n) || (!gammel && nummer === 532)) return 'trapp'
+    if (HARDT.test(n)) return 'hardt'
+    if (UTYDELIG.test(n)) return 'utydeligSti'
+    if (STI.test(n)) return 'sti'
+    if (nummer <= 509) {
+      const [hardt, sti] = gammel ? [504, 507] : [503, 506]
+      return nummer <= hardt ? 'hardt' : nummer <= sti ? 'sti' : 'utydeligSti'
+    }
+    return 'hardt'
+  }
+  if (nummer >= 400) {
+    // Tette hekker og trerekker tegnet som strek er for smale til å løpe i.
+    if (slag === 2) return null
+    if (gammel && (nummer === 414 || nummer === 416)) return null
+    return FLATER[nummer] ?? (gammel && nummer === 415 ? 'gult' : null)
+  }
+  if (nummer >= 300) {
+    if (slag === 2) return null
+    if (MYR.test(n)) return 'myr'
+    return PASSERBAR.test(n) ? 'grunntVann' : null
+  }
+  return slag === 3 && /\bsand|\bstony|\bsteinet/.test(n) ? 'sand' : null
+}

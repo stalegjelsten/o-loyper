@@ -6,12 +6,12 @@ import type { Course, ProjectedGeoref } from '../lib/types'
 
 const UTM_GEOREF: ProjectedGeoref = {
   kind: 'projeksjon',
-  crs: 'EPSG:25832',
   epsg: 25832,
+  crsName: 'ETRS89 / UTM zone 32N',
   scale: 10000,
-  realX: 440000,
-  realY: 6440000,
-  angleDeg: 0,
+  easting: 440000,
+  northing: 6440000,
+  grivation: 0,
 }
 
 function oppsett(over: Partial<OppsettVeiviserProps> = {}) {
@@ -276,6 +276,45 @@ describe('OppsettVeiviser med moduler', () => {
     expect(screen.getByText(/Utskriften har egne innstillinger fra før/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /Neste/ }))
     expect(onVelgLøpstype).not.toHaveBeenCalled()
+  })
+
+  it('spør hva som står ute på postene, uten at noe er valgt på forhånd', async () => {
+    const onVelgPostmarkering = vi.fn().mockResolvedValue(undefined)
+    oppsett({ startSteg: 'lopstype', onVelgLøpstype: vi.fn().mockResolvedValue(undefined), onVelgPostmarkering })
+    await userEvent.click(screen.getByRole('button', { name: /Neste/ }))
+    expect(screen.getByRole('heading', { name: 'Hva står ute på postene?' })).toBeInTheDocument()
+    for (const navn of [/Emit \(EKT\)/, /emiTag/, /Merkebånd/, /Ingenting i terrenget/]) {
+      expect(screen.getByRole('radio', { name: navn })).not.toBeChecked()
+    }
+
+    await userEvent.click(screen.getByRole('radio', { name: /Merkebånd/ }))
+    expect(onVelgPostmarkering).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: /Neste/ }))
+    expect(onVelgPostmarkering).toHaveBeenCalledWith('merkebånd')
+
+    await userEvent.click(screen.getByRole('button', { name: /Synk/ }))
+    expect(screen.getByRole('button', { name: /Postmarkering: Merkebånd/ })).toBeInTheDocument()
+  })
+
+  it('lar en gå videre uten å svare på postmarkeringen', async () => {
+    const onVelgPostmarkering = vi.fn()
+    oppsett({ startSteg: 'postmarkering', onVelgPostmarkering })
+    await userEvent.click(screen.getByRole('button', { name: /Synk/ }))
+    expect(onVelgPostmarkering).not.toHaveBeenCalled()
+    expect(screen.getByText(/Ikke valgt ennå/)).toBeInTheDocument()
+  })
+
+  it('viser ikke forslaget fra registeret som et svar når steget hoppes over', () => {
+    oppsett({ startSteg: 'synk', registersystem: 'ekt', onVelgPostmarkering: vi.fn() })
+    expect(screen.getByText(/Ikke valgt ennå/)).toBeInTheDocument()
+  })
+
+  it('foreslår brikkesystemet i klubbens postregister', async () => {
+    const onVelgPostmarkering = vi.fn().mockResolvedValue(undefined)
+    oppsett({ startSteg: 'postmarkering', registersystem: 'ekt', onVelgPostmarkering })
+    expect(screen.getByRole('radio', { name: /Emit \(EKT\)/ })).toBeChecked()
+    await userEvent.click(screen.getByRole('button', { name: /Neste/ }))
+    expect(onVelgPostmarkering).toHaveBeenCalledWith('ekt')
   })
 
   it('er uten steget Løpet for den som ikke kan endre løypene', () => {

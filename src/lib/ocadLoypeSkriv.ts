@@ -1,5 +1,5 @@
 import { fra2004, til2004 } from './iof'
-import { banelengde, utsnitt } from './legs'
+import { banelengde, mellomRingene, utsnitt } from './legs'
 import {
   BOX_KEYS,
   NUMMERMIDT,
@@ -322,31 +322,22 @@ function nummerAuto(post: Punkt, naboer: Punkt[], radius: number, høyde: number
   return { x: post.x + Math.cos(beste) * avstand, y: post.y + Math.sin(beste) * avstand }
 }
 
-function forkort(fra: Punkt, mot: Punkt, avstand: number): Punkt {
-  const l = Math.hypot(mot.x - fra.x, mot.y - fra.y)
-  if (l === 0) return fra
-  return { x: fra.x + ((mot.x - fra.x) / l) * avstand, y: fra.y + ((mot.y - fra.y) / l) * avstand }
-}
-
 /**
  * Forbindelseslinja som én eller flere biter: fra kanten av den ene ringen til
  * kanten av den andre, gjennom knekkene, med klippene tatt ut. Klippene er
  * målt fra sentrum av posten det går fra, som i `Leg.klipp`.
  */
 function strekkbiter(a: Punkt, b: Punkt, ra: number, rb: number, leg?: Leg): Punkt[][] {
-  const bends = leg?.bends ?? []
-  const linje = [
-    forkort(a, bends[0] ?? b, ra),
-    ...bends,
-    forkort(b, bends[bends.length - 1] ?? a, rb),
-  ]
+  const synlig = mellomRingene([a, ...(leg?.bends ?? []), b], ra, rb)
+  if (!synlig) return []
+  const linje = synlig.punkter
   const lengde = banelengde(linje)
   if (lengde <= 0.01) return []
   const biter: Punkt[][] = []
   let fra = 0
   for (const k of [...(leg?.klipp ?? [])].sort((x, y) => x.fra - y.fra)) {
-    const start = Math.max(fra, k.fra - ra)
-    const slutt = Math.min(lengde, k.fra + k.lengde - ra)
+    const start = Math.max(fra, k.fra - synlig.fra)
+    const slutt = Math.min(lengde, k.fra + k.lengde - synlig.fra)
     if (slutt <= start) continue
     if (start - fra > 0.01) biter.push(utsnitt(linje, fra, start))
     fra = slutt

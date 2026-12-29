@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { mmToSynth } from '../lib/geo'
-import type { EventData, MapCrs } from '../lib/types'
+import { mmToSynth, type MapCrs } from '../lib/geo'
+import type { EventData } from '../lib/types'
 import { helKartstørrelseM, lesKart } from './AppHjelpere'
 
 const mock = vi.hoisted(() => ({

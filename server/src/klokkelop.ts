@@ -70,6 +70,8 @@ create table if not exists klokkelop_resultat (
   -- Det som er funnet i sporet, et Sporfunn, se finnISporet. payload er det
   -- klokka sendte, urørt. null: sporet er ikke sjekket.
   funnet    text,
+  -- Måten sporet er lest på (LESEMÅTE). null: før den ble talt.
+  lest      integer,
   primary key (lop_id, id)
 );
 
@@ -106,6 +108,12 @@ create table if not exists klokkelop_slettet (
 const LES_RESULTAT = `select r.lop_id, r.id, r.payload, r.funnet, k.rettelse from klokkelop_resultat r
   left join klokkelop_rettelse k on k.lop_id = r.lop_id and k.id = r.id`
 
+/**
+ * Måten resultatene leses av sporet på (`lib/stempling.ts`, `lib/dragpause.ts`).
+ * Høynes når den endres, så leser serveren sporene igjen når den starter.
+ */
+const LESEMÅTE = 2
+
 /** Et løp med arrangementet det hører til. */
 export interface LagretKlokkeløp extends Klokkeløp {
   eventId: string
@@ -124,6 +132,7 @@ export class Klokkeløplager {
     | 'skrivResultat'
     | 'skrivPayload'
     | 'skrivFunnet'
+    | 'merkLest'
     | 'ikkeSjekket'
     | 'tildeling'
     | 'løyper'
@@ -212,8 +221,12 @@ export class Klokkeløplager {
         commit;
       `)
     }
-    if (!(db.prepare('pragma table_info(klokkelop_resultat)').all() as { name: string }[]).some((k) => k.name === 'funnet')) {
+    const nåKol = db.prepare('pragma table_info(klokkelop_resultat)').all() as { name: string }[]
+    if (!nåKol.some((k) => k.name === 'funnet')) {
       db.exec('alter table klokkelop_resultat add column funnet text')
+    }
+    if (!nåKol.some((k) => k.name === 'lest')) {
+      db.exec('alter table klokkelop_resultat add column lest integer')
     }
     this.#stmt = {
       // Et løp i et arrangement som ligger i papirkurven, finnes ikke.
@@ -244,9 +257,10 @@ export class Klokkeløplager {
       ),
       skrivPayload: db.prepare('update klokkelop_resultat set payload = ? where lop_id = ? and id = ?'),
       skrivFunnet: db.prepare('update klokkelop_resultat set funnet = ? where lop_id = ? and id = ?'),
+      merkLest: db.prepare('update klokkelop_resultat set lest = ? where lop_id = ? and id = ?'),
       ikkeSjekket: db.prepare(
         `select lop_id, id from klokkelop_resultat
-         where funnet is null and id not like 'fil-%' and id not like 'eventor-%'`,
+         where id not like 'eventor-%' and ((funnet is null and id not like 'fil-%') or coalesce(lest, 0) < ?)`,
       ),
       tildeling: db.prepare('update klokkelop set tildeling = ? where id = ? and event_id = ?'),
       løyper: db.prepare('update klokkelop set loyper = ? where id = ? and event_id = ?'),
@@ -270,7 +284,9 @@ export class Klokkeløplager {
       ),
       slettBrikke: db.prepare(`delete from klokkelop_resultat where lop_id = ? and id like 'eventor-%'`),
       alle: db.prepare(
-        `select k.*, (select count(*) from klokkelop_resultat r where r.lop_id = k.id) as antall
+        `select k.*, (select count(*) from klokkelop_resultat r where r.lop_id = k.id) as antall,
+           (select min(json_extract(r.payload, '$.start')) from klokkelop_resultat r
+             where r.lop_id = k.id and json_extract(r.payload, '$.start') * 1000 >= k.opprettet) as forste
          from klokkelop k where k.event_id in (select id from events where slettet is null)
          order by k.opprettet desc`,
       ),
@@ -288,12 +304,14 @@ export class Klokkeløplager {
 
   /**
    * Alle løpene på serveren, i alle arrangementene, det nyeste først, med
-   * antall resultater: løpsarkivet (`/lop` for den som er logget inn).
+   * antall resultater og når den første startet etter at løpet ble laget
+   * (sekunder, `null` når ingen har): løpsarkivet (`/lop`).
    */
-  alle(): (LagretKlokkeløp & { antall: number })[] {
+  alle(): (LagretKlokkeløp & { antall: number; første: number | null })[] {
     return (this.#stmt.alle.all() as Record<string, unknown>[]).map((rad) => ({
       ...tilLøp(rad),
       antall: Number(rad.antall),
+      første: rad.forste === null ? null : Number(rad.forste),
     }))
   }
 
@@ -405,32 +423,36 @@ export class Klokkeløplager {
 
   /**
    * Leser sporene til resultatene i løpet på nytt, når postene er flyttet eller
-   * radiusen er ny: det klokka stemplet, står, men poster den ikke stemplet, kan
-   * finnes i sporet nå. Tidene fra en fil er bare regnet av sporet, og regnes om.
+   * radiusen er ny: postene klokka stemplet, flyttes dit sporet var nærmest dem
+   * nå, og poster den ikke stemplet, kan finnes. Tidene fra en fil er bare
+   * regnet av sporet, og regnes om.
    */
   regnOm(løpId: string, sporet: (resultat: string) => Sporpunkt[] | null): void {
     const løp = this.finn(løpId)
     if (!løp) return
-    for (const { id } of this.resultater(løpId)) {
-      // Fra det som er lagret, så rettelsene ikke skrives inn i det.
-      const r = this.#fraKlokka(løpId, id)
-      if (!r) continue
-      if (!r.kilde) {
-        this.finnISporet(løpId, r.id, () => sporet(r.id))
-        continue
-      }
-      const løype = r.kilde === 'fil' ? løp.løyper.find((l) => l.id === r.løype) : undefined
-      const punkter = løype ? sporet(r.id) : null
-      if (!løype || !punkter) continue
-      const varianter = r.løypeSatt
-        ? [løype]
-        : løp.løyper.filter((l) => grunnløype(l) === grunnløype(løype))
-      const funnet = stempleGafling(varianter, løp.radius, punkter)
-      if (!funnet) continue
-      const { fraSpor: _f, avgang: _a, ...rest } = r
-      const ny: Løpsresultat = { ...rest, ...løypefelt(funnet.løype), ...fraStempling(funnet.stempling) }
-      this.#stmt.skrivPayload.run(JSON.stringify(ny), løpId, r.id)
+    for (const { id } of this.resultater(løpId)) this.lesSporetIgjen(løpId, id, () => sporet(id))
+  }
+
+  /** `regnOm` for ett resultat. Et uten spor, og brikketidene fra Eventor, står. */
+  lesSporetIgjen(løpId: string, id: string, sporet: () => Sporpunkt[] | null): void {
+    const løp = this.finn(løpId)
+    // Fra det som er lagret, så rettelsene ikke skrives inn i det.
+    const r = løp ? this.#fraKlokka(løpId, id) : null
+    if (!løp || !r) return
+    if (!r.kilde) {
+      this.finnISporet(løpId, id, sporet)
+      return
     }
+    const løype = r.kilde === 'fil' ? løp.løyper.find((l) => l.id === r.løype) : undefined
+    const punkter = løype ? sporet() : null
+    if (!løype || !punkter) return
+    const varianter = r.løypeSatt ? [løype] : løp.løyper.filter((l) => grunnløype(l) === grunnløype(løype))
+    const funnet = stempleGafling(varianter, løp.radius, punkter)
+    if (!funnet) return
+    const { fraSpor: _f, avgang: _a, ...rest } = r
+    const ny: Løpsresultat = { ...rest, ...løypefelt(funnet.løype), ...fraStempling(funnet.stempling) }
+    this.#stmt.skrivPayload.run(JSON.stringify(ny), løpId, id)
+    this.#stmt.merkLest.run(LESEMÅTE, løpId, id)
   }
 
   /** Hvilken gafling hver løper skal ha. Klokkene får den når de kobler seg til. */
@@ -498,7 +520,7 @@ export class Klokkeløplager {
   bibliotek(): (LagretKlokkeløp & { antall: number; bibliotek: Bibliotekinfo })[] {
     const nå = this.#nå()
     return this.alle()
-      .filter((l): l is LagretKlokkeløp & { antall: number; bibliotek: Bibliotekinfo } =>
+      .filter((l): l is LagretKlokkeløp & { antall: number; første: number | null; bibliotek: Bibliotekinfo } =>
         iBiblioteket(l.bibliotek, nå),
       )
       .sort((a, b) => b.bibliotek.lagtUt - a.bibliotek.lagtUt)
@@ -548,8 +570,9 @@ export class Klokkeløplager {
   }
 
   /**
-   * Leser sporet til resultatet (`lesSporet`): postene klokka ikke stemplet,
-   * når hvert drag begynte, og gaflingen løperen løp. Det huskes ved siden av
+   * Leser sporet til resultatet (`lesSporet`): når løperen var nærmest postene
+   * klokka stemplet, postene den ikke stemplet, når hvert drag begynte, og
+   * gaflingen løperen løp. Det huskes ved siden av
    * det klokka sendte. Kalles når løpet er ferdig og hver gang mer av sporet
    * kommer. Det klokka sender, er urørt: sender den resultatet på nytt,
    * regnes dette om igjen.
@@ -563,17 +586,21 @@ export class Klokkeløplager {
     // Har verten ført resultatet i en annen løype, leses sporet for den.
     const r = iRettetLøype(fraKlokka, rettelse, løp.løyper)
     const løype = løp.løyper.find((l) => l.id === r.løype)
-    if (!r.ferdig || !løype || (!r.tider.includes(null) && !løype.drag)) return
+    if (!r.ferdig || !løype) return
     const punkter = sporet()
     if (!punkter) return
     const varianter = rettelse?.løype ? [løype] : løp.løyper.filter((l) => grunnløype(l) === grunnløype(løype))
     const funn = lesSporet(løype, varianter, løp.radius, punkter, r)
     this.#stmt.skrivFunnet.run(JSON.stringify(funn), løpId, id)
+    this.#stmt.merkLest.run(LESEMÅTE, løpId, id)
   }
 
-  /** Resultatene fra klokker der sporet ikke er sjekket for poster som mangler. */
+  /**
+   * Resultatene fra klokker der sporet ikke er lest, og alle, også fra filer,
+   * som er lest på en eldre måte.
+   */
   ikkeSjekket(): { løpId: string; id: string }[] {
-    return (this.#stmt.ikkeSjekket.all() as { lop_id: string; id: string }[]).map((rad) => ({
+    return (this.#stmt.ikkeSjekket.all(LESEMÅTE) as { lop_id: string; id: string }[]).map((rad) => ({
       løpId: rad.lop_id,
       id: rad.id,
     }))
@@ -732,6 +759,7 @@ export class Klokkeløplager {
       ...(lastetOppAv ? { lastetOppAv } : {}),
     }
     this.#stmt.skrivResultat.run(resultat.id, løp.id, JSON.stringify(resultat), resultat.oppdatert)
+    this.#stmt.merkLest.run(LESEMÅTE, løp.id, resultat.id)
     return resultat
   }
 
@@ -917,6 +945,7 @@ function lesHenting(rå: unknown): Brikkehenting | null {
 
 /**
  * Lista over løypene klokka viser før løpet: `[navn, antall poster, lengde]`.
+ * Målet er ikke en post, heller ikke på oppslaget (`oppslagsløyper`).
  * Postene hentes for den ene løypa som velges, så en klokke med lite minne
  * ikke må holde alle.
  */
@@ -943,7 +972,7 @@ export function klokkeløpsoversikt(
     // Gaflingene av en løype står som hver sin løype, den løperen er tildelt først.
     l: løp.løyper.map((l, i) => {
       const navn = i < (løp.mine ?? 0) ? `Din: ${l.navn}` : l.navn
-      const rad = [navn, stemplingsposter(l).length, l.lengde]
+      const rad = [navn, l.poster.filter((p) => p[3] === 'p').length, l.lengde]
       return (l.klasser?.length ?? 0) > 1 ? [...rad, l.klasser] : rad
     }),
   }

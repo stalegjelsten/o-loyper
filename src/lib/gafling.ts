@@ -361,12 +361,12 @@ export function allePostIderILøype(løype: Course): string[] {
  * Løypelengde i meter for en gitt sekvens av post-id-er (uavhengig av DOM).
  * Strekkene er de samme i mange varianter, og måles én gang (`målt`).
  */
-function lengdeFor(
+export function lengdeFor(
   controlIds: string[],
   byId: Map<string, Control>,
   mapScale: number,
   mål: Strekkmål,
-  målt: Map<string, number>,
+  målt = new Map<string, number>(),
 ): number {
   let mm = 0
   for (let i = 1; i < controlIds.length; i++) {
@@ -562,6 +562,19 @@ const variantminne = new WeakMap<Løypeledd[], Grafminne>()
 
 const INGEN_VARIANTER: Pick<Variantsett, 'varianter' | 'perKode'> = { varianter: [], perKode: new Map() }
 
+/**
+ * Plassen i varianten der byttet på leddet skjer: leddets egen, eller, for et
+ * bytte mellom sløyfene i en sommerfugl, der løperen er tilbake på midten
+ * etter `etterSløyfe` sløyfer. Hvilke sløyfer det er, er ulikt fra variant til
+ * variant, så byttet kan ikke stå på leddet foran en av dem.
+ */
+function bytteplass(n: Løypeledd, leddIder: readonly string[], plass: number): number {
+  if (n.etterSløyfe === undefined || n.gafling?.type !== 'sløyfe') return plass
+  const midten = new Set(n.gafling.greiner)
+  const passeringer = leddIder.flatMap((id, i) => (midten.has(id) ? [i] : []))
+  return passeringer[n.etterSløyfe] ?? plass
+}
+
 function grafminne(løype: Course, ledd: Løypeledd[], førsteLedd: string): Grafminne {
   const tak = varianttak(løype)
   const husket = variantminne.get(ledd)
@@ -577,8 +590,10 @@ function grafminne(løype: Course, ledd: Løypeledd[], førsteLedd: string): Gra
       if (!n) continue
       const plass = controlIds.length
       controlIds.push(n.postId)
-      if (n.kartbytte) kartbytter.push({ plass, ...byttefelt(n) })
+      if (n.kartbytte) kartbytter.push({ plass: bytteplass(n, leddIder, plass), ...byttefelt(n) })
     }
+    // Et bytte mellom sløyfene settes først når sommerfuglen forlates.
+    kartbytter.sort((a, b) => a.plass - b.plass)
     return { kode: valg.map((id) => bokstaver.get(id) ?? '').join(''), leddIder, controlIds, kartbytter }
   })
   rekker.sort((a, b) => a.kode.localeCompare(b.kode, 'en'))
@@ -644,6 +659,28 @@ export function finnVariant(
   variantKode: string | null | undefined,
 ): Variant | null {
   return variantKode ? (variantsett(event, løype).perKode.get(variantKode) ?? null) : null
+}
+
+/** Om posten står i løypa. I en gaflet løype er det grafen som sier det: stammen og alle greinene. */
+export function medILøypa(løype: Course | null, postId: string): boolean {
+  if (!løype) return false
+  return harGafling(løype) ? løype.ledd!.some((l) => l.postId === postId) : løype.controlIds.includes(postId)
+}
+
+/**
+ * Varianten det som gjøres med en post, gjelder: `valgt` når den løper posten,
+ * ellers den første som gjør det. En post i grein A er med i løypa også når
+ * variant B vises. `null` når ingen av variantene har den.
+ */
+export function variantMedPost(
+  event: EventData,
+  løype: Course,
+  postId: string,
+  valgt?: string | null,
+): string | null {
+  const har = (v: Variant | null) => Boolean(v?.controlIds.includes(postId))
+  if (valgt && har(finnVariant(event, løype, valgt))) return valgt
+  return alleVarianter(event, løype).find(har)?.kode ?? null
 }
 
 /** Løypene `variantLøype` har bygget, så den samme varianten er det samme objektet hver gang. */
@@ -815,6 +852,20 @@ function tilGraf(løype: Course): { førsteLedd: string; ledd: Løypeledd[] } {
 }
 
 /**
+ * Tar bort `etterSløyfe` når det ikke lenger sier noe: sommerfuglen er borte,
+ * byttet er borte, eller det er så få sløyfer igjen at alle er løpt da.
+ */
+function ryddEtterSløyfe(l: Løypeledd): Løypeledd {
+  if (l.etterSløyfe === undefined) return l
+  const g = l.gafling
+  const gjelder =
+    l.kartbytte && !l.drag && g?.type === 'sløyfe' && g.greiner[0] === l.id && l.etterSløyfe < g.greiner.length - 1
+  if (gjelder) return l
+  const { etterSløyfe: _e, ...uten } = l
+  return uten
+}
+
+/**
  * Rydder bort utilgjengelige ledd, kollapser tilbake til lineær `controlIds`
  * når ingen gaflinger står igjen, og holder `controlIds` + `kartbytter` i synk.
  */
@@ -834,25 +885,16 @@ function normaliserGraf(løype: Course, førsteLedd: string, alleLedd: Løypeled
       kø.push(node.gafling.sluttLedd, ...node.gafling.greiner)
     }
   }
-  const ledd = [...nådd.values()]
+  const ledd = [...nådd.values()].map(ryddEtterSløyfe)
   const fortsattGafling = ledd.some((l) => l.gafling)
 
   // Bygg lineær hovedsekvens (første vei gjennom grafen).
   const controlIds: string[] = []
   const kartbytter: KartbyttePåPost[] = []
-  const sett = new Set<string>()
-  let peker: string | undefined = førsteLedd
-  while (peker && !sett.has(peker)) {
-    sett.add(peker)
-    const node = nådd.get(peker)
-    if (!node) break
-    const plass = controlIds.length
+  hovedvei(førsteLedd, ledd).forEach((node, plass) => {
     controlIds.push(node.postId)
-    if (node.kartbytte) {
-      kartbytter.push({ plass, ...byttefelt(node) })
-    }
-    peker = node.neste
-  }
+    if (node.kartbytte) kartbytter.push({ plass, ...byttefelt(node) })
+  })
 
   const {
     førsteLedd: _f,
@@ -1247,6 +1289,101 @@ export function settInnVedPunkt(
   return { løype: normaliserGraf(løype, førsteLedd, ledd), leddId: nyId }
 }
 
+/** Den første veien gjennom grafen, den `controlIds` er: ett ledd per plass. */
+function hovedvei(førsteLedd: string | undefined, ledd: readonly Løypeledd[]): Løypeledd[] {
+  const perId = new Map(ledd.map((l) => [l.id, l]))
+  const ut: Løypeledd[] = []
+  const sett = new Set<string>()
+  let p = førsteLedd
+  while (p && !sett.has(p)) {
+    sett.add(p)
+    const node = perId.get(p)
+    if (!node) break
+    ut.push(node)
+    p = node.neste
+  }
+  return ut
+}
+
+/**
+ * Om løypa har start og mål. I en gaflet løype er det grafen som sier det:
+ * et mål som bare står i `controlIds`, er ikke med i noen av variantene.
+ */
+export function endepunkter(event: EventData, løype: Course): { start: boolean; mål: boolean } {
+  const slag = new Map(event.controls.map((c) => [c.id, c.kind]))
+  const ider = harGafling(løype)
+    ? hovedvei(løype.førsteLedd, løype.ledd ?? []).map((l) => l.postId)
+    : løype.controlIds
+  const første = slag.get(ider[0] ?? '') === 'map-issue' ? ider[1] : ider[0]
+  return { start: slag.get(første ?? '') === 'start', mål: slag.get(ider.at(-1) ?? '') === 'finish' }
+}
+
+/**
+ * Setter en post inn i en gaflet løype når det ikke er pekt ut noe
+ * innsettingspunkt, med de samme reglene som `settInnILøype`: starten står
+ * først, kartutdelingen foran den og målet sist, felles for alle variantene, og
+ * en ny erstatter den som sto der. Andre poster kommer på `plass` i den første
+ * varianten, eller sist og felles for variantene (`standardpunkt`).
+ */
+export function settInnIGraf(event: EventData, løype: Course, postId: string, plass?: number): Course {
+  const slag = new Map(event.controls.map((c) => [c.id, c.kind]))
+  const { førsteLedd, ledd } = tilGraf(løype)
+  const vei = hovedvei(førsteLedd, ledd)
+  const slagPå = (i: number) => slag.get(vei[i]?.postId ?? '')
+  const startplass = slagPå(0) === 'map-issue' ? 1 : 0
+  const harStart = slagPå(startplass) === 'start'
+  const harMål = vei.length > 0 && slagPå(vei.length - 1) === 'finish'
+
+  /** Ny post i stedet for den på plassen, i alle greinene når en gafling går fra den. */
+  const erstatt = (node: Løypeledd): Course => {
+    if (node.postId === postId) return løype
+    const gruppe = new Set(node.gafling?.greiner ?? [node.id])
+    return normaliserGraf(
+      løype,
+      førsteLedd,
+      ledd.map((l) => (gruppe.has(l.id) ? { ...l, postId } : l)),
+    )
+  }
+  /** Nytt ledd etter `forrige`, eller først i løypa. */
+  const settInn = (forrige: Løypeledd | undefined): Course => {
+    const id = nesteLeddId(ledd)
+    const neste = forrige ? forrige.neste : førsteLedd
+    ledd.push({ id, postId, ...(neste ? { neste } : {}) })
+    if (forrige) forrige.neste = id
+    return normaliserGraf(løype, forrige ? førsteLedd : id, ledd)
+  }
+
+  switch (slag.get(postId)) {
+    case undefined:
+      return løype
+    case 'map-issue':
+      return startplass === 1 ? erstatt(vei[0]!) : settInn(undefined)
+    case 'start':
+      return harStart ? erstatt(vei[startplass]!) : settInn(vei[startplass - 1])
+    case 'finish':
+      return harMål ? erstatt(vei.at(-1)!) : settInn(vei.at(-1))
+    default: {
+      const min = startplass + (harStart ? 1 : 0)
+      const maks = vei.length - (harMål ? 1 : 0)
+      const i = Math.min(maks, Math.max(min, plass ?? maks))
+      const forrige = vei[i - 1]
+      if (!forrige) return vei[0]?.postId === postId ? løype : settInn(undefined)
+      const punkt = i === maks ? standardpunkt(event, løype) : ({ slag: 'etter', ledd: forrige.id } as const)
+      return (punkt && settInnVedPunkt(løype, punkt, postId)?.løype) ?? løype
+    }
+  }
+}
+
+/** Tar posten på `plass` i `controlIds` ut av en gaflet løype. */
+export function fjernPlassFraGraf(løype: Course, plass: number): Course {
+  const postId = løype.controlIds[plass]
+  if (postId === undefined) return løype
+  const { førsteLedd, ledd } = tilGraf(løype)
+  const påPlassen = hovedvei(førsteLedd, ledd)[plass]
+  const node = påPlassen?.postId === postId ? påPlassen : ledd.find((l) => l.postId === postId)
+  return node ? fjernLeddFraGraf(løype, førsteLedd, ledd, node.id) : normaliserGraf(løype, førsteLedd, ledd)
+}
+
 /**
  * Om leddet kan flyttes til et annet sted i løypa: ikke start, mål og
  * kartutdeling, og ikke posten en gafling går fra — da måtte greinene bli med.
@@ -1365,22 +1502,27 @@ function fjernLeddFraGraf(
  * Setter eller tar bort kartbyttet eller draget på leddet `leddId`. Går en
  * gafling fra posten, har den ett ledd per grein, og alle får det samme, så det
  * gjelder i alle variantene. Midten i en sommerfugl passeres flere ganger: et
- * nytt drag begynner hver gang, mens et kartbytte bare står på det ene leddet.
+ * nytt drag begynner hver gang, mens et kartbytte bare skjer én gang: når alle
+ * sløyfene er løpt, eller etter `etterSløyfe` av dem.
  */
 export function settByttePåLedd(
   løype: Course,
   leddId: string,
-  bytte: Pick<KartbyttePåPost, 'vending' | 'drag'> | null,
+  bytte: Pick<Løypeledd, 'vending' | 'drag' | 'etterSløyfe'> | null,
 ): Course {
   const { førsteLedd, ledd } = tilGraf(løype)
   const mål = ledd.find((l) => l.id === leddId)
   if (!mål) return løype
   const gruppe = new Set(mål.gafling?.greiner ?? [leddId])
   const alle = Boolean(bytte?.drag) || mål.gafling?.type !== 'sløyfe'
+  const etter = alle ? undefined : bytte?.etterSløyfe
+  // Et bytte mellom sløyfene står på leddet ut av sommerfuglen, det alle variantene har.
+  const ene = etter === undefined ? leddId : mål.gafling!.greiner[0]
   const nye = ledd.map((l) => {
     if (!gruppe.has(l.id)) return l
-    const { kartbytte: _k, vending: _v, drag: _d, ...uten } = l
-    return bytte && (alle || l.id === leddId) ? { ...uten, kartbytte: true, ...byttefelt(bytte) } : uten
+    const { kartbytte: _k, vending: _v, drag: _d, etterSløyfe: _e, ...uten } = l
+    if (!bytte || !(alle || l.id === ene)) return uten
+    return { ...uten, kartbytte: true, ...byttefelt(bytte), ...(etter === undefined ? {} : { etterSløyfe: etter }) }
   })
   return normaliserGraf(løype, førsteLedd, nye)
 }

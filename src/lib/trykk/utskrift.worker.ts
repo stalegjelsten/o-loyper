@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 import { leggTilRelieff, lesKart, løypetegning, løyperPdf, løyperPåArk, løyperSvg, rasterBitmap, utskriftsark, type Kartkilde, type Sidevalg } from './loypePdf'
 import { kartfaste, objekterIVisningen } from '../layoutverktoy'
+import { erInnfelt } from '../innfelt'
 import type { Arkbilde, Forespørsel, Svar } from './utskriftMotor'
 import type { Samleark } from './utskriftsvalg'
 import { kartfarger, ocadNordlinjegitter, tegnOcad, type Karttegning } from './ocadTegner'
@@ -120,7 +121,12 @@ function bareKartet(side: Sidevalg): Sidevalg {
   // Et speilvendt kart er lagt om på samme måte som et dreid.
   const dreid = (side.rotasjon?.grader ?? 0) % 360 !== 0 || side.speilet === true
   const påKartet = kartfaste(objekterIVisningen(event.objekter, løypeId, side.del), løypeId, { dreid })
-  return { ...side, event: { ...event, objekter: (event.objekter ?? []).filter((o) => påKartet.has(o.id)) } }
+  // Et innfelt kart hører til layouten, men postene i det er borte fra kartet.
+  return {
+    ...side,
+    event: { ...event, objekter: (event.objekter ?? []).filter((o) => påKartet.has(o.id) || erInnfelt(o)) },
+    utenInnfelt: true,
+  }
 }
 
 /** `med` gjennomsiktig der det er (nesten) likt `uten`: det som bare står i `med`. */

@@ -18,7 +18,8 @@ import { erNotat, erÅpen, type Annotation } from './annotations'
 import { kortKode, spesialnumre, visningskode } from './control'
 import { allePostIderILøype } from './gafling'
 import { beskrivPost } from './merking'
-import { taggerPå } from './tagger'
+import { gjøremålPå, gjøremålstagger, taggerPå, type Gjøremål } from './tagger'
+import { harGlemteSjekkpunkter, type Oppgave } from './oppgaver'
 import {
   merkeFor,
   sjekkMotRegister,
@@ -26,12 +27,14 @@ import {
   type Postregister,
   type Registersjekk,
 } from './postregister'
-import { STATE_LABEL, STEG, erUtsatt } from './status'
-import type { Control, ControlState, ControlStatus, EventData } from './types'
+import { brukerEnheter, type Postmarkering } from './postmarkering'
+import { STATE_LABEL, STEG, erUtsatt, nesteSteg } from './status'
+import type { Control, ControlKind, ControlState, ControlStatus, EventData } from './types'
 
 /** Én post, slik den står i oversikten. */
 export interface OversiktRad {
   controlId: string
+  kind: ControlKind
   /** Koden som gjelder nå — feltets, ikke løypefilas, om de er ulike. */
   kode: string
   /** Sann når koden er endret i felt, med det løypefila sa. */
@@ -41,11 +44,16 @@ export interface OversiktRad {
   beskrivelse: string
   state: ControlState
   statusTekst: string
-  /** Antall stemplingsenheter. Én når ingen har sagt noe annet. */
+  /** Antall stemplingsenheter. Én når ingen har sagt noe annet, null i et løp uten enheter. */
   enheter: number
   stativ: boolean
   /** Taggene på posten, se lib/tagger.ts. */
   tagger: string[]
+  /**
+   * Taggene som er noe som må ordnes før løpet («Trenger bukk»), og hvem som
+   * har ordnet dem. De står også i `tagger`.
+   */
+  gjøremål: Gjøremål[]
   /** Hvem som sist gjorde noe med posten, og når. */
   av?: string
   når?: string
@@ -69,6 +77,13 @@ export interface OversiktRad {
   ansvar: { trinn: ControlState; navn: string }[]
   /** Trinnene på denne posten som venter på deg. */
   mine: ControlState[]
+  /**
+   * Trinnet som står for tur, og hvem som har fått det. Mangler på en post som
+   * er ferdig, og på en med problem.
+   */
+  neste?: { trinn: ControlState; navn?: string }
+  /** Posten er tatt videre med sjekkpunkter som ikke er huket av, se lib/oppgaver.ts. */
+  glemteSjekkpunkter: boolean
   /** Kommentarer som venter på at noen gjør noe. */
   åpne: number
   notat: string[]
@@ -115,6 +130,9 @@ export interface Oversiktssum {
    */
   sammePerson: number
   åpne: number
+  /** Gjøremålene på postene til sammen, og hvor mange av dem som er ordnet. */
+  gjøremål: number
+  ordnet: number
   /** Kodene som brukes av mer enn én post. */
   duplikater: string[]
 }
@@ -132,8 +150,12 @@ export interface OversiktArg {
   signatur?: string
   /** Arrangementets stige, se lib/status.ts. Uten den regnes hele. */
   steg?: ControlState[]
+  /** Sjekkpunktene laget har skrevet, se lib/oppgaver.ts. */
+  oppgaver?: Oppgave[]
   /** Postregisteret fra arrangørsystemet, når arrangementet har et. */
   register?: Postregister | null
+  /** Hva som står ute på postene. Uten enheter er det ingen å telle, se lib/postmarkering.ts. */
+  postmarkering?: Postmarkering | null
 }
 
 /**
@@ -195,6 +217,9 @@ export function postoversikt(arg: OversiktArg): OversiktRad[] {
   // Start og mål får S1 og F1 der fila ikke gir dem en kode, se lib/control.ts.
   const numre = spesialnumre(controls)
 
+  const medEnheter = brukerEnheter(arg.postmarkering)
+  const steg = arg.steg ?? STEG
+  const gjøremål = gjøremålstagger(statuses.values())
   const sjekk = arg.register
     ? registersjekk(arg.register, controls, statuses)
     : undefined
@@ -204,9 +229,11 @@ export function postoversikt(arg: OversiktArg): OversiktRad[] {
     const state = status?.state ?? 'planlagt'
     const mine = lapper.get(control.id) ?? []
     const kode = visningskode(control, status)
+    const neste = nesteSteg(state, steg)
 
     return {
       controlId: control.id,
+      kind: control.kind,
       kode: kortKode(control, status, numre.get(control.id)),
       varKode:
         status?.code && status.code !== control.code
@@ -216,9 +243,10 @@ export function postoversikt(arg: OversiktArg): OversiktRad[] {
       beskrivelse: beskrivPost(event, control, status?.descriptions ?? control.descriptions),
       state,
       statusTekst: STATE_LABEL[state],
-      enheter: enheterPå(status),
+      enheter: medEnheter ? enheterPå(status) : 0,
       stativ: status?.stativ ?? false,
       tagger: taggerPå(status),
+      gjøremål: gjøremålPå(status, gjøremål),
       av: status?.by,
       når: status?.at,
       sammePerson: sammePerson(status),
@@ -226,7 +254,9 @@ export function postoversikt(arg: OversiktArg): OversiktRad[] {
         trinn: s,
         navn: status!.tildelt![s]!,
       })),
-      mine: mineTrinn(status, arg.signatur, arg.steg ?? STEG),
+      mine: mineTrinn(status, arg.signatur, steg),
+      neste: neste && { trinn: neste, navn: status?.tildelt?.[neste] },
+      glemteSjekkpunkter: harGlemteSjekkpunkter(arg.oppgaver ?? [], status, control.kind),
       åpne: mine.filter(erÅpen).length,
       notat: mine.filter(erNotat).map((a) => a.text),
       duplikat: Boolean(kode && (brukt.get(kode) ?? 0) > 1),
@@ -262,6 +292,8 @@ export function oppsummer(rader: OversiktRad[]): Oversiktssum {
     utsatt: rader.filter((r) => erUtsatt(r.state)).length,
     sammePerson: rader.filter((r) => r.sammePerson.length > 0).length,
     åpne: rader.reduce((sum, r) => sum + r.åpne, 0),
+    gjøremål: rader.reduce((sum, r) => sum + r.gjøremål.length, 0),
+    ordnet: rader.reduce((sum, r) => sum + r.gjøremål.filter((g) => g.ordnet).length, 0),
     duplikater,
   }
 }

@@ -78,7 +78,7 @@ class SjekkView extends WatchUi.View {
         var fg = lys ? Graphics.COLOR_BLACK : Graphics.COLOR_WHITE;
         var dempet = lys ? Graphics.COLOR_DK_GRAY : Graphics.COLOR_LT_GRAY;
         var varsel = lys ? Graphics.COLOR_ORANGE : Graphics.COLOR_YELLOW;
-        var okFarge = lys ? Graphics.COLOR_DK_GREEN : Graphics.COLOR_GREEN;
+        var okFarge = Skjerm.gronn(lys);
 
         dc.setColor(fg, bg);
         dc.clear();
@@ -87,27 +87,32 @@ class SjekkView extends WatchUi.View {
         if (her >= antall) {
             var ikke = antallIkke();
             dc.setColor(varsel, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.30).toNumber(), Graphics.FONT_MEDIUM,
-                ikke == 1 ? "1 sjekkpunkt" : ikke.toString() + " sjekkpunkter", senter);
-            dc.drawText(midt, (h * 0.42).toNumber(), Graphics.FONT_SMALL, "er ikke huket av", senter);
-            dc.setColor(okFarge, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.62).toNumber(), Graphics.FONT_TINY,
-                Modell.modusBekreftTekst(Modell.modus), senter);
-            dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.76).toNumber(), Graphics.FONT_XTINY, "OPP: tilbake til lista", senter);
-            dc.drawText(midt, (h * 0.86).toNumber(), Graphics.FONT_XTINY, "BACK: avbryt", senter);
+            // Over og under ordet ved OPP når det står vannrett.
+            var ned = Skjerm.ORDPLASS / 100.0;
+            Skjerm.enAv(dc, (h * (0.42 - ned / 2)).toNumber(), Graphics.FONT_MEDIUM,
+                ikke == 1 ? [ "1 sjekkpunkt", "1 punkt" ] : [ ikke.toString() + " sjekkpunkter", ikke.toString() + " punkter" ]);
+            Skjerm.enAv(dc, (h * (0.55 + ned)).toNumber(), Graphics.FONT_SMALL, [ "er ikke huket av", "ikke huket av" ]);
+            // Med koden igjen å taste er posten ikke ført ennå.
+            Skjerm.knapp(dc, Skjerm.START, medKode ? "videre" : Modell.modusSvar(Modell.modus), okFarge, true);
+            Skjerm.knapp(dc, Skjerm.OPP, "lista", dempet, false);
+            Skjerm.knapp(dc, Skjerm.BACK, "tilbake", dempet, false);
             return;
         }
 
-        dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt, (h * 0.13).toNumber(), Graphics.FONT_XTINY,
-            "Sjekkpunkt " + (her + 1).toString() + "/" + antall.toString(), senter);
+        var hake = paa[her];
+        var plass = (her + 1).toString() + "/" + antall.toString();
+        dc.setColor(hake ? okFarge : dempet, Graphics.COLOR_TRANSPARENT);
+        Skjerm.enAv(dc, (h * 0.13).toNumber(), Graphics.FONT_XTINY,
+            hake ? [ "Huket av " + plass, "Huket " + plass ] : [ "Sjekkpunkt " + plass, "Punkt " + plass ]);
 
         // Teksten, brutt over så mange linjer som trengs, i den største
-        // skrifta som får plass mellom overskriften og knappene.
+        // skrifta som får plass mellom overskriften og knappene. Ordene langs
+        // buene tar litt av sidene, de vannrette litt av høyden.
         var tekst = punktTekster[her];
-        var topp = (h * 0.22).toNumber();
-        var bunn = (h * 0.62).toNumber();
+        var langs = !Skjerm.ordVannrett();
+        var topp = h * (langs ? 21 : 36) / 100;
+        var bunn = h * (langs ? 78 : 66) / 100;
+        var bredde = w * (langs ? 62 : 82) / 100;
         var fonter = [ Graphics.FONT_SMALL, Graphics.FONT_TINY, Graphics.FONT_XTINY ] as Lang.Array<Graphics.FontDefinition>;
         var linjer = [] as Lang.Array<Lang.String>;
         var font = Graphics.FONT_XTINY as Graphics.FontDefinition;
@@ -115,7 +120,7 @@ class SjekkView extends WatchUi.View {
         for (var f = 0; f < fonter.size(); f++) {
             font = fonter[f];
             linjeH = dc.getFontHeight(font);
-            linjer = bryt(dc, tekst, font, (w * 0.80).toNumber());
+            linjer = bryt(dc, tekst, font, bredde);
             if (linjer.size() * linjeH <= bunn - topp) {
                 break;
             }
@@ -123,21 +128,13 @@ class SjekkView extends WatchUi.View {
         var y = (topp + bunn) / 2 - (linjer.size() * linjeH) / 2 + linjeH / 2;
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
         for (var i = 0; i < linjer.size(); i++) {
-            dc.drawText(midt, y + i * linjeH, font, linjer[i], senter);
+            var linjeY = y + i * linjeH;
+            dc.drawText(midt, linjeY, font, linjer[i], senter);
         }
 
-        if (paa[her]) {
-            dc.setColor(okFarge, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.70).toNumber(), Graphics.FONT_TINY, "Huket av", senter);
-            dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.80).toNumber(), Graphics.FONT_XTINY, "START: videre  NED: ta bort", senter);
-        } else {
-            dc.setColor(okFarge, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.70).toNumber(), Graphics.FONT_TINY, "START: huk av", senter);
-            dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.80).toNumber(), Graphics.FONT_XTINY, "NED: ikke gjort", senter);
-        }
-        dc.drawText(midt, (h * 0.89).toNumber(), Graphics.FONT_XTINY, "BACK: avbryt", senter);
+        Skjerm.knapp(dc, Skjerm.START, hake ? "videre" : "huk av", okFarge, true);
+        Skjerm.knapp(dc, Skjerm.NED, hake ? "ta bort" : "ikke gjort", dempet, false);
+        Skjerm.knapp(dc, Skjerm.BACK, "tilbake", dempet, false);
     }
 
     // Deler teksten i linjer som får plass i `bredde`, ved mellomrommene. Et

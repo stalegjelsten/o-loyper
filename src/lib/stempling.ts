@@ -19,11 +19,16 @@
  * her regnes det på strekene mellom punktene, med tiden lagt ut langs
  * streken. Der klokka stempler i det den kommer innenfor radiusen, stemples
  * en post her der sporet er nærmest den mens det er innom sirkelen
- * (`nærmest`): det er der løperen tok posten. Målet stemples fortsatt i det
- * sporet kommer inn i sirkelen, siden løperen ofte blir stående rundt målet.
+ * (`nærmest`): det er der løperen tok posten. Klokkas egne stemplinger flyttes
+ * dit når sporet er kommet (`lesSporet`), så tidene er regnet likt for alle.
+ * Målet stemples fortsatt i det sporet kommer inn i sirkelen, siden løperen
+ * ofte blir stående rundt målet.
  *
  * Et spor som har vært gjennom starten flere ganger (oppvarming), starter ved
  * den siste utgangen før den første posten.
+ *
+ * I en intervalløype (`Løpsløype.drag`) blir løperen stående ved noen av
+ * postene. Når draget sluttet og det neste begynte, står i `dragpause.ts`.
  *
  * I en poengløype (`Løpsløype.poeng`) stemples hver post første gang sporet
  * er innom den, i hvilken som helst rekkefølge, og starten er den siste
@@ -31,6 +36,7 @@
  * serveren.
  */
 import { type Avgang, dragpasseringer, iRekkefølge, type Løpspost, type Løpsløype, type Løpsresultat, type Sporfunn } from './klokkelop.ts'
+import { FRAMME_M, gikkFra, iMeter, JORDRADIUS, meterMellom, målt, stansetVed, ventesone } from './dragpause.ts'
 import type { Passeringer } from './lopsspor.ts'
 import type { Sporpunkt } from './sporfil.ts'
 
@@ -57,14 +63,15 @@ export interface Stempling {
  */
 export const SLINGRING_M = 15
 
-const JORDRADIUS = 6_371_000
+/**
+ * Så mye (meter) nærmere må sporet komme når det har vært like utenfor ringen
+ * og er inne igjen, for at det var da løperen tok posten. Streifet før det var
+ * da bare forbi, eller GPS-en.
+ */
+const NÆRMERE_M = 5
 
-/** Et lokalt plan i meter rundt et punkt: nært nok for en orienteringspost. */
-function iMeter(lat0: number, lon0: number) {
-  const kx = (Math.PI / 180) * JORDRADIUS * Math.cos((lat0 * Math.PI) / 180)
-  const ky = (Math.PI / 180) * JORDRADIUS
-  return (lat: number, lon: number): [number, number] => [(lon - lon0) * kx, (lat - lat0) * ky]
-}
+/** Lengre mellom to punkter (ms) enn dette er et hull: ingen vet hvor løperen var. */
+const HULL_MS = 15_000
 
 /**
  * Hvor langt ut på streken fra `a` til `b` (0–1) den først er innenfor
@@ -90,8 +97,7 @@ export function inn(a: Sporpunkt, b: Sporpunkt, post: { lat: number; lon: number
 
 /** Avstanden i meter fra et punkt til posten. */
 function avstand(p: Sporpunkt, post: { lat: number; lon: number }): number {
-  const [x, y] = iMeter(post.lat, post.lon)(p[0], p[1])
-  return Math.hypot(x, y)
+  return meterMellom({ lat: p[0], lon: p[1] }, post)
 }
 
 const tidPå = (a: Sporpunkt, b: Sporpunkt, s: number) => a[2] + (b[2] - a[2]) * s
@@ -99,7 +105,7 @@ const tidPå = (a: Sporpunkt, b: Sporpunkt, s: number) => a[2] + (b[2] - a[2]) *
 /**
  * Stedet der sporet er nærmest posten i besøket som begynner `fra` (0–1) ut
  * på streken som slutter i punkt `i`, og varer til sporet går ut av sirkelen
- * igjen: streken (`i`, slutter i det punktet) og tiden.
+ * igjen, eller til `til` (ms): streken (`i`, slutter i det punktet) og tiden.
  */
 export function nærmest(
   punkter: readonly Sporpunkt[],
@@ -107,19 +113,22 @@ export function nærmest(
   fra: number,
   post: { lat: number; lon: number },
   radius: number,
+  til = Infinity,
 ): { i: number; ms: number; d: number } {
   const m = iMeter(post.lat, post.lon)
   let best = { i, ms: tidPå(punkter[i - 1], punkter[i], fra), d2: Infinity }
   for (let j = i; j < punkter.length; j++) {
     const a = punkter[j - 1]
     const b = punkter[j]
+    if (j > i && a[2] >= til) break
     const [ax, ay] = m(a[0], a[1])
     const [bx, by] = m(b[0], b[1])
     const dx = bx - ax
     const dy = by - ay
     const A = dx * dx + dy * dy
     const s0 = j === i ? fra : 0
-    const s = A === 0 ? s0 : Math.min(1, Math.max(s0, -(ax * dx + ay * dy) / A))
+    const s1 = b[2] > til ? (til - a[2]) / (b[2] - a[2]) : 1
+    const s = A === 0 ? s0 : Math.max(s0, Math.min(s1, -(ax * dx + ay * dy) / A))
     const x = ax + dx * s
     const y = ay + dy * s
     const d2 = x * x + y * y
@@ -129,8 +138,22 @@ export function nærmest(
   return { i: best.i, ms: best.ms, d: Math.sqrt(best.d2) }
 }
 
-/** Så mye (meter) lenger unna posten enn det nærmeste kan løperen være når hen er kommet fram. */
-const FRAMME_M = 5
+/**
+ * Som `nærmest`, men sporet kan være like utenfor ringen (`SLINGRING_M`) og inn
+ * igjen: kommer det da klart nærmere, var det der løperen tok posten.
+ */
+function nærmestIgjen(
+  punkter: readonly Sporpunkt[],
+  i: number,
+  fra: number,
+  post: { lat: number; lon: number },
+  radius: number,
+  til: number,
+): { i: number; ms: number; d: number } {
+  const første = nærmest(punkter, i, fra, post, radius, til)
+  const igjen = nærmest(punkter, i, fra, post, radius + SLINGRING_M, til)
+  return igjen.d + NÆRMERE_M < første.d ? igjen : første
+}
 
 /**
  * Når løperen kom til en post hen ble stående ved, som der et drag slutter:
@@ -138,7 +161,7 @@ const FRAMME_M = 5
  * sporet er nærmest (`nærmest`), kan være hvor som helst i pausen, siden
  * GPS-en driver mens løperen står. Avstanden er den nærmeste, som der.
  */
-export function kommet(
+function kommet(
   punkter: readonly Sporpunkt[],
   i: number,
   fra: number,
@@ -167,6 +190,43 @@ export function kommet(
     if (inn <= Math.min(1, (-B + Math.sqrt(D)) / (2 * A))) return { i: j, ms: tidPå(a, b, inn), d: best.d }
   }
   return best
+}
+
+/** Så lenge (ms) etter tidspunktet ses det etter om et stopp før det var langt nok. */
+const ETTERPÅ_MS = 30_000
+
+/**
+ * Som `kommet`, men senest da løperen stoppet ved posten (`stansetVed`): hen kan
+ * ha ventet et stykke unna, og først ha drevet eller gått bort til den midt i
+ * pausen. `radius` er løpets, og `tidligst` (ms) når løperen var ved posten før.
+ */
+function framme(
+  punkter: readonly Sporpunkt[],
+  k: { i: number; ms: number; d: number },
+  post: { lat: number; lon: number },
+  radius: number,
+  tidligst: number,
+): { i: number; ms: number; d: number } {
+  // Bare et stopp som begynte før hen var framme, er av interesse.
+  const [inn, ut] = iVentesonen(punkter, k.i, post, radius)
+  const til = Math.min(ut, k.ms + ETTERPÅ_MS)
+  const sto = stansetVed(punkter, post, radius, SLINGRING_M, Math.max(tidligst, inn), til)
+  return sto !== null && sto < k.ms ? { ...k, ms: sto } : k
+}
+
+/** Når løperen kom inn i og gikk ut av ventesonen rundt posten (ms), på besøket med punkt `i`. */
+function iVentesonen(
+  punkter: readonly Sporpunkt[],
+  i: number,
+  post: { lat: number; lon: number },
+  radius: number,
+): [inn: number, ut: number] {
+  const sone = ventesone(radius)
+  let a = i - 1
+  let b = i
+  while (a > 0 && avstand(punkter[a], post) <= sone) a--
+  while (b < punkter.length - 1 && avstand(punkter[b], post) <= sone) b++
+  return [punkter[a][2], punkter[b][2]]
 }
 
 // --- Postene i rekkefølge, der noen kan mangle ---------------------------------
@@ -272,19 +332,24 @@ function nærmestFra(
     const til = punkter[i][2]
     s = til > fra ? Math.min(1, Math.max(0, (t - fra) / (til - fra))) : 0
   }
-  return (post.stopp ? kommet : nærmest)(punkter, i, s, post, radius)
+  if (!post.stopp) return nærmest(punkter, i, s, post, radius)
+  return framme(punkter, kommet(punkter, i, s, post, radius), post, post.radius, t)
 }
 
 /** En vei gjennom løypa så langt: når løperen var der, og hva som mangler. */
 interface Vei {
   tid: number
-  /** `MANGLER` for hver post som mangler, litt mer jo tidligere den står, og 1 for hver utenfor radiusen. */
+  /**
+   * `MANGLER` for hver post som mangler, litt mer jo tidligere den står, 1 for
+   * hver utenfor radiusen, og `STREIF` for hver der sporet kom nærmere etterpå.
+   */
   pris: number
   /** Den siste posten som er tatt, og de før den. */
   sist: { k: number; ms: number; utenfor: boolean; før: Vei['sist'] } | null
 }
 
 const MANGLER = 100_000
+const STREIF = 0.001
 
 /** Så lenge (ms) etter en post et nytt besøk på samme sted må begynne, for å telle som en ny gang. */
 const NY_GANG_MS = 10_000
@@ -320,18 +385,23 @@ function finnKjede(
       neste.push({ ...v, pris: v.pris + MANGLER + poster.length - k })
       const forrige = v.sist ? poster[v.sist.k] : null
       const sammeSted = forrige !== null && forrige.lat === post.lat && forrige.lon === post.lon
-      const ta = (besøk: Besøk[], radius: number) => {
+      const ved = (besøk: Besøk[], radius: number) => {
         const b = besøk.find((x) => (sammeSted ? x.inn > v.tid + NY_GANG_MS : x.ut >= v.tid))
-        if (!b) return
-        const { ms, d } = nærmestFra(punkter, b, v.tid, post, radius)
+        return b ? nærmestFra(punkter, b, v.tid, post, radius) : null
+      }
+      const ta = ({ ms, d }: { ms: number; d: number }, ekstra: number) => {
         const tid = Math.max(ms, v.tid)
         const grense = nesteFaste(låst, k) ?? til
         if (tid > grense) return
         const utenfor = d > post.radius
-        neste.push({ tid, pris: v.pris + (utenfor ? 1 : 0), sist: { k, ms: tid, utenfor, før: v.sist } })
+        neste.push({ tid, pris: v.pris + (utenfor ? 1 : 0) + ekstra, sist: { k, ms: tid, utenfor, før: v.sist } })
       }
-      ta(post.innenfor, post.radius)
-      ta(post.nær, post.radius + SLINGRING_M)
+      const inne = ved(post.innenfor, post.radius)
+      const nær = ved(post.nær, post.radius + SLINGRING_M)
+      // Streifet sporet ringen, og kom klart nærmere like etter, var det da
+      // løperen tok posten, om det ikke koster en av de neste (`nærmestIgjen`).
+      if (inne) ta(inne, !post.stopp && nær && nær.d + NÆRMERE_M < inne.d ? STREIF : 0)
+      if (nær) ta(nær, 0)
     }
     neste.sort((a, b) => a.tid - b.tid || a.pris - b.pris)
     veier = []
@@ -356,7 +426,8 @@ function nesteFaste(låst: readonly (number | null)[], k: number): number | null
  * Tidspunktene (ms) for postene etter starten, i en løype i rekkefølge, med
  * målet: postene med `finnKjede`, og målet når løperen kommer dit. Løpet er
  * over første gang løperen er i mål etter å ha tatt en post og vært et stykke
- * unna, som på klokka; postene sporet går forbi etterpå, teller ikke.
+ * unna, som på klokka; postene sporet går forbi etterpå, teller ikke. Slutter
+ * dragene i en intervalløype der målet er, gjelder det først etter det siste.
  */
 function finnTider(
   punkter: readonly Sporpunkt[],
@@ -380,8 +451,14 @@ function finnTider(
   const første = kjede.tider.find((t) => t !== null) ?? null
   // Ingen poster tatt: målet stemples bare når løypa ikke har andre.
   if (første === null && mi > 0) return { tider: [...kjede.tider, null], utenfor: [] }
-  const unna = Math.max(radius * 2, 50)
-  const forlot = punkter.find((p) => p[2] > (første ?? fra) && avstand(p, mål) > unna)?.[2] ?? null
+  const unna = ventesone(radius)
+  // I en intervalløype ligger målet gjerne der dragene slutter: løpet er ikke
+  // over før det siste av dem.
+  const sisteDrag = kjede.tider.reduce<number>(
+    (maks, t, k) => (t !== null && besøk[k].stopp && meterMellom(besøk[k], mål) <= unna ? Math.max(maks, t) : maks),
+    første ?? fra,
+  )
+  const forlot = punkter.find((p) => p[2] > sisteDrag && avstand(p, mål) > unna)?.[2] ?? null
   const iMål = forlot === null ? undefined : mål.innenfor.find((b) => b.inn >= forlot)
   if (iMål && kjede.tider.some((t) => t !== null && t > iMål.inn)) {
     kjede = finnKjede(punkter, vanlige, fra, iMål.inn, låste)
@@ -453,6 +530,13 @@ export function stemple(
     start = senere
     funnet = finnTider(punkter, poster, besøk, radius, start.ms, ingen)
   }
+  if (startpost && løype.drag?.length) {
+    // Det første draget begynner som de andre: da løperen løp fra starten.
+    const første = funnet.tider.findIndex((t) => t !== null)
+    const neste = første < 0 ? null : { ms: funnet.tider[første]!, post: poster[første] }
+    const ms = finnGikk(punkter, startpost, radius, punkter[0][2], neste)
+    if (ms !== null) start = { ...start, ms }
+  }
   const tider = funnet.tider.map((t) => (t === null ? null : Math.round((t - start.ms) / 1000)))
   const avgang = finnAvgang(løype, radius, punkter, start.ms, tider)
   return {
@@ -466,9 +550,32 @@ export function stemple(
 }
 
 /**
+ * Når løperen løp ut på et nytt drag (ms) fra `post`, etter å ha kommet dit
+ * `kom` (ms), se `gikkFra`. `neste` er den neste posten som er tatt. `null`
+ * når sporet ikke er innom posten.
+ */
+function finnGikk(
+  punkter: readonly Sporpunkt[],
+  post: Løpspost,
+  radius: number,
+  kom: number,
+  neste: { ms: number; post: Løpspost } | null,
+): number | null {
+  const sted = { lat: post[1], lon: post[2] }
+  const { innenfor, nær } = postbesøk(punkter, post, radius)
+  const til = neste?.ms ?? Infinity
+  let inne = (innenfor.length > 0 ? innenfor : nær).filter((b) => b.ut >= kom && b.inn < til)
+  const likeVed = neste !== null && meterMellom({ lat: neste.post[1], lon: neste.post[2] }, sted) <= ventesone(radius)
+  // Er den neste posten på samme sted (postene imellom mangler), er det siste
+  // besøket slutten på det neste draget, og ikke denne pausen.
+  if (likeVed && inne.length > 1) inne = inne.filter((b) => b.ut < til)
+  const sist = inne.at(-1)
+  return sist ? gikkFra(punkter, sted, radius, sist, kom, likeVed ? Math.min(sist.ut, til) : til) : null
+}
+
+/**
  * Når løperen gikk fra posten hvert nytt drag begynner ved, i sekunder fra
- * start: siste gang ut av sirkelen før den neste posten. Løperen kan ha jogget
- * litt rundt i pausen. `undefined` når løypa ikke har drag.
+ * start. `undefined` når løypa ikke har drag.
  */
 function finnAvgang(
   løype: Pick<Løpsløype, 'poster' | 'drag'>,
@@ -482,29 +589,91 @@ function finnAvgang(
   return løype.drag.flatMap((i): Avgang[] => {
     const t = tider[i]
     if (t === null || t === undefined || !poster[i]) return []
-    const ved = startMs + t * 1000
-    const neste = tider.slice(i + 1).find((x) => x !== null)
-    const til = neste === undefined || neste === null ? Infinity : startMs + neste * 1000
-    const post = postbesøk(punkter, poster[i], radius)
-    const inne = (post.innenfor.length > 0 ? post.innenfor : post.nær).filter((b) => b.ut >= ved && b.inn < til)
-    const sist = inne.at(-1)
-    return sist ? [[i, Math.max(t, Math.round((Math.min(sist.ut, til) - startMs) / 1000))]] : []
+    const j = tider.findIndex((x, n) => n > i && x !== null)
+    const neste = j < 0 ? null : { ms: startMs + tider[j]! * 1000, post: poster[j] }
+    const gikk = finnGikk(punkter, poster[i], radius, startMs + t * 1000, neste)
+    return gikk === null ? [] : [[i, Math.max(t, Math.round((gikk - startMs) / 1000))]]
+  })
+}
+
+/** Så mye (sekunder) for sent må klokka ha stemplet for at tiden rettes etter sporet. */
+const FOR_SENT_S = 3
+
+/**
+ * Postene et drag slutter ved, som klokka stemplet for sent: løperen sto alt
+ * og ventet like utenfor ringen, og GPS-en drev inn i den etterpå. `[indeks i
+ * tider, sekunder fra start]`. Det som er stemplet for hånd, står.
+ */
+function stempletForSent(
+  løype: Pick<Løpsløype, 'poster' | 'drag'>,
+  radius: number,
+  punkter: readonly Sporpunkt[],
+  r: Pick<Løpsresultat, 'start' | 'tider' | 'manuelle'>,
+): [indeks: number, sekunder: number][] {
+  const poster = løype.poster.filter((p) => p[3] !== 's')
+  if (punkter.length < 2 || poster.length !== r.tider.length) return []
+  return (løype.drag ?? []).flatMap((i): [number, number][] => {
+    const t = r.tider[i]
+    if (t === null || t === undefined || r.manuelle.includes(i)) return []
+    const ms = (r.start + t) * 1000
+    const post = { lat: poster[i][1], lon: poster[i][2] }
+    const j = punkter.findIndex((p) => p[2] >= ms)
+    if (j < 1 || avstand(punkter[j], post) > ventesone(radius)) return []
+    const [inn, ut] = iVentesonen(punkter, j, post, radius)
+    const før = r.start + r.tider.slice(0, i).reduce<number>((a, x) => Math.max(a, x ?? 0), 0)
+    const til = Math.min(ut, ms + ETTERPÅ_MS)
+    const sto = stansetVed(punkter, post, radius, SLINGRING_M, Math.max(inn, før * 1000), til)
+    const sek = sto === null ? t : Math.round(sto / 1000) - r.start
+    return t - sek >= FOR_SENT_S ? [[i, sek]] : []
+  })
+}
+
+/**
+ * Postene klokka stemplet, flyttet dit sporet var nærmest dem
+ * (`medNærmestePasseringer`): klokka stempler alt i det den kommer innenfor
+ * radiusen. `[indeks i tider, sekunder fra start]` for dem som får en ny tid.
+ * `låste` og målet står.
+ */
+function flyttTilNærmest(
+  løype: Pick<Løpsløype, 'poster' | 'drag'>,
+  radius: number,
+  punkter: readonly Sporpunkt[],
+  r: Pick<Løpsresultat, 'start' | 'avgang'>,
+  tider: readonly (number | null)[],
+  låste: ReadonlySet<number>,
+): [indeks: number, sekunder: number][] {
+  const start = r.start * 1000
+  const klokkas: Passeringer = {
+    løype: '',
+    løypenavn: '',
+    koder: løype.poster.filter((p) => p[3] !== 's').map((p) => p[0]),
+    tider: [start, ...tider.map((t) => (t === null ? null : start + t * 1000))],
+    ...dragpasseringer(løype.drag, r.avgang, start),
+  }
+  const flyttet = medNærmestePasseringer(klokkas, løype, punkter, radius, låste)
+  return tider.flatMap((t, i): [number, number][] => {
+    const ms = flyttet.tider[i + 1]
+    if (t === null || ms === null || ms === undefined) return []
+    const sek = Math.round((ms - start) / 1000)
+    return sek === t ? [] : [[i, sek]]
   })
 }
 
 /**
  * Det sporet fra klokka sier om et resultat, utover det klokka stemplet:
- * postene som mangler (`finnManglende`), når hvert drag begynte (`finnAvgang`),
- * og, i en gaflet løype, om løperen løp en annen gafling enn den som ble
- * valgt på klokka. Det siste gjelder bare når poster mangler i den valgte og
- * alle er tatt i den andre. `varianter` er gaflingene i løypa.
+ * postene som mangler (`finnManglende`), når løperen var nærmest dem klokka tok
+ * (`flyttTilNærmest`), når hvert drag sluttet
+ * (`stempletForSent`) og begynte (`finnAvgang`), og, i en gaflet løype, om
+ * løperen løp en annen gafling enn den som ble valgt på klokka. Det siste
+ * gjelder bare når poster mangler i den valgte og alle er tatt i den andre.
+ * `varianter` er gaflingene i løypa.
  */
 export function lesSporet(
   løype: Løpsløype,
   varianter: readonly Løpsløype[],
   radius: number,
   punkter: readonly Sporpunkt[],
-  r: Pick<Løpsresultat, 'start' | 'tider' | 'kilde'>,
+  r: Pick<Løpsresultat, 'start' | 'tider' | 'kilde' | 'manuelle' | 'avgang'>,
 ): Sporfunn {
   const startMs = r.start * 1000
   const funnet = finnManglende(løype, radius, punkter, r)
@@ -530,8 +699,21 @@ export function lesSporet(
       }
     }
   }
-  const avgang = finnAvgang(løype, radius, punkter, startMs, tider)
-  return { tider: funnet, ...(avgang ? { avgang } : {}) }
+  const framme = stempletForSent(løype, radius, punkter, r)
+  for (const [i, t] of framme) tider[i] = t
+  const låste = new Set([...r.manuelle, ...[...funnet, ...framme].map(([i]) => i)])
+  const nærmest = flyttTilNærmest(løype, radius, punkter, r, tider, låste)
+  for (const [i, t] of nærmest) tider[i] = t
+  // Klokka så det selv: et hull i sporet der løperen gikk, sier ikke når det var.
+  const avgang = finnAvgang(løype, radius, punkter, startMs, tider)?.filter(
+    ([i, t]) => målt(punkter, startMs + t * 1000) || !r.avgang?.some(([p]) => p === i),
+  )
+  return {
+    tider: funnet,
+    ...(framme.length > 0 ? { framme } : {}),
+    ...(nærmest.length > 0 ? { nærmest } : {}),
+    ...(avgang ? { avgang } : {}),
+  }
 }
 
 /**
@@ -697,10 +879,10 @@ const MAKS_AVVIK_M = 60
  * Klokka stempler i det den kommer innenfor radiusen; her flyttes hver post
  * fram til der sporet er nærmest den i det samme besøket (`nærmest`), som
  * for spor fra fil. Starten og målet står, og brikketider (`kilde:
- * 'brikke'`) røres ikke. Ingen tid flyttes forbi den neste stemplingen.
- * Klokkas egne tider i resultatene endres ikke: dette er til avspillingen
- * og strekktidene klokka får etter løpet (`lib/klokkestrekk.ts`).
- * `låste` er postene (plassen etter starten) som står som de er: stemplet
+ * 'brikke'`) røres ikke. Ingen tid flyttes forbi den neste stemplingen, forbi
+ * tidspunktet løperen gikk ut på et nytt drag, eller inn i et hull i sporet.
+ * Serveren bruker det på resultatene (`lesSporet`), og avspillingen på et løp
+ * som ikke er ferdig. `låste` er postene (plassen etter starten) som står som de er: stemplet
  * for hånd, der løperen selv sa når hen var ved posten.
  */
 export function medNærmestePasseringer(
@@ -727,7 +909,8 @@ export function medNærmestePasseringer(
     const t = tider[k + 1]
     if (t === null || t === undefined) continue
     const post = poster[k]
-    const neste = r + 1 < rekke.length ? (p.tider[rekke[r + 1] + 1] as number) : Infinity
+    const gikk = p.drag?.find(([plass]) => plass === k + 1)?.[1] ?? Infinity
+    const neste = Math.min(gikk, r + 1 < rekke.length ? (p.tider[rekke[r + 1] + 1] as number) : Infinity)
     // Streken sporet var på da klokka stemplet.
     let lo = 0
     let hi = punkter.length
@@ -743,6 +926,10 @@ export function medNærmestePasseringer(
     }
     const a = punkter[i - 1]
     const b = punkter[i]
+    if (b[2] - a[2] > HULL_MS) {
+      forrige = t
+      continue
+    }
     const s = b[2] > a[2] ? Math.min(1, Math.max(0, (t - a[2]) / (b[2] - a[2]))) : 1
     const der: Sporpunkt = [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s, t]
     const mål = { lat: post[1], lon: post[2] }
@@ -752,8 +939,12 @@ export function medNærmestePasseringer(
       continue
     }
     // Der et drag slutter, blir løperen stående: da gjelder tiden hen kom.
-    const n = (løype.drag?.includes(k) ? kommet : nærmest)(punkter, i, s, mål, Math.max(radius, d + 1))
-    const ms = Math.round(Math.min(Math.max(n.ms, forrige, t), neste))
+    const r1 = Math.max(radius, d + 1)
+    const n = løype.drag?.includes(k)
+      ? framme(punkter, kommet(punkter, i, s, mål, r1), mål, radius, t)
+      : nærmestIgjen(punkter, i, s, mål, r1, neste)
+    const iHull = punkter[n.i][2] - punkter[n.i - 1][2] > HULL_MS
+    const ms = iHull ? t : Math.max(t, Math.round(Math.min(Math.max(n.ms, forrige), neste)))
     if (ms !== t) endret = true
     tider[k + 1] = ms
     forrige = ms

@@ -683,7 +683,7 @@ class FlisKartView extends WatchUi.View {
             var nordM = (m[0] - (Modell.lat as Lang.Double)) * Modell.METER_PER_GRAD;
             var ostM = (m[1] - (Modell.lon as Lang.Double)) * Modell.METER_PER_GRAD * Modell.cosLat;
             var d = Math.sqrt(nordM * nordM + ostM * ostM).toNumber();
-            tekst = d >= 1000 ? (d / 1000.0).format("%.1f") + " km" : d.toString() + " m";
+            tekst = Skjerm.meter(d);
         }
         // I et løp teller bare det du ser: resten av kartet er kanskje aldri
         // hentet, og avstanden skal ikke vente på det.

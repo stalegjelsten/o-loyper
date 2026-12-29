@@ -58,7 +58,16 @@ describe('målringklipp', () => {
 })
 
 describe('postsymbolet for mål i kartet', () => {
-  const grunn = { kind: 'finish' as const, label: '', labelVinkel: 0, color: '#c13a9a', px: 100 }
+  const grunn = {
+    kind: 'finish' as const,
+    label: '',
+    labelVinkel: 0,
+    color: '#c13a9a',
+    px: 100,
+    selected: false,
+    draggable: false,
+    ferdig: false,
+  }
 
   it('tegner én ring med trekanten innskrevet når starten er samlet med målet', () => {
     const svg = ringSvg({ ...grunn, startInni: true, retning: 90 })

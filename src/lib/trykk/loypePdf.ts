@@ -5,7 +5,7 @@
  * opp der. Ellers lages et utsnitt rundt postene, på et ark som akkurat rommer
  * det.
  */
-import type { Paatrykk } from '../kartnorm'
+import { forLøype, kartMm, normmål, type Paatrykk } from '../kartnorm'
 import { allePostIderILøype, harGafling, variantLøype } from '../gafling'
 import { ekstraposterI } from '../klypeo'
 import { delNavn, delvisning, dragnavn, utskriftForDel } from '../loypedeler'
@@ -13,14 +13,15 @@ import { lesOcadFil } from '../ocadLes'
 import { GAMMEL_OMAP_FEIL, lesOmapFil, omapFormat, type OmapKart } from '../omapLes'
 import { rasterformat } from '../rasterkart'
 import type { Control, EventData, Kartobjekt, Punkt, Rasterplassering, Delvalg } from '../types'
-import type { Lilla } from './loypeTegner'
-import { tegnLøype, tilBytes } from './loypeTegner'
+import type { Lilla, Trykkdekning } from './loypeTegner'
+import { FARGE_DEKKHVIT, tegnLøype, tilBytes } from './loypeTegner'
 import { lesPng, type PngPiksler } from './png'
 import type { Karttegning, OcadKart } from './ocadTegner'
 import { tegnRaster } from './rasterTegner'
 import { medFargejustering, tegnOcad } from './ocadTegner'
 import { tegnOmap } from './omapTegner'
 import type { Fargejustering } from '../fargejustering'
+import { medOmrissUtenforTallene } from './nimbus'
 import { skrivSvg } from './svgSkriver'
 import { skrivPdf, skrivPdfArk, skrivPdfSider, type Pdfark, type Sideoppsett } from './pdfSkriver'
 import { arkfordeling, feltplass, feltstørrelse, omLøypa, perArk, type Arkfordeling, type Samleark } from './utskriftsvalg'
@@ -34,8 +35,10 @@ import { filternøkkel, iGråtoner, type Kartfilter } from './kartfilter'
 import { filterIOmrådet, filterområderI, medFilterområder } from '../filteromrade'
 import type { Symboljustering } from './symboljustering'
 import type { Teknikkmaske } from './teknikkmaske'
-import { dreidBoks, dreidListe, speiletBoks } from './dreining'
-import { kartfaste, objekterIVisningen, type Kartløper } from '../layoutverktoy'
+import { dreidBoks, dreidListe, dreidPunkt, speiletBoks } from './dreining'
+import { boks, kartfaste, objekterIVisningen, type Kartløper } from '../layoutverktoy'
+import { erInnfelt, iOmriss, områdeboks, områdeomriss, rammeomriss, type Innfeltramme } from '../innfelt'
+import { leggInnfelt } from './innfeltTegner'
 import { strekandel, type Strektynning } from './strektynning'
 import { mørkekartFor } from './morkekart'
 import { FARGE_RELIEFF, relieffJpeg, relieffpiksler, type Relieffkilde } from './relieff'
@@ -69,6 +72,11 @@ export interface LøypePdfValg {
   lilla?: Lilla
   /** Fargen på løypetrykket som CMYK, i stedet for kartets lilla, se lib/loypefarge.ts. */
   løypefarge?: string
+  /**
+   * Hvordan løypetrykket ligger på kartet, når det skal legges oppå et i et
+   * annet program (`utenKart`), se `Trykkdekning`.
+   */
+  dekning?: Trykkdekning
   /** Tynnere streker i noen symbolgrupper når kartet forstørres. */
   tynning?: Strektynning
   /**
@@ -128,6 +136,14 @@ export interface LøypePdfValg {
   feltmålestokk?: number
   /** Bare løypa og layouten, uten kartet under — til forhåndsvisningen i lag. */
   utenKart?: boolean
+  /**
+   * De innfelte kartene (`lib/innfelt.ts`) tegnes ikke, men postene som bare
+   * står i dem, er fortsatt borte fra kartet: til forhåndsvisningen i lag,
+   * der de hører til layouten.
+   */
+  utenInnfelt?: boolean
+  /** Tegningen er selv et innfelt kart: bare det som er inne i omrisset, i kartets millimeter. */
+  innfeltOmriss?: Punkt[]
   /**
    * Bare kartet og layouten som står i alle løypene (ramme, tittelfelt,
    * logoer), uten poster, strekk, påtrykk, postbeskrivelse og løypenavn: et
@@ -235,7 +251,15 @@ export async function løypetegning(
   ferdigeBilder?: Map<string, PngPiksler>,
   grunnkartCache?: Map<string, Karttegning>,
 ): Promise<Løypetegning> {
-  const { event, paatrykk } = valg
+  const { paatrykk } = valg
+  const innfelte =
+    valg.utenLøype || valg.innfeltOmriss
+      ? []
+      : objekterIVisningen(valg.event.objekter, valg.løypeId, valg.del).filter(erInnfelt)
+  const event =
+    valg.utenInnfelt && innfelte.length > 0
+      ? { ...valg.event, objekter: valg.event.objekter!.filter((o) => !erInnfelt(o)) }
+      : valg.event
   const løype = valg.løypeId === null ? null : event.courses.find((c) => c.id === valg.løypeId)
   if (løype === undefined) throw new Error('Løypa finnes ikke i løypefila.')
 
@@ -367,6 +391,13 @@ export async function løypetegning(
     // Gråtonene regnes av de justerte fargene, og før løypa legger til lilla.
     if (valg.filter?.gråtoner) tegning.farger = iGråtoner(tegning.farger)
   }
+  /** Området til et innfelt kart slik det ligger i kartet, også når kartet er dreid på arket. */
+  const omrissIKartet = (o: Innfeltramme): Punkt[] =>
+    områdeomriss(o, paatrykk.utskriftsmålestokk, paatrykk.kartmålestokk).map((p) => {
+      const { midt } = o.innfelt
+      const q = vinkel !== 0 ? dreidPunkt(p, -vinkel, midt) : p
+      return speilet ? { x: 2 * midt.x - q.x, y: q.y } : q
+    })
   const relieffAdvarsler = valg.relieff && !valg.utenKart
     ? await leggTilRelieff(tegning, valg.relieff, kartutsnitt, kilde.kropp)
     : []
@@ -379,6 +410,7 @@ export async function løypetegning(
     posisjon,
     lilla: valg.lilla,
     ...(valg.løypefarge ? { løypefarge: valg.løypefarge } : {}),
+    ...(valg.dekning ? { dekning: valg.dekning } : {}),
     bilder: ferdigeBilder ?? (await lesBilder(event)),
     kartinfo: valg.kartinfo,
     løpsdato: valg.løpsdato,
@@ -386,6 +418,10 @@ export async function løypetegning(
     ...(valg.strekk ? { strekk: valg.strekk } : {}),
     ...(valg.andreGreiner ? { andreGreiner: valg.andreGreiner } : {}),
     ...(valg.rute ? { rute: { ...valg.rute, boks: utsnitt } } : {}),
+    ...(valg.innfeltOmriss ? { bareI: valg.innfeltOmriss } : {}),
+    ...(innfelte.length > 0
+      ? { innfelte: innfelte.filter((o) => !o.innfelt.allePoster).map((o) => omrissIKartet(o)) }
+      : {}),
   }
   const påKartet = {
     ...(valg.maske ? { maske: valg.maske } : {}),
@@ -403,7 +439,7 @@ export async function løypetegning(
   const advarsler = [...tegning.advarsler, ...relieffAdvarsler]
   if (valg.utenLøype) {
     const objekter = objekterIVisningen(event.objekter, null).filter(
-      (o) => o.art !== 'beskrivelse' && o.art !== 'korridor' && o.art !== 'filterområde',
+      (o) => o.art !== 'beskrivelse' && o.art !== 'korridor' && o.art !== 'filterområde' && !erInnfelt(o),
     )
     advarsler.push(
       ...tegnLøype(tegning.liste, tegning.farger, { ...felles, løype: null, bareLayout: true, utenLøype: true, objekter }),
@@ -436,6 +472,64 @@ export async function løypetegning(
     tegning.farger = tegning.farger.filter((f) => !sett.has(f.nummer) && Boolean(sett.add(f.nummer)))
   }
 
+  if (valg.dekning && valg.dekning.numre !== 1) medOmrissUtenforTallene(tegning.liste)
+
+  if (innfelte.length > 0 && !valg.utenInnfelt) {
+    const øverst = tegning.farger.find((f) => f.nummer === FARGE_DEKKHVIT)!.orden + 1
+    const arkMm = paatrykk.utskriftsmålestokk / paatrykk.kartmålestokk
+    for (const [nr, o] of innfelte.entries()) {
+      const { midt, målestokk } = o.innfelt
+      const skala = paatrykk.utskriftsmålestokk / målestokk
+      const ramme = boks(o.punkter)
+      const omriss = omrissIKartet(o)
+      const iRamma: Paatrykk = {
+        ...paatrykk,
+        utskriftsmålestokk: målestokk,
+        symbolmålestokk: paatrykk.symbolmålestokk ?? paatrykk.utskriftsmålestokk,
+      }
+      // Et nummer som er flyttet for hånd, står bare der når det får plass inne i ramma.
+      const løypas = forLøype(iRamma, valg.løypeId)
+      const halvt = kartMm(normmål(løypas).nummer, løypas) / 2
+      const fårPlass = (id: string, d: Punkt) => {
+        const post = event.controls.find((c) => c.id === id)
+        if (!post) return false
+        const { x, y } = posisjon(post)
+        return [-1, 1].every((a) => [-1, 1].every((b) => iOmriss(omriss, { x: x + d.x + a * halvt, y: y + d.y + b * halvt })))
+      }
+      const kart = await løypetegning(
+        kilde,
+        {
+          ...valg,
+          event: medKartetAlene(event, valg.løypeId, 1 / skala, fårPlass, o.innfelt.filter !== undefined),
+          filter: o.innfelt.filter ?? valg.filter,
+          utsnitt: områdeboks(o, paatrykk.utskriftsmålestokk),
+          paatrykk: iRamma,
+          innfeltOmriss: omriss,
+          ...(valg.rotasjon ? { rotasjon: { ...valg.rotasjon, midt } } : {}),
+          // Linje-O gjelder løypa; de andre maskene gjelder kartet rundt.
+          maske: valg.maske?.slag === 'linje' ? valg.maske : undefined,
+          papir: undefined,
+          sirkel: undefined,
+          rute: undefined,
+          relieff: undefined,
+          utenKart: false,
+        },
+        felles.bilder,
+        grunnkartCache,
+      )
+      advarsler.push(...kart.advarsler.filter((a) => !advarsler.includes(a)))
+      leggInnfelt(
+        tegning.liste,
+        tegning.farger,
+        kart,
+        rammeomriss(o, arkMm),
+        { fra: midt, til: { x: (ramme.minX + ramme.maxX) / 2, y: (ramme.minY + ramme.maxY) / 2 }, skala },
+        øverst,
+        nr,
+      )
+    }
+  }
+
   const baseNavn =
     løype && valg.variant && harGafling(løype) ? `${løype.name} ${valg.variant}` : løype?.name
   const løypeTittel =
@@ -455,6 +549,7 @@ export async function løypetegning(
         y: 0,
         forstørrelse: felt,
         tittel,
+        ...(valg.utenKart ? { overlegg: true } : {}),
       }
     : {
         bredde: papir.bredde,
@@ -466,6 +561,38 @@ export async function løypetegning(
         tittel,
       }
   return { liste: tegning.liste, farger: tegning.farger, side, advarsler, papir, utsnitt }
+}
+
+/**
+ * Arrangementet slik et innfelt kart tegner det: bare layouten som ligger på
+ * kartet, og numrene løypeleggeren har flyttet, like langt fra ringen på arket
+ * som i kartet rundt. Har det innfelte kartet sitt eget kartinnhold, gjelder
+ * det framfor områdene med eget kartinnhold i kartet.
+ */
+function medKartetAlene(
+  event: EventData,
+  løypeId: string | null,
+  skala: number,
+  fårPlass: (postId: string, fraPosten: Punkt) => boolean,
+  egetInnhold: boolean,
+): EventData {
+  const fast = kartfaste(objekterIVisningen(event.objekter, løypeId), løypeId)
+  return {
+    ...event,
+    objekter: (event.objekter ?? []).filter((o) => fast.has(o.id) && !(egetInnhold && o.art === 'filterområde')),
+    courses: event.courses.map((c) =>
+      c.id === løypeId && c.nummerplass
+        ? {
+            ...c,
+            nummerplass: Object.fromEntries(
+              Object.entries(c.nummerplass)
+                .map(([id, p]) => [id, { x: p.x * skala, y: p.y * skala }] as const)
+                .filter(([id, p]) => fårPlass(id, p)),
+            ),
+          }
+        : c,
+    ),
+  }
 }
 
 /**

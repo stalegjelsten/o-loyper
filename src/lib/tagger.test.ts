@@ -5,7 +5,9 @@ import {
   harTagg,
   kjenteTagger,
   medTagg,
-  posterPerTagg,
+  gjøremålPå,
+  gjøremålstagger,
+  medOrdnet,
   taggerPå,
 } from './tagger'
 import type { ControlStatus } from './types'
@@ -54,20 +56,22 @@ describe('tagger', () => {
     expect(kjente.filter((t) => t.toLowerCase() === 'meldepost')).toHaveLength(1)
   })
 
-  it('teller postene per tagg, med de viktige først', () => {
-    const statuser = [
-      status('a', ['Hardt underlag', 'Meldepost']),
-      status('b', ['hardt underlag']),
-      status('c', ['Trenger fot']),
-    ]
-    expect(posterPerTagg(statuser)).toEqual([
-      { navn: 'Meldepost', poster: ['a'] },
-      { navn: 'Hardt underlag', poster: ['a', 'b'] },
-      { navn: 'Trenger fot', poster: ['c'] },
-    ])
-    expect(posterPerTagg(statuser, new Set(['c']))).toEqual([
-      { navn: 'Trenger fot', poster: ['c'] },
-    ])
+  it('kjenner igjen gjøremålene, og de noen har laget selv', () => {
+    const egen = medTagg(undefined, 'Må lånes strøm', true, 'Per', NÅ, true)
+    expect(egen).toEqual({ 'Må lånes strøm': { by: 'Per', at: NÅ, ordnes: true } })
+    const a = { controlId: 'a', state: 'planlagt' as const, tagger: egen }
+    // På b er taggen satt uten å si at den er et gjøremål. Den er det likevel.
+    const b = status('b', ['må lånes strøm', 'Trenger bukk', 'Hardt underlag'])
+    const mål = gjøremålstagger([a, b])
+    expect(gjøremålPå(b, mål).map((g) => g.navn)).toEqual(['må lånes strøm', 'Trenger bukk'])
+  })
+
+  it('merker et gjøremål som ordnet, og åpner det igjen', () => {
+    const fra = status('a', ['Trenger bukk', 'Meldepost'])
+    const ordnet = medOrdnet(fra, 'trenger bukk', true, 'Per', NÅ)
+    expect(ordnet?.['Trenger bukk'].ordnet).toEqual({ by: 'Per', at: NÅ })
+    expect(ordnet?.Meldepost).toEqual(fra.tagger?.Meldepost)
+    expect(medOrdnet({ ...fra, tagger: ordnet }, 'Trenger bukk', false, 'Per', NÅ)).toEqual(fra.tagger)
   })
 
   it('gir taggene i den rekkefølgen de ble satt', () => {

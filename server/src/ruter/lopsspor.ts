@@ -1,18 +1,21 @@
+import type { IncomingMessage } from 'node:http'
 import {
   MAKS_SPORFIL,
   navnFraFil,
   pakk,
+  pakkPuls,
   pakkUt,
   sporSomGpx,
   tilBase64,
 } from '../../../src/lib/lopsspor.ts'
+import { navnenøkkel } from '../../../src/lib/klokkelop.ts'
 import { lesSporbytes } from '../../../src/lib/sporfil.ts'
 import { HttpFeil, lesJson, lesKropp, send } from '../http.ts'
 import type { Rutekontekst } from '../api.ts'
 
 /** Løpssporene til avspilling, se `lopsspor.ts`. */
 export function lopssporruter(k: Rutekontekst) {
-  const { lukket, gjestI, løpsspor, krevId, klokkeløp } = k
+  const { lukket, gjestI, løpsspor, krevId, klokkeløp, adgang } = k
 
   // --- Løpssporene -----------------------------------------------------------
   //
@@ -23,6 +26,20 @@ export function lopssporruter(k: Rutekontekst) {
   const krevSporId = (id: string) => {
     if (!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpFeil(400, 'Ugyldig spor-id.')
     return id
+  }
+
+  /**
+   * Om den som spør, skal ha pulsen i sporet. Det er en helseopplysning, så den
+   * følger ikke med ut til publikum: bare til dem som er sluppet inn i
+   * arrangementet, og i publikumsavspillingen til løperen selv, når hen er
+   * logget inn med det navnet sporet har.
+   */
+  const fårPuls = (req: IncomingMessage, eventId: string, id: string): boolean => {
+    if (!gjestI(req)) return true
+    const hvem = adgang.hvem(req)
+    if (hvem?.slag !== 'bruker') return false
+    const mitt = navnenøkkel(hvem.bruker.navn)
+    return mitt !== '' && mitt === navnenøkkel(løpsspor.info(eventId, id)?.navn ?? '')
   }
 
   lukket('GET', '/api/events/:kode/lopsspor', ({ req, res, params }) => {
@@ -78,6 +95,7 @@ export function lopssporruter(k: Rutekontekst) {
     }
     const data = løpsspor.punkter(eventId, id)
     if (!data) throw new HttpFeil(404, 'Fant ikke sporet.')
+    const puls = fårPuls(req, eventId, id) ? løpsspor.pulsen(eventId, id) : []
     // Valgfri `etter` (ms): returner bare punktene som er kommet til etter
     // dette tidspunktet, så live-oppdatering slipper å hente hele sporet på nytt.
     const etterRå = url.searchParams.get('etter')
@@ -85,11 +103,24 @@ export function lopssporruter(k: Rutekontekst) {
       const etter = Number(etterRå)
       if (Number.isFinite(etter)) {
         const nye = pakkUt(data).filter((p) => p[2] > etter)
-        send(res, 200, { punkter: tilBase64(pakk(nye)) }, undefined, req)
+        const nyPuls = puls.filter(([t]) => t > etter)
+        send(
+          res,
+          200,
+          { punkter: tilBase64(pakk(nye)), ...(nyPuls.length > 0 ? { puls: tilBase64(pakkPuls(nyPuls)) } : {}) },
+          undefined,
+          req,
+        )
         return
       }
     }
-    send(res, 200, { punkter: tilBase64(data) }, undefined, req)
+    send(
+      res,
+      200,
+      { punkter: tilBase64(data), ...(puls.length > 0 ? { puls: tilBase64(pakkPuls(puls)) } : {}) },
+      undefined,
+      req,
+    )
   })
 
   /** Fila slik den ble lastet opp, eller en GPX av punktene, til Livelox. */

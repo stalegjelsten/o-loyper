@@ -10,6 +10,7 @@ import {
   type SVGProps,
 } from 'react'
 import { Portal } from './Ark'
+import { iBolker } from './VerktoyMeny'
 
 /**
  * Kortet som spretter opp over en fane på telefon.
@@ -220,6 +221,8 @@ export function Kortvisninger({
 export interface Kortflis {
   id: string
   navn: string
+  /** Overskriften flisa står under, se `bolk` i components/VerktoyMeny.tsx. */
+  bolk?: string
   ikon: ComponentType<SVGProps<SVGSVGElement>>
   /** Tilstanden under navnet: «v7», «1 venter». */
   merkelapp?: string
@@ -233,48 +236,48 @@ export interface Kortflis {
 }
 
 /**
- * Det som hører til området, som fliser med tegn og navn. Fire i bredden på en
- * iPhone 13 mini: tolv av dem tar mindre plass enn fire rader med forklaring.
+ * Det som hører til området, som fliser med tegn og navn, delt i bolker når
+ * flisene har det. Fire i bredden på en iPhone 13 mini: tolv av dem tar mindre
+ * plass enn fire rader med forklaring.
  */
-export function Kortfliser({
-  fliser,
-  navn,
-  onLukk,
-}: {
-  fliser: Kortflis[]
-  /** Overskriften over flisene, når kortet har flere bolker. */
-  navn?: string
-  onLukk: () => void
-}) {
+export function Kortfliser({ fliser, onLukk }: { fliser: Kortflis[]; onLukk: () => void }) {
   if (fliser.length === 0) return null
   return (
-    <section>
-      {navn && <h3>{navn}</h3>}
-      <div className="kortfliser">
-        {fliser.map((f) => (
-          <button
-            key={f.id}
-            aria-label={[f.navn, f.merkelapp].filter(Boolean).join(', ')}
-            aria-description={f.hjelp}
-            aria-current={f.valgt || undefined}
-            title={f.hjelp}
-            disabled={f.av}
-            data-omvisning={f.omvisning}
-            onClick={() => {
-              onLukk()
-              f.onClick()
-            }}
-          >
-            <f.ikon aria-hidden="true" />
-            <span className="kortflis-navn">{f.navn}</span>
-            {f.merkelapp && (
-              <small className={f.varsel ? 'varsel' : undefined}>{f.merkelapp}</small>
-            )}
-            {f.varsel && <span className="varselprikk" aria-hidden="true" />}
-          </button>
-        ))}
-      </div>
-    </section>
+    <div className="kortbolker">
+      {iBolker(fliser).map((bolk) => (
+        <section
+          key={bolk.navn ?? ''}
+          aria-label={bolk.navn}
+          className={!bolk.navn || bolk.rader.length > 2 ? 'bred' : undefined}
+        >
+          {bolk.navn && <h3>{bolk.navn}</h3>}
+          <div className="kortfliser">
+            {bolk.rader.map((f) => (
+              <button
+                key={f.id}
+                aria-label={[f.navn, f.merkelapp].filter(Boolean).join(', ')}
+                aria-description={f.hjelp}
+                aria-current={f.valgt || undefined}
+                title={f.hjelp}
+                disabled={f.av}
+                data-omvisning={f.omvisning}
+                onClick={() => {
+                  onLukk()
+                  f.onClick()
+                }}
+              >
+                <f.ikon aria-hidden="true" />
+                <span className="kortflis-navn">{f.navn}</span>
+                {f.merkelapp && (
+                  <small className={f.varsel ? 'varsel' : undefined}>{f.merkelapp}</small>
+                )}
+                {f.varsel && <span className="varselprikk" aria-hidden="true" />}
+              </button>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
   )
 }
 

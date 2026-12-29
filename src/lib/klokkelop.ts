@@ -1,7 +1,7 @@
 /**
  * Klokkeløp: å løpe en løype med Garmin-klokka, som stempler postene selv.
  *
- * Verten lager løpet i appen («Løp med klokka» i menyen bak tittelen) og
+ * Verten lager løpet i appen («Løp med klokka» i Oppsett og Spor) og
  * krysser av løypene. Appen regner ut hvor postene står (georefereringen
  * finnes bare der, se lib/klokke.ts), og serveren tar vare på løpet som et
  * øyeblikksbilde: en ny løypeversjon endrer ikke et løp som er i gang før
@@ -326,8 +326,11 @@ export interface Brikkehenting {
   utenLøype: number
 }
 
-/** Når løperen gikk fra en post: plassen i `tider`, og sekunder fra start. */
-export type Avgang = [plass: number, sekunder: number]
+/**
+ * Når løperen gikk fra en post: plassen i `tider`, og sekunder fra start. 1
+ * til slutt: løperen startet draget selv, med LAP og START.
+ */
+export type Avgang = [plass: number, sekunder: number, forHånd?: 1]
 
 export interface Løpsresultat {
   /** Løperen: ett forsøk med koden. */
@@ -381,10 +384,10 @@ export interface Løpsresultat {
   fraSpor?: number[]
   /**
    * I en intervalløype: når løperen gikk fra posten et nytt drag begynner ved
-   * (`Løpsløype.drag`): `[plassen i tider, sekunder fra start]`. Målt av
-   * klokka, eller regnet av sporet når den ikke har det, og mangler for et
-   * drag det ikke er kjent for. `tider` har pausene med; `utenPauser` tar dem
-   * ut.
+   * (`Løpsløype.drag`): `[plassen i tider, sekunder fra start]`. Regnet av
+   * sporet (`lib/dragpause.ts`), eller målt av klokka når sporet mangler eller
+   * løperen startet draget for hånd. Mangler for et drag det ikke er kjent
+   * for. `tider` har pausene med; `utenPauser` tar dem ut.
    */
   avgang?: Avgang[]
   /** Mål er nådd, eller løperen har gitt seg. */
@@ -855,6 +858,13 @@ export interface Sporfunn {
    * klokka. `tider` er da alle postene i den.
    */
   løype?: { id: string; navn: string; gafling: Gafling; antall: number }
+  /** Postene et drag slutter ved, som klokka stemplet for sent: tiden løperen kom, som i `tider`. */
+  framme?: [indeks: number, sekunder: number][]
+  /**
+   * Postene klokka stemplet i det den kom innenfor radiusen, med tiden sporet
+   * var nærmest dem, som i `tider`. De merkes ikke: klokka tok posten.
+   */
+  nærmest?: [indeks: number, sekunder: number][]
   avgang?: Avgang[]
 }
 
@@ -865,9 +875,12 @@ export interface Sporfunn {
  * til neste stempling det egentlig gjaldt, vet ingen, og de merkes alle.
  */
 export function medFunnet(r: Løpsresultat, funn: Sporfunn): Løpsresultat {
-  // Klokka så når løperen gikk; sporet fyller ut det den ikke fikk med seg.
+  // Hele sporet sier bedre enn klokka når løperen gikk: den vet ikke underveis om
+  // hen blir stående igjen. Det løperen startet for hånd, og det sporet ikke
+  // har, er klokkas.
   const målt = funn.løype ? [] : (r.avgang ?? [])
-  const alle = [...målt, ...(funn.avgang ?? []).filter(([p]) => !målt.some(([q]) => q === p))]
+  const sporets = (funn.avgang ?? []).filter(([p]) => !målt.some(([q, , forHånd]) => q === p && forHånd))
+  const alle = [...sporets, ...målt.filter(([p]) => !sporets.some(([q]) => q === p))]
   const avgang = alle.length > 0 || funn.avgang ? { avgang: alle.sort((a, b) => a[0] - b[0]) } : {}
   if (funn.løype) {
     // Plassene er i den andre gaflingen: det klokka målte, gjelder ikke der.
@@ -890,9 +903,11 @@ export function medFunnet(r: Løpsresultat, funn: Sporfunn): Løpsresultat {
     }
   }
   const nye = funn.tider.filter(([i]) => i >= 0 && i < r.tider.length && r.tider[i] === null)
-  if (nye.length === 0) return { ...r, ...avgang }
+  const framme = (funn.framme ?? []).filter(([i, t]) => (r.tider[i] ?? -1) > t)
+  const nærmest = (funn.nærmest ?? []).filter(([i]) => (r.tider[i] ?? null) !== null)
   const tider = [...r.tider]
-  for (const [i, t] of nye) tider[i] = t
+  for (const [i, t] of [...nye, ...framme, ...nærmest]) tider[i] = t
+  if (nye.length === 0 && framme.length === 0) return { ...r, tider, ...avgang }
   const hjelp = new Set(r.hjelp ?? [])
   for (const i of r.hjelp ?? []) {
     for (let j = i; j < r.tider.length - 1 && r.tider[j] === null; j++) hjelp.add(j + 1)
@@ -900,7 +915,7 @@ export function medFunnet(r: Løpsresultat, funn: Sporfunn): Løpsresultat {
   return {
     ...r,
     tider,
-    fraSpor: nye.map(([i]) => i).sort((a, b) => a - b),
+    fraSpor: [...nye, ...framme].map(([i]) => i).sort((a, b) => a - b),
     ...(r.hjelp ? { hjelp: [...hjelp].sort((a, b) => a - b) } : {}),
     ...avgang,
   }
@@ -923,7 +938,7 @@ export function funnetTekst(r: Pick<Løpsresultat, 'fraSpor' | 'kilde'>, i: numb
   if (!r.fraSpor?.includes(i)) return null
   return r.kilde === 'fil'
     ? 'Funnet i sporet, like utenfor radiusen'
-    : 'Funnet i sporet: klokka stemplet ikke posten'
+    : 'Funnet i sporet: klokka stemplet ikke posten, eller først en stund etter at løperen kom'
 }
 
 /** Om strekket inn til post `i` ble løpt med hjelp på klokka. */
@@ -1518,7 +1533,7 @@ export interface Løpsmelding {
   t: (number | null)[]
   m: number[]
   h: number[]
-  /** Når løperen gikk fra postene et nytt drag begynner ved, i en intervalløype. */
+  /** Når løperen gikk fra postene et nytt drag begynner ved, i en intervalløype, og om det var for hånd. */
   a?: Avgang[]
   f: boolean
 }
@@ -1545,12 +1560,13 @@ export function lesLøpsmelding(rå: unknown, antallPoster: (løype: number) => 
         ]
       : []
   const avganger = new Map(
-    (Array.isArray(a) ? (a as unknown[]) : []).flatMap((x): Avgang[] => {
+    (Array.isArray(a) ? (a as unknown[]) : []).flatMap((x): [number, Avgang][] => {
       if (!Array.isArray(x)) return []
-      const [plass, sek] = x as unknown[]
+      const [plass, sek, forHånd] = x as unknown[]
       if (typeof plass !== 'number' || typeof sek !== 'number' || !Number.isFinite(sek)) return []
       const kom = tider[plass]
-      return kom === null || kom === undefined || sek < kom ? [] : [[plass, Math.round(sek)]]
+      if (kom === null || kom === undefined || sek < kom) return []
+      return [[plass, forHånd === 1 ? [plass, Math.round(sek), 1] : [plass, Math.round(sek)]]]
     }),
   )
   const forsøk = typeof n === 'number' && Number.isInteger(n) && n >= 0 && n < 1000 ? n : 0
@@ -1565,7 +1581,7 @@ export function lesLøpsmelding(rå: unknown, antallPoster: (løype: number) => 
     t: tider,
     m: indekser(m),
     h: indekser(h),
-    ...(avganger.size > 0 ? { a: [...avganger].sort((x, y) => x[0] - y[0]) } : {}),
+    ...(avganger.size > 0 ? { a: [...avganger.values()].sort((x, y) => x[0] - y[0]) } : {}),
     f: f === true || f === 1,
   }
 }

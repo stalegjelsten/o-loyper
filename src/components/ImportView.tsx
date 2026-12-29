@@ -68,7 +68,7 @@ import type { Klasseplan } from '../lib/utkast'
 import { Planvarsel } from './Planvarsel'
 import { Installforslag } from './Installforslag'
 import { Modulvalg } from './Modulvalg'
-import { ALLE_MODULER, erBareKart, moduleneTil, type Modul } from '../lib/moduler'
+import { STANDARDMODULER, erBareKart, moduleneTil, type Modul } from '../lib/moduler'
 import { displayName, type Person } from '../lib/user'
 import { rollenavn } from '../lib/rolle'
 import { extensionOf, fileNameSafe } from '../lib/revisions'
@@ -167,6 +167,11 @@ export interface ImportViewProps {
   /** Utsnittet bakgrunnskartet ble brukt i sist, til georeferering av et bilde. */
   sisteVisning?: Kartvisning | null
   egenPosisjon?: { lat: number; lon: number } | null
+  /**
+   * Noe her har bruk for `egenPosisjon`. Nettleseren spør først da, se
+   * lib/gpsbehov.ts; posisjonen kommer når brukeren har svart.
+   */
+  onTrengerPosisjon?: () => void
   /** Henter et delt arrangement med kart og løyper, og åpner det. */
   onBliMed: (nøkkel: string, meld: MeldFramdrift) => Promise<void>
   /**
@@ -560,6 +565,7 @@ export function ImportView({
   kildekodeUrl,
   sisteVisning = null,
   egenPosisjon = null,
+  onTrengerPosisjon,
   venter = null,
   onGlemVenter,
   slipp = null,
@@ -665,11 +671,12 @@ export function ImportView({
     setÅpenDialog('nytt')
   }
   /**
-   * Modulene brukeren har valgt med + (se `lib/moduler.ts`). Alle står valgt
-   * til brukeren tar bort det hen ikke trenger. Et løp som lages uten å gå
-   * gjennom valget (en fil sluppet på vinduet), får dem som står.
+   * Modulene brukeren har valgt med + (se `lib/moduler.ts`). Alle utenom
+   * Spesialkart står valgt, og brukeren tar bort det hen ikke trenger. Et løp
+   * som lages uten å gå gjennom valget (en fil sluppet på vinduet), får dem som
+   * står.
    */
-  const [moduler, setModuler] = useState<Modul[]>(() => [...ALLE_MODULER])
+  const [moduler, setModuler] = useState<Modul[]>(() => [...STANDARDMODULER])
   /** Videre fra modulvalget til skjemaet, som møter brukeren etter valget. */
   const fortsettMedModuler = () => {
     if (moduler.length === 0) return
@@ -1028,6 +1035,14 @@ export function ImportView({
     return best?.epsg ?? UTM_VALG[0].epsg
   }, [world, map, egenPosisjon, sisteVisning])
   const epsg = prj?.epsg ?? valgtEpsg ?? epsgForslag
+  // Posisjonen brukes bare når appen ikke har et utsnitt å gå ut fra: til hvor
+  // bakgrunnskartet åpner, og til å gjette UTM-sona for en world-fil uten .prj.
+  const trengerPosisjon =
+    ((velgerUtsnitt || georefererer) && !sisteVisning) ||
+    Boolean(world && !prj && valgtEpsg === null && !(sisteVisning && sisteVisning.zoom >= 8))
+  useEffect(() => {
+    if (trengerPosisjon) onTrengerPosisjon?.()
+  }, [trengerPosisjon, onTrengerPosisjon])
   const fraWorldfil = useMemo(() => {
     if (!world || !map?.bilde || !gyldigMålestokk) return null
     try {
@@ -1581,9 +1596,9 @@ export function ImportView({
 
                 <h3 className="modul-sporsmal">Hva trenger du?</h3>
                 <p className="modul-ingress">
-                  Alt er med. Trykk på det du ikke trenger, så tas det bort —
-                  og + legger det til igjen. Modulene kan endres senere, i
-                  menyen bak tittelen på løpet.
+                  Det de fleste løp trenger, er valgt. Trykk på det du ikke
+                  trenger, så tas det bort — og + legger til. Modulene kan endres
+                  senere, under Oppsett i løpet.
                 </p>
                 <Modulvalg valgt={moduler} onEndre={setModuler} />
                 <div className="modul-fortsett">
@@ -1919,9 +1934,9 @@ export function ImportView({
                 </button>
               </div>
               <p className="hjelp" style={{ marginTop: 0 }}>
-                Alt er med. Trykk på det du ikke trenger, så tas det bort — og
-                + legger det til igjen. Modulene kan endres senere, i menyen
-                bak tittelen på løpet.
+                Det de fleste løp trenger, er valgt. Trykk på det du ikke
+                trenger, så tas det bort — og + legger til. Modulene kan endres
+                senere, under Oppsett i løpet.
               </p>
               {arkivkart && (
                 <p className="modul-arkivkart" role="status">
@@ -1982,7 +1997,7 @@ export function ImportView({
                   For å rette kartet, georeferere det eller sammenligne det med en
                   annen versjon — uten løp, løyper eller dato. Det åpnes i Kart, kan
                   skrives ut uten løyper, og blir et løp om du gir det en dato senere
-                  (i menyen bak tittelen).{' '}
+                  (under Oppsett).{' '}
                   <button
                     type="button"
                     className="lenkeknapp"

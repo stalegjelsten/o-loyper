@@ -44,6 +44,10 @@ class Kartbilder {
     const RADER_PER_DEL_STOR = 46;
     // Under så mye minne til appen er klokka en med lite minne, se over.
     const LITE_MINNE = 262144;
+    // Det en bit av bildet tar mens den leses og tegnes, og litt til appen. Er det
+    // mindre ledig enn dette og bildet selv, vises kompasset i stedet: en klokke
+    // som går tom for minne, lukker appen.
+    const LEDIG_TIL_BILDET = 7000;
     // Rader per bit på en klokke med lite minne: svaret ligger i minnet
     // samtidig med bildet som tegnes.
     const RADER_PER_DEL_LITE = 35;
@@ -215,6 +219,12 @@ class Kartbilder {
             // Bare ett bilde om gangen: det forrige slippes før det neste lages.
             bilder = {};
             bruk = [];
+            // Fire farger er to biter per piksel.
+            if (System.getSystemStats().freeMemory < skjermBredde * skjermBredde / 4 + LEDIG_TIL_BILDET) {
+                feiletId = postId;
+                feiletTid = naa;
+                return;
+            }
         }
         henter = postId;
         lerretVersjon = (Modell.kart as Lang.Dictionary)["v"] as Lang.String;

@@ -24,7 +24,6 @@ describe('skjermhjelpen', () => {
   it('har hjelp for hvert skjermbilde, og peker bare på veiledninger som finnes', () => {
     const ider = new Set(VEILEDNINGER.map((v) => v.id))
     for (const o of HJELPEOMRÅDER) {
-      if (o.id === 'arrangement') continue
       const h = SKJERMHJELP[o.id]
       expect(h, o.id).toBeDefined()
       expect(h.kan.length, o.id).toBeGreaterThan(0)

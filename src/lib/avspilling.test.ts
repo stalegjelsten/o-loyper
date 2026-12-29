@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   Avspillingsklokke,
   type Avspillingsspor,
+  type Avspillingsvalg,
   FARTSFARGER,
   dreieplan,
   dreiningVed,
@@ -15,7 +16,11 @@ import {
   fartsbiter,
   fartsskala,
   avspillingsklasser,
+  avspillingsstartFraSøk,
+  lesAvspillingsstart,
   egenKlasse,
+  løypaIAvspillingen,
+  løypaTil,
   sporIUtvalget,
   fellesstrekk,
   iStrekk,
@@ -104,8 +109,10 @@ describe('strekkanalysen', () => {
     const s = spor('Kari', 5000, 20, [-5, 2, 6, 10])
     const på = iStrekk([s], { løype: 'A', i: 0 })
     expect(på.map((x) => x.id)).toEqual(['Kari'])
-    expect(på[0].punkter[0].t).toBe(5000)
+    // Tiden på strekket er fra starten, ikke fra det første punktet.
+    expect(på[0].punkter[0]).toMatchObject({ t: 0, x: 0 })
     expect(på[0].punkter.at(-1)!.t).toBe(7000)
+    expect(strekktabell(på)[0].tid).toBe(7000)
   })
 
   it('slipper et spor som begynner langt etter starten', () => {
@@ -310,6 +317,48 @@ describe('klasser som slås sammen', () => {
     expect(egenKlasse([{ ...h21, navn: 'Ola Jakob Nordmann' }], 'Ola Nordmann', klasser)?.nøkkel).toBe('A|H21')
     expect(egenKlasse([h21], 'Kari Nordmann', klasser)).toBeNull()
     expect(egenKlasse([h21], null, klasser)).toBeNull()
+  })
+})
+
+describe('løypa kartet viser i avspillingen', () => {
+  const løyper = [{ id: 'A' }, { id: 'B' }, { id: 'C' }]
+  const løp = (id: string, løype: string, gafling?: string) => {
+    const s = spor(id, 0, 10, [0, 2, 6, 10])
+    return { ...s, passeringer: { ...s.passeringer!, løype, ...(gafling ? { gafling } : {}) } }
+  }
+  const alle = [løp('Ola', 'A', 'BA'), løp('Kari', 'A', 'AB'), løp('Per', 'B')]
+  const valg: Avspillingsvalg = { felles: true, hale: null }
+
+  it('er alle postene når løperne løp ulike løyper, og løypa når alle løp den samme', () => {
+    expect(løypaIAvspillingen(løyper, valg, null, alle)).toBeNull()
+    expect(løypaIAvspillingen(løyper, valg, null, alle.slice(0, 2))).toBe('A')
+    expect(løypaIAvspillingen([{ id: 'A' }], null, null, [])).toBe('A')
+    expect(løypaIAvspillingen(løyper, null, null, [])).toBeNull()
+  })
+
+  it('følger klassen, og løperen som følges, foran klassen', () => {
+    expect(løypaIAvspillingen(løyper, valg, { løype: 'A' }, alle)).toBe('A')
+    expect(løypaIAvspillingen(løyper, { ...valg, følg: 'Per' }, { løype: 'A' }, alle)).toBe('B')
+    expect(løypaIAvspillingen(løyper, { ...valg, følg: 'Ola' }, null, alle)).toBe('A')
+    // Et spor uten tider ved postene hører ikke til noen løype.
+    const uten = [...alle, { ...spor('Nils', 0, 10, []), passeringer: null }]
+    expect(løypaIAvspillingen(løyper, { ...valg, følg: 'Nils' }, { løype: 'C' }, uten)).toBe('C')
+  })
+
+  it('finner løypa til strekket også når det er i en gafling, og draget', () => {
+    const strekk = { løype: løypaTil({ løype: 'A', gafling: 'BA' }), i: 1 }
+    expect(løypaIAvspillingen(løyper, { ...valg, strekk, følg: 'Per' }, null, alle)).toBe('A')
+    expect(løypaIAvspillingen(løyper, { ...valg, drag: { løype: 'C', nr: 0 } }, { løype: 'A' }, alle)).toBe('C')
+  })
+
+  it('viser løypa løperne i sammenligningen har felles', () => {
+    const duell = (a: string, b: string) => ({ ...valg, panel: 'duell' as const, duell: [a, b] as const })
+    expect(løypaIAvspillingen(løyper, duell('Ola', 'Kari'), null, alle)).toBe('A')
+    expect(løypaIAvspillingen(løyper, duell('Ola', 'Per'), null, alle)).toBeNull()
+  })
+
+  it('ser bort fra en løype som ikke er i løypefila lenger', () => {
+    expect(løypaIAvspillingen(løyper, { ...valg, følg: 'X' }, null, [løp('X', 'borte')])).toBeNull()
   })
 })
 
@@ -607,5 +656,24 @@ describe('drag for drag', () => {
     expect(gjeldendeFarge({ drag })).toBe('løper')
     expect(gjeldendeFarge({ drag, farge: 'plass' })).toBe('plass')
     expect(gjeldendeFarge({ farge: 'plass' })).toBe('løper')
+  })
+})
+
+describe('strekket eller draget resultatsida åpner', () => {
+  it('leses av adressen', () => {
+    expect(avspillingsstartFraSøk('?loype=3_AC&strekk=2')).toEqual({ strekk: { løype: '3_AC', i: 2 }, drag: null })
+    expect(avspillingsstartFraSøk('?loype=3&drag=0')).toEqual({ strekk: null, drag: { løype: '3', nr: 0 } })
+    for (const søk of ['', '?loype=3', '?drag=1', '?loype=3&drag=', '?loype=3&drag=-1', '?loype=3&drag=x', '?loype=3&strekk=1.5']) {
+      expect(avspillingsstartFraSøk(søk)).toEqual({ strekk: null, drag: null })
+    }
+  })
+
+  it('og av meldingen fra resultatsida i appen', () => {
+    expect(lesAvspillingsstart({ type: 'lop-kart', strekk: null, drag: { løype: '3', nr: 1 } })).toEqual({
+      strekk: null,
+      drag: { løype: '3', nr: 1 },
+    })
+    expect(lesAvspillingsstart({ strekk: { løype: 3, i: 1 }, drag: 'x' })).toEqual({ strekk: null, drag: null })
+    expect(lesAvspillingsstart(null)).toEqual({ strekk: null, drag: null })
   })
 })

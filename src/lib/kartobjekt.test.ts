@@ -68,12 +68,12 @@ describe('kartutkastet', () => {
     u = medEndret(u, { ...sti, sym: 505000 })
     const ny = medNytt(u, { sym: 204000, type: PUNKTOBJEKT, ang: 0, punkter: [p(5, 5)] })
     u = ny.utkast
-    expect(ny.nøkkel).toBe(-1)
+    expect(ny.nøkkel).toBeLessThan(0)
     expect(antallEndringer(u)).toBe(3)
     expect(gjeldende(u, 0, fraFila)).toBeUndefined()
     expect(gjeldende(u, 1, fraFila)?.sym).toBe(505000)
     expect(gjeldende(u, 2, fraFila)).toBe(myr)
-    expect(gjeldende(u, -1, fraFila)?.punkter).toEqual([p(5, 5)])
+    expect(gjeldende(u, ny.nøkkel, fraFila)?.punkter).toEqual([p(5, 5)])
   })
 
   it('glemmer et nytt objekt som slettes igjen, og en endring i et objekt som slettes', () => {
@@ -447,7 +447,7 @@ describe('hull, dreining og flervalg', () => {
 })
 
 describe('punkthåndtak', () => {
-  const kurve = Array.from({ length: 2000 }, (_, i) => ({ x: i * 10, y: 0 }))
+  const kurve = Array.from({ length: 2000 }, (_, i) => ({ x: i * 10, y: 0, xf: 0, yf: 0 }))
 
   it('viser alle punktene i et kort objekt', () => {
     expect(punkthåndtak(kurve.slice(0, 5), null, 400)).toEqual([0, 1, 2, 3, 4])

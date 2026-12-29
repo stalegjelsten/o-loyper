@@ -121,13 +121,14 @@ export function erUtenforOpprinnelse(
 }
 
 /**
- * Små, offentlige ikonfiler som innloggingssida og `/personvern` lenker til.
- * Å slippe dem forbi innloggingen hindrer unødige 401-feil i nettleseren.
+ * Små, offentlige filer de åpne sidene lenker til: ikonene, og skriften i
+ * titlene under `/lop` (`public/skrifter/`). Å slippe dem forbi innloggingen
+ * hindrer unødige 401-feil i nettleseren.
  */
 const ÅPNE_STATISKE = new Set(['/favicon.png', '/apple-touch-icon.png', '/favicon.ico'])
 
 export function erÅpenStatiskFil(sti: string): boolean {
-  return ÅPNE_STATISKE.has(sti)
+  return ÅPNE_STATISKE.has(sti) || /^\/skrifter\/[\w-]+\.(woff2|txt)$/.test(sti)
 }
 
 /**
@@ -142,14 +143,15 @@ export function erBygdFil(sti: string): boolean {
 /**
  * `Cache-Control` for en statisk fil fra `dist/`.
  *
- * Bare filer under `assets/` har innholdshash fra Vite og kan caches evig.
+ * Filene under `assets/` har innholdshash fra Vite, og skriftene et tall i
+ * navnet som byttes med fila, så begge kan caches evig.
  * Alt i rota — særlig `index.html`, `sw.js` (Service Worker), `registerSW.js`,
  * `manifest.webmanifest` og ikoner — må revalideres (`no-cache`), ellers kan
  * mobiler bli sittende fast på gammel versjon etter en oppgradering.
  */
 export function cacheControlFor(fil: string, klientRot: string): string {
   const rel = relative(klientRot, fil).split(sep).join('/')
-  if (rel.startsWith('assets/') && !rel.includes('..')) {
+  if (/^(assets|skrifter)\//.test(rel) && !rel.includes('..')) {
     return 'public, max-age=31536000, immutable'
   }
   return 'no-cache'

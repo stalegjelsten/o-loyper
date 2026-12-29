@@ -55,7 +55,7 @@ kopieres framfor å tastes.
 Service workeren serverer appen fra lageret på enheten, så en ny versjon tas i
 bruk ved at sida lastes på nytt. Det skjer før appen åpner noe
 (`klarTilStart` i `src/lib/oppdatering.ts`): etterpå ville kartet blitt lest to
-ganger, og en iPhone spør om posisjonen for hver sidelasting. Oppslaget får
+ganger, og en iPhone spør om posisjonen igjen etter hver sidelasting. Oppslaget får
 høyst 1,5 sekunder og nedlastingen 8; uten svar starter appen med det den har.
 En versjon som blir ferdig senere, venter til neste oppstart, eller til appen
 hentes fram etter minst ti minutter i bakgrunnen.
@@ -140,13 +140,15 @@ korteste lovlige vei når løypa er satt til det (se under).
 
 ### Lengde, veivalg og stigning
 
-Et strekk har to veier ved siden av streken: det **beste veivalget**, som
-løypeleggeren tegner, og den **korteste lovlige veien**, som regnes av kartet.
+Et strekk har to slags veier ved siden av streken: **veivalgene** A, B, C …, som
+løypeleggeren vurderer strekket etter, og den **korteste lovlige veien**, som
+regnes av kartet.
 IOF måler lengden som rett linje «deviating for, and only for, physically
 impassable obstructions (high fences, lakes, impassable cliffs etc.),
 prohibited areas and marked routes» (16.3), og stigningen «along the shortest
 sensible route» (16.4). Derfor går lengden langs den lovlige veien når løypa er
-satt til det (`Course.lengdemåling`), og stigningen langs det beste veivalget.
+satt til det (`Course.lengdemåling`), og stigningen langs det beste av
+veivalgene: det løypeleggeren har merket, ellers det korteste (`besteValg`).
 
 Begge er lagret som knekkpunkter på postparet (`EventData.veivalg`,
 `lib/veivalg.ts`), ikke per løype, så løyper som deler et strekk, deler veien. Har
@@ -155,7 +157,9 @@ står de på `<leg>`, og Purple Pen leser forbi dem:
 
 | Attributt | Innhold |
 | --- | --- |
-| `layout-best-route` | Punktene i det beste veivalget, «x,y x,y», eller `-` når det er rett fram |
+| `layout-route-choices` | «løype=valg;valg», skilt med `\|`. Tom løype gjelder alle. Et valg er «slag:grunnlag:via:punkter»; slaget er `r` (rett mellom punktene), `a` (foreslått av appen) og `b` (det beste). Uten valg bak `=` er alle tatt bort |
+| `layout-rejected-routes` | Forslagene løypeleggeren har avvist, som over, men bare «via:punkter» |
+| `layout-best-route` | Det ene veivalget fra før det kunne være flere. Leses, men skrives ikke |
 | `layout-legal-route` | «løype:grunnlag:slag:punkter», skilt med `;`. Tom løype gjelder alle; slaget er `n` (ingen vei) eller `h` (tegnet for hånd) |
 | `layout-length` på `<course>` | `legal` eller `straight`; mangler det, er det langs strekene |
 | `layout-climb` på `<course>` | «meter:grunnlag» når stigningen i `climb` er regnet av appen |
@@ -202,12 +206,46 @@ Sida av posten (kolonne G) avgjør hvor løperen står når posten er tegnet på
 hinder. Retningen er den hjørnet peker, så ved et innvendig hjørne (12.4) står
 løperen på motsatt side.
 
+**Veivalgene** (`lib/veiforslag.ts`) søkes i de samme rutene av hindre, i den
+samme arbeideren, men med underlaget: `underlag` i `lib/passerbarhet.ts` sier hva
+løperen har under føttene, og `UNDERLAG` hvor lang en meter er på det mot en meter
+på asfalt. Hardt går foran sti, sti foran gult, gult foran hvitt og hvitt foran
+grønt. Tallene er anslag, og brukes bare til å finne veiene: lengdene som vises,
+er ekte meter, og den lovlige veien bryr seg ikke om underlaget.
+
+1. `lib/lopesok.ts` søker fra rute til rute i seksten retninger, siden en vei som
+   følger en sti, ikke er rette stykker fra hjørne til hjørne. Så rettes veien ut
+   der det ikke koster mer, og strammes uten å flytte den til en annen side av et
+   hinder (`stramGjennom`).
+2. Et veivalg er **punktene det går innom** (`Veialternativ.via`), ikke streken.
+   `finnVeiGjennom` finner resten, også på nytt når en post flyttes. Punktet kan gi
+   etter 10 m når veien strammes, så et trykk midt i smuget ikke gir en knekk der.
+3. Forslagene (`finnVeiforslag`): kartet utforskes fra begge postene, så hver rute
+   vet hva den beste veien gjennom den koster. Rutene der veien fra den ene posten
+   går rett inn i veien til den andre, ligger på en vei som ikke kan bli bedre
+   uten å gå på en annen side av noe. De beste som er ulike nok, blir forslag. De
+   som skiller lag i den første tredelen, velges først, siden det er det valget
+   løperen tar ut fra posten; en som skiller lag senere, må være helt ulik etterpå
+   og omtrent like god. Ingenting over 15 % (og 8 m) lengre er med.
+
+Forslagene ligger bare i kroken `useVeivalgene` (`components/veivalgene.ts`) til
+løypeleggeren rører dem eller velger «Behold alle forslagene»: ellers ble løypa
+endret, og en OCAD-løypefil gjort om, bare av å se på den. Kroken regner én ting om
+gangen og velger det neste ut fra hvordan løypa er da, så lengdene følger en post
+som dras uten at gamle plasser hoper seg opp. Mens noe dras, regnes de samme
+veiene om; nye forslag kommer når det slippes, og beholder da bokstaven når veien
+er den samme (`iSammeRekkefølge`). Et forslag som er avvist med krysset, lagres for seg
+(`Veivalg.avvist`) og siles bort når forslagene vises (`utenAvviste`), så de andre
+på strekket fortsatt bare er forslag. Et rutevindu huskes (`henterNett`), siden det
+å tegne kartet inn i det er det meste av arbeidet. På et kart som er et bilde,
+tegnes veivalgene rett mellom punktene.
+
 Løypeleggeren skal kunne se etter at lengden er riktig. I Løyper tegnes derfor
 veiene lengden er målt langs, i kartet (`lengdevei-…` i `veivalgstreker`), og
 `strekklengder` gir lista «Per strekk» med luftlinja ved siden av. Begge leser det
 samme som lengden: den lagrede veien og `strekkmål`, aldri et søk som er på vei.
-Med «Velg» velger et trykk på en slik vei strekket i verktøyet «Veivalg»
-(`lengdeveiVed`), og først da kan den dras i, som postene: en panorering som
+Med «Velg» velger et trykk på en slik vei strekket i verktøyet «Veivalg», med
+«Lovlig vei» valgt (`lengdeveiVed`), og først da kan den dras i, som postene: en panorering som
 begynner på streken, skal ikke flytte noe. Et drag hvor som helst i den valgte
 veien gir den et punkt der (`veistrøk`). Veien appen fant, vises med færre punkter
 når den skal rettes (`grovere`, 0,2 mm), og blir løypeleggerens egen (`egen`) ved
@@ -371,11 +409,11 @@ fortsatt er den normen oppgir.
 
 #### Der fordelingen faktisk gjøres
 
-Postoversikten har en avkryssing per rad og en linje som dukker opp når noe er
-huket av: velg trinn, skriv et navn, **Gi ansvaret**. Åtte poster til Jens er ett
-håndgrep framfor åtte. **Frigi** tar det tilbake igjen uten at et navn må gjettes
-bort. Linja vises først når noe er valgt — en verktøylinje som alltid står der,
-leses forbi.
+Postoversikten har en avkryssing per rad og et panel nederst som dukker opp når
+noe er huket av: **Gi til noen**, velg trinn, skriv et navn, **Gi oppgaven**. Åtte
+poster til Jens er ett håndgrep framfor åtte. **Frigi** tar det tilbake igjen uten
+at et navn må gjettes bort. Panelet vises først når noe er valgt — en verktøylinje
+som alltid står der, leses forbi.
 
 Postpanelet fordeler den ene posten man har åpen, og er ellers stedet man *leser*
 hvem som har den.
@@ -593,6 +631,96 @@ ingen andre steder i appen ville det blitt oppdaget.
 Feltstatusen er nøklet på post-id og følger med over til ny versjon av seg selv.
 Gamle versjoner blir liggende og kan sammenliknes mot eller tas i bruk igjen;
 den som er i bruk kan ikke slettes.
+
+### Når laget går over til en ny versjon
+
+Serveren har et pek til løype- og kartversjonen laget bruker, og enheten bytter
+når peket er flyttet. Den husker hva det sto på sist den rettet seg etter det
+(`Lagetspek` i `src/lib/db.ts`, `taIBruk` i `src/lib/deltarrangement.ts`). Står
+det der det sto, har brukeren selv valgt en annen versjon, og får være i fred.
+
+At versjonen nettopp kom inn, holder ikke som tegn. En opplasting går i tre steg:
+opplysningene, fila og til slutt peket. En enhet som synker midt i den, får
+versjonen i lista før laget har gått over til den, og ville med en slik regel
+aldri byttet. Mangler kartfila når peket flyttes, venter byttet til den er der.
+
+### Ulagrede utkast når versjonen byttes
+
+Et utkast i kartredigereren eller løypeleggeren hører til versjonen det ble
+laget på, og kommer det en ny fra laget imens, er det fortsatt brukerens arbeid.
+Basen har derfor ett utkast per versjon (`lesUtkast`, `skrivUtkast` i
+`src/lib/db.ts`): et nytt utkast skriver aldri over et som ligger på en annen.
+
+**Kartutkastet flyttes.** Det er en liste over objekter, så hvert av dem kan
+finnes igjen i den nye kartfila (`src/lib/utkastflytting.ts`). Er versjonen laget
+i appen av den gamle (`byggerPå`), har objektene de samme nøklene, og det er dem
+som gjelder. I en fil fra karttegneren har de ikke det: mellom to lagringer av et
+kart med 29 000 objekter i OCAD byttet noen titalls plass, og noen av plassene
+fikk et annet symbol. Der kjennes objektene igjen på innholdet, og de endrede på
+likheten, som i «Sammenlign kart». Et objekt som også er endret i den nye
+versjonen, blir en konflikt i utkastet (`Kartutkast.konflikter`) med begge
+utgavene. Den avgjøres i sidepanelet i kartredigereren, og «Lag kartversjon»
+venter til det er gjort.
+
+Flyttingen skjer i `openEvent` (`src/lib/kartutkastlager.ts`), i en arbeider, før
+den nye versjonen vises. Redigereren kan stå åpen på den gamle imens; gjøres det
+et grep underveis, flyttes utkastet en gang til. Var utkastet felles, flytter alle
+enhetene det hver for seg, og den første som kommer til serveren, gjelder. Et utkast på en *nyere* versjon
+blir liggende: da har brukeren gått tilbake for å se på noe.
+
+**Løypeutkastet flyttes ikke.** Det er hele løypefila, og lagt på den nye
+versjonen ville det satt tilbake det den andre gjorde. Det ligger på sin versjon,
+og en linje under toppbaren sier fra, med «Sammenlign», «Ta opp igjen» (som tar i
+bruk den gamle versjonen på enheten) og «Forkast». Står løypeleggeren åpen med
+utkastet, spør lagringen først. En åpen løypelegger uten endringer åpnes på nytt
+med den nye versjonen.
+
+### Felles kartutkast
+
+I et delt arrangement tegner alle med retten `kart` i det samme utkastet. Et
+kartutkast er en liste over det som er endret i kartfila, og hver ting i den — et
+objekt, en slettet, en kartretting, en konflikt — er en **post** med sin egen
+verdi (`src/lib/kartutkastdeling.ts`). To som retter hver sin sti, endrer hver sin
+post, og kommer ikke i veien for hverandre. Et typisk objekt er rundt 300 byte,
+mot flere megabyte for kartfila.
+
+- **Kartredigereren** arbeider på et vanlig `Kartutkast` og gjør grep som før.
+  `Kartutkastkobling` (`src/lib/kartutkastkobling.ts`) regner ut hvilke poster
+  grepet endret, og legger dem i køen til serveren har tatt imot dem. Grepet regnes
+  mot det som sto på skjermen, så noe som kom fra laget i samme øyeblikk, ikke ser
+  slettet ut. Uten dekning blir køen liggende, også over en omstart.
+- **Serveren** (`server/src/kartutkast.ts`) gir hver endring et løpenummer og har
+  ellers ingen mening om kartet. En endring sier hvilket nummer posten hadde da
+  den ble gjort. Har noen andre endret den siden, avvises den. Den andres utgave
+  gjelder da, og brukerens egen blir en konflikt i utkastet, som alle ser og hvem som
+  helst kan avgjøre. Ingenting går tapt stille; `src/lib/kartutkastkobling.test.ts`
+  prøver det med tilfeldige grep, brudd i dekningen og svar som ikke kommer fram.
+- **Nye objekter** får en tilfeldig negativ nøkkel, så to aldri får den samme.
+- **Angring** gjelder egne grep: et steg er postene det endret, ikke hele utkastet.
+  En post en annen har endret siden, blir stående.
+- **«Lag kartversjon»** lukker utkastet på serveren (`/lukk`) når alt er hentet.
+  Det andre tegner imens, blir i køen deres og flyttes over på den nye versjonen.
+  Blir den som lukket, borte, åpner det seg etter fem minutter.
+- **Hentingen** er ett kall som både sender og henter
+  (`POST /api/events/:kode/kartutkast/:rev`): hvert 2,5. sekund når flere er i
+  Kart, hvert tiende når man er alene, og bare når noe venter ellers
+  (`src/lib/useKartutkastSynk.ts`).
+
+**Hvem som holder på hvor** (`Her` og `Tegner` i `kartutkastdeling.ts`) følger med
+i det samme kallet: nøklene til objektene som er valgt, og utsnittet på skjermen.
+Serveren har det bare i minnet (`Tegnerlager`), og glemmer det etter 25 sekunder.
+I kartet peker en hånd med navnet på det hver har valgt (`kartlagHender.ts`,
+`pekepunkt` i `lib/hender.ts`), i en farge som er den samme overalt i appen
+(`tegnerfarge`). Den følger objektet, ikke musepekeren. Postene har det samme i
+Løyper og Poster, der den valgte posten sendes med livstegnet
+(`Tilstedemelding.post` i `lib/tilstede.ts`): hvert femte sekund når flere er i
+Løyper, hvert tiende i Poster. En post som bare finnes i løypeutkastet på enheten,
+sendes ikke, siden de andre ikke har den.
+
+Det er bare utkastet på kartversjonen laget bruker, som er felles. Den som har
+gått tilbake til en eldre versjon, tegner for seg selv. En CRDT er ikke brukt med
+vilje: det er én server, som kan avgjøre rekkefølgen, og to flettede kurver kunne
+blitt en strek ingen har tegnet.
 
 ### Endringer i appen blir en versjon
 
@@ -840,6 +968,14 @@ Begrensninger:
   trekanten i ringen. I en gaflet løype står attributtet på hvert av leddene
   posten har, ett per grein der en gafling går fra den. I en OCAD-løypefil finnes de ikke, så løypene gjøres om
   til Purple Pen-format.
+- **Kartbytte mellom sløyfene i en sommerfugl** (`Løypeledd.etterSløyfe`) står
+  på leddet ut av sommerfuglen: `layout-loop-exchange` er antall sløyfer som er
+  løpt når kartet byttes (0 er før den første), og
+  `layout-loop-exchange-flip="true"` sier at det er en vending. Purple Pen
+  fester byttet til ett ledd, og hvilken sløyfe som er den første, er ulikt fra
+  variant til variant. Leddet har derfor ikke `map-exchange`, så Purple Pen
+  viser løypa udelt. Et bytte når alle sløyfene er løpt, står i `map-exchange`
+  som ellers.
 - **Løypetypen** (`Course.løypetype`, `lib/loypetype.ts`) sier bare hvilke
   valg løypeleggeren viser, og står i `layout-course-type` på `<course>`
   (`forked`, `intervals`, `clothespins`, `czech-relay`), med
@@ -937,6 +1073,14 @@ MapLibre tegner heldekkende flater før alle andre lag, også når de ligger øv
 i stilen, og lar dybden avgjøre hva som synes. Det hvite rundt et arbeidsområde
 (laget `kropp` i MapView) er en slik flate. `Karttegnelag.render` må derfor la
 dybdetesten stå slik MapLibre har satt den.
+
+I avspillingen kan kartet vises i 3D (`useTerreng`). Med terreng på kaller
+MapLibre `renderToTerrainTile` i stedet for `render`: kartet tegnes i en flis om
+gangen (`finnFlisplassering`), i en tekstur MapLibre legger over bakken og bruker
+om igjen til noe er endret. `terrainTileRevision` sier fra når det er det. Høydene
+kommer fra Kartverkets DTM (`lib/terreng.ts`), gitt som `raster-dem`-fliser
+gjennom en egen protokoll (`addProtocol`), siden kartet tegnes i det syntetiske
+rommet og ikke kan bruke ferdige høydefliser.
 
 ### Ferdige kart på enheten
 
@@ -1272,11 +1416,49 @@ Kodene sorteres som tall der de er tall: «31» skal komme før «100», og det 
 den ikke i en vanlig tekstsortering. Poster uten kode — start, mål,
 passeringspunkter — havner til slutt.
 
-Oversikten tar med alle postene i arrangementet, ikke bare den valgte løypa.
-Nettopp posten som ikke er med i noen løype er verdt å se, og med kodene under
-hverandre er **samme kode to steder** umulig å overse. Det er ikke en smakssak:
-løperen stempler den ene og får den andre godkjent. Duplikater får derfor sin
-egen advarsel øverst, en rød kode i tabellen og et utropstegn i PDF-en.
+Oversikten tar med postene i alle løypene, ikke bare den valgte. Poster ingen
+løype bruker, skal ikke settes ut, og står bak et eget valg («Ikke i noen løype»).
+Med kodene under hverandre er **samme kode to steder** umulig å overse. Det er
+ikke en smakssak: løperen stempler den ene og får den andre godkjent. Duplikater
+får derfor sin egen advarsel øverst, en rød kode i tabellen og et utropstegn i
+PDF-en, og de telles over alle postene i fila.
+
+### Filtrene
+
+Nitti poster i én liste er til å slå opp i, men ikke til å svare på «hvilke
+trenger bukk». Tallene øverst er derfor knapper: statusene, taggene og det som er
+verdt å se på. Filtrene snevrer inn sammen, og tallet på hvert valg regnes uten
+valget selv, så det sier hva man får ved å trykke (`treff` i
+`lib/oversiktsvisning.ts`). Et søk som bare er koder, leses som en liste: «31-38,
+45». Kartutsnittet, regnearket og PDF-en har de samme postene som lista.
+
+Gruppert etter løype viser overskriftene hvor langt hver løype er kommet, og
+boksen i overskriften velger alle postene i den. En post i tre løyper står i alle
+tre.
+
+### Det som må ordnes
+
+En tagg kan være et gjøremål: «Trenger bukk», «Må bygges», eller en egen med «Må
+ordnes før løpet» (`Taggføring.ordnes`). Det merkes som ordnet på hver post, med
+hvem og når (`Taggføring.ordnet`), og taggen blir stående, siden det som er
+bygget, også skal rives. Alt ligger i `tagger` på statusen og flettes per tagg.
+En eldre utgave av appen viser taggen uten ruta, og sender feltene videre urørt.
+
+### Endringer på mange poster
+
+`lib/masseendring.ts` regner ut hva hver post skal få, og App skriver det. Tre
+ting er verdt å vite:
+
+- **Poster som alt står slik, skrives ikke.** Er tre av tolv satt ut av Per, skal
+  de ikke få Karis signatur av at hun setter resten.
+- **En status som tar poster tilbake, spør først.** «Satt ut» på hele lista skal
+  ikke ta kontrollen fra de fire som er kontrollert.
+- **Siste endring kan angres**, men bare der den fortsatt står. Har noen i laget
+  tatt posten videre i mellomtida, er det den endringen som gjelder.
+
+Utvalget står etter en endring, og en post som er valgt, blir i lista selv om den
+ikke lenger passer med filteret. Ellers ville tolv planlagte poster forsvunnet i
+det de ble satt ut.
 
 ### Eksport til regneark og PDF
 
@@ -1321,9 +1503,12 @@ og det Purple Pen gjør når det publiserer dit:
   ut hvor de andre postene står i det av `MapPosition` i XML-fila og målestokken
   til kartet, og tilpasser de punktene til GPS-posisjonene. Regnet ut av tre
   løyper som ble lagt feil, i desember 2026: avviket var 0,1 %.
-- **`MapPosition` har derfor y oppover**, som i Purple Pen, selv om standarden sier
-  nedover. Med y nedover ble trykket dreid og for stort, siden en speilvendt løype
-  aldri passer.
+- **`MapPosition` har derfor y oppover. Det er et bevisst avvik fra normen**:
+  `IOF.xsd` sier at y er antall enheter «below the center of the coordinate
+  system». Condes, OCAD og Purple Pen skriver også y oppover (sett i filer fra
+  Condes 9 og 11, OCAD 11 og Purple Pen 3), og IOFs egne eksempelfiler måler fra
+  «the map's lower left corner». Med y nedover ble trykket dreid og for stort i
+  Livelox, siden en speilvendt løype aldri passer.
 - Løypetrykket er én SVG (`lib/trykk/svgSkriver.ts`) eller PDF per løype, i samme
   målestokk som kartet i ZIP-en (`liveloxMålestokk`, `Sidevalg.feltmålestokk`),
   beskåret til løypa og uten postbeskrivelse, ramme og tekst. I SVG-en er én enhet
@@ -1336,6 +1521,25 @@ og det Purple Pen gjør når det publiserer dit:
   med luft foran hver bokstav, komma i punktet og uten `Z`, og hver ring og strek
   er sin egen `<path>`. Livelox deler banen på luft og komma, og `L10 20C30 40`
   ga feilen «Invalid number of vertexStrings».
+- Ringene og strekene blandes med kartet de legges oppå (`Trykkdekning`,
+  `blandet`), og numrene er heldekkende med hvit kant. Det er standarden, og kan
+  endres i «Avanserte innstillinger»:
+  `mix-blend-mode:multiply` i SVG-en og `/BM /Multiply` i PDF-en, så lilla legger
+  seg på kartet som trykkfarge. Det krever at programmet som legger filene oppå
+  hverandre, kan det; ellers blir trykket heldekkende. Sida i PDF-en har ingen
+  egen gjennomsiktighetsgruppe (`Sideoppsett.overlegg`), for Quartz (macOS)
+  blander ikke det som ligger i en slik gruppe, med kartet under. Prøvd
+  i Chromium, Poppler, Ghostscript og Quartz. En SVG i et `<img>` blandes
+  aldri med det bak bildet.
+- Trykket kan i stedet være gjennomsiktig, for programmer uten multiply.
+  Dekningen står på hele laget (`opacity` på `<g>`, en gruppe med `/ca` i
+  PDF-en), så streker som krysser hverandre, ikke blir mørkere der.
+- Numrene har sitt eget lag, med den hvite kanten mellom dem og strekene. Kanten
+  er en strek midt på omrisset av sifrene, så gjennom tallet ville man sett hvitt
+  i stedet for kartet; den klippes derfor til utsiden (`lib/trykk/nimbus.ts`), og
+  tallene tegnes som de samme bokstavformene også i PDF-en.
+- Veiledningen til Livelox sier ikke noe om multiply, gjennomsiktighet eller hvit
+  kant. Standarden ble valgt etter en prøve med et ekte løp i desember 2026.
 - Starttrekanten er de tre hjørnene og tilbake til det første, som i OCAD, uten
   andre punkter. Ellers finner ikke Livelox den.
 - IOF XML har GPS-posisjon på postene, men ikke kuttede ringer og flyttede
@@ -1524,6 +1728,16 @@ stått på, ville kartet dratt seg tilbake til GPS-prikken med én gang.
 
 Begge deler krever at kartet er georeferert eller kalibrert — se
 **Georeferering** over. Uten det vet ikke appen hvor du står i kartet.
+
+**Appen spør om posisjonen først når den trengs.** Nettleseren spør i det
+GPS-en startes (`startGps` i `lib/useGps.ts`), og den startes av Poster (etter
+oppsettveiviseren i et nytt løp), kalibreringen og delingen av posisjonen
+(`trengerGps` i `lib/gpsbehov.ts`), av posisjonsknappen i kartet, og på
+startsida når et bakgrunnskart skal åpnes der du er eller UTM-sona til en
+world-fil uten `.prj` må gjettes. Deretter går den til appen lukkes. Den som ser på et
+klokkeløp fra resultatsida, blir aldri spurt. Bakgrunnskartet på startsida åpner
+mens spørsmålet står, og flyttes dit du er når svaret kommer, hvis du ikke alt har
+flyttet det selv (`flyttTilPosisjonen` i `lib/bakgrunnskart.ts`).
 
 ## GPX til GPS-klokke
 
@@ -1846,8 +2060,8 @@ skriver i loggen hver gang den slås på eller av. En administrator har ikke
 modusen.
 
 En passnøkkel (passkey) er en snarvei til en bruker som alt finnes, ikke en måte
-for seg selv. Den som er logget inn, legger den til under «Innlogging» i menyen
-bak tittelen, og logger siden inn med fingeren, ansiktet eller skjermlåsen fra
+for seg selv. Den som er logget inn, legger den til under «Innlogging» (knappen
+med navnet øverst til høyre), og logger siden inn med fingeren, ansiktet eller skjermlåsen fra
 knappen «Logg inn med passnøkkel». Nøkkelen bindes til vertsnavnet i
 `SERVER_URL`, så serveren starter ikke med `passkey` uten den, og en nøkkel
 følger ikke med om tjenesten flytter til et annet navn. Den spør ikke Eventor på
@@ -1868,7 +2082,7 @@ Når serveren kjenner brukerne, har hvert arrangement fire nivåer
 
 Den som deler arrangementet, blir eier. Andre får nivået eieren har valgt for
 delelenka (standard felt) første gang de åpner den, og står fra da av i lista
-under «Tilganger» i menyen bak tittelen, der eieren kan endre nivået eller
+under «Tilganger» i Oppsett, der eieren kan endre nivået eller
 stenge noen ute. Serveren håndhever det: hver rute som endrer noe, står med
 retten den krever i `KREVER` i `server/src/api.ts`, og en rute som mangler
 der, stanser serveren ved oppstart. Appen skjuler Kart og Løyper for dem som
@@ -2008,6 +2222,22 @@ sammenliknes normalisert, så «H 21-» og «H21» er samme klasse. Avvikene er
 klasser som mangler i fila, klasser som ikke står i planen, og klasser som går
 en annen løype enn i planen. Løyper uten klasser i fila gir bare en mild merknad.
 
+#### Postmarkeringen
+
+Oppsettveiviseren spør i et nytt løp hva som står ute på postene: `ekt`,
+`emitag`, `merkebånd` eller `ingen` (`src/lib/postmarkering.ts`). Svaret deles
+med laget i feltet `postmarkering` (`PUT /api/events/<nøkkel>`, retten `løyper`;
+`null` er at ingen har svart), og den siste som sender, vinner. Uten svar er
+appen som før feltet fantes. Det avgjør:
+
+- hvilke sjekkpunkter som foreslås (`forslagFor` i `lib/oppgaver.ts`),
+- trinnene et løp begynner med: uten merkerunden når posten selv er et
+  merkebånd, og uten innhentingen når ingenting står ute (`trinnFor`). Byttes
+  svaret, følger trinnene med så lenge ingen har valgt dem selv
+  (`trinnVedPostmarkering`),
+- streng modus, som er av når postene ikke har noen kode å taste,
+- om stemplingsenhetene telles i postpanelet, postoversikten og eksporten.
+
 #### Postregisteret fra utstyrsregisteret
 
 Arrangørsystemet har klubbens utstyrsregister, og vet dermed hvilke postenheter
@@ -2019,6 +2249,10 @@ på løpets brikkesystem. Det ligger på arrangementet (kolonnen `postregister`)
 og appen sender det aldri selv, så en vanlig synk lar det stå. Synken tar det
 med ned på enheten (`StoredEvent.postregister`), så det også virker uten
 dekning (`src/lib/postregister.ts`).
+
+Registeret brukes bare når løpet går med det samme systemet: er
+postmarkeringen (under) satt til noe annet, er enhetene i registeret ikke dem
+som skal ut (`registerFor` i `src/lib/postmarkering.ts`).
 
 Appen bruker det til tre ting, med hver sin styrke:
 
@@ -2085,7 +2319,10 @@ logget inn, til verten gjør løpet offentlig (`lesNyttløp` i
 `lib/klokkelop.ts`; løp fra før valget fantes, beholder det de hadde).
 Et offentlig løp står i løpsarkivet (`/lop`) uten innlogging først når kartet
 og sporene er åpne (`kanSes`): lenka har koden, og den som har koden, kan
-hente postene som en klokke (`/api/klokke/koble`).
+hente postene som en klokke (`/api/klokke/koble`). Løypa som er tegnet ved
+løpet (`server/src/loypetegning.ts`), følger det samme: før kartet er åpent,
+står bare en starttrekant, også for den som er logget inn. Tegningen har verken
+koder eller koordinater.
 Klokka får vite det (`o` i oversikten) og sier «Del med klubben» i stedet
 for «Offentlig».
 
@@ -2158,10 +2395,10 @@ løyper, svarer det 404 med koden `ingen-løype`.
 strekklengder målt om knekkene, og én `ClassCourseAssignment` per klasse
 løypeleggeren har ført på løypa. Kartbytte og kartutdeling er ikke poster i
 IOFs forstand og utelates. Posisjonene står i kartets millimeter (`MapPosition`,
-med y oppover, som i Purple Pen og Livelox), ikke i lengde- og
-breddegrad: georefereringen lever på enheten og når aldri serveren. En løype
-uten poster utelates, for skjemaet krever minst én. Fila er validert mot IOFs
-eget skjema (`IOF.xsd`, versjon 3.0) med `xmllint`.
+med y oppover, som i Condes, OCAD og Purple Pen, og ikke nedover som skjemaet
+sier), ikke i lengde- og breddegrad: georefereringen lever på enheten og når
+aldri serveren. En løype uten poster utelates, for skjemaet krever minst én.
+Fila er validert mot IOFs eget skjema (`IOF.xsd`, versjon 3.0) med `xmllint`.
 
 Den samme fila kan lastes ned for hånd fra **Eksport** i appen, under
 **Løypene**. Der sier dialogen fra når det finnes feltrettelser som ikke er
@@ -2329,13 +2566,42 @@ forespørselen, så ingen forespørsel utenfra kan få det, og det gir aldri
 superadmin-modus, som hører til økta i en nettleser. En kobling som bare
 leser, får ikke se verktøyene som skriver, og avvises om den kaller dem.
 
-Verktøyene: `hvem_er_jeg`, `mine_arrangementer`, `les_arrangement` (løypene i
-versjonen i bruk), `poststatus`, `kommentarer` og `kartarkiv` leser;
+Verktøyene som leser:
+
+- `hvem_er_jeg` og `mine_arrangementer`.
+- `les_arrangement`: kartopplysningene og løypene i versjonen i bruk
+  (`løypeUt` i `mcp/loyper.ts`). En gaflet løype deler seg i «poster» der den
+  gjør det i postlista (`løypestruktur`), med lengden per variantkode (høyst 40
+  varianter listes); en intervalløype har dragene (`dragoversikt` i
+  `lib/drag.ts`), en poengløype poengene, og klype-O ekstrapostene.
+- `poststatus`: postene samlet på trinnet de står på, og taggene som er
+  gjøremål, med postene der de gjenstår. Med `detaljer` en rad per post.
+- `les_post`: beskrivelsen, stedet, løypene posten er med i, hvem som har gjort
+  hva, ansvaret, sjekklista, taggene, det som må ordnes, og de åpne kommentarene. Serveren har ikke
+  kartfilas georeferering, så bredde- og lengdegraden regnes med hjørnene til
+  arkivkartet (`GET /api/events/:kode/arkivkart` gir `omrade` og `hjorner` ved
+  siden av `fv`), og mangler uten det.
+- `kommentarer` og `kartarkiv`.
+- `klokkelop`: resultatene i et løp med klokka (`mcp/resultater.ts`), av de
+  samme gruppene som CSV- og XML-fila (`gruppene` i `lib/klokkelopeksport.ts`).
+  Ruta krever retten `styre`, så bare eieren får dem. Navn, klubb og tider er
+  med; person-id-en i Eventor, sporene og pulsen er det aldri.
+
 `skriv_kommentar` og `svar_pa_kommentar` skriver i brukerens navn og krever
 Felt. Med vilje er det ingen som fører status på postene: trinnene har regler
 appen holder (streng modus, «må gjøres av en annen»), og de hører til den som
 står ved posten. **Et nytt verktøy skal være kall på rutene, ikke på lagrene
-direkte**, så tilgangen ikke får to steder å gli fra hverandre.
+direkte**, så tilgangen ikke får to steder å gli fra hverandre. Gir det ut noe
+nytt om folk, skal det inn i personvernerklæringen og på godkjenningssida
+(`mcp/samtykkeside.ts`) samtidig.
+
+En post heter det samme i alle verktøyene (`postnavnene`): koden som henger i
+skogen, ellers `S` og `M` (`S1`, `S2` når det er flere). Svarene er kompakt
+JSON, og skal være korte: assistenten leser alt hver gang. Et verktøy som kan
+gi mye, gir en oppsummering og tar resten med når noen ber om det. Alt
+verktøyene importerer fra `src/lib/`, må kunne lastes av Node: `.ts` i
+importene, og ingen React eller `DOMParser` — testene merker det ikke, men
+`node -e "import('./server/src/mcp/verktoy.ts')"` gjør det.
 
 ### Et kartarkiv utenfor appen
 
@@ -2360,7 +2626,7 @@ piksler (`arkivkartstørrelse`), med JPEG-kvalitet 0,85 på hvit bunn.
 Arbeideren tegner det med meldingen `arkivkart`
 (`Utskriftsmotor.arkivkart`), og regner hjørnene med `overleggHjørner`.
 Merket (`fv`) regnes av kartversjonen, georefereringen og området, og appen
-spør `GET /api/events/:kode/arkivkart` (`{ fv }`, eller 404 med koden
+spør `GET /api/events/:kode/arkivkart` (`{ fv, omrade, hjorner }`, eller 404 med koden
 `ingen-arkivkart`) før den tegner. `PUT` samme sti (retten `felt`) tar
 `{ fv, bredde, hoyde, omrade: { minX, minY, maxX, maxY }, hjorner: { nw, ne,
 se, sw }, jpeg }`, med området i kartmillimeter, hjørnene som `[lat, lon]`
@@ -2432,8 +2698,9 @@ av nivået i et arrangement i `lukket` ikke slår inn.
   `kart` er arkivkartet til arrangementet løpet hører til, `null` til det
   finnes. `tider` er sekunder fra start (`start`, sekunder siden 1970) til
   hver kode i `stemplingsposter`, `null` uten stempling; posisjonen står ved
-  koden i `poster`. En post klokka ikke stemplet, men som er funnet igjen i
-  sporet, har tiden derfra. I en gaflet løype er hver gafling en løype for seg
+  koden i `poster`. Tiden er da sporet var nærmest posten, når klokka har sendt
+  det (målet og en post stemplet for hånd har klokkas tid), og en post klokka
+  ikke stemplet, men som er funnet igjen i sporet, har tiden derfra. I en gaflet løype er hver gafling en løype for seg
   i `loyper`, med variantkoden bak id-en og navnet, og alle har bildet av den
   gaflede løypa. `klubb` er `null` når løperen ikke har oppgitt noen. Alle
   resultatene er med, også brikketidene fra Eventor og spor fra filer, hver
@@ -2819,6 +3086,7 @@ src/lib/
   karttegner.ts   valget av tegner på enheten
   karttrekanter.ts  kartet som trekanter, av tegnelista til utskriften
   karttegnelag.ts   laget i MapLibre som tegner trekantene (WebGL)
+  terreng.ts        høydene under kartet, til avspillingen i 3D
   trykk/          kartet som vektor-PDF til trykk, tegnet rett fra OCAD-symbolene
   clipGeoJson.ts  kutter kartgeometri ved kanten av kartområdet
   geo.ts          koordinatsystemer og georeferering
@@ -2827,7 +3095,9 @@ src/lib/
   kartnorm.ts     mål fra kartnormen for løypepåtrykk
   legs.ts         strekk mellom poster: knekk og merking
   strekkmal.ts    hvor langt et strekk er, slik løypa er satt til å måles
-  veivalg.ts      beste veivalg og korteste lovlige vei på strekkene
+  veivalg.ts      veivalgene og korteste lovlige vei på strekkene
+  veiforslag.ts   veivalgene appen foreslår, og veien gjennom et punkt (med lopesok.ts og veilikhet.ts)
+  veivalgsliste.ts veivalgene slik de vises: bokstaver, farger og lapper
   hinderkart.ts   det som ikke kan passeres i kartet, og veien utenom (med passerbarhet.ts og rutesok.ts)
   stigning.ts     stigningen regnet av høydemodellen
   control.ts      postkode og rolle, med feltrettelser tatt hensyn til
@@ -2837,6 +3107,7 @@ src/lib/
   iofXml.ts       løypene som IOF XML 3.0, til arrangørsystemet — delt med serveren
   utkast.ts       utkast til løypefil fra klasseplanen i arrangørsystemet — delt med serveren
   postregister.ts kodene klubben har postenheter til, fra arrangørsystemet — delt med serveren
+  postmarkering.ts hva som står ute på postene: Emit, emiTag, merkebånd eller ingenting — delt med serveren
   planavvik.ts    løypefila holdt opp mot klasseplanen fra arrangørsystemet
   annotations.ts  kommentarer tegnet i kartet
   user.ts         hvem du er, til signatur på det du gjør

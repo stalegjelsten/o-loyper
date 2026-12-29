@@ -1,16 +1,17 @@
 import { X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import {
-  FORSLAG,
   GJELDER,
   GJELDER_NAVN,
   OPPGAVETRINN,
   OPPGAVE_EIER,
   forTrinn,
+  forslagFor,
   type Avgrensning,
   type Gjelder,
   type Oppgave,
 } from '../lib/oppgaver'
+import type { Postmarkering } from '../lib/postmarkering'
 import { FORSLAG_TAGGER, harTagg, rensTagg } from '../lib/tagger'
 import { STATE_LABEL } from '../lib/status'
 import type { ControlState } from '../lib/types'
@@ -19,6 +20,8 @@ export interface OppgaveSeksjonProps {
   oppgaver: Oppgave[]
   /** Trinnene arrangementet bruker, se lib/status.ts. */
   steg: ControlState[]
+  /** Hva som står ute på postene, som avgjør forslagene. Se lib/postmarkering.ts. */
+  postmarkering?: Postmarkering | null
   onNy: (trinn: ControlState, tekst: string) => void
   onEndre: (oppgave: Oppgave, tekst: string) => void
   /** Avgrenser sjekkpunktet til et slag post eller en tagg; tomt er alle. */
@@ -47,6 +50,7 @@ export interface OppgaveSeksjonProps {
 export function OppgaveSeksjon({
   oppgaver,
   steg,
+  postmarkering,
   onNy,
   onEndre,
   onGjelder,
@@ -82,6 +86,7 @@ export function OppgaveSeksjon({
             kjenteTagger={kjenteTagger}
             av={!steg.includes(t)}
             fokus={fokus === t}
+            postmarkering={postmarkering}
             onNy={onNy}
             onEndre={onEndre}
             onGjelder={onGjelder}
@@ -115,6 +120,7 @@ function TrinnBolk({
   oppgaver,
   av,
   fokus,
+  postmarkering,
   onNy,
   onEndre,
   onGjelder,
@@ -127,6 +133,7 @@ function TrinnBolk({
   /** Trinnet er slått av for arrangementet, men har oppgaver liggende. */
   av: boolean
   fokus: boolean
+  postmarkering?: Postmarkering | null
   onNy: (trinn: ControlState, tekst: string) => void
   onEndre: (oppgave: Oppgave, tekst: string) => void
   onGjelder?: (oppgave: Oppgave, avgrensning: Avgrensning) => void
@@ -147,7 +154,7 @@ function TrinnBolk({
   // Forslag som allerede står i lista er ikke forslag lenger. Uten dette ville
   // et trykk på det samme forslaget gitt to like linjer å huke av.
   const brukt = new Set(oppgaver.map((o) => o.tekst))
-  const forslag = (FORSLAG[trinn] ?? []).filter((f) => !brukt.has(f))
+  const forslag = forslagFor(trinn, postmarkering).filter((f) => !brukt.has(f))
 
   return (
     <li ref={bolk} className={av ? 'av' : ''}>
@@ -201,7 +208,7 @@ function TrinnBolk({
 
       {/* Et tomt felt med en pluss-knapp er en liste ingen fyller ut. Den som
           setter opp løpet vet godt hva kontrolløren bør se etter, men kommer
-          ikke på det stående foran et tomt felt — se FORSLAG i lib/oppgaver.ts. */}
+          ikke på det stående foran et tomt felt — se `forslagFor` i lib/oppgaver.ts. */}
       {forslag.length > 0 && (
         <div className="forslag">
           <span className="hjelp">Vanlige:</span>

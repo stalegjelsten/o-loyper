@@ -18,6 +18,10 @@
  * jevnt slik den gjør når den tegnes med Bézier-kurver i et tegneprogram.
  * Med `kantet` går den i rette stykker fra punkt til punkt.
  *
+ * Er alle korridorene i løypa merket med et belte (`belte`), er det hvite bare
+ * der, langs sidene av korridoren, og resten av kartet synes: korridor på
+ * noen av strekkene i en ellers vanlig løype (`korridorfelt`).
+ *
  * Alt er i kartets millimeter, som resten av layouten.
  */
 import type { Punkt } from './types'
@@ -28,12 +32,19 @@ export interface Korridor {
   bredder?: number[]
   /** Rette stykker mellom punktene, i stedet for en myk kurve gjennom dem. */
   kantet?: boolean
+  /**
+   * Hvor langt ut fra kanten det er hvitt, på hver side. Uten det er alt
+   * utenfor korridoren hvitt.
+   */
+  belte?: number
 }
 
 /** Bredden en ny korridor får, i meter i terrenget. */
 export const STANDARD_KORRIDORBREDDE_M = 60
 /** Smalere enn dette blir ikke korridoren, i millimeter i kartet. */
 export const MINSTE_KORRIDORBREDDE = 0.5
+/** Bredden på det hvite på hver side av en korridor på deler av løypa, i meter i terrenget. */
+export const STANDARD_BELTE_M = 60
 
 /** Bredden i punkt `i`, i millimeter i kartet. */
 export function korridorbredde(k: Korridor, i: number, standard: number): number {
@@ -453,6 +464,296 @@ export function hvittRundtKorridorer(korridorer: readonly Korridor[], standard: 
     ],
     ...ringer,
   ]
+}
+
+/** En ring på kartet, som en postring: midten og radien. */
+export interface Sirkel {
+  x: number
+  y: number
+  r: number
+}
+
+/**
+ * Om det bare er hvitt langs korridorene, og kartet synes ellers. Én korridor
+ * uten belte gjør alt utenfor hvitt, og da betyr beltene til de andre ingenting.
+ */
+export function bareBelter(korridorer: readonly Korridor[]): boolean {
+  return korridorer.length > 0 && korridorer.every((k) => (k.belte ?? 0) > 0)
+}
+
+/** Der et punkt ligger i forhold til én korridor. */
+interface Plass {
+  /** Avstanden til kanten: negativ inne i korridoren. */
+  kant: number
+  /** Hvor langt punktet er forbi den nærmeste enden; negativ mellom endene. */
+  forbi: number
+}
+
+/** Korridoren gjort klar til å måle mot: stykkene, og hvor langs midtlinja de begynner. */
+interface Målekorridor {
+  biter: Stykke[]
+  fra: number[]
+  lengde: number
+  /** Et punkt eller en sløyfe har ingen ender. */
+  utenEnder: boolean
+}
+
+function målekorridor(k: Korridor, standard: number): Målekorridor {
+  const biter = stykker([k], standard)
+  const fra: number[] = []
+  let lengde = 0
+  for (const s of biter) {
+    fra.push(lengde)
+    lengde += Math.hypot(s.bx - s.ax, s.by - s.ay)
+  }
+  const [a, b] = [k.punkter[0], k.punkter[k.punkter.length - 1]]
+  const lukket = Boolean(a && b && Math.hypot(a.x - b.x, a.y - b.y) < 1e-6)
+  return { biter, fra, lengde, utenEnder: lengde === 0 || lukket }
+}
+
+/** Måler punktet mot stykke `i`, og gir avstanden til midtlinja der. */
+function målMot(m: Målekorridor, i: number, px: number, py: number, ut: Plass): number {
+  const s = m.biter[i]!
+  const dx = s.bx - s.ax
+  const dy = s.by - s.ay
+  const len2 = dx * dx + dy * dy
+  const fritt = len2 > 0 ? ((px - s.ax) * dx + (py - s.ay) * dy) / len2 : 0
+  const t = fritt < 0 ? 0 : fritt > 1 ? 1 : fritt
+  const d = Math.hypot(px - (s.ax + t * dx), py - (s.ay + t * dy))
+  ut.kant = d - (s.ha + t * (s.hb - s.ha))
+  if (m.utenEnder) ut.forbi = -Infinity
+  else {
+    // I det første og siste stykket måles det også ut forbi enden.
+    const u = i === 0 && fritt < 0 ? fritt : i === m.biter.length - 1 && fritt > 1 ? fritt : t
+    const langs = m.fra[i]! + u * Math.sqrt(len2)
+    ut.forbi = Math.max(-langs, langs - m.lengde)
+  }
+  return d
+}
+
+/** Hvor punktet ligger i forhold til den delen av korridoren som er nærmest. */
+function plassVed(m: Målekorridor, p: Punkt): Plass {
+  const her: Plass = { kant: Infinity, forbi: 0 }
+  const best: Plass = { kant: Infinity, forbi: 0 }
+  let nærmest = Infinity
+  for (let i = 0; i < m.biter.length; i++) {
+    const d = målMot(m, i, p.x, p.y, her)
+    if (d < nærmest) {
+      nærmest = d
+      best.kant = her.kant
+      best.forbi = her.forbi
+    }
+  }
+  return best
+}
+
+/**
+ * Det hvite rundt korridorene i løypa, og kanten av åpningen.
+ *
+ * `hvitt` er ringer som fylles med partall-ulik. `kanter` er der en strek langs
+ * korridoren skal gå, som linjer. Uten belter er det hele ringer, lukket med
+ * det første punktet en gang til.
+ *
+ * Med belter (`bareBelter`) slutter det hvite rett på tvers i endene av
+ * korridoren, så løperen har kartet når hen kommer ut av den, og streken går
+ * bare langs sidene. `ringer` er postringene i løypa: kartet synes alltid inne i
+ * dem, og streken stopper ved dem.
+ */
+export function korridorfelt(
+  korridorer: readonly Korridor[],
+  standard: number,
+  ringer: readonly Sirkel[] = [],
+): { hvitt: Punkt[][]; kanter: Punkt[][] } {
+  if (!bareBelter(korridorer)) {
+    const hvitt = hvittRundtKorridorer(korridorer, standard)
+    return { hvitt, kanter: hvitt.slice(1).map((r) => [...r, r[0]!]) }
+  }
+  const målt = korridorer.map((k) => målekorridor(k, standard)).filter((m) => m.biter.length > 0)
+  const belter = korridorer.filter((k) => k.punkter.length > 0).map((k) => k.belte!)
+  if (målt.length === 0) return { hvitt: [], kanter: [] }
+  const nøkkel = JSON.stringify(['belte', målt.map((m) => m.biter), belter, ringer])
+  const husket = beltelager.get(nøkkel)
+  if (husket) return husket
+
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  let smalest = Infinity
+  målt.forEach((m, n) => {
+    for (const s of m.biter) {
+      const h = Math.max(s.ha, s.hb) + belter[n]!
+      minX = Math.min(minX, s.ax - h, s.bx - h)
+      minY = Math.min(minY, s.ay - h, s.by - h)
+      maxX = Math.max(maxX, s.ax + h, s.bx + h)
+      maxY = Math.max(maxY, s.ay + h, s.by + h)
+      smalest = Math.min(smalest, s.ha, s.hb, belter[n]!)
+    }
+  })
+  let h = Math.min(0.3, Math.max(0.08, smalest / 8))
+  const areal = (maxX - minX + 6 * h) * (maxY - minY + 6 * h)
+  if (areal / (h * h) > MAKS_RUTER) h = Math.sqrt(areal / MAKS_RUTER)
+  const x0 = minX - 3 * h
+  const y0 = minY - 3 * h
+  const B = Math.ceil((maxX - minX) / h) + 7
+  const H = Math.ceil((maxY - minY) / h) + 7
+
+  // To felt: beltene med korridoren i, og åpningen (korridorene og
+  // postringene). Det hvite er der det første er negativt og det andre ikke.
+  const belte = new Float32Array(B * H).fill(1e6)
+  const åpning = new Float32Array(B * H).fill(1e6)
+  const nærmest = new Float32Array(B * H)
+  const kant = new Float32Array(B * H)
+  const forbi = new Float32Array(B * H)
+  const her: Plass = { kant: 0, forbi: 0 }
+  målt.forEach((m, n) => {
+    nærmest.fill(Infinity)
+    const ut = belter[n]!
+    m.biter.forEach((s, i) => {
+      const luft = Math.max(s.ha, s.hb) + ut + 2 * h
+      const i0 = Math.max(0, Math.floor((Math.min(s.ax, s.bx) - luft - x0) / h))
+      const i1 = Math.min(B - 1, Math.ceil((Math.max(s.ax, s.bx) + luft - x0) / h))
+      const j0 = Math.max(0, Math.floor((Math.min(s.ay, s.by) - luft - y0) / h))
+      const j1 = Math.min(H - 1, Math.ceil((Math.max(s.ay, s.by) + luft - y0) / h))
+      for (let j = j0; j <= j1; j++) {
+        for (let q = i0; q <= i1; q++) {
+          const c = j * B + q
+          const d = målMot(m, i, x0 + q * h, y0 + j * h, her)
+          if (d >= nærmest[c]!) continue
+          nærmest[c] = d
+          kant[c] = her.kant
+          forbi[c] = her.forbi
+        }
+      }
+    })
+    for (let c = 0; c < nærmest.length; c++) {
+      if (nærmest[c] === Infinity) continue
+      belte[c] = Math.min(belte[c]!, Math.max(kant[c]! - ut, forbi[c]!))
+      åpning[c] = Math.min(åpning[c]!, kant[c]!)
+    }
+  })
+  for (const r of ringer) {
+    const i0 = Math.max(0, Math.floor((r.x - r.r - 2 * h - x0) / h))
+    const i1 = Math.min(B - 1, Math.ceil((r.x + r.r + 2 * h - x0) / h))
+    const j0 = Math.max(0, Math.floor((r.y - r.r - 2 * h - y0) / h))
+    const j1 = Math.min(H - 1, Math.ceil((r.y + r.r + 2 * h - y0) / h))
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const c = j * B + i
+        åpning[c] = Math.min(åpning[c]!, Math.hypot(x0 + i * h - r.x, y0 + j * h - r.y) - r.r)
+      }
+    }
+  }
+  for (let c = 0; c < belte.length; c++) belte[c] = Math.max(belte[c]!, -åpning[c]!)
+  const hvitt = nivåkurver(belte, B, H, x0, y0, h, Math.min(0.02, h / 8))
+
+  // Streken går langs siden av korridoren: ikke rundt endene, og ikke inne i
+  // postringene.
+  const synlig = (p: Punkt): boolean => {
+    if (ringer.some((r) => Math.hypot(p.x - r.x, p.y - r.y) < r.r)) return false
+    let ytterst: Plass | null = null
+    for (const m of målt) {
+      const q = plassVed(m, p)
+      if (!ytterst || q.kant < ytterst.kant) ytterst = q
+    }
+    return ytterst !== null && ytterst.forbi <= 0
+  }
+  const kanter = korridorRinger(korridorer, standard).flatMap((r) => synligeBiter(r, synlig))
+
+  const ut = { hvitt, kanter }
+  if (beltelager.size >= MAKS_LAGER) beltelager.delete(beltelager.keys().next().value!)
+  beltelager.set(nøkkel, ut)
+  return ut
+}
+
+const beltelager = new Map<string, { hvitt: Punkt[][]; kanter: Punkt[][] }>()
+
+/** Bitene av en lukket ring der `synlig` er sann, med endene funnet ved halvering. */
+function synligeBiter(ring: readonly Punkt[], synlig: (p: Punkt) => boolean): Punkt[][] {
+  const punkter: Punkt[] = []
+  ring.forEach((a, i) => {
+    const b = ring[(i + 1) % ring.length]!
+    const biter = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 0.4))
+    for (let j = 0; j < biter; j++) punkter.push({ x: a.x + ((b.x - a.x) * j) / biter, y: a.y + ((b.y - a.y) * j) / biter })
+  })
+  const ser = punkter.map(synlig)
+  const n = punkter.length
+  const start = ser.indexOf(false)
+  if (n === 0) return []
+  if (start < 0) return [[...punkter, punkter[0]!]]
+  /** Overgangen mellom et punkt som synes og et som ikke gjør det. */
+  const grense = (inne: Punkt, ute: Punkt): Punkt => {
+    let a = inne
+    let b = ute
+    for (let k = 0; k < 14; k++) {
+      const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
+      if (synlig(m)) a = m
+      else b = m
+    }
+    return a
+  }
+  const ut: Punkt[][] = []
+  let bit: Punkt[] | null = null
+  for (let k = 1; k <= n; k++) {
+    const i = (start + k) % n
+    const forrige = (start + k - 1) % n
+    if (ser[i]) {
+      if (!bit) bit = [grense(punkter[i]!, punkter[forrige]!)]
+      bit.push(punkter[i]!)
+    } else if (bit) {
+      bit.push(grense(punkter[forrige]!, punkter[i]!))
+      ut.push(bit)
+      bit = null
+    }
+  }
+  return ut.filter((b) => b.length >= 2)
+}
+
+/**
+ * Ringene samlet til flater: hver ytterkant (mot klokka) med hullene som ligger
+ * rett i den. Til kartet på skjermen, som ikke fyller med partall-ulik.
+ */
+export function flaterAvRinger(ringer: readonly Punkt[][]): Punkt[][][] {
+  const areal = (r: readonly Punkt[]) =>
+    r.reduce((s, a, i) => {
+      const b = r[(i + 1) % r.length]!
+      return s + a.x * b.y - b.x * a.y
+    }, 0) / 2
+  const inni = (p: Punkt, r: readonly Punkt[]) => {
+    let inne = false
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      const [a, b] = [r[i]!, r[j]!]
+      if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) inne = !inne
+    }
+    return inne
+  }
+  const hele = ringer.filter((r) => r.length >= 3)
+  const flater = hele.filter((r) => areal(r) > 0).map((r) => ({ areal: areal(r), ringer: [r] }))
+  for (const hull of hele.filter((r) => areal(r) <= 0)) {
+    const rundt = flater.filter((f) => inni(hull[0]!, f.ringer[0]!)).sort((a, b) => a.areal - b.areal)[0]
+    rundt?.ringer.push(hull)
+  }
+  return flater.map((f) => f.ringer)
+}
+
+/**
+ * Om streken mellom to poster skal stå for korridoren alene (`utenStrekk`).
+ * Dekker korridorene hele arket, gjelder det alle strekkene; er den på deler av
+ * løypa, bare strekkene der korridoren når begge postene.
+ */
+export function strekkErstattet(
+  korridorer: readonly (Korridor & { utenStrekk?: boolean })[],
+  standard: number,
+  fra: Sirkel,
+  til: Sirkel,
+): boolean {
+  const uten = korridorer.filter((k) => k.utenStrekk && k.punkter.length > 0)
+  if (uten.length === 0) return false
+  if (!bareBelter(korridorer)) return true
+  return uten.some((k) => {
+    const m = målekorridor(k, standard)
+    return plassVed(m, fra).kant <= fra.r && plassVed(m, til).kant <= til.r
+  })
 }
 
 /** Om punktet ligger inne i en av korridorene. */

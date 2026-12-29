@@ -7,6 +7,7 @@ import { Kartpaatrykkvalg } from './Kartpaatrykkvalg'
 import { KalibreringSeksjon } from './KalibreringSeksjon'
 import type { Justeringsavvik } from '../lib/geo'
 import type { Avgrensning, Oppgave } from '../lib/oppgaver'
+import { harKodePåPosten, type Postmarkering } from '../lib/postmarkering'
 import type {
   Kartnorm,
   Paatrykk,
@@ -114,6 +115,8 @@ export interface InnstillingerDialogProps {
   /** Om postene i det hele tatt kan dras på plass, se KalibreringSeksjon. */
   kanJustere: boolean
   gpsAccuracy: number | null
+  /** Hvorfor posisjonen mangler, se KalibreringSeksjon. */
+  gpsFeil?: string | null
   /** Kartets diagonal i meter, se KalibreringSeksjon. */
   kartDiagonalM?: number | null
   /**
@@ -134,6 +137,9 @@ export interface InnstillingerDialogProps {
   onFjernCalPoint: (index: number) => void
   onLagreGeoref: (georef: Georef) => void
   onNullstillGeoref: () => void
+
+  /** Hva som står ute på postene, se lib/postmarkering.ts. */
+  postmarkering?: Postmarkering | null
 
   // Sikkerhet
   strengModus: boolean
@@ -210,6 +216,7 @@ export function InnstillingerDialog({
   justeringsavvik,
   kanJustere,
   gpsAccuracy,
+  gpsFeil,
   kartDiagonalM,
   visKalibrering = false,
   kalibreringUlagret = false,
@@ -222,6 +229,7 @@ export function InnstillingerDialog({
   onFjernCalPoint,
   onLagreGeoref,
   onNullstillGeoref,
+  postmarkering,
   strengModus,
   onEndreStrengModus,
   strengForAlle = false,
@@ -303,6 +311,7 @@ export function InnstillingerDialog({
                 <OppgaveSeksjon
                   oppgaver={oppgaver}
                   steg={steg}
+                  postmarkering={postmarkering}
                   onNy={onNyOppgave}
                   onEndre={onEndreOppgave}
                   onGjelder={onGjelderOppgave}
@@ -356,6 +365,7 @@ export function InnstillingerDialog({
                 avvik={justeringsavvik}
                 kanJustere={kanJustere}
                 gpsAccuracy={gpsAccuracy}
+                gpsFeil={gpsFeil}
                 kartDiagonalM={kartDiagonalM}
                 ulagret={kalibreringUlagret}
                 harGeoref={harGeoref}
@@ -372,7 +382,15 @@ export function InnstillingerDialog({
             </>
           )}
 
-          {fane === 'sikkerhet' && (
+          {fane === 'sikkerhet' && !harKodePåPosten(postmarkering) && (
+            <p className="hjelp">
+              Streng modus ber om koden på enheten når en post settes ut eller kontrolleres. I dette
+              løpet er det ingen enheter på postene, så den er ikke i bruk. Hva som står ute, velges
+              under «Postmarkering» i Oppsett.
+            </p>
+          )}
+
+          {fane === 'sikkerhet' && harKodePåPosten(postmarkering) && (
             <>
               <label className="avkryss">
                 <input

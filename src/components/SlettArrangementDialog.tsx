@@ -48,8 +48,8 @@ export function SlettArrangementDialog({
         <p className="hjelp">
           Arrangementet slettes fra denne enheten, med all status som ikke er sendt.
           {kanSletteFraServeren
-            ? ' Det ligger også på serveren, der laget fortsatt finner det.'
-            : ' Ligger det på serveren, står det der videre for laget.'}
+            ? ' Det ligger også på serveren, der klubben fortsatt finner det.'
+            : ' Ligger det på serveren, står det der videre for klubben.'}
         </p>
       ) : (
         <p className="hjelp">Arrangementet ligger bare på serveren.</p>

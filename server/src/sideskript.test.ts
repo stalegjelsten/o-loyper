@@ -80,3 +80,44 @@ describe('skriptene i sidene serveren skriver', () => {
     expect(skript(innloggingsside()).length).toBeGreaterThan(0)
   })
 })
+
+describe('dragene på resultatsida', () => {
+  const intervall = {
+    ...løp,
+    løyper: [{ ...løp.løyper[0], drag: [0] }],
+  } as Klokkeløp
+  const kari = { ...resultat('Kari', [60, 230, 300]), avgang: [[0, 160]] } as Løpsresultat
+  const side = (kanSes: boolean, l = intervall) =>
+    løpsside('123456', l, [kari], { kanSes, innlogget: false, kanLasteOpp: false, eventor: false })
+
+  it('er en vei rett inn i kartet når det er åpent', () => {
+    const html = side(true)
+    const drag = [...html.matchAll(/data-drag="([^"]+)"/g)].map((t) => JSON.parse(t[1].replaceAll('&quot;', '"')) as unknown)
+    expect(drag).toEqual([
+      { løype: 'a', nr: 0 },
+      { løype: 'a', nr: 1 },
+    ])
+    expect(html).toContain('ett drag om gangen')
+    for (const kilde of skript(html)) expect(() => tolkes(kilde)).not.toThrow()
+  })
+
+  it('men bare en overskrift når kartet er stengt, og ingenting i en vanlig løype', () => {
+    expect(side(false)).toContain('Drag 2')
+    expect(side(false)).not.toContain('data-drag="')
+    expect(side(true, løp)).not.toContain('ett drag om gangen')
+  })
+
+  it('peker på løypa i løypefila når den er gaflet', () => {
+    const gaflet = {
+      ...intervall,
+      løyper: [{ ...intervall.løyper[0], id: 'a_B', gafling: { løype: 'a', kode: 'B', navn: 'A' } }],
+    } as Klokkeløp
+    const html = løpsside('123456', gaflet, [{ ...kari, løype: 'a_B', gafling: { løype: 'a', kode: 'B' } }], {
+      kanSes: true,
+      innlogget: false,
+      kanLasteOpp: false,
+      eventor: false,
+    })
+    expect(html).toContain('data-drag="{&quot;løype&quot;:&quot;a&quot;,&quot;nr&quot;:0}"')
+  })
+})

@@ -20,7 +20,7 @@ const løp = { id: 'l', kode: '123456', tittel: 'Poengløp', radius: 20, løyper
 describe('poengløype på klokka og resultatsida', () => {
   it('gir klokka poengene ved siden av postene, og reglene', () => {
     expect(klokkeløype(løp, 0)).toMatchObject({ pg: [3, 4, 0], pr: [1800, 2, -1] })
-    expect(klokkeløpsoversikt(løp).l[0]).toEqual(['Poeng', 3, 0])
+    expect(klokkeløpsoversikt(løp).l[0]).toEqual(['Poeng', 2, 0])
   })
 
   it('viser poengene og trekket på resultatsida', () => {

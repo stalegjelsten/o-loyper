@@ -45,9 +45,7 @@ export function legOppslag(legs: Leg[], courseId?: string): Map<string, Leg> {
  *
  * Endene kortes inn slik at linja stopper ved symbolene i hver ende — som på
  * papir, der strekket ikke skal gå gjennom postringen og skjule terrenget den
- * står i. Har strekket knekk, siktes innkortingen mot første og siste
- * knekkpunkt, ikke mot den andre posten; ellers ville linja startet ved siden av
- * ringen når knekken ligger skarpt til.
+ * står i, se `mellomRingene`.
  *
  * Tomt resultat betyr at postene står for tett til at det blir noe strekk igjen.
  */
@@ -64,14 +62,62 @@ export function strekkbiter(
     return []
   }
 
-  const bends = leg?.bends ?? []
-  const punkter: Punkt[] = [
-    forkort(fra, bends[0] ?? til, fraRadius),
-    ...bends,
-    forkort(til, bends[bends.length - 1] ?? fra, tilRadius),
-  ]
+  const synlig = mellomRingene([fra, ...(leg?.bends ?? []), til], fraRadius, tilRadius)
+  if (!synlig) return []
+  return medKlipp(merkebiter(synlig.punkter, leg), leg?.klipp ?? [], synlig.fra)
+}
 
-  return medKlipp(merkebiter(punkter, leg), leg?.klipp ?? [], fraRadius)
+/**
+ * Den delen av banen som ligger mellom ringene i hver ende: fra der den går ut
+ * av den første, til der den kommer inn i den siste, og hvor langt ute langs
+ * banen det første er. `null` når det ikke er noe igjen.
+ *
+ * Knekkpunkter inne i ringen er borte med den. Står en annen post tett inntil,
+ * begynner buen rundt den gjerne der inne, og siktet linja mot det punktet,
+ * ville den gått ut til kanten av ringen og så tilbake inn.
+ */
+export function mellomRingene(
+  bane: readonly Punkt[],
+  fraRadius: number,
+  tilRadius: number,
+): { punkter: Punkt[]; fra: number } | null {
+  const ut = utAvRingen(bane, fraRadius)
+  const inn = utAvRingen([...bane].reverse(), tilRadius)
+  if (!ut || !inn) return null
+  // Den siste knekken utenfor ringen i den andre enden.
+  const siste = bane.length - 1 - inn.neste
+  if (ut.langs + inn.langs >= banelengde(bane) - 1e-9) return null
+  return { punkter: [ut.punkt, ...bane.slice(ut.neste, siste + 1), inn.punkt], fra: ut.langs }
+}
+
+/** Der banen går ut av ringen rundt det første punktet, og plassen til punktet etterpå. */
+function utAvRingen(
+  bane: readonly Punkt[],
+  radius: number,
+): { punkt: Punkt; neste: number; langs: number } | null {
+  const midt = bane[0]!
+  if (radius <= 0) return { punkt: midt, neste: 1, langs: 0 }
+  let langs = 0
+  for (let i = 1; i < bane.length; i++) {
+    const a = bane[i - 1]!
+    const b = bane[i]!
+    const dx = b.x - a.x
+    const dy = b.y - a.y
+    const l = Math.hypot(dx, dy)
+    if (Math.hypot(b.x - midt.x, b.y - midt.y) <= radius + 1e-6) {
+      langs += l
+      continue
+    }
+    // `a` er inne i ringen (eller på kanten), så linja krysser den én gang.
+    const fx = a.x - midt.x
+    const fy = a.y - midt.y
+    const A = dx * dx + dy * dy
+    const B = fx * dx + fy * dy
+    const C = Math.min(0, fx * fx + fy * fy - radius * radius)
+    const t = Math.max(0, (-B + Math.sqrt(B * B - A * C)) / A)
+    return { punkt: { x: a.x + t * dx, y: a.y + t * dy }, neste: i, langs: langs + t * l }
+  }
+  return null
 }
 
 /** Strekket delt der merkinga begynner eller slutter. */
@@ -136,7 +182,7 @@ function medKlipp(
 }
 
 /** Lengden langs en brukket linje. */
-export function banelengde(punkter: Punkt[]): number {
+export function banelengde(punkter: readonly Punkt[]): number {
   let sum = 0
   for (let i = 1; i < punkter.length; i++) {
     sum += Math.hypot(punkter[i].x - punkter[i - 1].x, punkter[i].y - punkter[i - 1].y)
@@ -197,6 +243,27 @@ export function projiser(
   return best
 }
 
+/**
+ * Strekket `ny` med klippene fra `gammel` flyttet så de står på samme sted på
+ * kartet. Klippene er målt langs strekket, så en bue som gjør det lengre, ville
+ * ellers skjøvet dem utover. Hver ende av et klipp finnes som et punkt på den
+ * gamle linja og legges der det treffer den nye.
+ */
+export function medFulgteKlipp(ny: Leg, gammel: Leg, fra: Punkt, til: Punkt): Leg {
+  if (!gammel.klipp?.length) return ny
+  const før = [fra, ...gammel.bends, til]
+  const etter = [fra, ...ny.bends, til]
+  const flytt = (d: number) => projiser(etter, punktLangs(før, d)).langs
+  const klipp = gammel.klipp
+    .map((k) => {
+      const a = flytt(k.fra)
+      const b = flytt(k.fra + k.lengde)
+      return { fra: Math.min(a, b), lengde: Math.abs(b - a) }
+    })
+    .filter((k) => k.lengde > 0.01)
+  return { ...ny, klipp }
+}
+
 /** Lengden langs strekket i millimeter, knekk medregnet. */
 export function strekklengdeMm(fra: Punkt, til: Punkt, leg?: Leg): number {
   const punkter = [fra, ...(leg?.bends ?? []), til]
@@ -213,18 +280,6 @@ export function strekklengdeMm(fra: Punkt, til: Punkt, leg?: Leg): number {
 /** To punkter regnes som samme sted når de ligger nærmere enn en hundredels mm. */
 function sammeSted(a: Punkt, b: Punkt): boolean {
   return Math.hypot(a.x - b.x, a.y - b.y) < 0.01
-}
-
-/** Flytter `punkt` `avstand` i retning `mot`. */
-function forkort(punkt: Punkt, mot: Punkt, avstand: number): Punkt {
-  const dx = mot.x - punkt.x
-  const dy = mot.y - punkt.y
-  const lengde = Math.hypot(dx, dy)
-  if (lengde === 0) return punkt
-  return {
-    x: punkt.x + (dx / lengde) * avstand,
-    y: punkt.y + (dy / lengde) * avstand,
-  }
 }
 
 /**

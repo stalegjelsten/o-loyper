@@ -52,6 +52,39 @@ describe('strekkbiter', () => {
     expect(punkter(bit)[0]).toEqual([0, 5])
   })
 
+  it('går ikke tilbake inn i ringen når buen rundt en post begynner der inne', () => {
+    // Naboposten står så tett at buen rundt den begynner 3 mm fra midten, inne
+    // i ringen på 5. Siktet linja mot det punktet, begynte den på kanten av
+    // ringen og gikk tilbake inn før den fulgte buen.
+    const bends = [{ x: 3, y: 0 }, { x: 4, y: 4 }, { x: 8, y: 6 }, { x: 12, y: 4 }, { x: 13, y: 0 }]
+    const leg: Leg = { fromId: 'a', toId: 'b', bends, merking: 'ingen' }
+    for (const [bit, midt] of [
+      [strekkbiter(fra, til, 5, 5, leg)[0]!, fra],
+      [strekkbiter(til, fra, 5, 5, { ...leg, bends: [...bends].reverse() })[0]!, fra],
+    ] as const) {
+      const avstand = bit.punkter.map((p) => Math.hypot(p.x - midt.x, p.y - midt.y))
+      expect(Math.min(...avstand)).toBeCloseTo(5, 6)
+      // Det første punktet ligger på linja mellom knekkene, der den krysser ringen.
+      const ved = bit.punkter[avstand.indexOf(Math.min(...avstand))]!
+      expect(ved.x).toBeGreaterThan(3)
+      expect(ved.y / (ved.x - 3)).toBeCloseTo(4, 6)
+      expect(bit.punkter.filter((p) => p.x === 3)).toEqual([])
+    }
+  })
+
+  it('måler klippene fra midten av posten også når strekket begynner i en bue', () => {
+    const leg: Leg = {
+      fromId: 'a',
+      toId: 'b',
+      bends: [{ x: 3, y: 0 }, { x: 3, y: 20 }],
+      merking: 'ingen',
+      klipp: [{ fra: 10, lengde: 4 }],
+    }
+    const [en, to] = strekkbiter(fra, til, 5, 5, leg)
+    expect(punkter(en!)).toEqual([[3, 4], [3, 7]])
+    expect(punkter(to!)[0]).toEqual([3, 11])
+  })
+
   it('merker hele strekket', () => {
     const leg: Leg = { fromId: 'a', toId: 'b', bends: [], merking: 'hele' }
     const biter = strekkbiter(fra, til, 2, 2, leg)

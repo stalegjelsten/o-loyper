@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Map as MapLibreMap, Marker } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { kobleMidtknappPan } from './editorHooks'
+import { kobleMidtknappPan, useHoppTilPosisjon } from './editorHooks'
 // Peker MapLibre på workeren sin, se lib/maplibreWorker.ts.
 import '../lib/maplibreWorker'
 import {
@@ -115,6 +115,8 @@ export function BakgrunnskartDialog({
       kartet.current = null
     }
   }, [start])
+
+  useHoppTilPosisjon(kartet, start, egenPosisjon)
 
   // Utsnittet av orienteringskartet. Det lar seg ikke flytte: siktekorset skal
   // stå på punktet brukeren trykket på, og et utsnitt man kunne dra i ville

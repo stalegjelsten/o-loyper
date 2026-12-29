@@ -12,7 +12,7 @@ import {
 import type { Affin } from '../worldfil'
 
 /** En ukomprimert float32-TIFF, i striper eller fliser, som WCS-en gir. */
-function tiff(bredde: number, høyde: number, z: (x: number, y: number) => number, flis?: number): Uint8Array {
+function tiff(bredde: number, høyde: number, z: (x: number, y: number) => number, flis?: number): Uint8Array<ArrayBuffer> {
   const data: number[] = []
   const blokker: number[][] = []
   if (flis) {

@@ -25,6 +25,10 @@ module Lop {
         return false;
     }
 
+    function startet() as Lang.Boolean {
+        return false;
+    }
+
     function usendt() as Lang.Boolean {
         return false;
     }
@@ -62,11 +66,25 @@ function lapILop() as Lang.Boolean {
 }
 
 (:ikkeLoper)
+function startILop() as Lang.Boolean {
+    return false;
+}
+
+(:ikkeLoper)
+function lopsknapper() as Lang.Array<Lang.Array<Lang.String> > {
+    return [] as Lang.Array<Lang.Array<Lang.String> >;
+}
+
+(:ikkeLoper)
 function glemFerdigLop() as Void {
 }
 
 (:ikkeLoper)
-function navnEndret() as Void {
+function leggTilNavn(meny as WatchUi.Menu2) as Void {
+}
+
+(:ikkeLoper)
+function aapneNavnevelger(overgang as WatchUi.SlideType) as Void {
 }
 
 (:ikkeLoper)
@@ -111,6 +129,16 @@ function visMarkering() as Void {
 
 (:ikkeArrangor)
 function blaTilNeste() as Void {
+}
+
+(:ikkeArrangor)
+function angreKvittering() as Lang.Boolean {
+    return false;
+}
+
+(:ikkeArrangor)
+function postknapper() as Lang.Array<Lang.Array<Lang.String> > {
+    return [] as Lang.Array<Lang.Array<Lang.String> >;
 }
 
 // --- I begge de små appene ------------------------------------------------------

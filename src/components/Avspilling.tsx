@@ -1,4 +1,5 @@
 import {
+  Activity,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -15,10 +16,12 @@ import {
   Minus,
   Plus,
   SlidersHorizontal,
+  Timer,
   Trash2,
+  Tv,
   X,
 } from 'lucide-react'
-import { type CSSProperties, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   type Avspillingsklokke,
   type Avspillingsspor,
@@ -29,6 +32,7 @@ import {
   GLIDER_MAKS,
   gliderFraFart,
   gjeldendeFarge,
+  iPanelet,
   plassfarge,
   type Sporfarge,
   type Vegvalg,
@@ -44,6 +48,12 @@ import {
   strekktabell,
   varighet,
 } from '../lib/avspilling'
+import { kanSamles, tidslinjestrekk } from '../lib/avspillingstid'
+import type { Sporkartlag } from '../lib/sporkartlag'
+import { HØYDER_3D, type Kameravalg } from '../lib/useAvspilling'
+import { Fartpulsgraf } from './Fartpulsgraf'
+import { førsteValgte, Sporsammenligning } from './Sporsammenligning'
+import { beOmFullskjerm, erTvvisning, Tvvisning } from './Tvvisning'
 
 export interface AvspillingProps {
   klokke: Avspillingsklokke
@@ -63,11 +73,36 @@ export interface AvspillingProps {
   kanLive?: boolean
   /** Uten: avspillingen er hele skjermbildet og kan ikke avsluttes (gjesten fra «Se sporene»). */
   onLukk?: () => void
+  /** Navnet på løpet og løypa, til stripa i TV-visningen. Uten finnes ikke visningen. */
+  tv?: {
+    tittel: string
+    undertittel?: string
+    /** Legger utsnittet på nytt når kartet har fått en annen størrelse. */
+    onTilpass: () => void
+    onSkala: (skala: number) => void
+  }
+  /** Hvordan kartet følger en løper, husket på enheten. */
+  kamera?: Kameravalg
+  onKamera?: (valg: Kameravalg) => void
+  /** Kartet kan vises over terrenget. */
+  kan3D?: boolean
+  /** Hvor postene står, og det sammenligningen legger i kartet, se `Sporsammenligning`. */
+  postplass?: ReadonlyMap<string, { x: number; y: number }>
+  kartlag?: Sporkartlag
+  /**
+   * Starten til hver løper, justert av brukeren og husket på enheten: ms per
+   * spor, `sett` (0 tar den bort) og `herfra` (der løperen er nå).
+   */
+  justertStart?: {
+    ms: Readonly<Record<string, number>>
+    sett: (id: string, ms: number) => void
+    herfra: (id: string) => void
+  }
   /**
    * Blyanten ved hver løper: nytt navn, skjul sporet for alle eller slett det
    * for godt. Bare for den som kan føre i arrangementet, og bare for sporene
-   * på serveren (`kan`). `skjulte` er sporene som er skjult for alle, og
-   * står nederst i lista, der de kan tas fram igjen.
+   * på serveren (`kan`). `skjulte` er sporene som er skjult for alle: de står
+   * alltid under løperne (og strekktidene), der de kan tas fram igjen.
    */
   navngi?: {
     kan: (id: string) => boolean
@@ -76,6 +111,8 @@ export interface AvspillingProps {
     slett: (id: string) => Promise<void>
     skjulte: { id: string; navn: string }[]
   }
+  /** Det man ellers gjør med sporene (velge, laste opp …), nederst i ruta med løperne. */
+  handlinger?: ReactNode
 }
 
 const KLOKKESLETT = new Intl.DateTimeFormat('nb-NO', {
@@ -87,6 +124,8 @@ const KLOKKESLETT = new Intl.DateTimeFormat('nb-NO', {
 /** Om valgene i linja og ruta med løperne er lagt sammen, husket på enheten. */
 const SAMMEN = 'avspilling.sammen'
 const LISTE_SAMMEN = 'avspilling.liste.sammen'
+/** Grafen med fart og puls under tidslinja. */
+const GRAF = 'avspilling.graf'
 
 /** En bryter som huskes på enheten under `nøkkel`. */
 function useHusket(nøkkel: string): [boolean, () => void] {
@@ -110,6 +149,18 @@ function useHusket(nøkkel: string): [boolean, () => void] {
   return [på, veksle]
 }
 
+/** Løypa løperen med id-en løp, når hen har tider ved postene. */
+function løypaFor(spor: readonly Avspillingsspor[], id: string | null | undefined): string | undefined {
+  const p = id ? spor.find((s) => s.id === id)?.passeringer : null
+  return p ? løypaTil(p) : undefined
+}
+
+/** «+5 s», «−1:10» eller «0 s»: hvor mye starten er flyttet. */
+function sekundtekst(ms: number): string {
+  const s = Math.round(Math.abs(ms) / 1000)
+  return `${s === 0 ? '' : ms < 0 ? '−' : '+'}${s < 60 ? `${s} s` : varighet(s * 1000)}`
+}
+
 /** Om tasten kom fra et sted man skriver, der mellomrom er et mellomrom. */
 function iSkrivefelt(mål: EventTarget | null) {
   const el = mål as HTMLElement | null
@@ -123,17 +174,20 @@ function iSkrivefelt(mål: EventTarget | null) {
  * fram (et strekk, løperen som følges), midt i det som er igjen.
  */
 export function dekketAvAvspillingen(): { bunn: number; høyre: number; topp: number } {
+  // På en TV er linja bare framme mens noen rører skjermen, og kartet skal ikke flytte seg for den.
+  if (erTvvisning()) return { bunn: 0, høyre: 0, topp: 0 }
   const ramme = document.querySelector('.avspilling-ramme')?.getBoundingClientRect()
   const linje = document.querySelector('.avspilling')?.getBoundingClientRect()
   const liste = document.querySelector('.avspilling-liste')?.getBoundingClientRect()
-  const nav = document.querySelector('.avspilling-strekknav')?.getBoundingClientRect()
+  // Linja for strekkene og løperen som følges: uten noe i seg har den ingen høyde.
+  const nav = document.querySelector('.avspilling-topp')?.getBoundingClientRect()
   if (!ramme) return { bunn: 0, høyre: 0, topp: 0 }
   const iSpalte = Boolean(linje && liste && liste.left >= linje.right - 1)
   const øverst = Math.min(linje?.top ?? Infinity, !iSpalte && liste ? liste.top : Infinity)
   return {
     bunn: Number.isFinite(øverst) ? ramme.bottom - øverst : 0,
     høyre: liste && iSpalte ? ramme.right - liste.left : 0,
-    topp: nav ? nav.bottom - ramme.top : 0,
+    topp: nav && nav.height > 0 ? nav.bottom - ramme.top : 0,
   }
 }
 
@@ -176,7 +230,15 @@ export function Avspilling({
   oppdaterer,
   kanLive,
   onLukk,
+  kamera = { kamera: 'oversikt', slag: 'rolig', høyder: 1 },
+  onKamera,
+  kan3D = false,
+  tv,
+  postplass,
+  kartlag,
+  justertStart,
   navngi,
+  handlinger,
 }: AvspillingProps) {
   useSyncExternalStore(klokke.abonner, klokke.øyeblikk)
   /** Løperen som får nytt navn nå, og teksten i feltet. */
@@ -195,7 +257,10 @@ export function Avspilling({
       setForvalter({ id, feil: feil instanceof Error ? feil.message : 'Det gikk ikke.' })
     }
   }
-  const [visSkjulte, setVisSkjulte] = useState(false)
+  /** Sporet som sist ble skjult for alle: «Angre» står øverst, så lenge det er skjult. */
+  const [sistSkjult, setSistSkjult] = useState<string | null>(null)
+  const skjultForAlle = navngi?.skjulte ?? []
+  const angreSkjult = skjultForAlle.find((s) => s.id === sistSkjult)
   const lagreNavn = async () => {
     if (!navngis || !navngi) return
     const navn = navngis.navn.trim()
@@ -212,9 +277,20 @@ export function Avspilling({
     }
   }
 
+  const [påTv, setPåTv] = useState(false)
+  const åpneTv = () => {
+    // Rett i trykket: nettleseren gir ikke fullskjerm senere.
+    void beOmFullskjerm()
+    setVisning(false)
+    setFartÅpen(false)
+    setPåTv(true)
+  }
   const [sammen, vekslSammen] = useHusket(SAMMEN)
   const [listeSammen, vekslListe] = useHusket(LISTE_SAMMEN)
   const [visning, setVisning] = useState(false)
+  const [grafÅpen, vekslGraf] = useHusket(GRAF)
+  /** Løperen brukeren har valgt i grafen. Ellers følger den løperen kartet følger. */
+  const [grafvalg, setGrafvalg] = useState<string | null>(null)
   /** Glideren for farten, åpnet fra knappen med farten. */
   const [fartÅpen, setFartÅpen] = useState(false)
   const fartRef = useRef<HTMLDivElement | null>(null)
@@ -265,6 +341,7 @@ export function Avspilling({
       ...valg,
       live: false,
       strekk: null,
+      panel: null,
       drag: { løype: løype.løype, nr },
       startpunkt: null,
       farge: valg.farge === 'vegvalg' ? undefined : valg.farge,
@@ -286,10 +363,94 @@ export function Avspilling({
     if (valg.live) {
       onValg({ ...valg, live: false })
     } else {
-      onValg({ ...valg, live: true, felles: false, strekk: null, drag: null, startpunkt: null })
+      onValg({ ...valg, live: true, felles: false, samle: false, strekk: null, drag: null, startpunkt: null })
     }
   }
+  /** Sammenligningen i ruta. Den gjelder strekkene, så den går ikke sammen med drag og live. */
+  const kanSammenlignes = useMemo(
+    () => alleSpor.filter((s) => (s.passeringer?.tider.filter((t) => t !== null).length ?? 0) > 1).length > 1,
+    [alleSpor],
+  )
+  const panel = kanSammenlignes && !drag && !valg.live ? (valg.panel ?? null) : null
+  const panelløype =
+    strekk?.løype ??
+    løypaFor(alleSpor, (panel === 'duell' ? valg.duell : valg.valgte)?.[0]) ??
+    iLøypa?.løype ??
+    ''
+  const velgPanel = (nytt: 'sammenlign' | 'duell' | null) => {
+    if (nytt === panel) return
+    if (!nytt) {
+      onValg({ ...valg, panel: null })
+      return
+    }
+    const finnes = (id: string) => alleSpor.some((s) => s.id === id)
+    const løype = strekk?.løype ?? løypaFor(alleSpor, valg.følg) ?? iLøypa?.løype ?? ''
+    // De som sammenlignes, følger med mellom de to visningene.
+    let valgte = (valg.valgte ?? []).filter(finnes)
+    if (valgte.length < 2) valgte = førsteValgte(alleSpor, løype, valg.følg)
+    const duell = valg.duell?.every(finnes) ? valg.duell : valgte.length > 1 ? ([valgte[0], valgte[1]] as const) : undefined
+    // Hele sporet til alle, stående, som når et strekk velges: «Spill av» begynner forfra.
+    klokke.pause()
+    onValg({ ...valg, panel: nytt, valgte, duell, følg: null, startpunkt: null, felles: true })
+    klokke.sett(klokke.til)
+  }
   const skjulte = new Set(valg.skjult ?? [])
+  /** Om løperne har poster felles, så «Poster» (felles start fra hver post) gir mening. */
+  const samles = useMemo(
+    () => kanSamles(alleSpor.filter((s) => !valg.skjult?.includes(s.id))),
+    [alleSpor, valg.skjult],
+  )
+  /** Løperne venter på hverandre ved postene. */
+  const samle = Boolean(valg.samle && valg.felles && samles && !utsnitt && !valg.startpunkt)
+  /**
+   * Løperen strekkene på tidslinja er regnet av: den som følges, ellers den
+   * raskeste når alle starter samtidig. Uten felles start har hver løper sine.
+   */
+  const stripa = useMemo(() => {
+    if (utsnitt || valg.live) return null
+    const synlige = spor.filter((s) => s.passeringer && !valg.skjult?.includes(s.id))
+    const varer = (s: Avspillingsspor) => {
+      const tider = s.passeringer!.tider
+      const mål = tider[tider.length - 1]
+      return mål === null || mål === undefined ? Infinity : løpstid(s.punkter, mål, false, s.pauser) ?? Infinity
+    }
+    const hvem =
+      synlige.find((s) => s.id === valg.følg) ??
+      (valg.felles && !valg.startpunkt ? [...synlige].sort((a, b) => varer(a) - varer(b))[0] : undefined)
+    if (!hvem) return null
+    const deler = tidslinjestrekk(hvem, valg.felles)
+    return deler.length > 1 ? { hvem, deler, løype: løypaTil(hvem.passeringer!) } : null
+  }, [spor, utsnitt, valg.følg, valg.felles, valg.live, valg.skjult, valg.startpunkt])
+  /** Løperen kartet følger, til linja øverst. Sammenligningen har sitt eget utsnitt. */
+  const følges = panel ? undefined : spor.find((s) => s.id === valg.følg)
+  /**
+   * Løperen i grafen: den kartet følger, ellers den som er valgt i grafen,
+   * ellers den første som har puls. I sammenligningen er det en av dem som er med.
+   */
+  const grafløpere = useMemo(() => {
+    const med = iPanelet(valg)
+    return spor.filter((s) => s.punkter.length > 1 && (med ? med.includes(s.id) : !valg.skjult?.includes(s.id)))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [spor, valg.panel, valg.valgte, valg.duell, valg.skjult])
+  const medPuls = useMemo(
+    () => new Set(alleSpor.filter((s) => s.punkter.some((p) => p.p !== undefined)).map((s) => s.id)),
+    [alleSpor],
+  )
+  const grafløper =
+    grafløpere.find((s) => s.id === følges?.id) ??
+    grafløpere.find((s) => s.id === grafvalg) ??
+    grafløpere.find((s) => medPuls.has(s.id)) ??
+    grafløpere[0]
+  const fellestid = valg.felles || utsnitt || Boolean(valg.startpunkt)
+  const grafstrekk = useMemo(
+    () => (grafløper && !utsnitt && !valg.live ? tidslinjestrekk(grafløper, fellestid) : []),
+    [grafløper, utsnitt, valg.live, fellestid],
+  )
+  /** Løperen som får starten justert nå, åpnet med stoppeklokka i lista. */
+  const [justeres, setJusteres] = useState<string | null>(null)
+  /** Skjult hos deg med øyet, og skjult for alle: tallet står i overskriften, så ingen blir borte. */
+  const skjultHosDeg = alleSpor.filter((s) => skjulte.has(s.id))
+  const antallSkjult = skjultHosDeg.length + skjultForAlle.length
   /** Øyet ved løperen: skjuler hen i kartet, eller tar hen fram igjen. */
   const skjul = (id: string) => {
     const neste = new Set(skjulte)
@@ -301,7 +462,7 @@ export function Avspilling({
     const av = skjulte.has(id)
     return (
       <button
-        className="avspilling-oye"
+        className={av ? 'avspilling-oye av' : 'avspilling-oye'}
         onClick={() => skjul(id)}
         aria-pressed={!av}
         aria-label={av ? `Vis ${navn} i kartet` : `Skjul ${navn} i kartet`}
@@ -323,7 +484,14 @@ export function Avspilling({
     // Pilene flytter glideren når den har fokus.
     if (iGlideren && e.key.startsWith('Arrow')) return
     const side = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0
-    if (e.key === ' ') {
+    if ((e.key === 't' || e.key === 'T') && tv && !e.repeat) {
+      e.preventDefault()
+      if (påTv) setPåTv(false)
+      else åpneTv()
+    } else if ((e.key === 'g' || e.key === 'G') && !e.repeat && !påTv) {
+      e.preventDefault()
+      vekslGraf()
+    } else if (e.key === ' ') {
       e.preventDefault()
       klokke.veksle()
     } else if (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '_') {
@@ -342,6 +510,7 @@ export function Avspilling({
       bytt(e.key === 'ArrowUp' ? -1 : 1)
     } else if (e.key === 'Escape') {
       if (visning) setVisning(false)
+      else if (panel) velgPanel(null)
       else if (utsnitt) heleLøpet()
       else onLukk?.()
     }
@@ -411,9 +580,20 @@ export function Avspilling({
           }
         : null
 
+  /** Strekket det løpes på nå, til stripa på TV-en: det som er valgt, ellers der løperen på tidslinja er. */
+  const tvstrekk = nav?.tittel ?? stripa?.deler.find((d) => klokke.t >= d.fra && klokke.t < d.til)?.navn ?? ''
+  const tvløpere = spor.filter((s) => !(iPanelet(valg) ? !iPanelet(valg)!.includes(s.id) : skjulte.has(s.id)))
+
   return (
+    <>
     <div className="avspilling-ramme">
+    {påTv && (
+      <button className="tv-lukk" onClick={() => setPåTv(false)} title="Avslutt TV-visningen (Esc)">
+        <X aria-hidden="true" /> Avslutt TV-visningen
+      </button>
+    )}
     <div className="avspilling-rutenett">
+    <div className="avspilling-topp">
     {nav && (
       <div className="avspilling-strekknav" role="group" aria-label={nav.navn}>
         <div className="avspilling-strekkrad">
@@ -475,6 +655,62 @@ export function Avspilling({
         </div>
       </div>
     )}
+    {følges && (
+      <div className="avspilling-folger" role="group" aria-label={`Kartet følger ${følges.navn}`}>
+        <span className="avspilling-folger-navn" title={følges.navn}>
+          <span className="avspilling-lapp i-lista" style={{ '--farge': følges.farge } as CSSProperties} aria-hidden="true">
+            {korte.get(følges.id)}
+          </span>
+          <span className="avspilling-navn">{følges.navn}</span>
+        </span>
+        {onKamera && (
+          <div className="avspilling-modus" role="group" aria-label="Hvordan kartet følger løperen">
+            <button
+              aria-pressed={kamera.kamera === 'oversikt'}
+              onClick={() => onKamera({ ...kamera, kamera: 'oversikt' })}
+              title="Kartet står stille på de neste strekkene, og glir videre når løperen er gjennom dem"
+            >
+              Oversikt
+            </button>
+            <button
+              aria-pressed={kamera.kamera === 'bakfra' || (kamera.kamera === '3d' && !kan3D)}
+              onClick={() => onKamera({ ...kamera, kamera: 'bakfra' })}
+              title="Kameraet følger bak løperen, med veien videre oppover i bildet"
+            >
+              Bakfra
+            </button>
+            {kan3D && (
+              <button
+                aria-pressed={kamera.kamera === '3d'}
+                onClick={() => onKamera({ ...kamera, kamera: '3d' })}
+                title="Bak løperen, skrått ned på kartet over terrenget"
+              >
+                3D
+              </button>
+            )}
+          </div>
+        )}
+        {kamera.kamera === 'oversikt' && (
+          <button
+            className={valg.følgRetning !== false ? 'avspilling-ikon valgt' : 'avspilling-ikon'}
+            aria-pressed={valg.følgRetning !== false}
+            aria-label="Kursen opp"
+            onClick={() => onValg({ ...valg, følgRetning: valg.følgRetning === false })}
+            title={
+              valg.følgRetning !== false
+                ? 'Kartet dreies så strekkene framover går oppover, og bare der løypa svinger mye. Trykk for å låse nord opp.'
+                : 'Drei kartet så strekkene framover går oppover (kursen opp)'
+            }
+          >
+            <Compass aria-hidden="true" />
+          </button>
+        )}
+        <button className="avspilling-ikon" onClick={() => følg(følges.id)} aria-label="Slutt å følge" title="Slutt å følge løperen">
+          <X aria-hidden="true" />
+        </button>
+      </div>
+    )}
+    </div>
     <div
       className={sammen ? 'avspilling sammen' : 'avspilling'}
       role="group"
@@ -490,6 +726,7 @@ export function Avspilling({
         >
           {klokke.spiller ? <Pause aria-hidden="true" /> : <Play aria-hidden="true" />}
         </button>
+        <div className="avspilling-tidslinje">
         <input
           type="range"
           className="avspilling-tid"
@@ -504,7 +741,35 @@ export function Avspilling({
           aria-label="Tid"
           aria-valuetext={tidstekst}
         />
-        <span className="avspilling-klokke">{tidstekst}</span>
+        {stripa && klokke.til > klokke.fra && (
+          <div
+            className="avspilling-stripe"
+            role="group"
+            aria-label={`Strekkene til ${stripa.hvem.navn} på tidslinja`}
+          >
+            {stripa.deler.map((d) => {
+              const andel = (t: number) => ((t - klokke.fra) / (klokke.til - klokke.fra)) * 100
+              const nå = klokke.t >= d.fra && klokke.t < d.til
+              return (
+                <button
+                  key={d.i}
+                  className={nå ? 'nå' : undefined}
+                  style={{ left: `${andel(d.fra)}%`, width: `${andel(d.til) - andel(d.fra)}%` }}
+                  onClick={() => tilStrekk(d.i, løyper.find((l) => l.løype === stripa.løype))}
+                  title={`${d.navn}: vis bare dette strekket (delt etter ${samle ? 'den siste ved hver post' : stripa.hvem.navn})`}
+                  aria-label={`Strekk ${d.i + 1}: ${d.navn}`}
+                >
+                  <span aria-hidden="true">{d.i + 1}</span>
+                </button>
+              )
+            })}
+          </div>
+        )}
+        </div>
+        <span className="avspilling-klokke">
+          {tidstekst}
+          {klokke.pausenNå && <small>pause</small>}
+        </span>
         {onOppdater && (
           <button
             className={oppdaterer ? 'avspilling-ikon laster' : 'avspilling-ikon'}
@@ -525,7 +790,7 @@ export function Avspilling({
         >
           {sammen ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
         </button>
-        {onLukk && (
+        {onLukk && !påTv && (
           <button
             className="avspilling-ikon"
             onClick={onLukk}
@@ -538,6 +803,23 @@ export function Avspilling({
       </div>
       {!sammen && (
       <>
+      {grafÅpen && !påTv && grafløper && (
+        <Fartpulsgraf
+          klokke={klokke}
+          spor={grafløpere}
+          korte={korte}
+          løper={grafløper}
+          onLøper={(id) => {
+            setGrafvalg(id)
+            // Følger kartet en løper, bytter det med grafen: de viser den samme.
+            if (følges) onValg({ ...valg, følg: id })
+          }}
+          felles={fellestid}
+          strekk={grafstrekk}
+          onSøk={valg.live ? () => onValg({ ...valg, live: false }) : undefined}
+          kartlag={kartlag}
+        />
+      )}
       <div className="avspilling-rad avspilling-valg">
         <div className="avspilling-fart" ref={fartRef}>
           <button
@@ -581,17 +863,17 @@ export function Avspilling({
           <button
             aria-pressed={!valg.live && !valg.felles && !utsnitt && !fraPunktet}
             disabled={utsnitt}
-            onClick={() => onValg({ ...valg, felles: false, startpunkt: null, live: false })}
+            onClick={() => onValg({ ...valg, felles: false, samle: false, startpunkt: null, live: false })}
             aria-label="Egen start"
             title="Hver løper starter når hen faktisk startet, med klokkeslett"
           >
             Egen
           </button>
           <button
-            aria-pressed={!valg.live && (valg.felles || utsnitt || fraPunktet)}
+            aria-pressed={!valg.live && !samle && (valg.felles || utsnitt || fraPunktet)}
             disabled={utsnitt}
             aria-label={fraPunktet ? 'Fellesstart fra punktet' : 'Fellesstart'}
-            onClick={() => onValg({ ...valg, felles: true, startpunkt: null, live: false })}
+            onClick={() => onValg({ ...valg, felles: true, samle: false, startpunkt: null, live: false })}
             title={
               utsnitt
                 ? `Et ${drag ? 'drag spilles alltid med felles start' : 'strekk spilles alltid med felles start ved posten'}`
@@ -608,6 +890,17 @@ export function Avspilling({
               'Felles'
             )}
           </button>
+          {samles && (
+            <button
+              aria-pressed={!valg.live && samle}
+              disabled={utsnitt}
+              aria-label="Fellesstart fra hver post"
+              onClick={() => onValg({ ...valg, felles: true, samle: true, startpunkt: null, live: false })}
+              title="Løperne venter på hverandre ved postene, og alle tar fatt på neste strekk samtidig"
+            >
+              Poster
+            </button>
+          )}
           {kanLive && (
             <button
               className={valg.live ? 'avspilling-live på' : 'avspilling-live'}
@@ -650,19 +943,25 @@ export function Avspilling({
             </button>
           </div>
         )}
-        {valg.følg && (
+        {!påTv && (
           <button
-            className={valg.følgRetning !== false ? 'avspilling-ikon valgt' : 'avspilling-ikon'}
-            aria-pressed={valg.følgRetning !== false}
-            aria-label="Kursen opp"
-            onClick={() => onValg({ ...valg, følgRetning: valg.følgRetning === false })}
-            title={
-              valg.følgRetning !== false
-                ? 'Kartet dreies så strekkene framover går oppover, og bare der løypa svinger mye. Trykk for å låse nord opp.'
-                : 'Drei kartet så strekkene framover går oppover (kursen opp)'
-            }
+            className={grafÅpen ? 'avspilling-ikon avspilling-grafknapp valgt' : 'avspilling-ikon avspilling-grafknapp'}
+            onClick={vekslGraf}
+            aria-pressed={grafÅpen}
+            aria-label="Graf med fart og puls"
+            title="Graf med fart og puls gjennom løpet, for én løper (G)"
           >
-            <Compass aria-hidden="true" />
+            <Activity aria-hidden="true" />
+          </button>
+        )}
+        {tv && !påTv && (
+          <button
+            className="avspilling-ikon avspilling-tvknapp"
+            onClick={åpneTv}
+            aria-label="TV-visning"
+            title="TV-visning: kartet alene i fullskjerm, til en skjerm som deles med en TV (T)"
+          >
+            <Tv aria-hidden="true" />
           </button>
         )}
         <button
@@ -685,10 +984,44 @@ export function Avspilling({
             className="avspilling-bryter"
             aria-pressed={etterFart}
             onClick={() => onValg({ ...valg, farge: etterFart ? undefined : 'fart' })}
-            title="Rødt der løperen gikk tregt, grønt der det gikk fort"
+            title="Rødt der løperen gikk tregt, grønt der det gikk fort. Kanten av sporet har fargen til løperen."
           >
             Farge etter fart
           </button>
+          {!påTv && (
+            <button className="avspilling-bryter avspilling-grafvalg" aria-pressed={grafÅpen} onClick={vekslGraf}>
+              <Activity aria-hidden="true" /> Graf med fart og puls
+            </button>
+          )}
+          {tv && !påTv && (
+            <button className="avspilling-bryter avspilling-tvvalg" onClick={åpneTv}>
+              <Tv aria-hidden="true" /> TV-visning
+            </button>
+          )}
+          {onKamera && (
+            <label className="avspilling-kameraslag" title="Rolig ser samme vei gjennom et strekk og dreier sjelden og sakte. Levende svinger med løperen, og kan gjøre noen kvalme.">
+              Kamera bakfra{' '}
+              <select
+                value={kamera.slag}
+                onChange={(e) => onKamera({ ...kamera, slag: e.target.value === 'levende' ? 'levende' : 'rolig' })}
+              >
+                <option value="rolig">Rolig</option>
+                <option value="levende">Levende</option>
+              </select>
+            </label>
+          )}
+          {onKamera && kan3D && (
+            <label className="avspilling-kameraslag" title="Hvor mye høydene overdrives når kartet vises i 3D. Huskes på enheten.">
+              Høyder i 3D{' '}
+              <select value={kamera.høyder} onChange={(e) => onKamera({ ...kamera, høyder: Number(e.target.value) })}>
+                {HØYDER_3D.map((h) => (
+                  <option key={h} value={h}>
+                    {h === 1 ? 'Som de er' : `${String(h).replace('.', ',')} ganger`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           {etterFart && (
             <span className="avspilling-fartsskala" aria-label="Fargene for fart">
               <span>Tregt</span>
@@ -717,6 +1050,14 @@ export function Avspilling({
             )}
           </>
         )}
+        {' '}
+        · <kbd>G</kbd> graf
+        {tv && (
+          <>
+            {' '}
+            · <kbd>T</kbd> TV
+          </>
+        )}
       </p>
       {løyper.length === 0 && utenTider > 0 && (
         <p className="avspilling-tom">
@@ -727,9 +1068,10 @@ export function Avspilling({
       )}
     </div>
     <div
-      className={listeSammen ? 'avspilling-liste sammen' : 'avspilling-liste'}
+      className={['avspilling-liste', listeSammen ? 'sammen' : '', panel ? 'stor' : ''].filter(Boolean).join(' ')}
       role="region"
-      aria-label={strekk ? 'Strekktider' : drag ? 'Dragtider' : 'Løperne'}
+      data-omvisning="avspilling-liste"
+      aria-label={panel ? 'Sammenligning av løperne' : strekk ? 'Strekktider' : drag ? 'Dragtider' : 'Løperne'}
     >
       <button
         className="avspilling-listehode"
@@ -738,14 +1080,76 @@ export function Avspilling({
         title={listeSammen ? 'Vis løperne' : 'Skjul løperne, så kartet får plassen'}
       >
         <span>
-          {utsnitt
+          {panel
+            ? `${panel === 'duell' ? 'To og to' : 'Sammenligning'} · ${strekk ? navnet : 'hele løpet'}`
+            : utsnitt
             ? `${drag ? 'Dragtider' : 'Strekktider'} · ${tabell.length} ${tabell.length === 1 ? 'løper' : 'løpere'}`
             : `${spor.length} ${spor.length === 1 ? 'løper' : 'løpere'}`}
+          {!panel && antallSkjult > 0 && ` · ${antallSkjult} skjult`}
         </span>
         {listeSammen ? <ChevronDown aria-hidden="true" /> : <ChevronUp aria-hidden="true" />}
       </button>
       {!listeSammen && (
       <>
+      {kanSammenlignes && !drag && !valg.live && (
+        <div className="avspilling-modus avspilling-panelvalg" role="group" aria-label="Ruta viser">
+          <button aria-pressed={!panel} onClick={() => velgPanel(null)}>
+            {strekk ? 'Tider' : 'Løpere'}
+          </button>
+          <button
+            aria-pressed={panel === 'sammenlign'}
+            onClick={() => velgPanel('sammenlign')}
+            title="Tiden bak og farten langs løypa, alle strekkene, tidstapet og hva som avgjorde"
+          >
+            Sammenlign
+          </button>
+          <button
+            aria-pressed={panel === 'duell'}
+            onClick={() => velgPanel('duell')}
+            title="To løpere mot hverandre: hvem som tjente tid hvor, og om det var veien eller farten"
+          >
+            To og to
+          </button>
+        </div>
+      )}
+      {panel && (
+        <Sporsammenligning
+          spor={alleSpor}
+          løype={panelløype}
+          valg={valg}
+          onValg={onValg}
+          onStrekk={(i) => (i === null ? heleLøpet() : tilStrekk(i, løyper.find((l) => l.løype === panelløype)))}
+          postplass={postplass}
+          kartlag={kartlag}
+        />
+      )}
+      {!panel && (
+      <>
+      {angreSkjult && (
+        <p className="avspilling-angre" role="status">
+          <span>{angreSkjult.navn} er skjult for alle.</span>
+          <button
+            disabled={forvalter?.id === angreSkjult.id && !forvalter.feil}
+            onClick={() => void forvalt(angreSkjult.id, () => navngi!.skjul(angreSkjult.id, false))}
+          >
+            Angre
+          </button>
+        </p>
+      )}
+      {/* Fra den første som skjules, så veien tilbake står øverst, og ikke bare i øyet. */}
+      {skjultHosDeg.length > 0 && (
+        <p className="avspilling-angre skjult-hos-deg">
+          <EyeOff aria-hidden="true" />
+          <span>
+            {skjultHosDeg.length === 1
+              ? `${skjultHosDeg[0].navn} er skjult i kartet`
+              : `${skjultHosDeg.length} løpere er skjult i kartet`}
+          </span>
+          <button onClick={() => onValg({ ...valg, skjult: [] })}>
+            {skjultHosDeg.length === 1 ? 'Vis igjen' : 'Vis alle igjen'}
+          </button>
+        </p>
+      )}
       {utsnitt && tabell.length > 0 && (
         <div className="avspilling-strekkfarge">
           <div className="avspilling-modus" role="group" aria-label="Farge på sporene">
@@ -815,10 +1219,15 @@ export function Avspilling({
                   return (
                     <tr key={r.id}>
                       <td>{r.plass}.</td>
-                      <th scope="row" className={skjulte.has(r.id) ? 'skjult' : undefined}>
+                      <th scope="row" className={skjulte.has(r.id) ? 'avspilling-skjult' : undefined}>
                         {øye(r.id, r.navn)}
                         <span className="sporfarge" style={{ background: r.farge }} aria-hidden="true" />
-                        {r.navn}
+                        <span className="avspilling-navn">{r.navn}</span>
+                        {skjulte.has(r.id) && (
+                          <button className="avspilling-visigjen" onClick={() => skjul(r.id)}>
+                            Vis igjen
+                          </button>
+                        )}
                         {beregnet.has(r.id) && (
                           <small title="Tidene ved postene er regnet av sporet og løypa i løypefila"> regnet</small>
                         )}
@@ -851,7 +1260,7 @@ export function Avspilling({
       ) : (
       <ul className="avspilling-lopere">
         {spor.map((s) => {
-          const ute = løpstid(s.punkter, klokke.t, valg.felles)
+          const ute = løpstid(s.punkter, klokke.t, valg.felles, s.pauser)
           const følges = valg.følg === s.id
           if (navngis?.id === s.id) {
             return (
@@ -903,8 +1312,13 @@ export function Avspilling({
                         <button
                           type="button"
                           disabled={forvalter?.id === s.id && !forvalter.feil}
-                          onClick={() => void forvalt(s.id, () => navngi!.skjul(s.id, true))}
-                          title="Sporet står på serveren, men vises ikke i avspillingen for noen. Kan tas fram igjen."
+                          onClick={() =>
+                            void forvalt(s.id, async () => {
+                              await navngi!.skjul(s.id, true)
+                              setSistSkjult(s.id)
+                            })
+                          }
+                          title="Sporet spilles ikke av for noen. Løperen står nederst i lista, der hen kan vises igjen."
                         >
                           <EyeOff aria-hidden="true" /> Skjul for alle
                         </button>
@@ -920,14 +1334,17 @@ export function Avspilling({
             )
           }
           return (
-            <li key={s.id} className={skjulte.has(s.id) ? 'skjult' : undefined}>
+            // Ikke klassen `skjult`: den er bare for skjermlesere, og raden ble usynlig.
+            <li key={s.id} className={skjulte.has(s.id) ? 'avspilling-skjult' : undefined}>
               {øye(s.id, s.navn)}
               <button
                 className={følges ? 'følges' : undefined}
-                disabled={skjulte.has(s.id)}
-                aria-pressed={følges}
-                onClick={() => følg(s.id)}
-                title={følges ? 'Slutt å følge løperen' : 'La kartet følge løperen'}
+                aria-pressed={skjulte.has(s.id) ? undefined : følges}
+                // Er løperen skjult, tar et trykk hvor som helst på raden hen fram igjen.
+                onClick={() => (skjulte.has(s.id) ? skjul(s.id) : følg(s.id))}
+                title={
+                  skjulte.has(s.id) ? 'Vis løperen i kartet igjen' : følges ? 'Slutt å følge løperen' : 'La kartet følge løperen'
+                }
               >
                 {/* Lappen slik den står ved løperen i kartet, så navnet kan finnes igjen. */}
                 <span className="avspilling-lapp i-lista" style={{ '--farge': s.farge } as CSSProperties} aria-hidden="true">
@@ -935,8 +1352,23 @@ export function Avspilling({
                 </span>
                 <span className="avspilling-navn">{s.navn}</span>
                 {følges && <LocateFixed aria-label="følges" />}
-                <small>{ute === null ? 'ikke startet' : varighet(ute)}</small>
+                <small>{skjulte.has(s.id) ? 'Vis igjen' : ute === null ? 'ikke startet' : varighet(ute)}</small>
               </button>
+              {justertStart && !valg.live && (følges || justeres === s.id || justertStart.ms[s.id]) && (
+                <button
+                  className={justertStart.ms[s.id] ? 'avspilling-oye endret' : 'avspilling-oye'}
+                  onClick={() => setJusteres((j) => (j === s.id ? null : s.id))}
+                  aria-expanded={justeres === s.id}
+                  aria-label={`Juster starten til ${s.navn}`}
+                  title={
+                    justertStart.ms[s.id]
+                      ? `Starten er flyttet ${sekundtekst(justertStart.ms[s.id])}`
+                      : 'Juster starten, når løperen ligger for langt fram eller bak'
+                  }
+                >
+                  <Timer aria-hidden="true" />
+                </button>
+              )}
               {navngi?.kan(s.id) && (
                 <button
                   className="avspilling-oye"
@@ -947,54 +1379,107 @@ export function Avspilling({
                   <Pencil aria-hidden="true" />
                 </button>
               )}
+              {justertStart && justeres === s.id && (
+                <div className="avspilling-juster" role="group" aria-label={`Starten til ${s.navn}`}>
+                  <div>
+                    {[-10, -1].map((sek) => (
+                      <button key={sek} onClick={() => justertStart.sett(s.id, (justertStart.ms[s.id] ?? 0) + sek * 1000)}>
+                        −{-sek} s
+                      </button>
+                    ))}
+                    <output aria-label="Starten er flyttet">{sekundtekst(justertStart.ms[s.id] ?? 0)}</output>
+                    {[1, 10].map((sek) => (
+                      <button key={sek} onClick={() => justertStart.sett(s.id, (justertStart.ms[s.id] ?? 0) + sek * 1000)}>
+                        +{sek} s
+                      </button>
+                    ))}
+                  </div>
+                  <div>
+                    {!samle && !valg.startpunkt && (
+                      <button
+                        onClick={() => justertStart.herfra(s.id)}
+                        title="Spill av til løperen går ut fra start, og trykk her"
+                      >
+                        Startet der hen er nå
+                      </button>
+                    )}
+                    <button disabled={!justertStart.ms[s.id]} onClick={() => justertStart.sett(s.id, 0)}>
+                      Nullstill
+                    </button>
+                  </div>
+                  <small>Pluss flytter løperen fram i sporet. Gjelder bare hos deg.</small>
+                </div>
+              )}
             </li>
           )
         })}
-        {navngi && navngi.skjulte.length > 0 && (
-          <li className="avspilling-skjulte">
-            <button
-              className="avspilling-skjulte-knapp"
-              aria-expanded={visSkjulte}
-              onClick={() => setVisSkjulte((v) => !v)}
-            >
-              Skjult for alle ({navngi.skjulte.length})
-            </button>
-            {visSkjulte && (
-              <ul>
-                {navngi.skjulte.map((s) => (
-                  <li key={s.id}>
-                    <span className="avspilling-navn">{s.navn}</span>
-                    {forvalter?.id === s.id && forvalter.feil && <small role="alert">{forvalter.feil}</small>}
-                    <button
-                      disabled={forvalter?.id === s.id && !forvalter.feil}
-                      onClick={() => void forvalt(s.id, () => navngi.skjul(s.id, false))}
-                    >
-                      <Eye aria-hidden="true" /> Vis for alle
-                    </button>
-                    <button
-                      className="fare"
-                      disabled={forvalter?.id === s.id && !forvalter.feil}
-                      onClick={() => {
-                        if (window.confirm(`Slette sporet til ${s.navn} for godt?`)) {
-                          void forvalt(s.id, () => navngi.slett(s.id))
-                        }
-                      }}
-                    >
-                      <Trash2 aria-hidden="true" /> Slett
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </li>
-        )}
       </ul>
+      )}
+      {/* Skjult for alle: alltid framme, også strekk for strekk, så løperen kan finnes og vises igjen. */}
+      {navngi && skjultForAlle.length > 0 && (
+        <section className="avspilling-skjulte" aria-label="Skjult for alle">
+          <h3>Skjult for alle</h3>
+          <ul className="avspilling-lopere">
+            {skjultForAlle.map((s) => {
+              const opptatt = forvalter?.id === s.id && !forvalter.feil
+              return (
+                <li key={s.id}>
+                  <button
+                    className="avspilling-vis"
+                    disabled={opptatt}
+                    onClick={() => void forvalt(s.id, () => navngi.skjul(s.id, false))}
+                    aria-label={`Vis ${s.navn} for alle igjen`}
+                    title="Vis for alle igjen"
+                  >
+                    <EyeOff aria-hidden="true" />
+                    <span className="avspilling-navn">{s.navn}</span>
+                    <small>Vis igjen</small>
+                  </button>
+                  <button
+                    className="avspilling-oye"
+                    disabled={opptatt}
+                    onClick={() => {
+                      if (window.confirm(`Slette sporet til ${s.navn} for godt?`)) {
+                        void forvalt(s.id, () => navngi.slett(s.id))
+                      }
+                    }}
+                    aria-label={`Slett sporet til ${s.navn}`}
+                    title="Slett sporet for godt"
+                  >
+                    <Trash2 aria-hidden="true" />
+                  </button>
+                  {forvalter?.id === s.id && forvalter.feil && <small role="alert">{forvalter.feil}</small>}
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
+      </>
+      )}
+      {!panel && handlinger && (
+        <div className="avspilling-handlinger">{handlinger}</div>
       )}
       </>
       )}
     </div>
     </div>
     </div>
+    {påTv && tv && (
+      <Tvvisning
+        klokke={klokke}
+        tittel={tv.tittel}
+        undertittel={tv.undertittel}
+        løpere={tvløpere}
+        strekk={tvstrekk}
+        tid={tidstekst}
+        lengde={valg.felles || utsnitt || fraPunktet ? varighet(klokke.til - klokke.fra) : ''}
+        onLukk={() => setPåTv(false)}
+        onTilpass={tv.onTilpass}
+        onSkala={tv.onSkala}
+      />
+    )}
+    </>
   )
 }
 

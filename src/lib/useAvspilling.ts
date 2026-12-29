@@ -1,30 +1,35 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import type * as db from './db'
-import { LØPSSPOR, erLøpsspor, type Løpssporinfo } from './lopsspor'
+import { LØPSSPOR, erLøpsspor, type Løpssporinfo, medPuls } from './lopsspor'
 import {
   Avspillingsklokke,
   HALE_STANDARD,
   avspillingsfarge,
   avspillingsklasser,
+  avspillingsstartFraSøk,
   egenKlasse,
   fartForStrekk,
   fartsskala,
   fraPunkt,
   gjeldendeFarge,
+  iPanelet,
   iDrag,
   iStrekk,
   klasserIUtvalget,
+  lesAvspillingsstart,
   medFart,
   plassfarger,
   sporIUtvalget,
   tidslinje,
+  ulikeFarger,
   vegvalg,
   type Avspillingsspor,
   type Avspillingsvalg,
   type Klasseutvalg,
-  type Strekkvalg,
+  løypaIAvspillingen,
   løypaTil,
 } from './avspilling'
+import { fellespauser, fraStart, medJustertStart, samletVedPostene } from './avspillingstid'
 import { RADIUS_STANDARD, byggLøpsløype, type Løpsløype } from './klokkelop'
 import { gaflingskoder, løpsløyper, MAKS_GAFLINGER } from './klokkelopgafling'
 import { finnVariant } from './gafling'
@@ -37,6 +42,8 @@ import {
   slettLøpsspor,
   type ServerConfig,
 } from './server'
+import type { Kameraslag } from './kamera'
+import { Sporkartlag } from './sporkartlag'
 import { finnPasseringer, medNærmestePasseringer } from './stempling'
 import { FILSPOR, erFilspor, type Sporkilde, type Sporvalg } from './loggspor'
 import type { Kartfokus } from '../components/MapView'
@@ -44,17 +51,42 @@ import type { ControlStatus, EventData, Georef } from './types'
 import type { Loggspor } from './posisjon'
 import type { Bruker } from './tilgang'
 
-/** Strekket fra søkeparametrene (`?loype=...&strekk=...`) i `/lop/<kode>/kart`. */
-function strekkFraSøk(søk: string): Strekkvalg | null {
+/** Startene brukeren har justert (`medJustertStart`), i ms per spor. Bare på enheten: det er hvordan denne brukeren ser løpet. */
+const STARTJUSTERING = 'avspilling.start'
+/** Så mange justerte starter huskes, de nyeste. */
+const MAKS_STARTJUSTERINGER = 200
+
+function lesStartjustering(): Record<string, number> {
   try {
-    const p = new URLSearchParams(søk)
-    const løype = p.get('loype')
-    const iRå = p.get('strekk')
-    if (!løype || iRå === null) return null
-    const i = Number(iRå)
-    return Number.isInteger(i) && i >= 0 ? { løype, i } : null
+    const rå: unknown = JSON.parse(localStorage.getItem(STARTJUSTERING) ?? '{}')
+    if (typeof rå !== 'object' || rå === null) return {}
+    return Object.fromEntries(Object.entries(rå).filter(([, ms]) => typeof ms === 'number' && Number.isFinite(ms)))
   } catch {
-    return null
+    return {}
+  }
+}
+
+/** Kameraet brukeren har valgt for løperen som følges, husket på enheten. */
+const KAMERA = 'avspilling.kamera'
+export interface Kameravalg {
+  kamera: 'oversikt' | 'bakfra' | '3d'
+  slag: Kameraslag
+  /** Hvor mye høydene overdrives i 3D: 1 er slik terrenget er. */
+  høyder: number
+}
+/** Valgene for høydene i 3D. */
+export const HØYDER_3D = [1, 1.5, 2] as const
+
+function lesKamera(): Kameravalg {
+  try {
+    const [kamera, slag, høyder] = (localStorage.getItem(KAMERA) ?? '').split(',')
+    return {
+      kamera: kamera === 'bakfra' || kamera === '3d' ? kamera : 'oversikt',
+      slag: slag === 'levende' ? 'levende' : 'rolig',
+      høyder: HØYDER_3D.find((h) => String(h) === høyder) ?? 1,
+    }
+  } catch {
+    return { kamera: 'oversikt', slag: 'rolig', høyder: 1 }
   }
 }
 
@@ -71,8 +103,12 @@ export function useAvspilling(valg: {
   /** Valgene i avspillingen; `null` når den ikke er åpen. Eies av App, som også nullstiller dem. */
   avspillingsvalg: Avspillingsvalg | null
   setAvspillingsvalg: Dispatch<SetStateAction<Avspillingsvalg | null>>
+  /** Arrangementet som er åpent: valgene i avspillingen gjelder bare det. */
+  arrangementId: string | undefined
   event: EventData | undefined
   georef: Georef | null
+  /** Kartet ligger der Kartverket har høydemodellen, så det kan vises i 3D (`kanTerreng`). */
+  kan3D: boolean
   statuses: Map<string, ControlStatus>
   server: ServerConfig
   delingskode: string | undefined
@@ -91,8 +127,8 @@ export function useAvspilling(valg: {
   område: string
   setOmråde: (område: 'spor') => void
   setView: (view: 'kart') => void
-  courseId: string
-  setCourseId: (id: string) => void
+  /** Løypa kartet viser i avspillingen, eller `alle`: hooken setter den (`løypaIAvspillingen`). */
+  setSporløype: (id: string) => void
   spor: Loggspor[]
   filspor: db.Filspor[]
   løpsspor: Løpssporinfo[]
@@ -102,6 +138,9 @@ export function useAvspilling(valg: {
   sporliste: Sporvalg[]
   visteSpor: Set<string>
   setVisteSpor: Dispatch<SetStateAction<Set<string>>>
+  /** Sporene brukeren nettopp slo på i «Loggspor» eller lastet opp. Tømmes når de er framme. */
+  nyeSpor: readonly string[]
+  setNyeSpor: Dispatch<SetStateAction<readonly string[]>>
   oppdaterLøpsspor: () => Promise<unknown>
   setSporFeil: (feil: string | null) => void
   setSporDialog: (åpen: boolean) => void
@@ -109,8 +148,10 @@ export function useAvspilling(valg: {
   const {
     avspillingsvalg,
     setAvspillingsvalg,
+    arrangementId,
     event,
     georef,
+    kan3D,
     statuses,
     server,
     delingskode,
@@ -126,8 +167,7 @@ export function useAvspilling(valg: {
     område,
     setOmråde,
     setView,
-    courseId,
-    setCourseId,
+    setSporløype,
     spor,
     filspor,
     løpsspor,
@@ -136,12 +176,29 @@ export function useAvspilling(valg: {
     sporliste,
     visteSpor,
     setVisteSpor,
+    nyeSpor,
+    setNyeSpor,
     oppdaterLøpsspor,
     setSporFeil,
     setSporDialog,
   } = valg
-  /** Strekket adressen ba om (fra resultatsida), se `strekkFraSøk`. */
-  const [startstrekk] = useState<Strekkvalg | null>(() => strekkFraSøk(location.search))
+  /** Strekket eller draget adressen ba om (fra resultatsida). */
+  const [startvalg] = useState(() => avspillingsstartFraSøk(location.search))
+  /**
+   * Om klassen i velgeren er valgt av appen (`flest`, `egen`) eller av
+   * brukeren (`selv`), se der avspillingen åpner i en klasse.
+   */
+  const klasseValgt = useRef<'ingen' | 'flest' | 'egen' | 'selv'>('ingen')
+  const [avspillingsklasse, setAvspillingsklasse] = useState<string>('alle')
+  const [klasseutvalg, setKlasseutvalg] = useState<Klasseutvalg>('klasse')
+  // Klassen, løperen og strekket hører til arrangementet de ble valgt i: et
+  // annet kan ha løyper med de samme id-ene.
+  useEffect(() => {
+    klasseValgt.current = 'ingen'
+    setAvspillingsklasse('alle')
+    setKlasseutvalg('klasse')
+    setAvspillingsvalg(null)
+  }, [arrangementId, setAvspillingsvalg])
   /** Kodene til klokkeløpene i arrangementet, til resultatsida i forhåndsvisningen. */
   const [løpskoder, setLøpskoder] = useState<Map<string, string>>(new Map())
 
@@ -193,16 +250,20 @@ export function useAvspilling(valg: {
       .map((s, n) => {
         // Meterne løpt, til strekkanalysen: kartets millimeter kjenner ikke målestokken.
         let m = 0
-        const punkter = medFart(
-          s.punkter.map(([lat, lon, t], i) => {
-            const [x, y] = wgs84ToMm(georef, lat, lon)
-            if (i > 0) m += haversineM(s.punkter[i - 1][0], s.punkter[i - 1][1], lat, lon)
-            return { x, y, t, m }
-          }),
+        const punkter = medPuls(
+          medFart(
+            s.punkter.map(([lat, lon, t], i) => {
+              const [x, y] = wgs84ToMm(georef, lat, lon)
+              if (i > 0) m += haversineM(s.punkter[i - 1][0], s.punkter[i - 1][1], lat, lon)
+              return { x, y, t, m }
+            }),
+          ),
+          s.puls,
         )
         // Et spor uten tider fra klokkeløpet stemples her, mot løypene i fila.
         // Klokkas stemplinger (der den kom innenfor radiusen) flyttes dit
-        // sporet var nærmest posten, som for spor fra fil.
+        // sporet var nærmest posten, som for spor fra fil. I et løp som er
+        // ferdig, har serveren alt gjort det.
         const fraKlokka = passeringer.get(s.enhet) ?? null
         const løypa = fraKlokka ? stemplingsløyper.find((l) => l.id === løypaTil(fraKlokka)) : undefined
         const fraServeren =
@@ -227,14 +288,14 @@ export function useAvspilling(valg: {
       })
   }, [avspillingsvalg !== null, georef, alleSpor, sporliste, visteSpor, løpsspor, stemplingsløyper, løypeposter]) // eslint-disable-line react-hooks/exhaustive-deps
   /**
-   * I avspillingen for løperne (`avspillingsside`) siler klassen øverst
-   * løperne: bare de som løp den, spilles, med fargene delt ut på nytt så de
-   * står lengst mulig fra hverandre. «Vis» ved siden av slår sammen med
+   * Klassen øverst, i Spor og for publikum, siler løperne: bare de som løp
+   * den, spilles, med fargene delt ut på nytt så de står lengst mulig fra
+   * hverandre. «Vis» ved siden av slår sammen med
    * klassene som har samme løype, eller felles strekk, eller viser alle
    * sporene (`klassegruppe`). Klassene står i løypefila (`Course.klasser`,
    * `avspillingsklasser`), og løperen valgte sin på klokka eller ved
-   * opplastingen (`Passeringer.klasse`). Løypa i kartet (`courseId`) følger
-   * i tillegg strekket som er valgt.
+   * opplastingen (`Passeringer.klasse`). Løypa i kartet følger klassen, men
+   * også strekket og løperen som er valgt (`løypaIAvspillingen`).
    */
   const klasseliste = useMemo(() => avspillingsklasser(event?.courses ?? []), [event])
   /**
@@ -253,19 +314,23 @@ export function useAvspilling(valg: {
     [løpsspor, publikumsløp],
   )
   const flereLøp = useMemo(() => new Set(løpsspor.map((s) => s.løp).filter(Boolean)).size > 1, [løpsspor])
-  /** Sporene avspillingen velger fra: i forhåndsvisningen bare dem publikum ser, med fargene delt ut på nytt. */
+  const [startjustering, setStartjustering] = useState(lesStartjustering)
+  /**
+   * Sporene avspillingen velger fra: i forhåndsvisningen bare dem publikum
+   * ser, med fargene delt ut på nytt, og med startene brukeren har justert.
+   */
   const avspillingsgrunnlag = useMemo(
     () =>
-      forhåndsvisPublikum
+      (forhåndsvisPublikum
         ? alleAvspillingsspor
             .filter((s) => publikumsider.has(s.id))
-            .map((s, n) => ({ ...s, farge: avspillingsfarge(n) }))
-        : alleAvspillingsspor,
-    [forhåndsvisPublikum, alleAvspillingsspor, publikumsider],
+            // Publikum får ikke pulsen til løperne, se `fårPuls` på serveren.
+            .map((s, n) => ({ ...s, farge: avspillingsfarge(n), punkter: s.punkter.map(({ p: _puls, ...q }) => q) }))
+        : alleAvspillingsspor
+      ).map((s) => medJustertStart(s, startjustering[s.id] ?? 0)),
+    [forhåndsvisPublikum, alleAvspillingsspor, publikumsider, startjustering],
   )
-  const [avspillingsklasse, setAvspillingsklasse] = useState<string>('alle')
-  const [klasseutvalg, setKlasseutvalg] = useState<Klasseutvalg>('klasse')
-  const valgtKlasse = publikumsvisning ? (klasseliste.find((k) => k.nøkkel === avspillingsklasse) ?? null) : null
+  const valgtKlasse = klasseliste.find((k) => k.nøkkel === avspillingsklasse) ?? null
   const sporILøypa = useMemo(
     () =>
       valgtKlasse
@@ -293,6 +358,29 @@ export function useAvspilling(valg: {
   const valgtDrag = valgtStrekk ? null : (avspillingsvalg?.drag ?? null)
   /** Uten strekk, med et punkt pekt ut i kartet: sporene derfra, med felles start. */
   const startpunkt = valgtStrekk || valgtDrag ? null : (avspillingsvalg?.startpunkt ?? null)
+  /**
+   * Hele løpet med felles start: sporene klippes til starten, og med «Fra
+   * hver post» venter løperne på hverandre ved postene (`samletVedPostene`).
+   */
+  const fellesValgt = avspillingsvalg?.felles ?? false
+  const samle = fellesValgt && (avspillingsvalg?.samle ?? false)
+  /** Løperne i sammenligningen: da er det bare dem kartet viser. */
+  const panel = avspillingsvalg?.panel ?? null
+  const sammenlignes = useMemo(
+    () => iPanelet(avspillingsvalg),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [panel, avspillingsvalg?.valgte, avspillingsvalg?.duell],
+  )
+  /** Løperne som ikke tegnes i kartet. */
+  const skjultIKartet = useMemo(
+    () =>
+      sammenlignes
+        ? sporILøypa.filter((s) => !sammenlignes.includes(s.id)).map((s) => s.id)
+        : (avspillingsvalg?.skjult ?? []),
+    [sammenlignes, sporILøypa, avspillingsvalg?.skjult],
+  )
+  // Ingen venter på en som er skjult i kartet.
+  const skjulte = samle ? skjultIKartet : undefined
   const kuttetTilStrekk = useMemo(
     () =>
       valgtStrekk
@@ -301,20 +389,27 @@ export function useAvspilling(valg: {
           ? iDrag(sporILøypa, valgtDrag)
           : startpunkt
             ? fraPunkt(sporILøypa, startpunkt)
-            : sporILøypa,
-    [sporILøypa, valgtStrekk, valgtDrag, startpunkt],
+            : samle
+              ? (samletVedPostene(sporILøypa, new Set(skjulte ?? [])) ?? fraStart(sporILøypa))
+              : fellesValgt
+                ? fraStart(sporILøypa)
+                : sporILøypa,
+    [sporILøypa, valgtStrekk, valgtDrag, startpunkt, samle, skjulte, fellesValgt],
   )
   // Kartet viser strekket som velges: alt løperne løp på det, dreid så
   // strekket peker opp (se `fokus` i MapView). Et drag vises helt, med nord
   // opp. Tilbake i hele løpet står nord opp igjen, med alle sporene. Bare når
   // strekket eller draget byttes, ikke når nye spor kommer inn.
   const [avspillingsfokus, setAvspillingsfokus] = useState<Kartfokus | null>(null)
-  const haddeStrekk = useRef(false)
-  useEffect(() => {
-    if (!valgtStrekk && !valgtDrag && !haddeStrekk.current) return
-    haddeStrekk.current = valgtStrekk !== null || valgtDrag !== null
+  /** Hvor mye større løperne tegnes: mer enn 1 bare på en TV. */
+  const [sporskala, setSporskala] = useState(1)
+  /**
+   * Legger strekket, draget eller hele løpet midt i kartet som det nå er. Også
+   * når TV-visningen endrer størrelsen. Usann når ingen spor er hentet ennå.
+   */
+  const tilpassKartet = (): boolean => {
     const punkter = kuttetTilStrekk.flatMap((s) => s.punkter.map((p) => ({ x: p.x, y: p.y })))
-    if (punkter.length === 0) return
+    if (punkter.length === 0) return false
     // Retningen er fra posten til posten, slik løperne løp: snittet av der
     // sporene begynner og slutter på strekket.
     const snitt = (ender: { x: number; y: number }[]) => ({
@@ -330,8 +425,25 @@ export function useAvspilling(valg: {
           ]
         : null,
     })
+    return true
+  }
+  /** Strekket eller draget ble valgt før sporene var hentet, som fra resultatsida: kartet legges på plass med det første. */
+  const venterPåSpor = useRef(false)
+  const haddeStrekk = useRef(false)
+  const haddePanel = useRef(panel)
+  useEffect(() => {
+    // Sammenligningen åpner med hele løpet i kartet, også når kartet fulgte en løper.
+    const åpnet = panel !== null && haddePanel.current === null
+    haddePanel.current = panel
+    if (!valgtStrekk && !valgtDrag && !haddeStrekk.current && !åpnet) return
+    haddeStrekk.current = valgtStrekk !== null || valgtDrag !== null
+    venterPåSpor.current = !tilpassKartet()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [valgtStrekk, valgtDrag])
+  }, [valgtStrekk, valgtDrag, panel])
+  useEffect(() => {
+    if (venterPåSpor.current) venterPåSpor.current = !tilpassKartet()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [kuttetTilStrekk])
   /** Vegvalgene på strekket som er valgt: sporene gruppert etter veien de tok. */
   const vegvalgene = useMemo(
     () => (valgtStrekk ? vegvalg(kuttetTilStrekk) : []),
@@ -351,32 +463,56 @@ export function useAvspilling(valg: {
         : strekkfarge === 'plass'
           ? plassfarger(kuttetTilStrekk)
           : null
+    if (sammenlignes) {
+      const ulike = ulikeFarger(sporILøypa, sammenlignes)
+      return kuttetTilStrekk.map((s) => ({ ...s, farge: ulike.get(s.id) ?? s.farge }))
+    }
     if (!farge) return kuttetTilStrekk
     return kuttetTilStrekk.map((s) => ({ ...s, farge: farge.get(s.id) ?? s.farge }))
-  }, [kuttetTilStrekk, vegvalgene, strekkfarge])
+  }, [kuttetTilStrekk, vegvalgene, strekkfarge, sammenlignes, sporILøypa])
   const felles =
     (avspillingsvalg?.felles ?? false) || valgtStrekk !== null || valgtDrag !== null || startpunkt !== null
+  const [kameravalg, setKameravalg] = useState(lesKamera)
+  const velgKamera = useCallback((valg: Kameravalg) => {
+    setKameravalg(valg)
+    try {
+      localStorage.setItem(KAMERA, [valg.kamera, valg.slag, valg.høyder].join())
+    } catch {
+      // Uten lagring gjelder valget til sida lastes på nytt.
+    }
+  }, [])
   /**
    * Valgene slik kartet og linja tegner dem: et strekk har alltid felles
-   * start, og sporet bak løperen er hele strekket.
+   * start, og sporet bak løperen er hele strekket. I sammenligningen er det
+   * hele sporet.
    */
   const virkeligeValg = useMemo(
     () =>
       avspillingsvalg
-        ? { ...avspillingsvalg, felles, ...(avspillingsvalg.strekk ? { hale: null } : {}) }
+        ? {
+            ...avspillingsvalg,
+            felles,
+            // Uten høyder her er 3D det samme kameraet, flatt.
+            kamera: kameravalg.kamera === '3d' && !kan3D ? 'bakfra' : kameravalg.kamera,
+            kameraslag: kameravalg.slag,
+            ...(avspillingsvalg.strekk || avspillingsvalg.panel ? { hale: null } : {}),
+          }
         : null,
-    [avspillingsvalg, felles],
+    [avspillingsvalg, felles, kameravalg, kan3D],
   )
   /** «Spill av» er trykket, og avspillingen starter når sporene er hentet. */
   const skalStarte = useRef(false)
-  const forrigeFelles = useRef(felles)
+  const forrigeFelles = useRef(felles ? (samle ? 'samle' : 'felles') : 'egen')
   useEffect(() => {
     const { fra, til } = tidslinje(avspillingsspor, felles)
+    avspillingsklokke.pauser = fellespauser(avspillingsspor, felles)
     avspillingsklokke.settGrenser(fra, til)
     // Tiden betyr noe annet med felles start (fra hver sin start) enn uten
-    // (klokketid), så den begynner forfra når valget endres.
-    if (forrigeFelles.current !== felles) {
-      forrigeFelles.current = felles
+    // (klokketid), og når løperne venter ved postene, så den begynner forfra
+    // når valget endres.
+    const slag = felles ? (samle ? 'samle' : 'felles') : 'egen'
+    if (forrigeFelles.current !== slag) {
+      forrigeFelles.current = slag
       avspillingsklokke.sett(fra)
     }
     if (skalStarte.current && til > fra) {
@@ -390,7 +526,7 @@ export function useAvspilling(valg: {
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [avspillingsspor, felles, avspillingsklokke])
+  }, [avspillingsspor, felles, samle, avspillingsklokke])
   // Et nytt strekk spilles fra posten.
   // Et nytt punkt for felles start spilles også forfra.
   // Et strekk spilles saktere: farten for hele løpet ville spilt det ferdig
@@ -408,7 +544,8 @@ export function useAvspilling(valg: {
     // Et strekk åpner med hele strekket tegnet for alle, stående: slik ses
     // vegvalgene og hvem som var raskest med en gang. «Spill av» begynner
     // ved posten.
-    if (valgtStrekk) {
+    // I sammenligningen gjelder det samme for hele løpet.
+    if (valgtStrekk || panel) {
       avspillingsklokke.pause()
       avspillingsklokke.sett(avspillingsklokke.til)
     } else {
@@ -422,7 +559,7 @@ export function useAvspilling(valg: {
       avspillingsklokke.settFart(fartFørStrekk.current)
       fartFørStrekk.current = null
     }
-  }, [valgtStrekk, startpunkt, avspillingsklokke])
+  }, [valgtStrekk, startpunkt, panel, avspillingsklokke])
   // Et nytt drag begynner forfra, og fortsetter å gå når avspillingen gikk.
   const forrigeDrag = useRef(valgtDrag)
   useEffect(() => {
@@ -435,14 +572,50 @@ export function useAvspilling(valg: {
       v ? { ...v, live: false, startpunkt: punkt, ...(punkt ? { strekk: null, drag: null } : {}) } : v,
     )
   }, [])
+  /**
+   * Starten til én løper, justert av brukeren: `sett` med ms (0 tar den bort),
+   * eller `herfra` til der løperen er i avspillingen nå.
+   */
+  const justertStart = useMemo(() => {
+    const sett = (id: string, ms: number) =>
+      setStartjustering((før) => {
+        const { [id]: _borte, ...resten } = før
+        const ny = Object.fromEntries(
+          Object.entries(ms ? { ...resten, [id]: ms } : resten).slice(-MAKS_STARTJUSTERINGER),
+        )
+        try {
+          localStorage.setItem(STARTJUSTERING, JSON.stringify(ny))
+        } catch {
+          // Uten lagring gjelder den til sida lastes på nytt.
+        }
+        return ny
+      })
+    return {
+      ms: startjustering,
+      sett,
+      herfra: (id: string) => {
+        const nå = avspillingsspor.find((s) => s.id === id)?.punkter[0]
+        const uendret = alleAvspillingsspor.find((s) => s.id === id)
+        if (!nå || !uendret) return
+        const start = uendret.passeringer?.tider[0] ?? uendret.punkter[0].t
+        sett(id, Math.round((felles ? nå.t + avspillingsklokke.t : avspillingsklokke.t) - start))
+        avspillingsklokke.sett(felles ? 0 : avspillingsklokke.t)
+      },
+    }
+  }, [startjustering, avspillingsspor, alleAvspillingsspor, felles, avspillingsklokke])
   const følgLøper = useCallback((id: string | null) => {
     setAvspillingsvalg((v) =>
       v ? { ...v, følg: id, ...(id && v.følg !== id ? { følgRetning: true } : {}) } : v,
     )
   }, [])
-  const følgRetning = useCallback((på: boolean) => {
-    setAvspillingsvalg((v) => (v ? { ...v, følgRetning: på } : v))
-  }, [])
+  const følgRetning = useCallback(
+    (på: boolean) => {
+      setAvspillingsvalg((v) => (v ? { ...v, følgRetning: på } : v))
+      // Bak løperen er kursen alltid opp: snur brukeren kartet, er det oversikten hen vil ha.
+      if (!på && kameravalg.kamera === 'bakfra') velgKamera({ ...kameravalg, kamera: 'oversikt' })
+    },
+    [kameravalg, velgKamera],
+  )
   // Sanntidsmodus: synkroniserer klokka med `valg.live` og poller serveren
   // hvert 5. sekund mens fanen er synlig, uten å laste kartet på nytt.
   const erLive = Boolean(avspillingsvalg?.live)
@@ -464,22 +637,61 @@ export function useAvspilling(valg: {
     }
   }, [erLive, delingskode, avspillingsklokke])
 
+  /** Det sammenligningen legger i kartet: ruta skriver, og kartet lytter (lib/sporkartlag.ts). */
+  const sporkartlag = useMemo(() => new Sporkartlag(), [])
+  const postplass = useMemo(
+    () => new Map((event?.controls ?? []).map((c) => [c.id, { x: c.x, y: c.y }])),
+    [event],
+  )
   const avspillingslag = useMemo(
     () =>
       virkeligeValg && avspillingsspor.length > 0 && (avspillingsside || område === 'spor')
         ? {
             // Løperne som er skjult med øyet i lista, tegnes ikke; tidslinja regnes likevel av alle.
-            spor: virkeligeValg.skjult?.length
-              ? avspillingsspor.filter((s) => !virkeligeValg.skjult!.includes(s.id))
+            spor: skjultIKartet.length
+              ? avspillingsspor.filter((s) => !skjultIKartet.includes(s.id))
               : avspillingsspor,
             valg: virkeligeValg,
             klokke: avspillingsklokke,
+            postplass,
+            skala: sporskala,
+            sammenligning: sporkartlag,
             onFølg: følgLøper,
             onFølgRetning: følgRetning,
             onStartpunkt: settStartpunkt,
           }
         : null,
-    [virkeligeValg, avspillingsspor, avspillingsklokke, følgLøper, følgRetning, settStartpunkt, avspillingsside, område],
+    [virkeligeValg, avspillingsspor, avspillingsklokke, postplass, sporkartlag, sporskala, skjultIKartet, følgLøper, følgRetning, settStartpunkt, avspillingsside, område],
+  )
+  /**
+   * 3D: kameraet bak løperen kan se skrått ned på terrenget, og kartet blir
+   * stående i 3D når løperen slippes, eller når 3D slås på uten at noen følges
+   * (`fri3D`). Da styrer brukeren det med musa og fingrene.
+   */
+  const [fri3D, setFri3D] = useState(false)
+  const følges = Boolean(avspillingsvalg?.følg)
+  const er3D = kan3D && avspillingslag !== null && kameravalg.kamera === '3d' && (følges || fri3D)
+  useEffect(() => {
+    if (kameravalg.kamera !== '3d' || avspillingslag === null) setFri3D(false)
+    else if (følges) setFri3D(true)
+  }, [kameravalg.kamera, følges, avspillingslag === null]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [terrengstatus, setTerrengstatus] = useState<'henter' | 'klart' | 'flatt' | null>(null)
+  const terreng = useMemo(
+    () =>
+      kan3D && avspillingslag !== null
+        ? {
+            på: er3D,
+            georef,
+            overdriv: kameravalg.høyder,
+            status: terrengstatus,
+            onStatus: setTerrengstatus,
+            onVeksle: () => {
+              velgKamera({ ...kameravalg, kamera: er3D ? 'oversikt' : '3d' })
+              setFri3D(!er3D)
+            },
+          }
+        : null,
+    [kan3D, avspillingslag === null, er3D, georef, kameravalg, terrengstatus, velgKamera], // eslint-disable-line react-hooks/exhaustive-deps
   )
   const spillAv = useCallback(() => {
     setSporDialog(false)
@@ -537,10 +749,19 @@ export function useAvspilling(valg: {
         // Løperne startet hver for seg, så felles start er det som gir noe å
         // se på med en gang: alle ute samtidig, og tiden er løpstid.
         if (liste.length === 0) return
-        const strekk = startstrekk && liste.some((s) => s.passeringer && løypaTil(s.passeringer) === startstrekk.løype)
-          ? startstrekk
-          : null
-        setAvspillingsvalg((v) => v ?? { felles: true, hale: HALE_STANDARD, strekk })
+        const { strekk, drag } = startvalg
+        const harStrekk = strekk && liste.some((s) => s.passeringer && løypaTil(s.passeringer) === strekk.løype)
+        const harDrag =
+          drag && liste.some((s) => s.passeringer?.løype === drag.løype && drag.nr <= (s.passeringer.drag?.length ?? -1))
+        setAvspillingsvalg(
+          (v) =>
+            v ?? {
+              felles: true,
+              hale: HALE_STANDARD,
+              strekk: harStrekk ? strekk : null,
+              ...(harDrag ? { drag } : {}),
+            },
+        )
         spillAv()
       })
       .catch((feil) => setSporFeil(`Fikk ikke hentet sporene${feil instanceof Error ? `: ${feil.message}` : '.'}`))
@@ -549,57 +770,53 @@ export function useAvspilling(valg: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [avspillingsside, delingskode, server])
 
-  // Et drag hører til én løype, og kartet viser den, med draget framhevet.
-  const dragløype = valgtDrag?.løype ?? null
-  useEffect(() => {
-    if (dragløype && event?.courses.some((c) => c.id === dragløype)) setCourseId(dragløype)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dragløype])
+  /** Avspillingen er framme, i Spor eller for publikum. */
+  const iAvspillingen = publikumsvisning || område === 'spor'
+  /**
+   * Hvem som løp hva, etter lista fra serveren: den kommer samlet, før
+   * punktene, som hentes spor for spor. Sporene uten tider der stemples i
+   * appen, og kommer med etter hvert.
+   */
+  const løpt = useMemo((): Avspillingsspor[] => {
+    const fraLista = løpsspor.flatMap((s): Avspillingsspor[] => {
+      const id = LØPSSPOR + s.id
+      if (!s.passeringer || s.skjult || !visteSpor.has(id)) return []
+      if (forhåndsvisPublikum && !publikumsider.has(id)) return []
+      return [{ id, navn: s.navn, farge: '', punkter: [], passeringer: s.passeringer }]
+    })
+    const iLista = new Set(fraLista.map((s) => s.id))
+    return [...fraLista, ...avspillingsgrunnlag.filter((s) => !iLista.has(s.id))]
+  }, [løpsspor, visteSpor, forhåndsvisPublikum, publikumsider, avspillingsgrunnlag])
 
-  // I avspillingsvisningen følger løypa i kartet strekket som er valgt, og
-  // har løpet bare én løype, står den framme med en gang.
-  useEffect(() => {
-    if (!publikumsvisning || !event) return
-    // Et strekk i en gafling hører til løypa den er en variant av.
-    const strekkløype = valgtStrekk
-      ? (stemplingsløyper.find((l) => l.id === valgtStrekk.løype)?.gafling?.løype ?? valgtStrekk.løype)
-      : null
-    const ønsket =
-      strekkløype && event.courses.some((c) => c.id === strekkløype)
-        ? strekkløype
-        : event.courses.length === 1
-          ? event.courses[0].id
-          : null
-    if (ønsket) setCourseId(ønsket)
-  }, [publikumsvisning, event, valgtStrekk, stemplingsløyper])
+  // Løypa i kartet er den samme i Spor og for publikum.
+  const sporløype = useMemo(
+    () => løypaIAvspillingen(event?.courses ?? [], avspillingsvalg, valgtKlasse, løpt) ?? 'alle',
+    [event, avspillingsvalg, valgtKlasse, løpt],
+  )
+  useEffect(() => setSporløype(sporløype), [sporløype, setSporløype])
 
   // Har løpet flere klasser, åpner avspillingen i klassen den innloggede
   // løp, når hen har løpt, og ellers i den flest har løpt — framfor alle
   // løperne oppå hverandre. Én gang, når sporene er inne; kommer innloggingen
   // etter, byttes det til klassen hens så lenge ingen har valgt selv.
-  const klasseValgt = useRef<'ingen' | 'flest' | 'egen' | 'selv'>('ingen')
   useEffect(() => {
-    if (!publikumsvisning || !event || avspillingsgrunnlag.length === 0) return
+    if (!iAvspillingen || !event || avspillingsgrunnlag.length === 0) return
     if (klasseValgt.current === 'egen' || klasseValgt.current === 'selv') return
     // Publikum er ikke logget inn, så forhåndsvisningen har ingen egen klasse.
-    const egen = avspillingsside ? egenKlasse(avspillingsgrunnlag, innlogget?.navn, klasseliste) : null
-    if (egen) {
+    const egen = forhåndsvisPublikum ? null : egenKlasse(løpt, innlogget?.navn, klasseliste)
+    // Åpnet i et drag i en annen løype enn hens: det er det hen trykket på.
+    if (egen && (!valgtDrag || egen.løype === valgtDrag.løype)) {
       klasseValgt.current = 'egen'
       setAvspillingsklasse(egen.nøkkel)
-      if (!valgtStrekk) setCourseId(egen.løype)
       return
     }
     if (klasseValgt.current === 'flest') return
     klasseValgt.current = 'flest'
-    if (klasseliste.length < 2 || valgtStrekk) return
-    const antall = (k: (typeof klasseliste)[number]) =>
-      sporIUtvalget(avspillingsgrunnlag, k, løypeposter, 'klasse').length
+    if (klasseliste.length < 2 || valgtStrekk || valgtDrag) return
+    const antall = (k: (typeof klasseliste)[number]) => sporIUtvalget(løpt, k, løypeposter, 'klasse').length
     const flest = [...klasseliste].sort((a, b) => antall(b) - antall(a))[0]
-    if (flest && antall(flest) > 0) {
-      setAvspillingsklasse(flest.nøkkel)
-      setCourseId(flest.løype)
-    }
-  }, [publikumsvisning, avspillingsside, event, avspillingsgrunnlag, valgtStrekk, innlogget, klasseliste, løypeposter])
+    if (flest && antall(flest) > 0) setAvspillingsklasse(flest.nøkkel)
+  }, [iAvspillingen, forhåndsvisPublikum, event, avspillingsgrunnlag, løpt, valgtStrekk, valgtDrag, innlogget, klasseliste, løypeposter])
   /** Klassevelgeren i avspillingen: et strekk som ikke er med lenger, slippes. */
   /** Løypene som er med i utvalget rundt klassen `nøkkel`; `null`: alle. */
   const løyperIUtvalget = useCallback(
@@ -619,7 +836,6 @@ export function useAvspilling(valg: {
       const løype = klasseliste.find((k) => k.nøkkel === nøkkel)?.løype
       setAvspillingsvalg((v) => (v?.drag && løype && v.drag.løype !== løype ? { ...v, drag: null } : v))
       setAvspillingsklasse(nøkkel)
-      setCourseId(klasseliste.find((k) => k.nøkkel === nøkkel)?.løype ?? 'alle')
     },
     [løyperIUtvalget, klasseutvalg, klasseliste],
   )
@@ -632,16 +848,25 @@ export function useAvspilling(valg: {
     [løyperIUtvalget, avspillingsklasse],
   )
 
+  // Står et spor brukeren nettopp slo på eller lastet opp, utenfor klassen som
+  // er valgt, vises alle klassene. Ellers ble det slått på uten at noe kom fram.
+  useEffect(() => {
+    const inne = avspillingsgrunnlag.filter((s) => nyeSpor.includes(s.id)).map((s) => s.id)
+    if (inne.length === 0) return
+    setNyeSpor((v) => v.filter((id) => !inne.includes(id)))
+    if (inne.some((id) => !sporILøypa.some((s) => s.id === id))) velgAvspillingsløype('alle')
+  }, [nyeSpor, setNyeSpor, avspillingsgrunnlag, sporILøypa, velgAvspillingsløype])
+
   /**
    * «Som publikum» av og på. Inn: sporene i klokkeløpet slås på, og
    * avspillingen starter med felles start i klassen flest har løpt, som for
-   * gjesten. Ut: sporene, valgene og løypa man hadde i Spor, kommer tilbake.
+   * gjesten. Ut: sporene, valgene og klassen man hadde i Spor, kommer tilbake.
    */
   const førPublikum = useRef<{
     viste: Set<string>
     valg: Avspillingsvalg | null
-    løype: string
     klasse: string
+    klasseValgt: (typeof klasseValgt)['current']
     utvalg: Klasseutvalg
   } | null>(null)
   const vekslPublikum = (på: boolean) => {
@@ -650,8 +875,8 @@ export function useAvspilling(valg: {
       førPublikum.current = {
         viste: visteSpor,
         valg: avspillingsvalg,
-        løype: courseId,
         klasse: avspillingsklasse,
+        klasseValgt: klasseValgt.current,
         utvalg: klasseutvalg,
       }
       klasseValgt.current = 'ingen'
@@ -673,25 +898,23 @@ export function useAvspilling(valg: {
       if (før) {
         setVisteSpor(før.viste)
         setAvspillingsvalg(før.valg)
-        setCourseId(før.løype)
         setAvspillingsklasse(før.klasse)
+        klasseValgt.current = før.klasseValgt
         setKlasseutvalg(før.utvalg)
       }
     }
     setSomPublikum(på)
   }
-  // «Kart og spor», «Se sporene» eller et strekk på resultatsida i
-  // forhåndsvisningen: tilbake til avspillingen, og i strekket som ble trykket.
+  // «Kart og spor», «Se sporene», et strekk eller et drag på resultatsida i
+  // forhåndsvisningen: tilbake til avspillingen, og i det som ble trykket.
   useEffect(() => {
     if (!forhåndsvisPublikum) return
     const mottak = (e: MessageEvent) => {
       if (e.origin !== location.origin || e.data?.type !== 'lop-kart') return
-      const st = e.data.strekk
-      const strekk: Strekkvalg | null =
-        st && typeof st.løype === 'string' && Number.isInteger(st.i) && st.i >= 0 ? { løype: st.løype, i: st.i } : null
+      const { strekk, drag } = lesAvspillingsstart(e.data)
       setPublikumsfane('kart')
-      if (strekk) {
-        setAvspillingsvalg((v) => ({ ...(v ?? { felles: true, hale: HALE_STANDARD }), strekk }))
+      if (strekk || drag) {
+        setAvspillingsvalg((v) => ({ ...(v ?? { felles: true, hale: HALE_STANDARD }), strekk, drag: strekk ? null : drag }))
         skalStarte.current = true
       }
     }
@@ -756,6 +979,14 @@ export function useAvspilling(valg: {
 
   return {
     navngiLøper,
+    justertStart,
+    kameravalg,
+    velgKamera,
+    terreng,
+    setSporskala,
+    tilpassKartet,
+    postplass,
+    sporkartlag,
     utvalgsstørrelse,
     avspillingslag,
     publikumsresultater,

@@ -3,6 +3,7 @@ import { beskrivelsesark } from './beskrivelsesark'
 import {
   alleVarianter,
   alleVarianterVisning,
+  endepunkter,
   finnVariant,
   kanFlyttes,
   greinBokstaver,
@@ -11,6 +12,7 @@ import {
   innsettingssted,
   kanLageDiamant,
   løypestruktur,
+  medILøypa,
   punktEtterPost,
   sisteLeddIGrein,
   sløyferRundtPost,
@@ -18,11 +20,13 @@ import {
   variantantall,
   stafettFordeling,
   variantLøype,
+  variantMedPost,
 } from './gafling'
 import { byggIofXml } from './iofXml'
 import type { Paatrykk } from './kartnorm'
 import {
   bruk,
+  fjernFraLøype,
   fjernFraVariant,
   gjentaplasser,
   fjernGafling,
@@ -43,10 +47,12 @@ import {
   slettPost,
   startUtkast,
   taMedIgjen,
+  taUtAvLøypa,
   nyLøype,
   settInnILøype,
   settKartbyttePåPost,
 } from './loypelegging'
+import { delvisning, løypedeler } from './loypedeler'
 import { parsePpen, skrivLøyperPpen, usedControls } from './ppen'
 import { tegnLøype } from './trykk/loypeTegner'
 import { Tegneliste, type Farge } from './trykk/tegneliste'
@@ -726,7 +732,7 @@ describe('stafettfordeling, postbeskrivelse, tegning og IOF XML 3.0', () => {
     // Banen strekket tegnes med, går foran den lagrede.
     const buet = nærmesteStrekk(u.event, løype, { x: 30, y: -25 }, {
       par,
-      bane: (fra, til) => (til === 'pp:7' ? [{ x: 20, y: 0 }, { x: 30, y: -25 }, { x: 40, y: -30 }] : []),
+      bane: (_fra, til) => (til === 'pp:7' ? [{ x: 20, y: 0 }, { x: 30, y: -25 }, { x: 40, y: -30 }] : []),
     })!
     expect(buet.tilId).toBe('pp:7')
     expect(buet.avstand).toBeLessThan(0.01)
@@ -849,6 +855,249 @@ describe('flytting av poster i en gaflet løype', () => {
       expect(kanFlyttes(u.event, l, ledd(u, k).id)).toBe(false)
       expect(flyttLeddTil(u, id, ledd(u, k).id, { slag: 'etter', ledd: ledd(u, '1').id })).toBe(u)
     }
+  })
+})
+
+describe('start, mål og poster rett inn i en gaflet løype', () => {
+  /** Start, 1–4 uten mål, gaflet fra 2 til 3 med én post (5, 6) i hver grein, og kartvending på 3. */
+  function utenMål() {
+    const l = nyLøype(startUtkast(parsePpen(TOM_FIL)), 'Lang')
+    let u = l.utkast
+    for (let i = 0; i <= 4; i++) {
+      const r = leggTilPost(u, i === 0 ? 'start' : 'normal', { x: i * 20, y: 0 })
+      u = settInnILøype(r.utkast, l.id, r.id)
+    }
+    u = lagGafling(u, l.id, 2, 'gafling', 2)
+    for (const i of [0, 1]) {
+      const ledd = u.event.courses[0]!.ledd!.find((x) => x.gafling)!.gafling!.greiner[i]!
+      const r = leggTilPost(u, 'normal', { x: 50, y: i === 0 ? 20 : -20 })
+      u = settInnVedInnsettingspunkt(r.utkast, l.id, { slag: 'etter', ledd }, r.id).utkast
+    }
+    return { u: settKartbyttePåPost(u, l.id, 4, { aktiv: true, vending: true }, 'A'), id: l.id }
+  }
+  type Utkast = ReturnType<typeof utenMål>['u']
+  const kode = (u: Utkast, id: string) => {
+    const c = u.event.controls.find((k) => k.id === id)!
+    return c.kind === 'start' ? 'S' : c.kind === 'finish' ? 'M' : c.kind === 'map-issue' ? 'K' : String(Number(c.code) - 30)
+  }
+  const løypa = (u: Utkast) => u.event.courses[0]!
+  const veier = (u: Utkast) =>
+    alleVarianter(u.event, løypa(u)).map((v) => v.controlIds.map((id) => kode(u, id)).join(' '))
+  const rekke = (u: Utkast) => løypa(u).controlIds.map((id) => kode(u, id)).join(' ')
+  const sett = (u: Utkast, id: string, slag: 'start' | 'finish' | 'map-issue' | 'normal', plass?: number) => {
+    const r = leggTilPost(u, slag, { x: 200, y: 50 })
+    return { u: settInnILøype(r.utkast, id, r.id, plass), post: r.id }
+  }
+
+  it('tar målet med i alle variantene, i den siste delen, og i fila', () => {
+    const { u, id } = utenMål()
+    expect(veier(u)).toEqual(['S 1 2 5 3 4', 'S 1 2 6 3 4'])
+    const { u: med } = sett(u, id, 'finish')
+    expect(veier(med)).toEqual(['S 1 2 5 3 4 M', 'S 1 2 6 3 4 M'])
+    expect(rekke(med)).toBe('S 1 2 5 3 4 M')
+    expect(endepunkter(med.event, løypa(med))).toEqual({ start: true, mål: true })
+    for (const v of ['A', 'B']) {
+      const deler = løypedeler(med.event, variantLøype(med.event, løypa(med), v))
+      expect(deler.map((d) => d.controlIds.map((c) => kode(med, c)).join(' '))).toEqual([
+        `S 1 2 ${v === 'A' ? 5 : 6} 3`,
+        '3 4 M',
+      ])
+      expect(deler[0]!.slutterMedKartbytte).toEqual({ påVanligPost: true, vending: true })
+    }
+    // Målet blir med i fila, og blir stående når løypa endres etterpå.
+    const lest = parsePpen(skrivLøyperPpen(TOM_FIL, med.event).text)
+    expect(alleVarianter(lest, lest.courses[0]!).every((v) => {
+      return lest.controls.find((c) => c.id === v.controlIds.at(-1))?.kind === 'finish'
+    })).toBe(true)
+    expect(veier(sett(med, id, 'normal').u)).toEqual(['S 1 2 5 3 4 7 M', 'S 1 2 6 3 4 7 M'])
+  })
+
+  it('tar med målet også når det bare sto i den første varianten', () => {
+    // Slik ble utkastet før: målet i `controlIds`, men ikke i grafen.
+    const { u, id } = utenMål()
+    const r = leggTilPost(u, 'finish', { x: 200, y: 50 })
+    const gammelt = {
+      ...r.utkast,
+      event: {
+        ...r.utkast.event,
+        courses: r.utkast.event.courses.map((l) => ({ ...l, controlIds: [...l.controlIds, r.id] })),
+      },
+    }
+    expect(endepunkter(gammelt.event, løypa(gammelt))).toEqual({ start: true, mål: false })
+    expect(veier(settInnILøype(gammelt, id, r.id))).toEqual(['S 1 2 5 3 4 M', 'S 1 2 6 3 4 M'])
+  })
+
+  it('bytter ut målet og starten, og setter kartutdelingen foran starten', () => {
+    const { u, id } = utenMål()
+    const først = sett(u, id, 'finish')
+    const nytt = sett(først.u, id, 'finish')
+    expect(løypa(nytt.u).ledd!.some((l) => l.postId === først.post)).toBe(false)
+    expect(løypa(nytt.u).controlIds.at(-1)).toBe(nytt.post)
+    const start = sett(nytt.u, id, 'start')
+    expect(løypa(start.u).controlIds[0]).toBe(start.post)
+    const kart = sett(start.u, id, 'map-issue')
+    expect(veier(kart.u)).toEqual(['K S 1 2 5 3 4 M', 'K S 1 2 6 3 4 M'])
+    // Det som alt står der, er ikke et steg å angre.
+    expect(settInnILøype(kart.u, id, nytt.post)).toBe(kart.u)
+    expect(settInnILøype(kart.u, id, start.post)).toBe(kart.u)
+  })
+
+  it('setter starten inn igjen, og bytter den i alle greinene når gaflingen går fra den', () => {
+    const { u, id } = utenMål()
+    const start = løypa(u).ledd!.find((l) => kode(u, l.postId) === 'S')!
+    const uten = taUtLedd(u, id, start.id)
+    expect(veier(uten)).toEqual(['1 2 5 3 4', '1 2 6 3 4'])
+    expect(veier(settInnILøype(uten, id, start.postId))).toEqual(veier(u))
+
+    const l = nyLøype(startUtkast(parsePpen(TOM_FIL)), 'Fra start')
+    let v = l.utkast
+    for (const slag of ['start', 'normal', 'finish'] as const) v = sett(v, l.id, slag).u
+    v = lagGafling(v, l.id, 0, 'gafling', 2)
+    const ny = sett(v, l.id, 'start')
+    expect(alleVarianter(ny.u.event, løypa(ny.u)).map((x) => x.controlIds[0])).toEqual([ny.post, ny.post])
+  })
+
+  it('setter målet etter en sommerfugl som løypa slutter med', () => {
+    const l = nyLøype(startUtkast(parsePpen(TOM_FIL)), 'Lang')
+    let u = l.utkast
+    const ider: string[] = []
+    for (const slag of ['start', 'normal', 'normal', 'normal'] as const) {
+      const r = sett(u, l.id, slag)
+      u = r.u
+      ider.push(r.post)
+    }
+    // 1–2–1–3–1, gjort om til en sommerfugl rundt 1.
+    u = settInnILøype(u, l.id, ider[1]!, 3)
+    u = settInnILøype(u, l.id, ider[1]!)
+    u = lagSommerfuglAvSløyfer(u, l.id, ider[1]!)
+    expect(veier(sett(u, l.id, 'finish').u)).toEqual(['S 1 2 1 3 1 M', 'S 1 3 1 2 1 M'])
+  })
+
+  it('setter en vanlig post på plassen, eller foran målet uten å havne i en grein', () => {
+    const { u, id } = utenMål()
+    const { u: med } = sett(u, id, 'finish')
+    expect(veier(sett(med, id, 'normal', 2).u)).toEqual(['S 1 7 2 5 3 4 M', 'S 1 7 2 6 3 4 M'])
+    // Uten 3 og 4 møtes greinene på målet: posten blir den de møtes på.
+    const ledd = (x: Utkast, k: string) => løypa(x).ledd!.find((l) => kode(x, l.postId) === k)!.id
+    let kort = taUtLedd(med, id, ledd(med, '4'))
+    kort = taUtLedd(kort, id, ledd(kort, '3'))
+    expect(veier(kort)).toEqual(['S 1 2 5 M', 'S 1 2 6 M'])
+    expect(veier(sett(kort, id, 'normal', løypa(kort).controlIds.length).u)).toEqual(['S 1 2 5 7 M', 'S 1 2 6 7 M'])
+  })
+
+  it('tar ut en post som står i en annen grein enn varianten som er valgt', () => {
+    const { u, id } = utenMål()
+    const { u: med } = sett(u, id, 'finish')
+    const post = (k: string) => med.event.controls.find((c) => kode(med, c.id) === k)!.id
+    expect(variantMedPost(med.event, løypa(med), post('5'), 'B')).toBe('A')
+    expect(variantMedPost(med.event, løypa(med), post('3'), 'B')).toBe('B')
+    expect(veier(taUtAvLøypa(med, id, post('5'), 'B')!)).toEqual(['S 1 2 3 4 M', 'S 1 2 6 3 4 M'])
+    // En post som ikke er i løypa, er det ingenting å ta ut av.
+    const løs = leggTilPost(med, 'normal', { x: 0, y: 99 })
+    expect(medILøypa(løypa(løs.utkast), løs.id)).toBe(false)
+    expect(taUtAvLøypa(løs.utkast, id, løs.id, 'B')).toBeNull()
+  })
+
+  it('tar en post i den første varianten ut av grafen også', () => {
+    const { u, id } = utenMål()
+    const { u: med } = sett(u, id, 'finish')
+    expect(veier(fjernFraLøype(med, id, 1))).toEqual(['S 2 5 3 4 M', 'S 2 6 3 4 M'])
+    expect(veier(fjernFraLøype(med, id, løypa(med).controlIds.length - 1))).toEqual(veier(u))
+  })
+})
+
+describe('kartbytte på midten i en sommerfugl', () => {
+  /** Start, 1, midten (2), 3 og mål, med én post (4, 5, …) i hver sløyfe. */
+  function sommerfugl(sløyfer: number) {
+    const l = nyLøype(startUtkast(parsePpen(TOM_FIL)), 'Lang')
+    let u = l.utkast
+    for (let i = 0; i <= 4; i++) {
+      const r = leggTilPost(u, i === 0 ? 'start' : i === 4 ? 'finish' : 'normal', { x: i * 20, y: 0 })
+      u = settInnILøype(r.utkast, l.id, r.id)
+    }
+    u = lagGafling(u, l.id, 2, 'sløyfe', sløyfer)
+    for (let i = 1; i <= sløyfer; i++) {
+      const ledd = u.event.courses[0]!.ledd!.find((x) => x.gafling)!.gafling!.greiner[i]!
+      const r = leggTilPost(u, 'normal', { x: 40, y: i * 20 })
+      u = settInnVedInnsettingspunkt(r.utkast, l.id, { slag: 'etter', ledd }, r.id).utkast
+    }
+    return { u, id: l.id }
+  }
+  type Utkast = ReturnType<typeof sommerfugl>['u']
+  const deler = (event: Utkast['event']) => {
+    const kode = (id: string) => {
+      const c = event.controls.find((k) => k.id === id)!
+      return c.kind === 'start' ? 'S' : c.kind === 'finish' ? 'M' : String(Number(c.code) - 30)
+    }
+    const l = event.courses[0]!
+    return alleVarianter(event, l).map((v) =>
+      løypedeler(event, variantLøype(event, l, v.kode))
+        .map((d) => d.controlIds.map(kode).join(' '))
+        .join(' | '),
+    )
+  }
+  const plass = (u: Utkast) => alleVarianter(u.event, u.event.courses[0]!)[0]!.controlIds.lastIndexOf(
+    u.event.controls.find((c) => c.code === '32')!.id,
+  )
+  const vend = (u: Utkast, id: string, etterSløyfe?: number, variant = alleVarianter(u.event, u.event.courses[0]!)[0]!.kode) =>
+    settKartbyttePåPost(u, id, plass(u), { aktiv: true, vending: true, etterSløyfe }, variant)
+
+  it('skjer etter den første sløyfa i alle variantene, uansett hvilken det er', () => {
+    const { u, id } = sommerfugl(2)
+    expect(deler(vend(u, id).event)).toEqual(['S 1 2 4 2 5 2 | 2 3 M', 'S 1 2 5 2 4 2 | 2 3 M'])
+    const mellom = ['S 1 2 4 2 | 2 5 2 3 M', 'S 1 2 5 2 | 2 4 2 3 M']
+    for (const v of ['AB', 'BA']) expect(deler(vend(u, id, 1, v).event)).toEqual(mellom)
+    expect(deler(vend(u, id, 0).event)).toEqual(['S 1 2 | 2 4 2 5 2 3 M', 'S 1 2 | 2 5 2 4 2 3 M'])
+  })
+
+  it('numrene fortsetter på den andre siden, og midten blir trekant i ring', () => {
+    const { u, id } = sommerfugl(2)
+    const e = vend(u, id, 1).event
+    const l = variantLøype(e, e.courses[0]!, 'AB')
+    const [, del2] = løypedeler(e, l)
+    expect(del2).toMatchObject({ starterPåKartbyttePost: true, førstePostnummer: 5 })
+    const vist = delvisning(e, l, 1)
+    expect(e.controls.find((c) => c.id === vist.kartbytteStartId)?.code).toBe('32')
+  })
+
+  it('kan stå mellom to av tre sløyfer', () => {
+    const { u, id } = sommerfugl(3)
+    const linjer = deler(vend(u, id, 2).event)
+    expect(linjer).toHaveLength(6)
+    expect(linjer[0]).toBe('S 1 2 4 2 5 2 | 2 6 2 3 M')
+    for (const linje of linjer) expect(linje).toMatch(/^S 1 2 \d 2 \d 2 \| 2 \d 2 3 M$/)
+  })
+
+  it('kan byttes ut og tas bort igjen', () => {
+    const { u, id } = sommerfugl(2)
+    const mellom = vend(u, id, 1)
+    expect(deler(vend(mellom, id).event)).toEqual(deler(vend(u, id).event))
+    const uten = settKartbyttePåPost(mellom, id, plass(mellom), { aktiv: false }, 'AB')
+    expect(uten.event.courses[0]!.ledd).toEqual(u.event.courses[0]!.ledd)
+  })
+
+  it('blir et vanlig kartbytte når sommerfuglen tas bort', () => {
+    const { u, id } = sommerfugl(2)
+    const mellom = vend(u, id, 1)
+    const midten = mellom.event.courses[0]!.ledd!.find((l) => l.etterSløyfe !== undefined)!
+    const uten = fjernGafling(mellom, id, midten.id).event.courses[0]!
+    expect(uten.ledd).toBeUndefined()
+    expect(uten.kartbytter).toEqual([{ plass: 2, vending: true }])
+  })
+
+  it('står i .ppen-fila uten map-exchange, og leses tilbake', () => {
+    const { u, id } = sommerfugl(2)
+    const mellom = vend(u, id, 1)
+    const { text } = skrivLøyperPpen(TOM_FIL, mellom.event)
+    expect(text).toContain('layout-loop-exchange="1"')
+    expect(text).toContain('layout-loop-exchange-flip="true"')
+    expect(text).not.toContain('map-exchange')
+    const lest = parsePpen(text)
+    expect(deler(lest)).toEqual(deler(mellom.event))
+    // Når alle sløyfene er løpt, har Purple Pen det samme byttet.
+    const { text: etter } = skrivLøyperPpen(text, vend(startUtkast(lest), lest.courses[0]!.id).event)
+    expect(etter).toContain('map-flip="true"')
+    expect(etter).not.toContain('layout-loop-exchange')
   })
 })
 

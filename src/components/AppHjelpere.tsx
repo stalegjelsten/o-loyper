@@ -40,8 +40,11 @@ export function kartMelding(
   gps: GeolocationPosition | null,
   gpsError: string | null,
   fersk: boolean,
+  /** Om GPS-en er startet. Før det er det ingenting å vente på, se lib/gpsbehov.ts. */
+  startet: boolean,
 ): string | null {
   if (!georef) return 'Kartet er ikke kalibrert — GPS vises ikke'
+  if (!startet) return null
   if (gpsError) return `Ingen GPS: ${gpsError}`
   if (gps && !fersk) return 'GPS-posisjonen er gammel — venter på en ny …'
   if (!gps) {

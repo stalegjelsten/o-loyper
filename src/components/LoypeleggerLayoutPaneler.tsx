@@ -50,6 +50,9 @@ import { layoutmålestokk } from '../lib/layoutPaArket'
 import { medToppfeltbredde, MINSTE_TOPPFELT, toppfeltbredde } from '../lib/toppfelt'
 import { INNEBYGDE_SKRIFTER } from '../lib/trykk/skrifter'
 import { BREDDER,objektnavn,strekFra,type Strekstil } from './loypeleggerHjelpere'
+import { Innfeltvalg } from './Innfeltvalg'
+import { Valgknapper } from './Valgknapper'
+import { erInnfelt } from '../lib/innfelt'
 
 
 /** Legger bildet i et layoutobjekt i logobanken, så det kan brukes i andre løp. */
@@ -139,7 +142,7 @@ export function Kurvepunktvalg({
   }
   const lagre = (ny: typeof kurve) => {
     const o = medKurve(objekt, ny)
-    onEndre({ punkter: o.punkter, kurve: o.kurve })
+    onEndre({ punkter: o.punkter, kurve: o.kurve, ...(o.innfelt ? { innfelt: o.innfelt } : {}) })
   }
   const uten = utenKurvepunkt(kurve, valgt)
   return (
@@ -184,6 +187,7 @@ export function Objektpanel({
   velgFlere,
   onVelgFlere,
   onFortsett,
+  bildekart = false,
   kurvepunkt = null,
   onKurvepunkt,
 }: {
@@ -205,6 +209,8 @@ export function Objektpanel({
   velgFlere: boolean
   onVelgFlere: () => void
   onFortsett?: (ende: 'start' | 'slutt') => void
+  /** Kartet er et bilde, uten symboler å ta bort. */
+  bildekart?: boolean
   /** Ankerpunktet som er valgt i en maske tegnet med kurver. */
   kurvepunkt?: number | null
   onKurvepunkt?: (i: number | null) => void
@@ -465,6 +471,19 @@ export function Objektpanel({
         </>
       )}
 
+      {erInnfelt(objekt) && (
+        <Innfeltvalg
+          objekt={objekt}
+          utskriftsmålestokk={Math.round(tilKartMm * kartmålestokk)}
+          bildekart={bildekart}
+          endre={endre}
+        />
+      )}
+      {objekt.innfelt && objekt.kurve && !objekt.kartform && (
+        <div className="innfelt-punkt">
+          <Kurvepunktvalg objekt={objekt} valgt={kurvepunkt} onVelg={onKurvepunkt} onEndre={endre} />
+        </div>
+      )}
       {harStrek && (
         <Strekvalg
           stil={{
@@ -474,7 +493,7 @@ export function Objektpanel({
             mellomrom: linje.mellomrom,
             hjørne: linje.hjørne,
           }}
-          visHjørne={objekt.art === 'ramme'}
+          visHjørne={objekt.art === 'ramme' && !objekt.kurve}
           onChange={(stil) =>
             endre({
               farge: stil.farge,
@@ -519,7 +538,7 @@ export function Objektpanel({
           onChange={(v) => endre({ kartform: v === 'størrelse' ? true : undefined })}
         />
       )}
-      {objekt.kurve && !objekt.kartform && (
+      {objekt.kurve && !objekt.kartform && !objekt.innfelt && (
         <Kurvepunktvalg objekt={objekt} valgt={kurvepunkt} onVelg={onKurvepunkt} onEndre={endre} />
       )}
       {hull && objekt.kartform && <Kartformmål objekt={objekt} tilKartMm={tilKartMm} onEndre={endre} />}
@@ -1228,35 +1247,6 @@ export function Layoutpanel({
 }
 
 /** Siste stopp før utkastet blir en versjon. */
-
-/** En rad med knapper der én er valgt — som en segmentert kontroll. */
-export function Valgknapper<T extends string>({
-  navn,
-  verdi,
-  valg,
-  onChange,
-}: {
-  navn: string
-  verdi: T
-  valg: [T, string][]
-  onChange: (v: T) => void
-}) {
-  return (
-    <div className="valgknapper" role="radiogroup" aria-label={navn}>
-      <span className="valgknapper-navn">{navn}</span>
-      {valg.map(([v, tekst]) => (
-        <button
-          key={v}
-          role="radio"
-          aria-checked={verdi === v}
-          onClick={() => onChange(v)}
-        >
-          {tekst}
-        </button>
-      ))}
-    </div>
-  )
-}
 
 /** Strekbreddene som ligger klare, i millimeter på utskriften. */
 /** Avstand mellom strekene i en dobbeltlinje, i mm. */

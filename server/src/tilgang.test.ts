@@ -21,6 +21,8 @@ import {
 import { Klokkeløplager } from './klokkelop.ts'
 import { Eiendomshenter } from './eiendommer.ts'
 import { GML } from '../../src/test/grunneiere.ts'
+import { fraBase64, kodKlokkebit, pakkUtPuls } from '../../src/lib/lopsspor.ts'
+import { lesGpx } from '../../src/lib/sporfil.ts'
 import { lagJpeg } from '../../src/test/jpeg.ts'
 import { Medlemsliste } from './medlemmer.ts'
 import { tilKartarkiveksport } from './ruter/arkivkart.ts'
@@ -1089,6 +1091,222 @@ describe('administratorene og arrangementene', () => {
     expect(klokkeløp.finn('lop1')).toBeNull()
     await be(admin, 'POST', `/api/arrangementer/${EVENT_ID}/gjenopprett`)
     expect(klokkeløp.alle()).toHaveLength(1)
+  })
+})
+
+describe('pulsen i løpssporene', () => {
+  const t0 = Date.UTC(2026, 11, 1, 10)
+  /** Fram og tilbake gjennom løypa, med pulsen fra 140 og oppover. */
+  const gpx = () => {
+    const steder: number[] = []
+    for (let i = -3; i <= 25; i++) steder.push(59.9 + i * 0.0001)
+    for (let i = 24; i >= -2; i--) steder.push(59.9 + i * 0.0001)
+    const punkter = steder.map(
+      (lat, i) =>
+        `<trkpt lat="${lat.toFixed(6)}" lon="10.700000"><time>${new Date(t0 + i * 5000).toISOString()}</time>` +
+        `<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>${140 + i}</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions></trkpt>`,
+    )
+    // Oppvarmingen tre timer før er ikke en del av løpet, og heller ikke pulsen fra den.
+    const før = `<trkpt lat="59.950000" lon="10.700000"><time>${new Date(t0 - 3 * 3600_000).toISOString()}</time><extensions><gpxtpx:hr>99</gpxtpx:hr></extensions></trkpt>`
+    return `<gpx version="1.1"><trk><trkseg>${før}${punkter.join('')}</trkseg></trk></gpx>`
+  }
+
+  it('gis til laget, og i publikumsavspillingen bare til løperen selv', async () => {
+    await start(() => [prøvemåte])
+    const kari = await somBruker('kari')
+    const per = await somBruker('per')
+    expect((await lagArrangement(kari)).status).toBe(201)
+    const løp = (
+      await be(kari, 'POST', `/api/events/${KODE}/klokkelop`, {
+        tittel: 'Trening',
+        radius: 20,
+        dager: 7,
+        offentlig: true,
+        visningFra: Date.now() - 1000,
+        løyper: [
+          {
+            id: 'A',
+            navn: 'A',
+            lengde: 2300,
+            poster: [
+              ['S1', 59.9, 10.7, 's'],
+              ['31', 59.901, 10.7, 'p'],
+              ['32', 59.902, 10.7, 'p'],
+              ['F1', 59.9, 10.7, 'm'],
+            ],
+          },
+        ],
+      })
+    ).body as { kode: string }
+    for (const navn of ['Per', 'Ola']) {
+      const svar = await fetch(`${base}/api/lop/${løp.kode}/spor?l=0&navn=${navn}&filnavn=${navn}.gpx`, {
+        method: 'POST',
+        headers: kari,
+        body: gpx(),
+      })
+      expect(svar.status).toBe(200)
+    }
+    const iLøpet = async (hoder: Hoder, nøkkel: string) => {
+      const liste = (await be(hoder, 'GET', `/api/events/${nøkkel}/lopsspor`)).body as { id: string; navn: string }[]
+      const ut: Record<string, [number, number][] | null> = {}
+      for (const s of liste) {
+        const { puls } = (await be(hoder, 'GET', `/api/events/${nøkkel}/lopsspor/${s.id}`)).body
+        ut[s.navn] = puls ? pakkUtPuls(fraBase64(puls)) : null
+      }
+      return ut
+    }
+
+    // Den som er i arrangementet: alle, lest av fila, og bare fra selve løpet.
+    const laget = await iLøpet(kari, KODE)
+    expect(laget.Per![0]).toEqual([t0, 140])
+    expect(laget.Ola).toHaveLength(laget.Per!.length)
+    // Lest én gang og husket: det samme neste gang.
+    expect(await iLøpet(kari, KODE)).toEqual(laget)
+
+    // Publikum får sporene uten pulsen.
+    const { nøkkel } = (await be({}, 'POST', `/api/lop/${løp.kode}/visning`)).body
+    expect(await iLøpet({}, nøkkel)).toEqual({ Per: null, Ola: null })
+    // Løperen selv, logget inn, får sin egen.
+    expect(await iLøpet(per, nøkkel)).toEqual({ Per: laget.Per, Ola: null })
+  })
+
+  it('kommer fra klokka med bitene av sporet, og gis til de samme', async () => {
+    await start(() => [prøvemåte])
+    const kari = await somBruker('kari')
+    const per = await somBruker('per')
+    await lagArrangement(kari)
+    const løp = (
+      await be(kari, 'POST', `/api/events/${KODE}/klokkelop`, {
+        tittel: 'Trening',
+        radius: 20,
+        dager: 7,
+        offentlig: true,
+        visningFra: Date.now() - 1000,
+        løyper: [
+          {
+            id: 'A',
+            navn: 'A',
+            lengde: 2300,
+            poster: [
+              ['S1', 59.9, 10.7, 's'],
+              ['31', 59.901, 10.7, 'p'],
+              ['F1', 59.9, 10.7, 'm'],
+            ],
+          },
+        ],
+      })
+    ).body as { kode: string }
+    const { nokkel } = (await be({}, 'POST', '/api/klokke/koble', { kode: løp.kode, navn: 'Per' })).body
+    const klokka = { authorization: `Bearer ${nokkel}` }
+    const punkt = (s: number): [number, number, number] => [59.9 + s * 0.00001, 10.7, t0 + s * 1000]
+    const første = kodKlokkebit(1, [punkt(0), punkt(5)], [[t0, 121], [t0 + 5000, 125]])
+    const andre = kodKlokkebit(1, [punkt(10), punkt(15)], [[t0 + 10_000, 130]])
+    // Den andre biten først, og den første to ganger.
+    for (const bit of [andre, første, første]) {
+      expect((await be(klokka, 'POST', '/api/klokke/lop/spor', bit)).status).toBe(200)
+    }
+    const alt = [[t0, 121], [t0 + 5000, 125], [t0 + 10_000, 130]]
+
+    const [spor] = (await be(kari, 'GET', `/api/events/${KODE}/lopsspor`)).body as { id: string }[]
+    const pulsen = async (hoder: Hoder, nøkkel: string, etter = '') => {
+      const { puls } = (await be(hoder, 'GET', `/api/events/${nøkkel}/lopsspor/${spor.id}${etter}`)).body
+      return puls ? pakkUtPuls(fraBase64(puls)) : null
+    }
+    expect(await pulsen(kari, KODE)).toEqual(alt)
+    // Underveis hentes bare det som er kommet til.
+    expect(await pulsen(kari, KODE, `?etter=${t0 + 5000}`)).toEqual([[t0 + 10_000, 130]])
+
+    const { nøkkel } = (await be({}, 'POST', `/api/lop/${løp.kode}/visning`)).body
+    expect(await pulsen({}, nøkkel)).toBeNull()
+    expect(await pulsen({}, nøkkel, `?etter=${t0}`)).toBeNull()
+    expect(await pulsen(per, nøkkel)).toEqual(alt)
+  })
+
+  it('legges til et løp klokka alt har sendt, fra fila på resultatsida, uten en rad til', async () => {
+    await start(() => [prøvemåte])
+    const kari = await somBruker('kari')
+    const per = await somBruker('per')
+    await lagArrangement(kari)
+    const løyper = ['A', 'B'].map((id) => ({
+      id,
+      navn: id,
+      lengde: 2300,
+      poster: [
+        ['S1', 59.9, 10.7, 's'],
+        ['31', 59.901, 10.7, 'p'],
+        ['F1', 59.9, 10.7, 'm'],
+      ],
+    }))
+    const løp = (
+      await be(kari, 'POST', `/api/events/${KODE}/klokkelop`, {
+        tittel: 'Trening',
+        radius: 20,
+        dager: 7,
+        offentlig: true,
+        visningFra: Date.now() - 1000,
+        løyper,
+      })
+    ).body as { id: string; kode: string }
+    // Klokka sendte løpet uten puls, fra GPX-ens femte sekund, med navnet «Løper».
+    const { nokkel } = (await be({}, 'POST', '/api/klokke/koble', { kode: løp.kode, navn: 'Per' })).body
+    const klokka = { authorization: `Bearer ${nokkel}` }
+    const fil = gpx()
+    const punkter = lesGpx(fil).filter(([, , t]) => t >= t0 + 15_000 && t <= t0 + 250_000)
+    await be(klokka, 'POST', '/api/klokke/lop', { n: 1, l: 0, st: t0 / 1000 + 20, t: [45, 200], m: [], f: true })
+    await be(klokka, 'POST', '/api/klokke/lop/spor', kodKlokkebit(1, punkter))
+
+    const last = async (ekstra: string, kropp = fil, hoder: Hoder = per) => {
+      const svar = await fetch(`${base}/api/lop/${løp.kode}/spor?l=1&navn=Per&filnavn=per.gpx${ekstra}`, {
+        method: 'POST',
+        headers: hoder,
+        body: kropp,
+      })
+      return { status: svar.status, body: (await svar.json()) as any }
+    }
+    const rader = async () =>
+      ((await be(kari, 'GET', `/api/events/${KODE}/klokkelop`)).body as any[])[0].resultater as { id: string; kilde?: string }[]
+    const sporene = async () => (await be(kari, 'GET', `/api/events/${KODE}/lopsspor`)).body as { id: string; kilde: string }[]
+    const pulsen = async (hoder: Hoder, nøkkel: string) => {
+      const [s] = (await be(hoder, 'GET', `/api/events/${nøkkel}/lopsspor`)).body as { id: string }[]
+      const { puls } = (await be(hoder, 'GET', `/api/events/${nøkkel}/lopsspor/${s.id}`)).body
+      return puls ? pakkUtPuls(fraBase64(puls)) : null
+    }
+    const [rad] = await rader()
+
+    // Sida spør først: ingenting er lagret, selv om feil løype sto valgt.
+    const spørsmål = await last('')
+    expect(spørsmål.status).toBe(409)
+    expect(spørsmål.body).toMatchObject({ code: 'samme-løp', samme: { id: rad.id, navn: 'Per', løype: 'A', start: t0 + 15_000 } })
+    expect(await rader()).toHaveLength(1)
+    expect(await pulsen(kari, KODE)).toBeNull()
+
+    // Ja: bare pulsen fra løpet, ikke fra oppvarmingen, og ingen rad eller noe spor til.
+    expect(await last(`&puls=${rad.id}`)).toEqual({ status: 200, body: { ok: true, puls: punkter.length } })
+    expect(await rader()).toEqual([rad])
+    expect(await sporene()).toHaveLength(1)
+    const puls = (await pulsen(kari, KODE))!
+    expect(puls[0]).toEqual([t0 + 15_000, 143])
+    expect(puls).toHaveLength(punkter.length)
+    // Den samme fila igjen endrer ingenting.
+    await last(`&puls=${rad.id}`)
+    expect(await pulsen(kari, KODE)).toEqual(puls)
+    // Publikum får den ikke, men løperen selv.
+    const { nøkkel } = (await be({}, 'POST', `/api/lop/${løp.kode}/visning`)).body
+    expect(await pulsen({}, nøkkel)).toBeNull()
+    expect(await pulsen(per, nøkkel)).toEqual(puls)
+
+    // En fil fra et annet løp kan ikke legges til, og heller ikke uten innlogging.
+    const senere = fil.replace(/<time>([^<]+)/g, (_, t: string) => `<time>${new Date(Date.parse(t) + 60_000).toISOString()}`)
+    expect((await last(`&puls=${rad.id}`, senere)).body.code).toBe('ikke-samme-løp')
+    expect((await last('&puls=finnes-ikke')).status).toBe(422)
+    expect((await last(`&puls=${rad.id}`, fil.replace(/<extensions>.*?<\/extensions>/g, ''))).body.code).toBe('ingen-puls')
+    expect((await last(`&puls=${rad.id}`, fil, {})).status).toBe(401)
+
+    // Nei: en egen rad, som før. Uten puls i fila spør den ikke.
+    expect((await last('&ny=1')).body.resultat).toMatchObject({ kilde: 'fil', løype: 'B' })
+    expect(await rader()).toHaveLength(2)
+    expect((await last('', fil.replace(/<extensions>.*?<\/extensions>/g, ''))).status).toBe(200)
+    expect(await rader()).toHaveLength(3)
   })
 })
 

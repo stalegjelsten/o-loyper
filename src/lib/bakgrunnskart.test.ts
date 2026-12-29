@@ -15,6 +15,7 @@ import {
   lesVisning,
   underlag,
   UNDERLAG,
+  flyttTilPosisjonen,
   velgStartvisning,
 } from './bakgrunnskart'
 
@@ -84,6 +85,27 @@ describe('startutsnittet', () => {
 
   it('viser hele Norge når appen ikke vet noe', () => {
     expect(velgStartvisning(null, null)).toEqual(NORGE)
+  })
+})
+
+describe('posisjonen som kommer etter at kartet er åpnet', () => {
+  const her = { lat: 58.15, lon: 8.0 }
+
+  it('flytter kartet dit når det står på hele Norge', () => {
+    const start = velgStartvisning(null, null)
+    expect(flyttTilPosisjonen(start, { ...start }, her)).toEqual({ ...her, zoom: OMTRENTZOOM })
+    expect(flyttTilPosisjonen(start, { ...start }, null)).toBeNull()
+  })
+
+  it('lar kartet stå når brukeren har flyttet det', () => {
+    const start = velgStartvisning(null, null)
+    expect(flyttTilPosisjonen(start, { ...start, lat: 60 }, her)).toBeNull()
+    expect(flyttTilPosisjonen(start, { ...start, zoom: 9 }, her)).toBeNull()
+  })
+
+  it('lar kartet stå når appen alt visste hvor det skulle stå', () => {
+    const start = velgStartvisning(null, { lat: 59.9, lon: 10.7, zoom: 14 })
+    expect(flyttTilPosisjonen(start, { ...start }, her)).toBeNull()
   })
 })
 

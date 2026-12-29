@@ -1,6 +1,8 @@
+import { renderHook } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { Map as MapLibreMap } from 'maplibre-gl'
-import { kobleMidtknappPan } from './editorHooks'
+import { NORGE, OMTRENTZOOM } from '../lib/bakgrunnskart'
+import { kobleMidtknappPan, useHoppTilPosisjon } from './editorHooks'
 
 function falskKart() {
   const el = document.createElement('div')
@@ -58,5 +60,31 @@ describe('kobleMidtknappPan', () => {
 
     frigi()
     el.remove()
+  })
+})
+
+describe('useHoppTilPosisjon', () => {
+  const her = { lat: 58.15, lon: 8 }
+  const kartVed = (lat: number, lon: number, zoom: number) => {
+    const jumpTo = vi.fn()
+    const map = { getCenter: () => ({ lat, lng: lon }), getZoom: () => zoom, jumpTo }
+    return { kart: { current: map as unknown as MapLibreMap }, jumpTo }
+  }
+
+  it('flytter kartet dit når posisjonen kommer', () => {
+    const { kart, jumpTo } = kartVed(NORGE.lat, NORGE.lon, NORGE.zoom)
+    const { rerender } = renderHook(
+      ({ pos }: { pos: { lat: number; lon: number } | null }) => useHoppTilPosisjon(kart, NORGE, pos),
+      { initialProps: { pos: null as { lat: number; lon: number } | null } },
+    )
+    expect(jumpTo).not.toHaveBeenCalled()
+    rerender({ pos: her })
+    expect(jumpTo).toHaveBeenCalledWith({ center: [8, 58.15], zoom: OMTRENTZOOM })
+  })
+
+  it('lar kartet stå når brukeren har begynt å lete', () => {
+    const { kart, jumpTo } = kartVed(60, 10, 9)
+    renderHook(() => useHoppTilPosisjon(kart, NORGE, her))
+    expect(jumpTo).not.toHaveBeenCalled()
   })
 })

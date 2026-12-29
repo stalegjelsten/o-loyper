@@ -237,14 +237,14 @@ describe('tegnLøype: strekk og numre', () => {
     // senere strekk c -> d krysser rett forbi sørøst-siden av post 1.
     const ev = arrangement({
       controls: [
-        { id: 's', code: 'S', kind: 'start', x: 0, y: 0 },
-        { id: 'a', code: '31', kind: 'normal', x: 30, y: 0 },
-        { id: 'b', code: '32', kind: 'normal', x: 30, y: 30 },
-        { id: 'c', code: '33', kind: 'normal', x: 50, y: 12 },
-        { id: 'd', code: '34', kind: 'normal', x: 18, y: -20 },
-        { id: 'm', code: 'M', kind: 'finish', x: 0, y: -20 },
+        post('s', 'start', 0, 0, 'S'),
+        post('a', 'normal', 30, 0, '31'),
+        post('b', 'normal', 30, 30, '32'),
+        post('c', 'normal', 50, 12, '33'),
+        post('d', 'normal', 18, -20, '34'),
+        post('m', 'finish', 0, -20, 'M'),
       ],
-      courses: [{ id: 'k', name: 'A', controlIds: ['s', 'a', 'b', 'c', 'd', 'm'] }],
+      courses: [{ id: 'k', name: 'A', controlIds: ['s', 'a', 'b', 'c', 'd', 'm'], lengthM: 1500 }],
     })
     const { numre } = tegn(ev, { løype: ev.courses[0]! })
     const en = tekster(numre).find((t) => t.linjer[0] === '1')!
@@ -603,6 +603,51 @@ describe('tegnLøype: lilla på kartet', () => {
     const med = strekkbredder([korridor])
     const uten = strekkbredder([{ ...korridor, utenStrekk: true }])
     expect(uten).toBeLessThan(med)
+  })
+
+  it('lar en korridor på ett strekk stå for bare det strekket', () => {
+    // Fra den første posten (30, 0) til den andre (30, 30).
+    const korridor: Kartobjekt = {
+      id: '1',
+      art: 'korridor',
+      punkter: [{ x: 30, y: 0 }, { x: 30, y: 30 }],
+      bredder: [4, 4],
+      belte: 4,
+      utenStrekk: true,
+      linje: { slag: 'single', bredde: 0.35 },
+      farge: 'purple',
+    }
+    const strekk = (objekter: Kartobjekt[]) =>
+      streker(tegn(arrangement({ objekter })).lilla)
+        .filter((s) => delbaner(s.bane).every((d) => d.length === 6))
+        .flatMap((s) => delbaner(s.bane))
+    expect(strekk([])).toHaveLength(3)
+    expect(strekk([korridor])).toHaveLength(2)
+    // Det hvite står bare langs korridoren, uten ramma utenfor arket.
+    const [felt] = tegn(arrangement({ objekter: [korridor] })).lag(FARGE_DEKKHVIT) as Fyll[]
+    const x = delbaner(felt!.bane).flatMap((d) => (d as number[]).filter((_, i) => i % 3 === 1))
+    expect(Math.min(...x)).toBeGreaterThan(23)
+    expect(Math.max(...x)).toBeLessThan(37)
+  })
+
+  it('har postene med ring og nummer inne i en korridor over flere strekk', () => {
+    // Fra starten gjennom begge postene: bare strekket til målet står igjen.
+    const korridor: Kartobjekt = {
+      id: '1',
+      art: 'korridor',
+      punkter: [{ x: 0, y: 0 }, { x: 30, y: 0 }, { x: 30, y: 30 }],
+      bredder: [4, 4, 4],
+      belte: 4,
+      utenStrekk: true,
+    }
+    const uten = tegn(arrangement())
+    const med = tegn(arrangement({ objekter: [korridor] }))
+    const strekk = (l: Primitiv[]) => streker(l).flatMap((s) => delbaner(s.bane)).filter((d) => d.length === 6)
+    expect(strekk(med.lilla)).toHaveLength(1)
+    expect(tekster(med.numre).map((t) => t.linjer[0])).toEqual(tekster(uten.numre).map((t) => t.linjer[0]))
+    // Like mange ringer som uten korridor, og ikke noe hvitt inne i dem.
+    const ringer = (l: Primitiv[]) => streker(l).flatMap((s) => delbaner(s.bane)).filter((d) => d.includes(KURVE) || d.length > 30).length
+    expect(ringer(med.lilla)).toBe(ringer(uten.lilla))
   })
 
   it('legger golf, smultring og blinde strekk som hvitt over kartet, med løypa oppå', () => {

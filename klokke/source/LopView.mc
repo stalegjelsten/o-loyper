@@ -8,9 +8,10 @@ using Toybox.System;
 using Toybox.Timer;
 using Toybox.WatchUi;
 
-// Skjermen mens du løper en løype (se Lop.mc): tiden, posten klokka venter
-// på, og distansen fra start og pulsen. Før start står løypa og «START: start», og etter
-// målgang tiden, hva som mangler, og plassen når serveren har svart.
+// Skjermen mens du løper en løype (se Lop.mc). Før start er avstanden til
+// starttrekanten stor, underveis tida, med posten klokka venter på under, og i
+// mål tida igjen, med plassen når serveren har svart. Hva knappene gjør, står
+// som buer ved dem (`Skjerm.knapp`).
 //
 // Ingen pil og ingen avstand til posten: det er orientering, og klokka
 // stempler bare.
@@ -73,222 +74,301 @@ class LopView extends WatchUi.View {
     }
 
     function onUpdate(dc as Graphics.Dc) as Void {
-        var w = dc.getWidth();
         var h = dc.getHeight();
-        var midt = w / 2;
-        var senter = Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER;
         var synk = (Application.getApp() as KlokkeApp).getSynk();
-
         var lys = Modell.lystTema;
-        var bg = lys ? Graphics.COLOR_WHITE : Graphics.COLOR_BLACK;
         var fg = lys ? Graphics.COLOR_BLACK : Graphics.COLOR_WHITE;
-        var dempet = lys ? Graphics.COLOR_DK_GRAY : Graphics.COLOR_LT_GRAY;
-        var varsel = lys ? Graphics.COLOR_ORANGE : Graphics.COLOR_YELLOW;
-        var okFarge = lys ? Graphics.COLOR_DK_GREEN : Graphics.COLOR_GREEN;
+        var dempet = Skjerm.dempet(lys);
 
-        dc.setColor(fg, bg);
+        dc.setColor(fg, lys ? Graphics.COLOR_WHITE : Graphics.COLOR_BLACK);
         dc.clear();
-        tegnTopp(dc, midt, h, dempet, okFarge, synk);
+        Skjerm.topp(dc, synk);
 
-        // Statuslinja: en beskjed (posten som nettopp ble stemplet), en feil
-        // mot serveren, eller tittelen. At telefonen er borte, er ingen feil
-        // i et løp, og vises med ikonet øverst — men før postene er hentet,
-        // stopper det alt, og da står det med ord.
-        var beskjed = Modell.gjeldendeBeskjed();
-        var feil = synk.feil;
-        if (feil != null && Lop.poster != null && synk.uteAvKontakt()) {
-            feil = null;
-        }
-        var linje = beskjed != null ? beskjed as Lang.String
-            : (feil != null ? feil as Lang.String : Lop.tittel);
-        dc.setColor(beskjed != null ? okFarge : (feil != null ? varsel : dempet), Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt, (h * 0.17).toNumber(), Graphics.FONT_XTINY, linje, senter);
-
-        if (Lop.oversikt == null) {
-            dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, h / 2, Graphics.FONT_SMALL, "Henter løpet...", senter);
-            return;
-        }
-        if (Lop.loype < 0) {
-            dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, h / 2, Graphics.FONT_SMALL, "Velg løype", senter);
-            dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.75).toNumber(), Graphics.FONT_XTINY, "START: velg", senter);
-            return;
-        }
-        var poster = Lop.poster;
-        if (poster == null) {
-            dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.40).toNumber(), Graphics.FONT_MEDIUM, Lop.klasse.length() > 0 ? Lop.klasse : Lop.loypeNavn, senter);
-            dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.58).toNumber(), Graphics.FONT_XTINY, "Henter postene...", senter);
-            return;
-        }
-
-        if (Lop.start <= 0) {
-            dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.30).toNumber(), Graphics.FONT_MEDIUM, Lop.klasse.length() > 0 ? Lop.klasse : Lop.loypeNavn, senter);
-            dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.41).toNumber(), Graphics.FONT_XTINY,
-                poster.size().toString() + " poster · stempler innen " + Lop.radius.toString() + " m", senter);
-
-            // Etter LAP spør klokka om løpet skal startes nå.
-            if (Lop.erKlar()) {
-                dc.setColor(varsel, Graphics.COLOR_TRANSPARENT);
-                dc.drawText(midt, (h * 0.56).toNumber(), Graphics.FONT_MEDIUM, "Start løpet?", senter);
-                dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-                dc.drawText(midt, (h * 0.69).toNumber(), Graphics.FONT_XTINY, "START: ja   BACK: nei", senter);
-                return;
-            }
-
-            // Hvor langt det er til starttrekanten: tida starter når du løper
-            // ut av den (siste gang før første post).
-            var gpsOk = Modell.kvalitet >= Position.QUALITY_USABLE;
-            var tekst = "";
-            var farge = varsel;
-            if (!gpsOk) {
-                tekst = "Venter på GPS...";
-            } else if (Lop.startPost == null) {
-                tekst = "Løypa har ingen start";
-            } else if (Lop.iStart) {
-                tekst = "I starten: løp!";
-                farge = okFarge;
+        if (Lop.poster != null) {
+            if (Lop.ferdig) {
+                tegnFerdig(dc, h, synk, fg, dempet);
+            } else if (Lop.start > 0) {
+                tegnUnderveis(dc, h, synk, fg, dempet);
             } else {
-                var d = Lop.tilStart();
-                tekst = d == null ? "" : "Til start " + (d as Lang.Double).toNumber().toString() + " m";
-                farge = fg;
+                tegnForStart(dc, h, synk, fg, dempet);
             }
-            dc.setColor(farge, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.54).toNumber(), Graphics.FONT_SMALL, tekst, senter);
+            return;
+        }
 
-            // Status for klokkens aktivitetsopptak (oppvarming): START starter/pauser fritt.
-            var opptakY = (h * 0.67).toNumber();
-            if (Opptak.erPause()) {
-                dc.setColor(varsel, Graphics.COLOR_TRANSPARENT);
-                dc.drawText(midt, opptakY, Graphics.FONT_XTINY, "PAUSE · START: fortsett", senter);
-            } else if (Opptak.erIGang()) {
-                var opptakTekst = "Opptak · START: pause";
-                var bredde = dc.getTextWidthInPixels(opptakTekst, Graphics.FONT_XTINY);
-                dc.setColor(Graphics.COLOR_RED, Graphics.COLOR_TRANSPARENT);
-                dc.fillCircle(midt - bredde / 2 - 7, opptakY, 4);
-                dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-                dc.drawText(midt + 4, opptakY, Graphics.FONT_XTINY, opptakTekst, senter);
-            } else {
-                dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-                dc.drawText(midt, opptakY, Graphics.FONT_XTINY, "START: start klokke", senter);
-            }
+        // Før postene er hentet, trengs telefonen, og da står det med ord når
+        // den er borte.
+        if (!tegnBeskjed(dc, h, synk.feil)) {
             dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.78).toNumber(), Graphics.FONT_XTINY, "LAP: start løp nå", senter);
-            // Om o-kartet er på klokka, så det virker uten telefonen.
-            var kart = kartstatus();
-            if (kart != null) {
-                dc.setColor(kart >= 100 ? okFarge : varsel, Graphics.COLOR_TRANSPARENT);
-                dc.drawText(midt, (h * 0.88).toNumber(), Graphics.FONT_XTINY, kartTekst(kart), senter);
-            }
-            return;
+            Skjerm.linje(dc, (h * LINJE_Y).toNumber(), Graphics.FONT_XTINY, Lop.tittel);
         }
-
-        if (Lop.ferdig) {
-            tegnFerdig(dc, midt, h, fg, dempet, varsel, okFarge);
-            return;
-        }
-
-        // Tiden, stort. I en poengløype tida som er igjen av makstida, og
-        // tida over i varselfarge når den er passert. I en intervalløype tida
-        // på draget, og på pausen (dempet) mellom dem.
-        var vist = Lop.tid();
-        if (Lop.erPoeng()) {
-            vist = Lop.makstid - vist;
-        } else if (Drag.aktiv()) {
-            vist = Drag.tidNaa();
-        }
-        dc.setColor(vist >= 0 ? (Drag.pause ? dempet : fg) : varsel, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt, (h * 0.37).toNumber(), Graphics.FONT_NUMBER_MEDIUM, Lop.tidTekst(vist < 0 ? -vist : vist), senter);
-
-        // Posten klokka venter på: nummeret i løypa og koden. Etter LAP spør
-        // den i stedet om posten skal stemples.
-        var post = Lop.nestePost();
-        if (post != null && Lop.erKlar()) {
-            var maal = "m".equals(post[Lop.ART] as Lang.String);
-            dc.setColor(varsel, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.58).toNumber(), Graphics.FONT_MEDIUM,
-                Drag.pause ? "Start drag " + Drag.nr() + "?"
-                    : (maal ? "Stemple mål?" : "Stemple " + (post[Lop.KODE] as Lang.String) + "?"), senter);
-            dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.70).toNumber(), Graphics.FONT_XTINY, "START: ja   BACK: nei", senter);
-        } else if (Drag.pause) {
-            // Pausen: draget som er over, og hvordan det neste starter.
-            dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.58).toNumber(), Graphics.FONT_MEDIUM,
-                "Drag " + (Drag.nr() - 1) + ": " + Lop.tidTekst(Drag.sisteTid()), senter);
-            var ser = Modell.kvalitet >= Position.QUALITY_USABLE;
-            dc.setColor(ser ? okFarge : varsel, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.68).toNumber(), Graphics.FONT_XTINY,
-                ser ? "Pause · løp for drag " + Drag.nr() : "Svak GPS · LAP: start", senter);
-        } else if (post != null) {
-            var maal = "m".equals(post[Lop.ART] as Lang.String);
-            var tekst = maal ? "Til mål" : "Til " + (Lop.neste + 1).toString() + "  (" + (post[Lop.KODE] as Lang.String) + ")";
-            if (Lop.erPoeng()) {
-                tekst = Lop.poengstatus()[0] + " p";
-            } else if (Lop.fri) {
-                var tatt = Lop.antallTatt();
-                tekst = tatt[0] + " av " + tatt[1];
-            }
-            dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, (h * 0.58).toNumber(), Graphics.FONT_MEDIUM, tekst, senter);
-            var gpsOk = Modell.kvalitet >= Position.QUALITY_USABLE;
-            // Etter en stempling: hvor posten står i løypa (Lop.etterStempling).
-            var der = Lop.etterStempling();
-            if (!gpsOk) {
-                dc.setColor(varsel, Graphics.COLOR_TRANSPARENT);
-                dc.drawText(midt, (h * 0.68).toNumber(), Graphics.FONT_XTINY, "Svak GPS: stempler ikke", senter);
-            } else if (Lop.iStart && !Lop.manuellStart && !Lop.harStempletPost()) {
-                dc.setColor(okFarge, Graphics.COLOR_TRANSPARENT);
-                dc.drawText(midt, (h * 0.68).toNumber(), Graphics.FONT_XTINY, "I starten: løp!", senter);
-            } else if (der != null) {
-                dc.setColor(okFarge, Graphics.COLOR_TRANSPARENT);
-                dc.drawText(midt, (h * 0.68).toNumber(), Graphics.FONT_XTINY, der as Lang.String, senter);
-            } else if (Lop.friRekke()) {
-                // Den nærmeste posten som er igjen, eller målet.
-                dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-                dc.drawText(midt, (h * 0.68).toNumber(), Graphics.FONT_XTINY,
-                    maal ? "Til mål" : "Nærmest " + (post[Lop.KODE] as Lang.String), senter);
-            } else if (Drag.aktiv()) {
-                dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-                dc.drawText(midt, (h * 0.68).toNumber(), Graphics.FONT_XTINY,
-                    "Drag " + Drag.nr() + " av " + Drag.antall(), senter);
-            }
-        }
-
-        // Nederst: distansen i løypa og pulsen, som to felt.
-        var info = Activity.getActivityInfo();
-        var km = Lop.distanse(info);
-        var puls = info != null ? info.currentHeartRate : null;
-        var feltY = (h * 0.78).toNumber();
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText((w * 0.34).toNumber(), feltY, Graphics.FONT_MEDIUM,
-            Modell.kmTekst(km), senter);
-        dc.drawText((w * 0.66).toNumber(), feltY, Graphics.FONT_MEDIUM,
-            puls != null ? puls.toString() : "--", senter);
-        // Under feltene: navnene, eller at aktiviteten står på pause.
-        var pause = Opptak.erPause();
-        var bunnY = (h * 0.88).toNumber();
-        if (pause) {
-            dc.setColor(varsel, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, bunnY, Graphics.FONT_XTINY, "PAUSE · START: fortsett", senter);
+        if (Lop.oversikt == null) {
+            Skjerm.linje(dc, h / 2, Graphics.FONT_SMALL, "Henter løpet...");
+        } else if (Lop.loype < 0) {
+            Skjerm.linje(dc, h / 2, Graphics.FONT_SMALL, "Velg løype");
+            Skjerm.knapp(dc, Skjerm.START, "velg", Skjerm.gronn(lys), true);
         } else {
+            Skjerm.linje(dc, (h * 0.40).toNumber(), Graphics.FONT_MEDIUM, loypenavn()[0]);
             dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-            dc.drawText((w * 0.34).toNumber(), bunnY, Graphics.FONT_XTINY, "KM", senter);
-            dc.drawText((w * 0.66).toNumber(), bunnY, Graphics.FONT_XTINY, "PULS", senter);
+            Skjerm.linje(dc, (h * 0.58).toNumber(), Graphics.FONT_XTINY, "Henter postene...");
         }
     }
 
-    function tegnFerdig(dc as Graphics.Dc, midt as Lang.Number, h as Lang.Number,
-            fg as Lang.Number, dempet as Lang.Number, varsel as Lang.Number, okFarge as Lang.Number) as Void {
-        var senter = Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER;
+    // Plassene på skjermen, i andeler av høyden. Én ting er stor, resten er
+    // dempet, og det som ikke hjelper løperen akkurat nå, står ikke der.
+    const LINJE_Y = 0.19;
+    const STORT_Y = 0.40;
+    // Det store når det har et merke under seg.
+    const STORT_MED_MERKE_Y = 0.35;
+    const MERKE_Y = 0.495;
+    const NESTE_Y = 0.60;
+    const STATUS_Y = 0.70;
+
+    // Klassen og løypa: «H21 · A-løypa», eller bare det ene når de er like eller
+    // begge ikke får plass. I en gaflet løype er løypa gaflingen løperen har valgt.
+    function loypenavn() as Lang.Array<Lang.String> {
+        if (Lop.klasse.length() == 0 || Lop.klasse.equals(Lop.loypeNavn)) {
+            return [ Lop.loypeNavn ] as Lang.Array<Lang.String>;
+        }
+        return [ Lop.klasse + " · " + Lop.loypeNavn, Lop.klasse ] as Lang.Array<Lang.String>;
+    }
+
+    // En beskjed (posten som nettopp ble stemplet) eller en feil mot serveren,
+    // der klassen og løypa ellers står. Svarer om det var noe.
+    function tegnBeskjed(dc as Graphics.Dc, h as Lang.Number, feil as Lang.String or Null) as Lang.Boolean {
+        var lys = Modell.lystTema;
+        var beskjed = Modell.gjeldendeBeskjed();
+        var tekst = beskjed != null ? beskjed : feil;
+        if (tekst == null) {
+            return false;
+        }
+        Skjerm.beskjed(dc, (h * LINJE_Y).toNumber(), tekst as Lang.String,
+            beskjed != null ? Skjerm.gronn(lys) : Skjerm.varsel(lys), lys);
+        return true;
+    }
+
+    // At telefonen er borte, er ingen feil i et løp: ikonet øverst viser det.
+    function feilIOrd(synk as Synk) as Lang.String or Null {
+        return synk.uteAvKontakt() ? null : synk.feil;
+    }
+
+    function tegnLinja(dc as Graphics.Dc, h as Lang.Number, synk as Synk, farge as Lang.Number) as Void {
+        if (!tegnBeskjed(dc, h, feilIOrd(synk))) {
+            dc.setColor(farge, Graphics.COLOR_TRANSPARENT);
+            Skjerm.linjeVedKnapp(dc, (h * LINJE_Y).toNumber(), Graphics.FONT_TINY, loypenavn(), false, 6);
+        }
+    }
+
+    function tekst(dc as Graphics.Dc, h as Lang.Number, y as Lang.Float, font as Graphics.FontType, hva as Lang.String,
+            farge as Lang.Number) as Void {
+        dc.setColor(farge, Graphics.COLOR_TRANSPARENT);
+        Skjerm.linje(dc, (h * y).toNumber(), font, hva);
+    }
+
+    // Før start: hvor langt det er til starttrekanten, og et felt som kjennes
+    // igjen på et blikk når løperen er i den. Tida starter når hen løper ut
+    // av den (siste gang før første post).
+    function tegnForStart(dc as Graphics.Dc, h as Lang.Number, synk as Synk, fg as Lang.Number,
+            dempet as Lang.Number) as Void {
+        var lys = Modell.lystTema;
+        var varsel = Skjerm.varsel(lys);
+        tegnLinja(dc, h, synk, fg);
+        Skjerm.opptak(dc);
+
+        // Etter LAP spør klokka om løpet skal startes nå.
+        if (Lop.erKlar()) {
+            tekst(dc, h, 0.50, Graphics.FONT_MEDIUM, "Start løpet?", varsel);
+            spor(dc, fg, lys);
+            return;
+        }
+
+        var stortY = (h * 0.42).toNumber();
+        var ned = Skjerm.ORDPLASS / 100.0;
+        var start = Lop.startPost;
+        var gpsOk = Modell.kvalitet >= Position.QUALITY_USABLE;
+        var d = Lop.tilStart();
+        if (gpsOk && Lop.iStart && start != null) {
+            var w = dc.getWidth();
+            dc.setColor(Skjerm.gronn(lys), Graphics.COLOR_TRANSPARENT);
+            dc.fillRoundedRectangle(w * 19 / 100, h * 32 / 100, w * 62 / 100, h / 4, h / 20);
+            dc.setColor(lys ? Graphics.COLOR_WHITE : Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(w / 2, h * 445 / 1000, Graphics.FONT_LARGE, "LØP!", Skjerm.SENTER);
+            tekst(dc, h, 0.65 - ned / 2, Graphics.FONT_XTINY, "Tida går når du drar", dempet);
+        } else {
+            if (start == null) {
+                dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
+                Skjerm.avsnitt(dc, stortY + (h * ned).toNumber(), Graphics.FONT_SMALL, "Trykk LAP når\ndu starter");
+            } else if (!gpsOk || d == null) {
+                dc.setColor(varsel, Graphics.COLOR_TRANSPARENT);
+                Skjerm.avsnitt(dc, stortY, Graphics.FONT_MEDIUM, "Venter på GPS");
+            } else {
+                dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
+                Skjerm.avstand(dc, stortY, d as Lang.Double, true, Graphics.FONT_NUMBER_MEDIUM);
+                tekst(dc, h, 0.58, Graphics.FONT_TINY, "til start", dempet);
+            }
+            // Om o-kartet ikke er på klokka ennå, så det virker uten telefonen.
+            var kart = kartstatus();
+            if (kart != null && kart < 100) {
+                tekst(dc, h, STATUS_Y, Graphics.FONT_XTINY, kartTekst(kart), kart < 0 ? dempet : varsel);
+            }
+            Skjerm.knapp(dc, Skjerm.START,
+                Opptak.erPause() ? "fortsett" : Opptak.erIGang() ? "pause" : "start",
+                Opptak.erPause() ? fg : dempet, false);
+        }
+        // Uten starttrekant er LAP den eneste måten å starte på.
+        Skjerm.knapp(dc, Skjerm.BACK, "start nå", start == null ? fg : dempet, false);
+    }
+
+    // Knappene under et spørsmål etter LAP.
+    function spor(dc as Graphics.Dc, fg as Lang.Number, lys as Lang.Boolean) as Void {
+        Skjerm.knapp(dc, Skjerm.START, "ja", Skjerm.gronn(lys), true);
+        Skjerm.knapp(dc, Skjerm.BACK, "nei", fg, true);
+    }
+
+    // Underveis: tida, posten klokka venter på, og distansen og pulsen nederst.
+    // De to viker når noe må gjøres.
+    function tegnUnderveis(dc as Graphics.Dc, h as Lang.Number, synk as Synk, fg as Lang.Number,
+            dempet as Lang.Number) as Void {
+        var lys = Modell.lystTema;
+        var varsel = Skjerm.varsel(lys);
+        var okFarge = Skjerm.gronn(lys);
+        var gpsOk = Modell.kvalitet >= Position.QUALITY_USABLE;
+        var pause = Opptak.erPause();
+        var post = Lop.nestePost();
+        var maal = post != null && "m".equals(post[Lop.ART] as Lang.String);
+        tegnLinja(dc, h, synk, dempet);
+
+        // Den store tida. I en poengløype er det tida som er igjen av makstida,
+        // og i en intervalløype tida på draget eller i pausen: da står det
+        // under hva den er.
+        var vist = Lop.tid();
+        var merke = "";
+        var farge = fg;
+        if (Lop.erPoeng()) {
+            vist = Lop.makstid - vist;
+            merke = vist < 0 ? "OVER TIDA" : "IGJEN";
+            farge = vist < 0 ? varsel : fg;
+        } else if (Drag.aktiv()) {
+            vist = Drag.tidNaa();
+            merke = Drag.pause ? "PAUSE" : "DRAG " + Drag.nr() + " AV " + Drag.antall();
+            farge = Drag.pause ? dempet : fg;
+        }
+        var tid = Lop.tidTekst(vist < 0 ? -vist : vist);
+
+        // Etter LAP spør klokka om posten skal stemples (eller draget startes).
+        if (post != null && Lop.erKlar()) {
+            dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
+            Skjerm.stort(dc, (h * STORT_MED_MERKE_Y).toNumber(), tid, true, Graphics.FONT_NUMBER_MILD);
+            tekst(dc, h, 0.55, Graphics.FONT_MEDIUM, Drag.pause ? "Start drag " + Drag.nr() + "?"
+                : maal ? "Stemple mål?" : "Stemple " + (post[Lop.KODE] as Lang.String) + "?", varsel);
+            spor(dc, fg, lys);
+            return;
+        }
+
+        dc.setColor(farge, Graphics.COLOR_TRANSPARENT);
+        var medMerke = merke.length() > 0;
+        Skjerm.stort(dc, (h * (medMerke ? STORT_MED_MERKE_Y : STORT_Y)).toNumber(), tid, pause, Graphics.FONT_NUMBER_MEDIUM);
+        if (medMerke) {
+            tekst(dc, h, MERKE_Y, Graphics.FONT_XTINY, merke, farge == varsel ? varsel : dempet);
+        }
+
+        var neste = "";
+        if (Drag.pause) {
+            neste = "Drag " + (Drag.nr() - 1) + ": " + Lop.tidTekst(Drag.sisteTid());
+        } else if (Lop.erPoeng()) {
+            neste = Lop.poengstatus()[0] + " poeng";
+        } else if (Lop.fri) {
+            var tatt = Lop.antallTatt();
+            neste = tatt[0] + " av " + tatt[1] + " poster";
+        } else if (post != null) {
+            neste = maal ? "Mål" : "Post " + (Lop.neste + 1) + " · " + (post[Lop.KODE] as Lang.String);
+        }
+        tekst(dc, h, NESTE_Y, Graphics.FONT_MEDIUM, neste, fg);
+
+        // Statuslinja: hvor posten som nettopp ble stemplet, står i løypa
+        // (Lop.etterStempling), eller hvilken som er nærmest.
+        var der = Lop.etterStempling();
+        if (gpsOk && Lop.iStart && !Lop.manuellStart && !Lop.harStempletPost()) {
+            tekst(dc, h, STATUS_Y, Graphics.FONT_XTINY, "I starten: løp!", okFarge);
+        } else if (gpsOk && der != null && !Drag.pause) {
+            tekst(dc, h, STATUS_Y, Graphics.FONT_XTINY, der as Lang.String, okFarge);
+        } else if (gpsOk && post != null && Lop.friRekke()) {
+            tekst(dc, h, STATUS_Y, Graphics.FONT_XTINY,
+                maal ? "Til mål" : "Nærmest " + (post[Lop.KODE] as Lang.String), dempet);
+        }
+
+        // Nederst: det løperen må gjøre noe med, ellers distansen og pulsen.
+        var nedersteY = 0.75 + Skjerm.ORDPLASS / 100.0;
+        if (pause) {
+            tegnPause(dc, h, gpsOk, varsel, dempet);
+            Skjerm.knapp(dc, Skjerm.START, "fortsett", fg, false);
+        } else if (!gpsOk) {
+            tekst(dc, h, nedersteY, Graphics.FONT_TINY, "Svak GPS", varsel);
+        } else if (Drag.pause) {
+            tekst(dc, h, nedersteY, Graphics.FONT_TINY, "Løp for drag " + Drag.nr(), okFarge);
+        } else {
+            tegnFelt(dc, h, fg, dempet);
+        }
+        if (Drag.pause) {
+            Skjerm.knapp(dc, Skjerm.BACK, "start nå", gpsOk ? dempet : fg, false);
+        } else if (!gpsOk) {
+            Skjerm.knapp(dc, Skjerm.BACK, "stemple", fg, false);
+        }
+    }
+
+    // Aktiviteten står på pause, men tida i løypa går: i orientering stopper
+    // den aldri. Er GPS-en svak også, er det viktigere å vite.
+    function tegnPause(dc as Graphics.Dc, h as Lang.Number, gpsOk as Lang.Boolean, varsel as Lang.Number,
+            dempet as Lang.Number) as Void {
+        var font = Graphics.FONT_XTINY;
+        var hva = "Aktivitet pauset";
+        var y = (h * 0.76).toNumber();
+        // Står «stemple» vannrett ved BACK, er det bare plass til én linje.
+        var en = !gpsOk && Skjerm.ordVannrett();
+        if (en) {
+            hva = "Svak GPS";
+            y += h * Skjerm.ORDPLASS / 100;
+        }
+        var plass = Skjerm.maal(dc, 14);
+        if (dc.getTextWidthInPixels(hva, font) + 2 * plass > Skjerm.plass(dc, y, font)) {
+            hva = "Pauset";
+        }
+        dc.setColor(varsel, Graphics.COLOR_TRANSPARENT);
+        var midt = dc.getWidth() / 2;
+        Skjerm.pausestreker(dc, midt - dc.getTextWidthInPixels(hva, font) / 2, y);
+        dc.drawText(midt + plass / 2, y, font, hva, Skjerm.SENTER);
+        if (en) {
+            return;
+        }
+        tekst(dc, h, 0.85, font, gpsOk ? "Tida i løpet går" : "Svak GPS", gpsOk ? dempet : varsel);
+    }
+
+    // Distansen i løypa og pulsen, som to felt.
+    function tegnFelt(dc as Graphics.Dc, h as Lang.Number, fg as Lang.Number, dempet as Lang.Number) as Void {
+        var w = dc.getWidth();
+        var info = Activity.getActivityInfo();
+        var puls = info != null ? info.currentHeartRate : null;
+        var verdier = [ Modell.kmTekst(Lop.distanse(info)), puls != null ? puls.toString() : "--" ] as Lang.Array<Lang.String>;
+        var navn = [ "KM", "PULS" ] as Lang.Array<Lang.String>;
+        for (var i = 0; i < 2; i++) {
+            var x = w * (i == 0 ? 36 : 64) / 100;
+            dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(x, h * 79 / 100, Graphics.FONT_SMALL, verdier[i], Skjerm.SENTER);
+            dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(x, h * 88 / 100, Graphics.FONT_XTINY, navn[i], Skjerm.SENTER);
+        }
+    }
+
+    // I mål: tida (eller poengene), hva som mangler, og plassen når serveren har
+    // svart. Tida i løypa står, men aktiviteten går videre til den lagres,
+    // med nedjoggen, og løper nederst.
+    function tegnFerdig(dc as Graphics.Dc, h as Lang.Number, synk as Synk, fg as Lang.Number,
+            dempet as Lang.Number) as Void {
+        var lys = Modell.lystTema;
+        var varsel = Skjerm.varsel(lys);
         var mangler = Lop.antallMangler();
         var gyldig = Lop.erPoeng() || Lop.iRekkefolge();
-        var topp = mangler > 0 ? mangler.toString() + " mangler" : (gyldig ? "Fullført" : "Fri rekkefølge");
+        var topp = [ "Fullført" ] as Lang.Array<Lang.String>;
         var stort = Lop.tidTekst(Lop.sluttid());
         if (Lop.erPoeng()) {
             // Poengene stort, og tida med trekket over. Ikke i mål, eller
@@ -296,13 +376,26 @@ class LopView extends WatchUi.View {
             var ps = Lop.poengstatus();
             var antTider = Lop.tider.size();
             mangler = (antTider > 0 && Lop.tider[antTider - 1] < 0) ? 1 : 0;
-            topp = mangler > 0 ? "Ikke i mål" : stort + (ps[1] > 0 ? " −" + ps[1] + " p" : "");
+            topp = [ mangler > 0 ? "Ikke i mål" : stort + (ps[1] > 0 ? "  -" + ps[1] + " poeng" : ""),
+                stort + "  -" + ps[1] + " p", stort ] as Lang.Array<Lang.String>;
             stort = ps[2].toString();
+        } else if (mangler > 0) {
+            topp = [ mangler == 1 ? "1 post mangler" : mangler + " poster mangler", mangler + " mangler" ] as Lang.Array<Lang.String>;
+        } else if (!gyldig) {
+            topp = [ "Fri rekkefølge" ] as Lang.Array<Lang.String>;
+        } else if (Lop.klasse.length() > 0) {
+            topp = [ "Fullført · " + Lop.klasse, "Fullført" ] as Lang.Array<Lang.String>;
         }
-        dc.setColor(mangler == 0 ? okFarge : varsel, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt, (h * 0.28).toNumber(), Graphics.FONT_SMALL, topp, senter);
+        dc.setColor(mangler == 0 ? Skjerm.gronn(lys) : varsel, Graphics.COLOR_TRANSPARENT);
+        Skjerm.linjeVedKnapp(dc, (h * LINJE_Y).toNumber(), Graphics.FONT_TINY, topp, true, 6);
+
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt, (h * 0.44).toNumber(), Graphics.FONT_NUMBER_MEDIUM, stort, senter);
+        Skjerm.stort(dc, (h * (Lop.erPoeng() ? STORT_MED_MERKE_Y : STORT_Y)).toNumber(), stort, true,
+            Graphics.FONT_NUMBER_MEDIUM);
+        if (Lop.erPoeng()) {
+            tekst(dc, h, MERKE_Y, Graphics.FONT_XTINY, "POENG", dempet);
+        }
+
         var plass = Lop.plass;
         var linje = "";
         if (plass != null) {
@@ -316,61 +409,37 @@ class LopView extends WatchUi.View {
         } else if (mangler > 0 || !gyldig) {
             linje = "Sendt";
         }
-        dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt, (h * 0.62).toNumber(), Graphics.FONT_SMALL, linje, senter);
-        dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt, (h * 0.78).toNumber(), Graphics.FONT_XTINY, "START: strekktider", senter);
-        dc.drawText(midt, (h * 0.86).toNumber(), Graphics.FONT_XTINY, "BACK: lagre", senter);
-    }
+        tekst(dc, h, NESTE_Y, Graphics.FONT_SMALL, linje, fg);
 
-    // Telefonen, klokkeslettet og en farget GPS-prikk øverst. Telefonen er
-    // grå med en strek over når den ikke er tilkoblet, og grønn med bølger
-    // når løpet følges direkte.
-    function tegnTopp(dc as Graphics.Dc, midt as Lang.Number, h as Lang.Number, dempet as Lang.Number,
-            okFarge as Lang.Number, synk as Synk) as Void {
-        var tid = System.getClockTime();
-        var tekst = tid.hour.format("%02d") + ":" + tid.min.format("%02d");
-        var y = (h * 0.08).toNumber();
-        var bredde = dc.getTextWidthInPixels(tekst, Graphics.FONT_XTINY);
-        dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt - 6, y, Graphics.FONT_XTINY, tekst,
-            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
-        var gpsFarge = Graphics.COLOR_RED;
-        if (Modell.kvalitet >= Position.QUALITY_GOOD) {
-            gpsFarge = Graphics.COLOR_GREEN;
-        } else if (Modell.kvalitet >= Position.QUALITY_USABLE) {
-            gpsFarge = Graphics.COLOR_YELLOW;
-        } else if (Modell.kvalitet >= Position.QUALITY_POOR) {
-            gpsFarge = Graphics.COLOR_ORANGE;
+        // Statuslinja. START er strekktidene her, så en pause oppheves med et
+        // langt trykk.
+        var beskjed = Modell.gjeldendeBeskjed();
+        var feil = feilIOrd(synk);
+        // Nedenfor «lukk» når det står vannrett.
+        var statusY = Skjerm.ordVannrett() ? 0.81 : STATUS_Y;
+        if (beskjed != null) {
+            tekst(dc, h, statusY, Graphics.FONT_XTINY, beskjed as Lang.String, Skjerm.gronn(lys));
+        } else if (feil != null) {
+            tekst(dc, h, statusY, Graphics.FONT_XTINY, feil as Lang.String, varsel);
+        } else if (Opptak.erPause()) {
+            // Der START har en linje med ord rett under, står ordet ved BACK her.
+            dc.setColor(varsel, Graphics.COLOR_TRANSPARENT);
+            Skjerm.enAv(dc, (h * statusY).toNumber(), Graphics.FONT_XTINY,
+                [ "Hold START: fortsett", "Hold: fortsett" ]);
         }
-        dc.setColor(gpsFarge, Graphics.COLOR_TRANSPARENT);
-        dc.fillCircle(midt - 6 + bredde / 2 + 8, y, 4);
-        // Tegnet for en skjerm på 260 piksler, og større på de større.
-        var s = h > 260 ? h / 260.0 : 1.0;
-        var x = midt - 6 - bredde / 2 - (12 * s).toNumber() - 2;
-        var b = (4 * s).toNumber();
-        var l = (7 * s).toNumber();
-        var spores = synk.sporesNaa();
-        dc.setColor(spores ? okFarge : dempet, Graphics.COLOR_TRANSPARENT);
-        dc.setPenWidth(2);
-        dc.drawRoundedRectangle(x - b, y - l, 2 * b + 1, 2 * l + 1, 2);
-        if (!synk.harTelefon()) {
-            dc.drawLine(x - l - 1, y + l + 1, x + l + 1, y - l - 1);
-        } else if (spores) {
-            dc.drawArc(x, y, 2 * b + 1, Graphics.ARC_COUNTER_CLOCKWISE, 140, 220);
-            dc.drawArc(x, y, 3 * b + 1, Graphics.ARC_COUNTER_CLOCKWISE, 145, 215);
+        Skjerm.knapp(dc, Skjerm.START, "strekk", fg, false);
+        Skjerm.knapp(dc, Skjerm.BACK, "lukk", dempet, false);
+        if (Opptak.erIGang()) {
+            Skjerm.opptak(dc);
         }
-        dc.setPenWidth(1);
     }
 }
 
-// Kartet på klokka (`kartstatus`) med ord, på løpeskjermen og i menyen.
+// Kartet på klokka (`kartstatus`) med ord, på løpeskjermen og i menyen. Er det
+// klart, står det ingenting.
 (:loper)
 function kartTekst(prosent as Lang.Number) as Lang.String {
-    if (prosent < 0) {
-        return "Uten o-kart";
-    }
-    return prosent >= 100 ? "Kartet er klart" : "Kart " + prosent + " %";
+    return prosent < 0 ? "Uten o-kart" : "Kart " + prosent + " %";
 }
 
 // Knappene mens løpet står på skjermen.
@@ -381,7 +450,8 @@ function kartTekst(prosent as Lang.Number) as Lang.String {
 //
 // Bygger på SideDelegate, som skiller kort og langt trykk: langt trykk på
 // START setter aktiviteten på pause (`pauseIAktiviteten` i Sider.mc), OPP/NED
-// blar, og langt trykk på OPP er menyen i løpet.
+// blar, og langt trykk på OPP er menyen i løpet. Etter LAP hører START til
+// spørsmålet, kort eller langt, og setter aldri på pause (`fangStart`).
 (:loper)
 class LopDelegate extends SideDelegate {
 
@@ -402,6 +472,9 @@ class LopDelegate extends SideDelegate {
             (Application.getApp() as KlokkeApp).getSynk().kjorNaa();
             return;
         }
+        if (fangStart()) {
+            return;
+        }
         if (Lop.ferdig) {
             visStrekktider(WatchUi.SLIDE_LEFT, false);
             return;
@@ -416,35 +489,26 @@ class LopDelegate extends SideDelegate {
             } else {
                 Lop.stemple(true);
             }
+            Lop.vern();
             (Application.getApp() as KlokkeApp).getSynk().kjorNaa();
             WatchUi.requestUpdate();
             return;
         }
-        // Ellers styrer START klokkens aktivitetsopptak — start, pause (med
-        // pausemeny) og fortsett — slik løpere forventer under oppvarming og løp.
-        if (!Opptak.erIGang()) {
-            Opptak.startMed("O-løp");
-            WatchUi.requestUpdate();
-        } else if (Opptak.erPause()) {
-            Opptak.fortsett();
-            Modell.visBeskjed("Aktiviteten går");
-            if (Attention has :vibrate) {
-                Attention.vibrate([ new Attention.VibeProfile(80, 150) ]);
-            }
-            WatchUi.requestUpdate();
-        } else {
-            Opptak.pause();
-            if (Attention has :vibrate) {
-                Attention.vibrate([ new Attention.VibeProfile(80, 200) ]);
-            }
-            visPauseMeny();
+        startILop();
+    }
+
+    function langStart() as Void {
+        if (Lop.erKlar()) {
+            kortStart();
+        } else if (!fangStart()) {
+            SideDelegate.langStart();
         }
     }
 
     // BACK er LAP-knappen. Før start gjør den klar til å starte løpet for hånd
     // (LAP + START), og underveis gjør den klar til å stemple for hånd.
     function onBack() as Lang.Boolean {
-        if (Lop.iGang()) {
+        if (Lop.iGang() || Lop.gpsNettopp()) {
             vedLap();
             return true;
         }
@@ -455,6 +519,23 @@ class LopDelegate extends SideDelegate {
         visAvslutt();
         return true;
     }
+}
+
+// START like etter LAP, når spørsmålet er besvart eller borte: trykket
+// gjaldt det, og skal ikke sette aktiviteten på pause. Står den alt på pause,
+// eller er den ikke startet, gjør START som skjermen sier. Svarer om trykket
+// er tatt.
+(:loper)
+function fangStart() as Lang.Boolean {
+    if (Lop.erKlar() || !Lop.vernet() || !Opptak.erIGang() || Opptak.erPause()) {
+        return false;
+    }
+    // Står det alt at posten er stemplet, får det stå.
+    if (Modell.gjeldendeBeskjed() == null) {
+        Modell.visBeskjed("Aktiviteten går");
+    }
+    WatchUi.requestUpdate();
+    return true;
 }
 
 // LAP før start: gjør klar til å starte løpet manuelt, eller angrer.
@@ -471,19 +552,50 @@ function vedStartLap() as Void {
     WatchUi.requestUpdate();
 }
 
+// START i et klokkeløp, når knappen ikke hører til noe annet på skjermen:
+// aktiviteten starter, settes på pause med menyen, eller går igjen, slik løpere
+// forventer under oppvarming og løp. Lik på løpsskjermen og datasiden. Svarer om
+// klokka er i et løp.
+(:loper)
+function startILop() as Lang.Boolean {
+    if (!Lop.aktiv()) {
+        return false;
+    }
+    if (!Opptak.erIGang()) {
+        Opptak.start();
+    } else if (Opptak.erPause()) {
+        Opptak.fortsett();
+        Modell.visBeskjed("Aktiviteten går");
+        Opptak.dirrSkift();
+    } else {
+        pauseMedMeny();
+    }
+    WatchUi.requestUpdate();
+    return true;
+}
+
+// Aktiviteten på pause, med menyen. «Aktiviteten går» fra like før gjelder
+// ikke lenger.
+(:loper)
+function pauseMedMeny() as Void {
+    Opptak.pause();
+    Modell.beskjed = null;
+    Opptak.dirrSkift();
+    visPauseMeny();
+}
+
 // Pausemeny når løperen trykker START mens aktiviteten tas opp.
 // «Fortsett» står øverst og er valgt, så et nytt trykk på START setter i gang igjen.
 (:loper)
 function visPauseMeny() as Void {
-    var meny = new WatchUi.Menu2({ :title => "Pause" });
-    meny.addItem(new WatchUi.MenuItem("Fortsett", "Gjenoppta aktiviteten", :fortsett, {}));
+    var meny = Skjerm.meny("Pause");
+    meny.addItem(new WatchUi.MenuItem("Fortsett", "Aktiviteten går videre", :fortsett, {}));
     if (Lop.start <= 0) {
         meny.addItem(new WatchUi.MenuItem("Lagre oppvarming", "Klar for ny aktivitet", :lagreOppvarming, {}));
         meny.addItem(new WatchUi.MenuItem("Forkast oppvarming", "Sletter oppvarming", :forkastOppvarming, {}));
-        meny.addItem(new WatchUi.MenuItem("Lagre og avslutt", "Avslutter appen", :lagre, {}));
+        meny.addItem(new WatchUi.MenuItem("Lagre og lukk appen", "Aktiviteten til Connect", :lagre, {}));
     } else {
-        meny.addItem(new WatchUi.MenuItem("Lagre", "Aktiviteten til Connect", :lagre, {}));
-        meny.addItem(new WatchUi.MenuItem("Forkast", "Sletter aktiviteten", :forkast, {}));
+        leggTilLukk(meny);
     }
     WatchUi.pushView(meny, new PauseMenyDelegate(), WatchUi.SLIDE_UP);
 }
@@ -518,30 +630,33 @@ class PauseMenyDelegate extends WatchUi.Menu2InputDelegate {
             return;
         }
         if (id == :lagre) {
-            if (Lop.aktiv() && !Lop.iGang() && !Lop.usendt()) {
-                Lop.glem();
-            }
-            Modell.glemStart();
-            Opptak.lagre();
-            System.exit();
+            lagreOgLukk();
+            return;
         }
         if (id == :forkast) {
-            var meny = new WatchUi.Menu2({ :title => "Forkaste økta?" });
-            meny.addItem(new WatchUi.MenuItem("Nei", "Tilbake", :nei, {}));
-            meny.addItem(new WatchUi.MenuItem("Forkast", "Kan ikke angres", :forkastJa, {}));
-            WatchUi.switchToView(meny, new JaNeiDelegate(), WatchUi.SLIDE_LEFT);
+            sporOmForkast();
             return;
         }
         WatchUi.popView(WatchUi.SLIDE_DOWN);
     }
 }
 
+// «Navnet ditt» i menyene. Bare klokkeløpene bruker navnet på klokka: i
+// postutsettingen er det navnet fra koden i appen som føres på postene.
+(:loper)
+function leggTilNavn(meny as WatchUi.Menu2) as Void {
+    var navn = Modell.hentLopernavn();
+    meny.addItem(new WatchUi.MenuItem("Navnet ditt", navn.length() > 0 ? navn : "Ikke satt", :navn, {}));
+}
+
 // Åpner navnevelgeren direkte på klokka, og synker med én gang hvis et løp er i gang.
+(:loper)
 function aapneNavnevelger(overgang as WatchUi.SlideType) as Void {
     var velger = new TekstView("Navnet ditt", Modell.hentLopernavn());
     WatchUi.pushView(velger, new TekstDelegate(velger, new NavnLagrer().method(:lagre)), overgang);
 }
 
+(:loper)
 class NavnLagrer {
     function initialize() {
     }
@@ -552,17 +667,12 @@ class NavnLagrer {
         if (lagret.length() > 0) {
             Modell.visBeskjed("Navn: " + lagret);
         }
-        navnEndret();
+        // Midt i et løp sendes det nye navnet med en gang.
+        if (Lop.aktiv() && Lop.start > 0) {
+            Lop.endret();
+            (Application.getApp() as KlokkeApp).getSynk().kjorNaa();
+        }
         WatchUi.requestUpdate();
-    }
-}
-
-// Et nytt navn midt i et løp sendes med en gang.
-(:loper)
-function navnEndret() as Void {
-    if (Lop.aktiv() && Lop.start > 0) {
-        Lop.endret();
-        (Application.getApp() as KlokkeApp).getSynk().kjorNaa();
     }
 }
 
@@ -571,6 +681,7 @@ function navnEndret() as Void {
 function lastLop() as Void {
     Lop.last();
     Lopsspor.last();
+    Lopsspor.slaaPaaPuls();
 }
 
 // Skjermen appen åpner i, og den OPP og NED kommer tilbake til: løpet når
@@ -588,7 +699,7 @@ function forsteSkjerm() as [ WatchUi.Views, WatchUi.InputDelegates ] {
 // trykket er tatt.
 (:loper)
 function lapILop() as Lang.Boolean {
-    if (Lop.iGang()) {
+    if (Lop.iGang() || Lop.gpsNettopp()) {
         if (!Lop.erKlar()) {
             vedLap();
         }
@@ -613,11 +724,18 @@ function glemFerdigLop() as Void {
     }
 }
 
-// LAP midt i løpet: gjør klar til å stemple neste post, eller angrer.
+// LAP midt i løpet: gjør klar til å stemple neste post, eller angrer. Tok
+// GPS-en posten i det samme, er det den trykket gjaldt.
 (:loper)
 function vedLap() as Void {
     if (Lop.erKlar()) {
         Lop.avbrytKlar();
+    } else if (Lop.gpsNettopp()) {
+        Lop.vern();
+        Modell.visBeskjed(Lop.gpsPost + " er stemplet");
+        if (Attention has :vibrate) {
+            Attention.vibrate([ new Attention.VibeProfile(60, 80) ]);
+        }
     } else if (Lop.nestePost() != null) {
         Lop.gjorKlar();
         if (Attention has :vibrate) {
@@ -645,7 +763,7 @@ function velgLoype(overgang as WatchUi.SlideType) as Void {
 // Lopsspor.mc): for den som bare vil ha stemplingene for seg selv.
 (:loper)
 function lagSporvalg() as WatchUi.Menu2 {
-    var meny = new WatchUi.Menu2({ :title => "Løpet ditt" });
+    var meny = Skjerm.meny("Hvem ser løpet?");
     var her = Lop.instans.length() > 0 ? Lop.instans : "serveren";
     // Et privat løp (standard) står bare for de innloggede i klubben.
     meny.addItem(Lop.offentlig
@@ -674,7 +792,7 @@ function klasserI(indeks as Lang.Number) as Lang.Array<Lang.String> {
 function etterLoype(indeks as Lang.Number, overgang as WatchUi.SlideType) as Void {
     var klasser = klasserI(indeks);
     if (klasser.size() > 1) {
-        var meny = new WatchUi.Menu2({ :title => "Velg klasse" });
+        var meny = Skjerm.meny("Velg klasse");
         for (var i = 0; i < klasser.size(); i++) {
             meny.addItem(new WatchUi.MenuItem(klasser[i], null, i, {}));
         }
@@ -726,14 +844,48 @@ class SporvalgDelegate extends WatchUi.Menu2InputDelegate {
         WatchUi.popView(WatchUi.SLIDE_RIGHT);
         Lop.velg(indeks, klasse, item.getId() == :privat);
         (Application.getApp() as KlokkeApp).getSynk().kjorNaa();
+        // Første gang et spor skal sendes: skal pulsen være med?
+        if (!Lop.privat && Lopsspor.sendPuls == null) {
+            WatchUi.pushView(lagPulsvalg(), new PulsvalgDelegate(), WatchUi.SLIDE_LEFT);
+        }
         WatchUi.requestUpdate();
     }
+}
+
+// Pulsen er en helseopplysning, så klokka spør før den sendes med sporet:
+// én gang, og svaret huskes. BACK er ikke noe svar, og da spør den igjen neste
+// gang. Det endres med «Puls i sporet» i løpemenyen.
+(:loper)
+function lagPulsvalg() as WatchUi.Menu2 {
+    var meny = Skjerm.meny("Send pulsen?");
+    meny.addItem(new WatchUi.MenuItem("Nei", "Bare tider og spor", :nei, {}));
+    meny.addItem(new WatchUi.MenuItem("Ja", "Klubben kan se den", :ja, {}));
+    return meny;
+}
+
+(:loper)
+class PulsvalgDelegate extends WatchUi.Menu2InputDelegate {
+    function initialize() {
+        Menu2InputDelegate.initialize();
+    }
+
+    function onSelect(item as WatchUi.MenuItem) as Void {
+        Lopsspor.settPuls(item.getId() == :ja);
+        WatchUi.popView(WatchUi.SLIDE_RIGHT);
+        WatchUi.requestUpdate();
+    }
+}
+
+// Under «Puls i sporet» i løpemenyen.
+(:loper)
+function pulsUnder() as Lang.String {
+    return Lopsspor.sendPuls == true ? "Klubben kan se den" : "Sendes ikke";
 }
 
 // Løypene i løpet, med antall poster og lengde.
 (:loper)
 function lagLoypevalg() as WatchUi.Menu2 {
-    var meny = new WatchUi.Menu2({ :title => "Velg løype" });
+    var meny = Skjerm.meny("Velg løype");
     var o = Lop.oversikt;
     if (o != null) {
         for (var i = 0; i < o.size(); i++) {
@@ -808,7 +960,7 @@ function oppdaterStrekktider() as Void {
 function lagStrekktider() as WatchUi.Menu2 {
     var f = Lop.forrige;
     var navn0 = f != null && f["n"] instanceof Lang.String ? f["n"] as Lang.String : "";
-    var meny = new WatchUi.Menu2({ :title => navn0.length() > 0 ? navn0 : "Strekktider" });
+    var meny = Skjerm.meny(navn0.length() > 0 ? navn0 : "Strekktider");
     if (f == null) {
         return meny;
     }
@@ -932,48 +1084,49 @@ class StrekktiderDelegate extends WatchUi.Menu2InputDelegate {
 // Menyen i løpet, på langt trykk på OPP.
 (:loper)
 function visLopMeny() as Void {
-    var meny = new WatchUi.Menu2({ :title => Lop.tittel.length() > 0 ? Lop.tittel : "Løp" });
-    if (Opptak.erPause()) {
-        meny.addItem(new WatchUi.MenuItem("Fortsett aktiviteten", "Gjenoppta opptaket", :fortsettOpptak, {}));
-    } else if (Opptak.erIGang()) {
-        meny.addItem(new WatchUi.MenuItem("Pause aktiviteten", "Sett klokka på pause", :pauseOpptak, {}));
-    } else {
-        meny.addItem(new WatchUi.MenuItem("Start aktiviteten", "Ta opp til Garmin Connect", :startOpptak, {}));
-    }
-    if (Lop.iGang()) {
-        var post = Lop.nestePost();
-        if (post != null) {
-            var kode = post[Lop.KODE] as Lang.String;
-            if (Drag.pause) {
-                meny.addItem(new WatchUi.MenuItem("Start drag " + Drag.nr(), "Tida går fra nå", :drag, {}));
-            }
-            // Avbryt rekkefølgen: klokka stempler den posten du er ved. I en
-            // poengløype er postene alltid frie.
-            if (!Lop.erPoeng()) {
-                meny.addItem(Lop.fri
-                    ? new WatchUi.MenuItem("Følg rekkefølgen", "Videre i løypa", :fri, {})
-                    : new WatchUi.MenuItem("Fri rekkefølge", "Ta postene som du vil", :fri, {}));
-            }
-            meny.addItem(new WatchUi.MenuItem("Stemple " + kode, "For hånd", :stemple, {}));
-            // Med fri rekkefølge er det ingenting å hoppe over.
-            if (!Lop.friRekke()) {
-                meny.addItem(new WatchUi.MenuItem("Hopp over " + kode, "Mangler i resultatet", :hopp, {}));
-            }
+    var meny = Skjerm.meny(Lop.tittel.length() > 0 ? Lop.tittel : "Løp");
+    // Underveis står det løperen trenger der og da, først. Ellers er det
+    // aktiviteten og løypa.
+    var iGang = Lop.iGang();
+    if (!iGang) {
+        leggTilAktiviteten(meny);
+        if (Lop.oversikt != null && (Lop.oversikt as Lang.Array).size() > 0) {
+            meny.addItem(new WatchUi.MenuItem(Lop.ferdig ? "Løp på nytt" : "Velg løype",
+                Lop.loypeNavn.length() > 0 ? Lop.loypeNavn : null, :velg, {}));
         }
-        meny.addItem(new WatchUi.MenuItem("Gi opp", "Avslutter løpet", :giOpp, {}));
-    } else if (Lop.oversikt != null && (Lop.oversikt as Lang.Array).size() > 0) {
-        meny.addItem(new WatchUi.MenuItem(Lop.ferdig ? "Løp på nytt" : "Velg løype",
-            Lop.loypeNavn.length() > 0 ? Lop.loypeNavn : null, :velg, {}));
+    }
+    var post = iGang ? Lop.nestePost() : null;
+    if (post != null) {
+        var kode = post[Lop.KODE] as Lang.String;
+        if (Drag.pause) {
+            meny.addItem(new WatchUi.MenuItem("Start drag " + Drag.nr(), "Tida går fra nå", :drag, {}));
+        }
+        meny.addItem(new WatchUi.MenuItem("Stemple " + kode, "For hånd", :stemple, {}));
+        // Med fri rekkefølge er det ingenting å hoppe over.
+        if (!Lop.friRekke()) {
+            meny.addItem(new WatchUi.MenuItem("Hopp over " + kode, "Mangler i resultatet", :hopp, {}));
+        }
     }
     // Hjelp, når verten tillater det. Underveis merkes strekket med †.
     if (Lop.kanHjelpe()) {
-        var merke = Lop.iGang() ? "Strekket merkes †" : "Til starten";
+        var merke = iGang ? "Strekket merkes †" : "Til starten";
         meny.addItem(new WatchUi.MenuItem("Vis vei", merke, :vei, {}));
         if ((WatchUi has :MapView) || harFlisKart(true)) {
             var ks = kartstatus();
             meny.addItem(new WatchUi.MenuItem("Kart",
-                ks != null && ks < 100 ? kartTekst(ks) + (Lop.iGang() ? ", †" : "") : merke, :kart, {}));
+                ks != null && ks < 100 ? kartTekst(ks) + (iGang ? ", †" : "") : merke, :kart, {}));
         }
+    }
+    if (iGang) {
+        // Avbryt rekkefølgen: klokka stempler den posten du er ved. I en
+        // poengløype er postene alltid frie.
+        if (post != null && !Lop.erPoeng()) {
+            meny.addItem(Lop.fri
+                ? new WatchUi.MenuItem("Følg rekkefølgen", "Videre i løypa", :fri, {})
+                : new WatchUi.MenuItem("Fri rekkefølge", "Ta postene som du vil", :fri, {}));
+        }
+        meny.addItem(new WatchUi.MenuItem("Gi opp", "Resten av postene mangler", :giOpp, {}));
+        leggTilAktiviteten(meny);
     }
     // Etter målgang, og når du har løpt det samme løpet før.
     if (Lop.harStrekktider()) {
@@ -983,22 +1136,38 @@ function visLopMeny() as Void {
             Lop.ferdig ? null : (ln instanceof Lang.String && ln.length() > 0 ? "Forrige gang: " + ln : "Forrige gang"),
             :strekk, {}));
     }
-    var navnNaa = Modell.hentLopernavn();
-    meny.addItem(new WatchUi.MenuItem("Navnet ditt", navnNaa.length() > 0 ? navnNaa : "Ikke satt", :navn, {}));
+    leggTilKnappene(meny);
+    leggTilNavn(meny);
     meny.addItem(new WatchUi.ToggleMenuItem("Pip ved poster", Modell.pipPost ? "Dirrer og piper" : "Stille",
         :pip, Modell.pipPost, {}));
+    meny.addItem(new WatchUi.ToggleMenuItem("Puls i sporet", pulsUnder(), :puls, Lopsspor.sendPuls == true, {}));
     meny.addItem(new WatchUi.ToggleMenuItem("Lyst tema", "Bedre i sollys", :lys, Modell.lystTema, {}));
     meny.addItem(new WatchUi.MenuItem("Synkroniser nå", Lop.usendt() ? "Resultatet er ikke sendt" : null, :synk, {}));
-    meny.addItem(new WatchUi.MenuItem("Avslutt appen", "Lagre eller forkast", :avsluttApp, {}));
-    meny.addItem(new WatchUi.MenuItem("Avslutt løpet", "Tilbake til postutsetting", :avsluttLop, {}));
+    meny.addItem(new WatchUi.MenuItem("Lukk appen", "Lagre eller forkast", :avsluttApp, {}));
+    // Uten et arrangement å gå tilbake til, står klokka der koden tastes.
+    meny.addItem(new WatchUi.MenuItem("Forlat løpet",
+        Modell.nokkel != null ? "Tilbake til postutsetting" : "Tilbake til koden", :avsluttLop, {}));
     WatchUi.pushView(meny, new LopMenyDelegate(), WatchUi.SLIDE_UP);
+}
+
+// Det START ellers gjør med aktiviteten, i løpemenyen.
+(:loper)
+function leggTilAktiviteten(meny as WatchUi.Menu2) as Void {
+    if (Opptak.erPause()) {
+        meny.addItem(new WatchUi.MenuItem("Fortsett aktiviteten", "Den er pauset", :fortsettOpptak, {}));
+    } else if (Opptak.erIGang()) {
+        meny.addItem(new WatchUi.MenuItem("Pause aktiviteten",
+            Lop.iGang() ? "Tida i løypa går" : "Til du fortsetter", :pauseOpptak, {}));
+    } else {
+        meny.addItem(new WatchUi.MenuItem("Start aktiviteten", "Til Garmin Connect", :startOpptak, {}));
+    }
 }
 
 // Et ja/nei-spørsmål i løpet, med «Nei» først og valgt, som `visJaNei`.
 (:loper)
 function visLopJaNei(tittel as Lang.String, jaTekst as Lang.String, jaUnder as Lang.String,
         handling as Lang.Symbol) as Void {
-    var meny = new WatchUi.Menu2({ :title => tittel });
+    var meny = Skjerm.meny(tittel);
     meny.addItem(new WatchUi.MenuItem("Nei", "Tilbake", :nei, {}));
     meny.addItem(new WatchUi.MenuItem(jaTekst, jaUnder, handling, {}));
     WatchUi.pushView(meny, new LopMenyDelegate(), WatchUi.SLIDE_UP);
@@ -1024,10 +1193,14 @@ class LopMenyDelegate extends WatchUi.Menu2InputDelegate {
             Modell.lagreInnstillinger();
             return;
         }
+        if (id == :puls && item instanceof WatchUi.ToggleMenuItem) {
+            Lopsspor.settPuls(item.isEnabled());
+            item.setSubLabel(pulsUnder());
+            return;
+        }
         if (id == :pauseOpptak) {
             WatchUi.popView(WatchUi.SLIDE_IMMEDIATE);
-            Opptak.pause();
-            visPauseMeny();
+            pauseMedMeny();
             return;
         }
         if (id == :fortsettOpptak) {
@@ -1038,7 +1211,7 @@ class LopMenyDelegate extends WatchUi.Menu2InputDelegate {
             return;
         }
         if (id == :startOpptak) {
-            Opptak.startMed("O-løp");
+            Opptak.start();
             WatchUi.popView(WatchUi.SLIDE_DOWN);
             WatchUi.requestUpdate();
             return;
@@ -1046,6 +1219,10 @@ class LopMenyDelegate extends WatchUi.Menu2InputDelegate {
         if (id == :navn) {
             WatchUi.popView(WatchUi.SLIDE_IMMEDIATE);
             aapneNavnevelger(WatchUi.SLIDE_LEFT);
+            return;
+        }
+        if (id == :knappene) {
+            visKnappene();
             return;
         }
         if (id == :velg) {
@@ -1074,7 +1251,7 @@ class LopMenyDelegate extends WatchUi.Menu2InputDelegate {
         }
         if (id == :giOpp) {
             WatchUi.popView(WatchUi.SLIDE_DOWN);
-            visLopJaNei("Gi opp?", "Gi opp", "Postene som er igjen mangler", :giOppJa);
+            visLopJaNei("Gi opp?", "Gi opp", "Resten av postene mangler", :giOppJa);
             return;
         }
         if (id == :vei) {
@@ -1094,8 +1271,8 @@ class LopMenyDelegate extends WatchUi.Menu2InputDelegate {
         }
         if (id == :avsluttLop) {
             WatchUi.popView(WatchUi.SLIDE_DOWN);
-            visLopJaNei(Lop.usendt() ? "Ikke sendt! Avslutte?" : "Avslutte løpet?",
-                "Avslutt løpet", Lop.usendt() ? "Resultatet går tapt" : "Glemmer løpet", :avsluttJa);
+            visLopJaNei(Lop.usendt() ? "Ikke sendt!" : "Forlate løpet?",
+                "Forlat løpet", Lop.usendt() ? "Resultatet går tapt" : "Glemmer løpet", :avsluttJa);
             return;
         }
         WatchUi.popView(WatchUi.SLIDE_DOWN);

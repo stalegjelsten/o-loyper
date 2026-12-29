@@ -6,6 +6,7 @@ Fence,
 ImageIcon,
 Lasso,
 Layers,
+PictureInPicture2,
 MousePointer2,
 Paintbrush,
 RectangleHorizontal,
@@ -42,6 +43,7 @@ import {
 kurveIKartet,
 medFlyttetPunkt,
 medHåndtak,
+medKartetIRo,
 medKurve,
 medNyttKurvepunkt
 } from '../lib/kurvemaske'
@@ -61,6 +63,8 @@ strekkbane,
 type Løypeutkast,
 type Områdeart
 } from '../lib/loypelegging'
+import { erInnfelt } from '../lib/innfelt'
+import { målestokkTekst } from '../lib/kartnorm'
 import { erPenselstrøk } from '../lib/pensel'
 import { rettMotNaboer } from '../lib/rettLinje'
 import type {
@@ -116,6 +120,7 @@ export type PunktsymbolVerktøy =
 export type Layoutverktøy =
   | KartobjektArt
   | 'pensel'
+  | 'innfelt'
   | 'kartform'
   | 'maskering'
   | 'område'
@@ -126,6 +131,18 @@ export type Layoutverktøy =
   | 'kryssingsseksjon'
   | 'kutt'
   | PunktsymbolVerktøy
+/** Verktøyene som endrer selve strekket, og måler eller griper i det slik det er lagret. */
+const ENDRER_STREKKET: ReadonlySet<string> = new Set(['knekk', 'bue', 'klipp', 'merk', 'kartutdeling'])
+
+/**
+ * Om kartet viser strekkene som på arket, uten buer rundt poster som ikke er
+ * med (`strekkPåKartet`): i Utskrift, og i Løyper når én del er valgt. Ellers
+ * viser Løyper alle postene, og da går strekkene utenom dem.
+ */
+export function strekkSomPåArket(utskrift: boolean, delValgt: boolean, verktøy: string): boolean {
+  return (utskrift || delValgt) && !ENDRER_STREKKET.has(verktøy)
+}
+
 export type Verktøy =
   | 'velg'
   | 'post'
@@ -189,7 +206,7 @@ export const VERKTØY: Verktøyinfo[] = [
   { id: 'merk', ikon: IkonMerketLøype, navn: 'Merket løype', tast: 'N' },
   { id: 'klipp', ikon: Scissors, navn: 'Klipp i ring eller strekk', kort: 'Klipp', tast: `${MOD}G` },
   { id: 'klype', ikon: IkonKlype, navn: 'Klype-O: ekstrapost for den som tar en klype', kort: 'Klype-O', tast: 'E' },
-  { id: 'veivalg', ikon: Signpost, navn: 'Veivalg: tegn veien løperne velger på strekkene', kort: 'Veivalg', tast: 'R' },
+  { id: 'veivalg', ikon: Signpost, navn: 'Veivalg: lengden på veivalgene på hvert strekk', kort: 'Veivalg', tast: 'R' },
   { id: 'linjal', ikon: Ruler, navn: 'Mål avstand og retning', kort: 'Avstand', tast: 'D' },
   { id: 'areal', ikon: IkonMålAreal, navn: 'Mål overflate (areal)', kort: 'Areal', tast: 'Q' },
 ]
@@ -211,9 +228,10 @@ export const LAYOUT: (Verktøyinfo & { id: Layoutverktøy; hjelp: string })[] = 
   { id: 'parkering', ikon: IkonParkering, navn: 'Parkering (P)', kort: 'Parkering', tast: '', hjelp: 'Trykk der parkeringssymbolet skal stå' },
   { id: 'informasjon', ikon: IkonInformasjon, navn: 'Informasjon (i)', kort: 'Info', tast: '', hjelp: 'Trykk der informasjonssymbolet skal stå' },
   { id: 'toalett', ikon: IkonToalett, navn: 'Toalett (WC)', kort: 'Toalett', tast: '', hjelp: 'Trykk der toalettsymbolet skal stå' },
-  { id: 'korridor', ikon: IkonKorridor, navn: 'Korridor', tast: 'K', hjelp: 'Trykk punktene langs midten av korridoren — Enter eller dobbeltklikk når den er ferdig. Alt utenfor blir hvitt på arket' },
+  { id: 'korridor', ikon: IkonKorridor, navn: 'Korridor', tast: 'K', hjelp: 'Trykk punktene langs midten av korridoren — Enter eller dobbeltklikk når den er ferdig, eller velg et strekk under. Alt utenfor blir hvitt på arket, eller bare langs korridoren' },
   { id: 'pensel', ikon: Paintbrush, navn: 'Skrapepensel (forenklingskart)', kort: 'Skrape\u00adpensel', tast: 'S', hjelp: 'Dra over kartet der det skal synes — det hvite skrapes bort. Hold Alt (⌥), eller velg «Visk ut», for å legge det hvite tilbake' },
   { id: 'filterområde', ikon: Layers, navn: 'Område med eget kartinnhold', kort: 'Eget kart\u00adinnhold', tast: 'A', hjelp: 'Trykk rundt området — trykk på første punkt, dobbeltklikk eller Enter for å lukke. Inni tegnes kartet med kartinnholdet du har valgt' },
+  { id: 'innfelt', ikon: PictureInPicture2, navn: 'Innfelt kart i større målestokk (mikroorientering)', kort: 'Innfelt kart', tast: 'N', hjelp: 'Trykk i to motstående hjørner rundt området som skal forstørres. Det innfelte kartet legges i et hjørne av arket, og kan flyttes' },
   { id: 'linje', ikon: Spline, navn: 'Linje', tast: 'L', hjelp: 'Trykk punktene i linja — Enter eller dobbeltklikk når den er ferdig' },
   { id: 'ramme', ikon: RectangleHorizontal, navn: 'Ramme', tast: 'R', hjelp: 'Trykk i to motstående hjørner' },
   { id: 'ellipse', ikon: Circle, navn: 'Ellipse', tast: 'E', hjelp: 'Trykk i to motstående hjørner' },
@@ -223,7 +241,7 @@ export const LAYOUT: (Verktøyinfo & { id: Layoutverktøy; hjelp: string })[] = 
   { id: 'beskrivelse', ikon: IkonPostbeskrivelse, navn: 'Postbeskrivelse', kort: 'Post\u00adbeskrivelse', tast: 'B', hjelp: 'Trykk der øvre venstre hjørne skal stå' },
 ]
 /** Verktøyene som hører til treningskart, og bare står framme når de er slått på. */
-export const TRENINGSVERKTØY = new Set<Verktøy>(['korridor', 'pensel', 'filterområde'])
+export const TRENINGSVERKTØY = new Set<Verktøy>(['korridor', 'pensel', 'filterområde', 'innfelt'])
 export const erLayout = (v: Verktøy): v is Layoutverktøy => LAYOUT.some((l) => l.id === v)
 
 /**
@@ -333,6 +351,7 @@ export const LAYOUT_VERKTØYLINJE_BRED: VerktøylinjePost[] = [
   'korridor',
   'pensel',
   'filterområde',
+  'innfelt',
   'ramme',
   'linje',
   'ellipse',
@@ -350,6 +369,7 @@ export const LAYOUT_VERKTØYLINJE_SMAL: VerktøylinjePost[] = [
   'korridor',
   'pensel',
   'filterområde',
+  'innfelt',
   {
     id: 'figur',
     tittel: 'Figurer',
@@ -375,7 +395,7 @@ export const LØYPE_VERKTØY_ID = new Set<Verktøy>([
   'veivalg', 'linjal', 'areal',
 ])
 export const LAYOUT_VERKTØY_ID = new Set<Verktøy>([
-  'velg', 'klipp', 'whiteout', 'maskering', 'kartform', 'korridor', 'pensel', 'filterområde', 'ramme', 'linje', 'ellipse', 'tekst', 'linjetekst', 'bilde', 'beskrivelse',
+  'velg', 'klipp', 'whiteout', 'maskering', 'kartform', 'korridor', 'pensel', 'filterområde', 'innfelt', 'ramme', 'linje', 'ellipse', 'tekst', 'linjetekst', 'bilde', 'beskrivelse',
 ])
 export const verktøyinfo = (id: Verktøy): Verktøyinfo => [...VERKTØY, ...LAYOUT].find((v) => v.id === id)!
 
@@ -491,7 +511,8 @@ const OBJEKTNAVN: Record<KartobjektArt, string> = {
   flate: 'Fylt flate',
 }
 /** Navnet på objektet i panelet og listene: et penselstrøk er en korridor, men heter ikke det. */
-export const objektnavn = (o: Kartobjekt) => (erPenselstrøk(o) ? 'Skrapt fram' : OBJEKTNAVN[o.art])
+export const objektnavn = (o: Kartobjekt) =>
+  erPenselstrøk(o) ? 'Skrapt fram' : erInnfelt(o) ? `Innfelt kart ${målestokkTekst(o.innfelt.målestokk)}` : OBJEKTNAVN[o.art]
 
 /**
  * Utkastet slik det blir om håndtaket slippes der det er nå.
@@ -548,6 +569,7 @@ export function medDrag(
     return flyttStrekklippEnde(utkast, a!, b!, Number(c), d as 'fra' | 'til', projiser(bane, p).langs)
   }
   if (slag === 'post') return valgtId ? flyttPost(utkast, valgtId, p) : utkast
+  if (slag === 'vp') return flyttPost(utkast, a!, p)
   if (slag === 'k') {
     const bane = strekkbane(utkast.event, a!, b!)
     const nr = Number(c)
@@ -631,6 +653,10 @@ export function medDrag(
         ...(o.art === 'korridor' ? { bredder: bredderMedNyttPunkt(o, etter, STANDARD_KORRIDOR_MM) } : {}),
       }
     }
+    if (a === 'utsnitt') {
+      // Området et innfelt kart viser, flyttes i kartet; ramma på arket står.
+      return erInnfelt(o) ? { ...o, innfelt: { ...o.innfelt, midt: rett([], o.innfelt.midt) } } : o
+    }
     if (a === 'str') {
       // Boksen rundt en kartform dras i et hjørne eller en kant; Shift lar hjørnet gå fritt.
       return o.art === 'whiteout' ? { ...o, punkter: hullMedStørrelse(o.punkter, b as Størrelsesgrep, p, shift) } : o
@@ -679,12 +705,13 @@ export function medDrag(
     // ganger; de flyttes sammen, så broen ikke åpner seg.
     const gammel = o.punkter[i]!
     const ny = form ? rett(naboer(o.punkter, i, form.lukket), gammel) : p
-    return {
+    // I et innfelt kart viser ramma mer der hjørnet dras; resten av kartet står.
+    return medKartetIRo(o, {
       ...o,
       punkter: o.punkter.map((q, j) =>
         j === i || (q.x === gammel.x && q.y === gammel.y) ? ny : q,
       ),
-    }
+    })
   })
 }
 
@@ -784,7 +811,8 @@ export const LØYPE_HURTIGTASTER: Tastegruppe[] = [
       [`${MOD}G`, 'Klipp i ring eller strekk'],
       ['J', 'Kutting: blå linje som hopper over poster, for en kortere løype'],
       ['E', 'Klype-O: ekstrapost for den som tar en klype (når løypetypen er Klype-O)'],
-      ['R', 'Veivalg: tegn veien løperne velger på et strekk'],
+      ['R', 'Veivalg: lengden på veivalgene på hvert strekk'],
+      ['← → eller , .', 'Forrige og neste strekk i «Veivalg»'],
     ],
   },
   {
@@ -855,9 +883,10 @@ export const LAYOUT_HURTIGTASTER: Tastegruppe[] = [
       ['M', 'Masker kartet: tegn rundt det som skal synes, med myke kurver — alt utenfor blir hvitt'],
       ['F', 'Kartform: kartet synes bare inni et hjerte, juletre, en egen form …'],
       ['R', 'Ramme'],
-      ['K', 'Korridor (alt utenfor blir hvitt)'],
+      ['K', 'Korridor (alt utenfor blir hvitt, eller bare langs den)'],
       ['S', 'Skrapepensel: skrap fram kartet i det hvite (⌥ visker ut)'],
       ['A', 'Område med eget kartinnhold (kurvekart, uten stier …)'],
+      ['N', 'Innfelt kart i større målestokk (mikroorientering)'],
       ['L', 'Linje'],
       ['E', 'Ellipse'],
       ['T', 'Tekst'],
@@ -1005,7 +1034,7 @@ export function strøkbane(
 
 
 export const STANDARD_KORRIDOR_MM = meterTilKartMm(STANDARD_KORRIDORBREDDE_M, 10000)
-export const BREDDER = [0.18, 0.25, 0.35, 0.5, 0.7, 1, 1.5]
+export const BREDDER = [0.18, 0.25, 0.35, 0.5, 0.7, 1, 1.5, 2, 3]
 
 /** Luft mellom raden som rulles fram, og kanten av lista, i piksler. */
 const RULLELUFT = 6

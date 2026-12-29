@@ -153,6 +153,27 @@ export function velgStartvisning(
   return NORGE
 }
 
+/**
+ * Der bakgrunnskartet skal flyttes når enhetens posisjon først kommer etter at
+ * det er åpnet, eller `null` når det skal stå.
+ *
+ * Appen spør om posisjonen først når dialogen åpnes, så kartet rekker å stå på
+ * hele Norge imens. Har brukeren flyttet kartet, eller visste appen hvor det
+ * skulle stå, blir det der.
+ */
+export function flyttTilPosisjonen(
+  start: Kartvisning,
+  nå: Kartvisning,
+  egenPosisjon: { lat: number; lon: number } | null,
+): Kartvisning | null {
+  if (!egenPosisjon || start !== NORGE) return null
+  const urørt =
+    Math.abs(nå.lat - start.lat) < 1e-3 &&
+    Math.abs(nå.lon - start.lon) < 1e-3 &&
+    Math.abs(nå.zoom - start.zoom) < 1e-3
+  return urørt ? { ...egenPosisjon, zoom: OMTRENTZOOM } : null
+}
+
 /** Leser lagret utsnitt, og tåler at det som ligger der er tull. */
 export function lesVisning(lagret: unknown): Kartvisning | null {
   if (!lagret || typeof lagret !== 'object') return null

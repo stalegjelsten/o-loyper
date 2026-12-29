@@ -70,7 +70,7 @@ export function HjelpDialog({
 
   const bredSkjerm = useBredSkjerm()
   const telefonveiledning = VEILEDNINGER.find((v) => v.id === 'telefon')!
-  const skjerm = område && område !== 'arrangement' ? SKJERMHJELP[område] : undefined
+  const skjerm = område ? SKJERMHJELP[område] : undefined
   const skjermveiledninger = (skjerm?.veiledninger ?? [])
     .map((id) => VEILEDNINGER.find((v) => v.id === id))
     .filter((v): v is Veiledning => v !== undefined)
@@ -123,7 +123,7 @@ export function HjelpDialog({
                   {!bredSkjerm && område !== 'start' && område !== 'avspilling' && (
                     <p className="hjelp">
                       På telefon ligger det som står i «verktøyraden», bak fanen du står i: trykk på den en gang
-                      til. Det som står «bak tittelen», ligger under «Mer».{' '}
+                      til. Det som står i Oppsett, ligger under «Mer».{' '}
                       <button type="button" className="lenkeknapp" onClick={() => setValgt(telefonveiledning)}>
                         Appen på telefonen
                       </button>

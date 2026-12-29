@@ -1,10 +1,12 @@
 /**
  * Veivalgene på strekkene, og lengden og stigningen som måles langs dem.
  *
- * Et strekk har to veier ved siden av streken i løypetrykket:
+ * Et strekk har to slags veier ved siden av streken i løypetrykket:
  *
- * - **Beste veivalg** tegner løypeleggeren. Stigningen regnes langs det (IOF
- *   16.4: «along the shortest sensible route»).
+ * - **Veivalgene** A, B, C … er de løypeleggeren vurderer strekket etter
+ *   (`Veialternativ`). Appen foreslår dem, eller løypeleggeren setter dem med et
+ *   punkt hver (veiforslag.ts). Stigningen i løypa regnes langs det beste av dem
+ *   (IOF 16.4: «along the shortest sensible route»).
  * - **Korteste lovlige vei** regnes av kartet (hinderkart.ts), utenom det som
  *   ikke kan eller får passeres. Lengden måles langs den når løypa er satt til
  *   det (`Course.lengdemåling`; IOF 16.3: rett linje «deviating for, and only
@@ -21,8 +23,8 @@
  */
 import { allePostIderILøype, alleVarianter, harGafling } from './gafling.ts'
 import { legNøkkel, legOppslag } from './legs.ts'
-import { erHeltMerket, erMerket, strekkmål, veioppslag } from './strekkmal.ts'
-import type { Control, Course, EventData, Kartsymbol, LovligVei, Punkt, Veivalg } from './types.ts'
+import { erHeltMerket, erMerket, strekkmål, valgene, veioppslag } from './strekkmal.ts'
+import type { Avvistvei, Control, Course, EventData, Kartsymbol, LovligVei, Punkt, Veialternativ, Veivalg } from './types.ts'
 
 /**
  * Høynes når reglene for søket endres. Den står sammen med kartet i merket: som
@@ -290,7 +292,7 @@ export function lovligeStrekk(event: EventData, løype: Course, kart: string): S
 
 // --- Endringer --------------------------------------------------------------
 
-const erTomt = (v: Veivalg) => v.beste === undefined && v.lovlig === undefined
+const erTomt = (v: Veivalg) => valgene(v) === undefined && !v.avvist?.length && v.lovlig === undefined
 
 /** Lista med ett strekk endret. Et strekk uten noe igjen tas bort. */
 function medStrekk(
@@ -313,16 +315,35 @@ function medStrekk(
   return ut.length > 0 ? { ...resten, veivalg: ut } : resten
 }
 
-/** Setter det beste veivalget på et strekk, eller tar det bort med `null`. */
-export function medBesteVei(event: EventData, fraId: string, tilId: string, punkter: Punkt[] | null): EventData {
+/**
+ * Setter veivalgene på et strekk. Med `null` blir de borte, så appen foreslår
+ * nye; en tom liste er at det ikke skal være noen.
+ */
+export function medValg(
+  event: EventData,
+  løype: Course,
+  fraId: string,
+  tilId: string,
+  valg: readonly Veialternativ[] | null,
+): EventData {
+  const courseId = harEgneHindre(event, løype.id) ? løype.id : undefined
+  const uten = ({ valg: _v, beste: _b, ...v }: Veivalg): Veivalg => v
   let ut = event
-  // Gjaldt veivalget fra det motsatte strekket her, er det det som endres:
-  // ellers ble det gamle stående under det nye, eller kom fram igjen.
-  const har = (a: string, b: string) => event.veivalg?.some((v) => v.fromId === a && v.toId === b && v.beste)
-  if (!har(fraId, tilId) && har(tilId, fraId)) {
-    ut = medStrekk(event, tilId, fraId, undefined, ({ beste: _g, ...v }) => v)
-  }
-  return medStrekk(ut, fraId, tilId, undefined, ({ beste: _g, ...v }) => (punkter ? { ...v, beste: punkter } : v))
+  // Gjaldt veivalgene fra det motsatte strekket her, er det de som endres:
+  // ellers ble de stående under de nye, eller kom fram igjen.
+  const har = (a: string, b: string) =>
+    event.veivalg?.some((v) => v.fromId === a && v.toId === b && v.courseId === courseId && valgene(v))
+  if (!har(fraId, tilId) && har(tilId, fraId)) ut = medStrekk(event, tilId, fraId, courseId, uten)
+  return medStrekk(ut, fraId, tilId, courseId, (v) => (valg ? { ...uten(v), valg: [...valg] } : uten(v)))
+}
+
+/** Setter forslagene som er avvist på et strekk. En tom liste tar dem alle tilbake. */
+export function medAvvist(event: EventData, løype: Course, fraId: string, tilId: string, avvist: readonly Avvistvei[]): EventData {
+  const courseId = harEgneHindre(event, løype.id) ? løype.id : undefined
+  const uten = ({ avvist: _a, ...v }: Veivalg): Veivalg => v
+  // Som i `medValg`: lista kan ha stått på strekket løpt andre veien.
+  const ut = medStrekk(event, tilId, fraId, courseId, uten)
+  return medStrekk(ut, fraId, tilId, courseId, (v) => (avvist.length > 0 ? { ...uten(v), avvist: [...avvist] } : uten(v)))
 }
 
 /** De lovlige veiene som er regnet for løypa, lagt inn. `vei` er `null` når det ikke finnes noen. */
@@ -439,7 +460,7 @@ export function stigningsbane(
   const veier = veioppslag(event, løype.id)
   return (fra, til) => {
     const medEnder = (punkter: readonly Punkt[]) => [{ x: fra.x, y: fra.y }, ...punkter, { x: til.x, y: til.y }]
-    const beste = veier.beste(fra.id, til.id)
+    const beste = veier.beste(fra, til)
     if (beste) return { bane: medEnder(beste), langs: 'beste' }
     const leg = legs.get(legNøkkel(fra.id, til.id))
     if (erHeltMerket(leg, til)) return { bane: medEnder(leg?.bends ?? []), langs: 'merket' }
@@ -460,7 +481,7 @@ export function stigningsgrunnlag(event: EventData, løype: Course, kart: string
   const veier = veioppslag(event, løype.id)
   const grunnlag = strekkgrunnlag(event, løype, kart)
   const deler = løypepar(event, løype).map(([fra, til]) => {
-    const beste = veier.beste(fra.id, til.id)
+    const beste = veier.beste(fra, til)
     if (beste) return ['b', fra, ...beste, til].map((p) => (typeof p === 'string' ? p : punkttall(p))).join(' ')
     const leg = legs.get(legNøkkel(fra.id, til.id))
     return `${grunnlag(fra, til)} ${(leg?.bends ?? []).map(punkttall).join(' ')}`
@@ -495,14 +516,88 @@ function lesPunkter(tekst: string): Punkt[] | null {
   return ut
 }
 
-/** `layout-best-route`: punktene, eller `-` når det beste er rett fram. */
-export function besteTilAttributt(punkter: readonly Punkt[]): string {
-  return punkttekst(punkter) || '-'
+/**
+ * `layout-route-choices`: veivalgene for hver løype som har sine egne, og for
+ * alle, skilt med `|`. Hver er «løype=valg;valg», der løypa er tom for alle. Et
+ * valg er «slag:grunnlag:via:punkter»; slaget er `r` når veien er rett mellom
+ * punktene, `a` når den er foreslått av appen og `b` når den er merket som beste.
+ */
+export function valgTilAttributt(liste: readonly { courseId?: string; valg: readonly Veialternativ[] }[]): string {
+  return [...liste]
+    .sort((a, b) => ((a.courseId ?? '') < (b.courseId ?? '') ? -1 : 1))
+    .map(
+      ({ courseId, valg }) =>
+        `${courseId ?? ''}=${valg
+          .map((v) =>
+            [
+              `${v.rett ? 'r' : ''}${v.auto ? 'a' : ''}${v.best ? 'b' : ''}`,
+              v.grunnlag,
+              punkttekst(v.via),
+              punkttekst(v.punkter),
+            ].join(':'),
+          )
+          .join(';')}`,
+    )
+    .join('|')
 }
 
-export function besteFraAttributt(verdi: string | null): Punkt[] | undefined {
-  if (!verdi?.trim()) return undefined
-  return verdi.trim() === '-' ? [] : (lesPunkter(verdi) ?? undefined)
+export function valgFraAttributt(verdi: string | null): { courseId?: string; valg: Veialternativ[] }[] {
+  if (!verdi) return []
+  return verdi.split('|').flatMap((del) => {
+    const skille = del.indexOf('=')
+    if (skille < 0) return []
+    const løype = del.slice(0, skille)
+    const valg = del
+      .slice(skille + 1)
+      .split(';')
+      .flatMap((v): Veialternativ[] => {
+        const [slag, grunnlag, via, punkter] = v.split(':')
+        const [lestVia, lestePunkter] = [lesPunkter(via ?? ''), lesPunkter(punkter ?? '')]
+        if (punkter === undefined || !lestVia || !lestePunkter) return []
+        return [
+          {
+            via: lestVia,
+            punkter: lestePunkter,
+            grunnlag: grunnlag!,
+            ...(slag!.includes('r') ? { rett: true as const } : {}),
+            ...(slag!.includes('a') ? { auto: true as const } : {}),
+            ...(slag!.includes('b') ? { best: true as const } : {}),
+          },
+        ]
+      })
+    return [{ ...(løype ? { courseId: løype } : {}), valg }]
+  })
+}
+
+/** `layout-rejected-routes`: som `layout-route-choices`, men hver vei er bare «via:punkter». */
+export function avvistTilAttributt(liste: readonly { courseId?: string; avvist: readonly Avvistvei[] }[]): string {
+  return [...liste]
+    .sort((a, b) => ((a.courseId ?? '') < (b.courseId ?? '') ? -1 : 1))
+    .map(({ courseId, avvist }) => `${courseId ?? ''}=${avvist.map((v) => `${punkttekst(v.via)}:${punkttekst(v.punkter)}`).join(';')}`)
+    .join('|')
+}
+
+export function avvistFraAttributt(verdi: string | null): { courseId?: string; avvist: Avvistvei[] }[] {
+  if (!verdi) return []
+  return verdi.split('|').flatMap((del) => {
+    const skille = del.indexOf('=')
+    if (skille < 0) return []
+    const avvist = del
+      .slice(skille + 1)
+      .split(';')
+      .flatMap((v): Avvistvei[] => {
+        const [via, punkter] = v.split(':')
+        const [lestVia, lestePunkter] = [lesPunkter(via ?? ''), lesPunkter(punkter ?? '')]
+        return punkter === undefined || !lestVia || !lestePunkter ? [] : [{ via: lestVia, punkter: lestePunkter }]
+      })
+    return avvist.length > 0 ? [{ ...(skille > 0 ? { courseId: del.slice(0, skille) } : {}), avvist }] : []
+  })
+}
+
+/** `layout-best-route`, fra før et strekk kunne ha flere veivalg: punktene, eller `-` når det var rett fram. */
+export function besteFraAttributt(verdi: string | null): Veialternativ[] | undefined {
+  const punkter = !verdi?.trim() ? null : verdi.trim() === '-' ? [] : lesPunkter(verdi)
+  return punkter ? [{ via: punkter, punkter, grunnlag: '', rett: true, best: true }] : undefined
 }
 
 /**
@@ -534,32 +629,31 @@ export function lovligFraAttributt(verdi: string | null): { courseId?: string; v
 /** Veivalgene samlet per strekk i fila, som attributtene på `<leg>`. */
 export function veivalgPerStrekk(
   veivalg: readonly Veivalg[] | undefined,
-): Map<string, { fromId: string; toId: string; beste: string; lovlig: string }> {
+): Map<string, { fromId: string; toId: string; valg: string; avvist: string; lovlig: string }> {
   const per = new Map<string, Veivalg[]>()
   for (const v of veivalg ?? []) {
     const nøkkel = legNøkkel(v.fromId, v.toId)
     per.set(nøkkel, [...(per.get(nøkkel) ?? []), v])
   }
+  const løypa = (v: Veivalg) => (v.courseId ? { courseId: v.courseId } : {})
   return new Map(
-    [...per].map(([nøkkel, liste]) => {
-      const beste = liste.find((v) => v.beste)?.beste
-      return [
-        nøkkel,
-        {
-          fromId: liste[0]!.fromId,
-          toId: liste[0]!.toId,
-          beste: beste ? besteTilAttributt(beste) : '',
-          lovlig: lovligTilAttributt(liste.flatMap((v) => (v.lovlig ? [{ ...(v.courseId ? { courseId: v.courseId } : {}), vei: v.lovlig }] : []))),
-        },
-      ]
-    }),
+    [...per].map(([nøkkel, liste]) => [
+      nøkkel,
+      {
+        fromId: liste[0]!.fromId,
+        toId: liste[0]!.toId,
+        valg: valgTilAttributt(liste.flatMap((v) => ((valg) => (valg ? [{ ...løypa(v), valg }] : []))(valgene(v)))),
+        avvist: avvistTilAttributt(liste.flatMap((v) => (v.avvist?.length ? [{ ...løypa(v), avvist: v.avvist }] : []))),
+        lovlig: lovligTilAttributt(liste.flatMap((v) => (v.lovlig ? [{ ...løypa(v), vei: v.lovlig }] : []))),
+      },
+    ]),
   )
 }
 
 /** Alt om veivalgene som én tekst, til å se om de er endret. */
 export function veivalgtekst(event: Pick<EventData, 'veivalg'>): string {
   return [...veivalgPerStrekk(event.veivalg)]
-    .map(([nøkkel, v]) => `${nøkkel}\t${v.beste}\t${v.lovlig}`)
+    .map(([nøkkel, v]) => `${nøkkel}\t${v.valg}\t${v.avvist}\t${v.lovlig}`)
     .sort()
     .join('\n')
 }

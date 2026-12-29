@@ -10,8 +10,8 @@ const IKON: Record<Modul, LucideIcon> = {
 
 /**
  * Modulene som kort med +: et trykk tar modulen med, et trykk til tar den ut.
- * Står på startsida første gang, bak «Nytt», og i «Moduler» i menyen bak
- * tittelen. Se `lib/moduler.ts`.
+ * Står på startsida første gang, bak «Nytt», og i «Moduler» i Oppsett. Se
+ * `lib/moduler.ts`.
  */
 export function Modulvalg({
   valgt,

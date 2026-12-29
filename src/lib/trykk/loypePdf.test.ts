@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { målestokkTekst, type Paatrykk } from '../kartnorm'
 import { TESTOPPSETT as STANDARDOPPSETT } from '../../test/klubbprofil'
-import type { Control, EventData } from '../types'
+import type { Control, EventData, Kartobjekt } from '../types'
 import {
   fordelingFor,
   løypetegning,
@@ -148,15 +148,15 @@ describe('løypetegning: speilvendt kart', () => {
 describe('løypetegning: kartet uten løyper (Livelox)', () => {
   const kilde = { t: 'raster', bilde: new ArrayBuffer(0), plassering: {} } as unknown as Kartkilde
   const utsnitt = { minX: -20, minY: -20, maxX: 100, maxY: 60 }
-  const tittel = {
+  const tittel: Kartobjekt = {
     id: 't',
     art: 'tekst',
     punkter: [{ x: 0, y: 50 }, { x: 60, y: 45 }],
     tekst: '$(EventTitle) $(CourseName)',
     farge: 'black',
     skrift: { navn: 'Arial', fet: false, kursiv: false, høyde: 3 },
-  } as const
-  const beskrivelse = { id: 'b', art: 'beskrivelse', punkter: [{ x: 70, y: 50 }, { x: 75, y: 50 }] } as const
+  }
+  const beskrivelse: Kartobjekt = { id: 'b', art: 'beskrivelse', punkter: [{ x: 70, y: 50 }, { x: 75, y: 50 }] }
   const event: EventData = { ...EVENT, objekter: [tittel, beskrivelse] }
   const tegn = async (utenLøype: boolean) => {
     const t = await løypetegning(kilde, {

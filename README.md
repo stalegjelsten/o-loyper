@@ -22,7 +22,7 @@ Appen er delt i fem arbeidsområder:
   versjoner. OCAD-løypefiler skrives tilbake som OCAD.
 - **Utskrift:** arket og trykket: rammer, tekst, logo, postbeskrivelse,
   kartvinduer, flere løyper per ark, forhåndsvisning og PDF, og treningskart
-  (maskering, korridor, kart uten nord, karthusk og mer).
+  (maskering, korridor, mikroorientering, kart uten nord, karthusk og mer).
 - **Poster:** utsetting og kontroll i skogen, også uten dekning: hvor langt
   hver post er kommet, sjekklister, problemer, kommentarer, oppgaver og
   loggspor for klubben.
@@ -120,7 +120,8 @@ tittelfeltet uten bilder.
 
 Malene med «skråbånd» har en topp med skrå bånd i de to klubbfargene, og en
 nordpil appen tegner i dem. Teksten er i Noto Sans, som følger med appen
-(SIL Open Font License, `src/lib/trykk/skrifter/OFL.txt`).
+(SIL Open Font License, `src/lib/trykk/skrifter/OFL.txt`). Titlene på sidene
+under `/lop` er i Schibsted Grotesk (samme lisens, `public/skrifter/`).
 
 Sponsorene og andre logoer klubben vil ha for hånden, legges enklest inn i
 appen: «Klubbens logoer» i logobanken (bildeverktøyet i Utskrift), for en

@@ -1,5 +1,6 @@
 import { STEG, nesteSteg } from './status.ts'
 import { harTagg, taggerPå } from './tagger.ts'
+import type { Postmarkering } from './postmarkering.ts'
 import type { ControlKind, ControlState, ControlStatus, Utført } from './types'
 
 /**
@@ -195,6 +196,11 @@ export const OPPGAVE_OVERSKRIFT: Partial<Record<ControlState, string>> = {
   innhentet: 'Før posten er hentet inn',
 }
 
+/** Et forslag, og hva som må stå ute på postene for at det skal passe. Uten: alltid. */
+type Forslag = string | { tekst: string; for: readonly Postmarkering[] }
+
+const MED_ENHET: readonly Postmarkering[] = ['ekt', 'emitag']
+
 /**
  * Forslag til oppgaver, per trinn.
  *
@@ -206,25 +212,33 @@ export const OPPGAVE_OVERSKRIFT: Partial<Record<ControlState, string>> = {
  * Forslagene er tekst som legges inn og kan endres etterpå, ikke egne
  * oppgaver med egen mening. Da slipper resten av appen å skille på hvor en
  * oppgave kom fra.
+ *
+ * Hva som er verdt å se etter, kommer an på hva som står ute: batteriet leses
+ * av på en emiTag-enhet, og et merkebånd har verken flagg eller bukk. Hent dem
+ * med `forslagFor`.
  */
-export const FORSLAG: Partial<Record<ControlState, string[]>> = {
+const ALLE_FORSLAG: Partial<Record<ControlState, Forslag[]>> = {
   sjekket: [
     'Detaljen finnes og stemmer med postbeskrivelsen',
-    'Det er noe å feste enheten i',
+    { tekst: 'Det er noe å feste enheten i', for: MED_ENHET },
+    { tekst: 'Det er noe å feste merkebåndet i', for: ['merkebånd'] },
     'Posten er å komme til fra alle kanter',
   ],
   merket: ['Merkinga er tett nok til å følges i regn og skumring'],
   'merke-kontrollert': ['Merkinga henger, og fører hele veien fram'],
   utsatt: [
-    'Postflagget henger godt, og ses fra den siden løperen kommer',
-    'Postbukken står stødig',
-    'Enheten er festet så den ikke kan tas med',
+    { tekst: 'Postflagget henger godt, og ses fra den siden løperen kommer', for: MED_ENHET },
+    { tekst: 'Postbukken står stødig', for: MED_ENHET },
+    { tekst: 'Enheten er festet så den ikke kan tas med', for: MED_ENHET },
+    { tekst: 'Merkebåndet henger godt, og ses fra den siden løperen kommer', for: ['merkebånd'] },
   ],
   kontrollert: [
-    'Batterinivået på postenheten er lest av',
-    'Enheten piper og blinker ved stempling',
-    'Postflagget henger godt',
-    'Postbukken står stødig',
+    { tekst: 'Batterinivået på postenheten er lest av', for: ['emitag'] },
+    { tekst: 'Enheten piper og blinker ved stempling', for: ['emitag'] },
+    { tekst: 'Enheten er prøvd med en EKT-brikke', for: ['ekt'] },
+    { tekst: 'Postflagget henger godt', for: MED_ENHET },
+    { tekst: 'Postbukken står stødig', for: MED_ENHET },
+    { tekst: 'Merkebåndet henger på riktig detalj', for: ['merkebånd'] },
   ],
   prøveløpt: [
     'Posten lar seg finne fra løypa, ikke bare fra koordinatene',
@@ -233,10 +247,25 @@ export const FORSLAG: Partial<Record<ControlState, string[]>> = {
   // Innhentingen er den ene runden der det som glemmes ikke er en post, men en
   // gjenstand: snitsla blir hengende, og bukken blir stående til neste år.
   innhentet: [
-    'Enheten og postflagget er med tilbake',
-    'Postbukken eller stativet er tatt med',
+    { tekst: 'Enheten og postflagget er med tilbake', for: MED_ENHET },
+    { tekst: 'Postbukken eller stativet er tatt med', for: MED_ENHET },
+    { tekst: 'Merkebåndet på posten er tatt ned', for: ['merkebånd'] },
     'Merkinga fram til posten er tatt ned',
   ],
+}
+
+/**
+ * Forslagene på trinnet som passer det som står ute på postene. Uten svar på
+ * hva det er, er de som for emiTag, som de alltid har vært.
+ */
+export function forslagFor(
+  trinn: ControlState,
+  postmarkering: Postmarkering | null | undefined,
+): string[] {
+  const m = postmarkering ?? 'emitag'
+  return (ALLE_FORSLAG[trinn] ?? []).flatMap((f) =>
+    typeof f === 'string' ? [f] : f.for.includes(m) ? [f.tekst] : [],
+  )
 }
 
 /** Oppgavene som fortsatt gjelder: de slettede utelatt. */
@@ -418,35 +447,41 @@ export function gjenstårTekst(antall: number, trinn: ControlState): string {
 }
 
 /**
+ * Om posten er tatt til et trinn med sjekkpunkter stående igjen.
+ *
+ * Måles bare på trinn posten faktisk har nådd. En post som ikke er kontrollert
+ * ennå, har ikke glemt kontrollørens oppgaver; den venter bare på kontrolløren.
+ */
+export function harGlemteSjekkpunkter(
+  oppgaver: Oppgave[],
+  status: ControlStatus | undefined,
+  /** Slaget posten er, så punkter for bare start eller mål ikke regnes med på resten. */
+  kind: ControlKind | undefined,
+): boolean {
+  if (!status?.utført) return false
+  return trinnMedOppgaver(oppgaver).some(
+    (t) =>
+      status.utført?.[t] &&
+      gjenstår(oppgaver, status, t, {
+        kind,
+        controlId: status.controlId,
+        tagger: taggerPå(status),
+      }).length > 0,
+  )
+}
+
+/**
  * Hvor mange poster som er tatt til et trinn med oppgaver stående igjen.
  *
  * Står i postoversikten, som er lista man ser på kvelden før løpet, mens det
  * ennå er tid til å sende noen ut. I postpanelet ville tallet kommet for sent
  * og til feil person — den som står ved posten ser sin egen liste der.
- *
- * Måles bare på trinn posten faktisk har nådd. En post som ikke er kontrollert
- * ennå, har ikke glemt kontrollørens oppgaver; den venter bare på kontrolløren.
  */
 export function posterMedGjenstående(
   oppgaver: Oppgave[],
   statuser: ControlStatus[],
-  /**
-   * Slaget til hver post, så punkter for bare start eller mål ikke telles på
-   * resten. Taggene og id-en leses av statusen.
-   */
+  /** Slaget til hver post. Taggene og id-en leses av statusen. */
   slag?: (controlId: string) => ControlKind | undefined,
 ): number {
-  const trinn = trinnMedOppgaver(oppgaver)
-  if (trinn.length === 0) return 0
-  return statuser.filter((status) =>
-    trinn.some(
-      (t) =>
-        status.utført?.[t] &&
-        gjenstår(oppgaver, status, t, {
-          kind: slag?.(status.controlId),
-          controlId: status.controlId,
-          tagger: taggerPå(status),
-        }).length > 0,
-    ),
-  ).length
+  return statuser.filter((s) => harGlemteSjekkpunkter(oppgaver, s, slag?.(s.controlId))).length
 }

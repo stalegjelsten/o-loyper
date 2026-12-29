@@ -5,7 +5,6 @@ import {
   medFilterområder,
   områdenavn,
   områdevalgFor,
-  rensSkjul,
   STANDARD_OMRÅDEVALG,
   type Filterområde,
 } from './filteromrade'

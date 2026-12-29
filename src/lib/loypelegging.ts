@@ -8,9 +8,9 @@ import {
   type Postregister,
   type Registerfilter,
 } from './postregister'
-import { legNøkkel, projiser, punktLangs } from './legs'
+import { legNøkkel, medFulgteKlipp, projiser, punktLangs } from './legs'
 import { strekkmål } from './strekkmal'
-import { medBesteVei, medLovligeVeier, medVeivalgIder, avrundetStigning, utenLovligVei, veivalgtekst } from './veivalg'
+import { medAvvist, medLovligeVeier, medValg, medVeivalgIder, avrundetStigning, utenLovligVei, veivalgtekst } from './veivalg'
 export { punktLangs }
 import { KIND_LABEL } from './control'
 import { klypestrekk, klyperI, MAKS_KLYPER, medNyeIder, parIRekken, ryddKlyper } from './klypeo'
@@ -32,9 +32,12 @@ import {
   settDragsteder,
   sommerfuglAvSløyfer,
   opprettGafling,
+  settInnIGraf,
   settInnIVariantGraf,
   settInnVedPunkt,
   fjernLedd,
+  fjernPlassFraGraf,
+  variantMedPost,
   flyttLedd,
   gaflFraLedd,
   type Innsettingspunkt,
@@ -65,6 +68,8 @@ import type {
   Strekklipp,
   Tekstlinje,
   Utskrift,
+  Avvistvei,
+  Veialternativ,
 } from './types'
 
 /**
@@ -671,7 +676,7 @@ export function settKartbyttePåPost(
   utkast: Løypeutkast,
   løypeId: string,
   plass: number,
-  valg: { aktiv: boolean; vending?: boolean; drag?: Dragrad },
+  valg: { aktiv: boolean; vending?: boolean; drag?: Dragrad; etterSløyfe?: number },
   variantKode?: string | null,
 ): Løypeutkast {
   const perId = new Map(utkast.event.controls.map((c) => [c.id, c]))
@@ -684,7 +689,7 @@ export function settKartbyttePåPost(
       return settByttePåLedd(
         l,
         leddId,
-        valg.aktiv ? (valg.drag ? { drag: valg.drag } : { vending: valg.vending }) : null,
+        valg.aktiv ? (valg.drag ? { drag: valg.drag } : { vending: valg.vending, etterSløyfe: valg.etterSløyfe }) : null,
       )
     }
     if (plass <= 0 || plass >= l.controlIds.length - 1) return l
@@ -1261,7 +1266,9 @@ export function slettLøype(utkast: Løypeutkast, id: string): Løypeutkast {
  *
  * Start og mål har faste plasser: starten står først og målet sist, og en ny
  * erstatter den som sto der. Vanlige poster settes på `plass`, men aldri foran
- * starten eller bak målet. En post settes ikke inn ved siden av seg selv.
+ * starten eller bak målet. En post settes ikke inn ved siden av seg selv. I en
+ * gaflet løype er det grafen som endres (`settInnIGraf`), så posten kommer med i
+ * variantene.
  */
 export function settInnILøype(
   utkast: Løypeutkast,
@@ -1274,6 +1281,7 @@ export function settInnILøype(
   if (!post) return utkast
 
   return endreLøypa(utkast, løypeId, (l) => {
+    if (harGafling(l)) return settInnIGraf(utkast.event, l, postIdInn, plass)
     const ider = [...l.controlIds]
     const førstErKartutdeling = perId.get(ider[0] ?? '')?.kind === 'map-issue'
     const startIndeks = førstErKartutdeling ? 1 : 0
@@ -1432,6 +1440,7 @@ function fjernFraLøypeRå(
   plass: number,
 ): Løypeutkast {
   return endreLøypa(utkast, løypeId, (l) => {
+    if (harGafling(l)) return fjernPlassFraGraf(l, plass)
     const nyIder: string[] = []
     const nyKartbytter: KartbyttePåPost[] = []
     const perPlass = new Map((l.kartbytter ?? []).map((k) => [k.plass, k]))
@@ -1706,6 +1715,31 @@ export function taUtLedd(utkast: Løypeutkast, løypeId: string, leddId: string)
   const postId = utkast.event.courses.find((l) => l.id === løypeId)?.ledd?.find((l) => l.id === leddId)?.postId
   const etter = endreLøypa(utkast, løypeId, (l) => fjernLedd(l, leddId))
   return postId ? ryddEtterUttak(utkast, etter, løypeId, postId) : etter
+}
+
+/**
+ * Tar posten ut av løypa, der den står sist. I en gaflet løype gjelder det
+ * varianten som er valgt, eller den første som løper posten (`variantMedPost`).
+ * Har taket på varianter valgt bort greina den står i, tas den ut av grafen.
+ * `null` når posten ikke er i løypa.
+ */
+export function taUtAvLøypa(
+  utkast: Løypeutkast,
+  løypeId: string,
+  postId: string,
+  valgtVariant?: string | null,
+): Løypeutkast | null {
+  const løype = utkast.event.courses.find((l) => l.id === løypeId)
+  if (!løype) return null
+  const kode = variantMedPost(utkast.event, løype, postId, valgtVariant)
+  if (kode) {
+    const plass = finnVariant(utkast.event, løype, kode)!.controlIds.lastIndexOf(postId)
+    return fjernFraVariant(utkast, løypeId, kode, plass)
+  }
+  const ledd = løype.ledd?.find((l) => l.postId === postId)
+  if (ledd) return taUtLedd(utkast, løypeId, ledd.id)
+  const plass = løype.controlIds.lastIndexOf(postId)
+  return plass >= 0 ? fjernFraLøype(utkast, løypeId, plass) : null
 }
 
 /** Setter inn en post på en valgt variant av en gaflet løype. */
@@ -2232,14 +2266,31 @@ function endreStrekk(
 
 // --- Veivalg (lib/veivalg.ts) -----------------------------------------------
 
-/** Setter det beste veivalget på et strekk, eller tar det bort med `null`. */
-export function settBesteVei(
+/** Setter veivalgene på et strekk. Med `null` blir de borte, så appen foreslår nye. */
+export function settValg(
   utkast: Løypeutkast,
+  løypeId: string,
   fraId: string,
   tilId: string,
-  punkter: Punkt[] | null,
+  valg: readonly Veialternativ[] | null,
 ): Løypeutkast {
-  const event = medBesteVei(utkast.event, fraId, tilId, punkter)
+  const løype = utkast.event.courses.find((l) => l.id === løypeId)
+  if (!løype) return utkast
+  const event = medValg(utkast.event, løype, fraId, tilId, valg)
+  return event === utkast.event ? utkast : med(utkast, event)
+}
+
+/** Setter forslagene som er avvist på et strekk. En tom liste tar dem alle tilbake. */
+export function settAvvist(
+  utkast: Løypeutkast,
+  løypeId: string,
+  fraId: string,
+  tilId: string,
+  avvist: readonly Avvistvei[],
+): Løypeutkast {
+  const løype = utkast.event.courses.find((l) => l.id === løypeId)
+  if (!løype) return utkast
+  const event = medAvvist(utkast.event, løype, fraId, tilId, avvist)
   return event === utkast.event ? utkast : med(utkast, event)
 }
 
@@ -2350,27 +2401,6 @@ export function bueRundtPost(
     bends.splice(beste!.ledd - 1, 0, ...bue)
     return medFulgteKlipp({ ...l, bends }, l, bane[0]!, bane[bane.length - 1]!)
   })
-}
-
-/**
- * Strekket `ny` med klippene fra `gammel` flyttet så de står på samme sted på
- * kartet. Klippene er målt langs strekket, så en bue som gjør det lengre, ville
- * ellers skjøvet dem utover. Hver ende av et klipp finnes som et punkt på den
- * gamle linja og legges der det treffer den nye.
- */
-function medFulgteKlipp(ny: Leg, gammel: Leg, fra: Punkt, til: Punkt): Leg {
-  if (!gammel.klipp?.length) return ny
-  const før = [fra, ...gammel.bends, til]
-  const etter = [fra, ...ny.bends, til]
-  const flytt = (d: number) => projiser(etter, punktLangs(før, d)).langs
-  const klipp = gammel.klipp
-    .map((k) => {
-      const a = flytt(k.fra)
-      const b = flytt(k.fra + k.lengde)
-      return { fra: Math.min(a, b), lengde: Math.abs(b - a) }
-    })
-    .filter((k) => k.lengde > 0.01)
-  return { ...ny, klipp }
 }
 
 /**

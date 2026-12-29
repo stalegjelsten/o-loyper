@@ -8,7 +8,7 @@
  * Lopsspor.mc): kobler seg til løpet med koden og løpernavnet, velger løypa,
  * stempler postene i sporet med klokkas regler (`stemple`), sender resultatet
  * til `POST /api/klokke/lop` og sporet i biter på fem minutter til
- * `POST /api/klokke/lop/spor` (`kodKlokkebit`).
+ * `POST /api/klokke/lop/spor` (`kodKlokkebit`), med pulsen når fila har den.
  *
  * Navnet og løypa tas fra filnavnet: «01 Ola Testløper – A lang.gpx» blir
  * løperen «Ola Testløper» i løypa «A lang». Uten løype i navnet velges løypa
@@ -21,7 +21,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { stemple } from '../src/lib/stempling.ts'
 import { kodKlokkebit } from '../src/lib/lopsspor.ts'
-import { lesSporbytes, type Sporpunkt } from '../src/lib/sporfil.ts'
+import { lesPulsbytes, lesSporbytes, type Pulspunkt, type Sporpunkt } from '../src/lib/sporfil.ts'
 import type { Løpspost } from '../src/lib/klokkelop.ts'
 
 const BIT_S = 300
@@ -65,7 +65,10 @@ function fraFilnavn(fil: string): { navn: string; løype: string | null } {
   return { navn: navn.trim() || 'Løper', løype: løype?.trim() || null }
 }
 
-const spor = filer.map((fil) => ({ fil, ...fraFilnavn(fil), punkter: lesSporbytes(fil, new Uint8Array(readFileSync(fil))) }))
+const spor = filer.map((fil) => {
+  const data = new Uint8Array(readFileSync(fil))
+  return { fil, ...fraFilnavn(fil), punkter: lesSporbytes(fil, data), puls: lesPulsbytes(fil, data) }
+})
 const sist = Math.max(...spor.map((s) => s.punkter[s.punkter.length - 1]?.[2] ?? 0))
 const forskyv = beholdTid ? 0 : Date.now() - 60_000 - sist
 
@@ -105,12 +108,17 @@ for (const s of spor) {
 
   // Bare den delen av sporet klokka tok opp: fra start til mål.
   const iLøpet = punkter.filter(([, , t]) => t >= st.fra && t <= st.til)
+  // Pulsen hvert femte sekund, som klokka.
+  const puls: Pulspunkt[] = []
+  for (const [t, slag] of s.puls) {
+    if (puls.length === 0 || t + forskyv - puls[puls.length - 1][0] >= 5000) puls.push([t + forskyv, slag])
+  }
   let biter = 0
   for (let i = 0; i < iLøpet.length; ) {
     const slutt = iLøpet[i][2] + BIT_S * 1000
     const bit: Sporpunkt[] = []
     while (i < iLøpet.length && iLøpet[i][2] < slutt) bit.push(iLøpet[i++])
-    await kall('POST', '/api/klokke/lop/spor', kodKlokkebit(0, bit), kobling.nokkel)
+    await kall('POST', '/api/klokke/lop/spor', kodKlokkebit(0, bit, puls.filter(([t]) => t >= bit[0][2] && t <= bit[bit.length - 1][2])), kobling.nokkel)
     biter++
   }
   const tid = st.tider[st.tider.length - 1]

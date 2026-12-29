@@ -190,7 +190,7 @@ function stegene(løp: Klokkeløp): { hva: string; hvordan: string }[] {
           : poeng === løp.løyper.length
             ? ', i den rekkefølgen du vil'
             : '. I en poengløype tar du dem i den rekkefølgen du vil'
-      }.`,
+      }. Etter nedjoggen: BACK og «Lagre og lukk appen».`,
     },
     {
       hva: 'Stemplet ikke klokka?',

@@ -41,6 +41,12 @@ const spredt: CalibrationPoint[] = [
 ]
 
 describe('KalibreringSeksjon', () => {
+  it('sier hvorfor posisjonen mangler framfor å vente på den', () => {
+    vis([], 3000, { gpsFeil: 'Appen har ikke lov til å bruke posisjonen.' })
+    expect(screen.getByText('Ingen GPS: Appen har ikke lov til å bruke posisjonen.')).toBeInTheDocument()
+    expect(screen.queryByText('Venter på GPS-posisjon …')).not.toBeInTheDocument()
+  })
+
   it('advarer når punktene ligger tett i forhold til kartet', () => {
     vis(tett, 3000)
     expect(screen.getByText(/Punktene ligger tett/)).toHaveTextContent(

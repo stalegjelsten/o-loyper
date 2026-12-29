@@ -6,7 +6,7 @@
  * For hvert bilde regnes det ut hvor kartet står, og hvert fargelag tegnes med
  * ett kall per slag, bare med rutene som synes.
  */
-import type { CustomLayerInterface, Map as MapLibreMap } from 'maplibre-gl'
+import type { CustomLayerInterface, CustomTerrainRenderInput, Map as MapLibreMap } from 'maplibre-gl'
 import { mmToSynth, synthToMm, type MapCrs } from './geo'
 import { TETT_SKJERM } from './karttegner'
 import {
@@ -133,11 +133,45 @@ export function finnPlassering(
   const { clientWidth: b, clientHeight: h } = map.getContainer()
   if (b === 0 || h === 0) return null
   const senter = map.getCenter()
-  const [sx, sy] = synthToMm(senter.lng, senter.lat, crs)
+  return plasser(b, h, [senter.lng, senter.lat], (lonLat) => map.project(lonLat), crs, origo, pikseltetthet)
+}
+
+/**
+ * Plasseringen i en flis av terrenget (z/x/y i webmercator), når kartet
+ * draperes over det i 3D: flisa er da skjermen, nord opp.
+ */
+export function finnFlisplassering(
+  flis: { z: number; x: number; y: number },
+  piksler: number,
+  crs: MapCrs,
+  origo: [number, number],
+): Kartplassering | null {
+  const n = 2 ** flis.z
+  const midt: [number, number] = [
+    ((flis.x + 0.5) / n) * 360 - 180,
+    (Math.atan(Math.sinh(Math.PI * (1 - (2 * (flis.y + 0.5)) / n))) * 180) / Math.PI,
+  ]
+  const på = ([lon, lat]: [number, number]) => ({
+    x: (((lon + 180) / 360) * n - flis.x) * piksler,
+    y: (((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * n - flis.y) * piksler,
+  })
+  return plasser(piksler, piksler, midt, på, crs, origo, 1)
+}
+
+function plasser(
+  b: number,
+  h: number,
+  senter: [number, number],
+  tilPiksler: (lonLat: [number, number]) => { x: number; y: number },
+  crs: MapCrs,
+  origo: [number, number],
+  pikseltetthet: number,
+): Kartplassering | null {
+  const [sx, sy] = synthToMm(senter[0], senter[1], crs)
   const mx = Math.fround(sx - origo[0])
   const my = Math.fround(sy - origo[1])
   const steg = 10
-  const på = (x: number, y: number) => map.project(mmToSynth(x + origo[0], y + origo[1], crs))
+  const på = (x: number, y: number) => tilPiksler(mmToSynth(x + origo[0], y + origo[1], crs))
   const o = på(mx, my)
   const x = på(mx + steg, my)
   const y = på(mx, my + steg)
@@ -357,6 +391,8 @@ export class Karttegnelag implements CustomLayerInterface {
   private skalSkjules: ReadonlySet<number> = new Set()
   private nyttUtkast: Kartgeometri | null = null
   private dekkevne = 1
+  /** Telles opp når det som tegnes, er endret, så flisene i 3D tegnes på nytt. */
+  terrainTileRevision = 0
   private readonly antall: number[] = []
   private readonly fra: number[] = []
 
@@ -368,12 +404,14 @@ export class Karttegnelag implements CustomLayerInterface {
   /** Objektene i kartfila som ikke skal vises, fordi de er slettet eller endret. */
   settSkjulte(objekter: Iterable<number>): void {
     this.skalSkjules = new Set(objekter)
+    this.terrainTileRevision++
     this.map?.triggerRepaint()
   }
 
   /** Nye og endrede objekter, tegnet over grunnkartet i hvert sitt fargelag. */
   settUtkast(geometri: Kartgeometri | null): void {
     this.nyttUtkast = geometri && geometri.lag.length > 0 ? geometri : null
+    this.terrainTileRevision++
     this.map?.triggerRepaint()
   }
 
@@ -438,7 +476,29 @@ export class Karttegnelag implements CustomLayerInterface {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
     const tones = this.dekkevne < 1
     if (tones) (this.tone ??= new Tonebilde(gl)).begynn()
+    this.tegn(gl, p, tetthet)
+    if (tones) this.tone!.slutt(this.dekkevne)
+  }
 
+  /**
+   * Med terreng (avspillingen i 3D, `useTerreng`) tegnes kartet i fliser som MapLibre legger
+   * over bakken, sammen med lagene rundt. Da er det alltid fullt dekkende.
+   */
+  renderToTerrainTile(gl: WebGL2RenderingContext, { tileID, width }: CustomTerrainRenderInput): void {
+    if (!this.map || !this.grunnkart) return
+    this.oppdater(gl)
+    const p = finnFlisplassering(tileID.canonical, width, this.crs, this.geometri.midt)
+    if (!p) return
+    gl.disable(gl.DEPTH_TEST)
+    gl.disable(gl.STENCIL_TEST)
+    gl.disable(gl.CULL_FACE)
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+    this.tegn(gl, p, 1)
+  }
+
+  /** Tegner kartet slik `p` sier. `tetthet` er skjermens: på en tett skjerm trengs ikke kantene. */
+  private tegn(gl: WebGL2RenderingContext, p: Kartplassering, tetthet: number): void {
+    const [fyll, strek, grunnkart] = [this.fyll!, this.strek!, this.grunnkart!]
     for (const q of [fyll, strek]) {
       gl.useProgram(q.program)
       gl.uniformMatrix2fv(q.tilSkjerm, false, p.tilSkjerm)
@@ -459,7 +519,6 @@ export class Karttegnelag implements CustomLayerInterface {
     }
     gl.enable(gl.BLEND)
     gl.bindVertexArray(null)
-    if (tones) this.tone!.slutt(this.dekkevne)
   }
 
   private tegnLag(

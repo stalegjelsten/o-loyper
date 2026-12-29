@@ -136,6 +136,11 @@ class SideDelegate extends WatchUi.BehaviorDelegate {
     function kortStart() as Void {
     }
 
+    // Langt trykk på START i et klokkeløp.
+    function langStart() as Void {
+        pauseIAktiviteten();
+    }
+
     // Om skjermen tar knappene selv akkurat nå (kartet i panoreringsmodus).
     function slippTaster() as Lang.Boolean {
         return false;
@@ -176,7 +181,7 @@ class SideDelegate extends WatchUi.BehaviorDelegate {
         var langt = System.getTimer() - trykketMs >= Sider.LANGT_MS;
         if (tast == WatchUi.KEY_ENTER) {
             if (langt && Lop.aktiv()) {
-                pauseIAktiviteten();
+                langStart();
             } else if (langt && Modell.nokkel != null) {
                 visMarkering();
             } else {
@@ -243,10 +248,13 @@ class SideDelegate extends WatchUi.BehaviorDelegate {
 // Langt trykk på START i et klokkeløp: aktiviteten på pause, eller i gang
 // igjen. Tidtakingen i løypa går uansett — i orientering stopper ikke tida.
 function pauseIAktiviteten() as Void {
-    Opptak.veksle();
-    Modell.visBeskjed(Opptak.erPause() ? "Aktiviteten på pause" : "Aktiviteten går");
-    if (Attention has :vibrate) {
-        Attention.vibrate([ new Attention.VibeProfile(80, 250) ]);
+    // Startes den nå, sier opptaket selv fra.
+    if (Opptak.erIGang()) {
+        Opptak.veksle();
+        Modell.visBeskjed(Opptak.erPause() ? "Aktiviteten er pauset" : "Aktiviteten går");
+        Opptak.dirrSkift();
+    } else {
+        Opptak.start();
     }
     WatchUi.requestUpdate();
 }
@@ -256,19 +264,27 @@ function pauseIAktiviteten() as Void {
 // START ikke gjør noe.
 function visAvslutt() as Void {
     if (!Opptak.erIGang()) {
-        visJaNei("Avslutt appen?", "Avslutt", "Slår av GPS-en", :avslutt);
+        visJaNei("Lukke appen?", "Lukk appen", "Slår av GPS-en", :avslutt);
         return;
     }
-    var meny = new WatchUi.Menu2({ :title => "Avslutt?" });
+    var meny = Skjerm.meny("Lukke appen?");
     meny.addItem(new WatchUi.MenuItem("Nei", "Fortsett", :nei, {}));
-    meny.addItem(new WatchUi.MenuItem("Lagre", "Aktiviteten til Connect", :lagre, {}));
-    meny.addItem(new WatchUi.MenuItem("Forkast", "Sletter aktiviteten", :forkast, {}));
+    leggTilLukk(meny);
     WatchUi.pushView(meny, new JaNeiDelegate(), WatchUi.SLIDE_UP);
+}
+
+// Radene som lukker appen, like i spørsmålet over og i pausemenyen i et løp:
+// de sier at appen lukkes, og midt i løpet hva det koster.
+function leggTilLukk(meny as WatchUi.Menu2) as Void {
+    meny.addItem(new WatchUi.MenuItem("Lagre og lukk appen",
+        Lop.iGang() ? "Stemplingen stopper" : "Aktiviteten til Connect", :lagre, {}));
+    meny.addItem(new WatchUi.MenuItem("Forkast og lukk appen", "Sletter aktiviteten", :forkast, {}));
 }
 
 // Langt trykk på NED: neste post, på hovedskjermen.
 (:arrangor)
 function blaTilNeste() as Void {
+    Modell.slippKvittering();
     Modell.bla(1);
     if (Sider.side != Sider.HOVED) {
         Sider.side = Sider.HOVED;
@@ -281,7 +297,7 @@ function blaTilNeste() as Void {
 // strekk i gang, er det å avslutte det som kommer først.
 (:arrangor)
 function visMarkering() as Void {
-    var meny = new WatchUi.Menu2({ :title => "Marker her" });
+    var meny = Skjerm.meny("Marker her");
     if (Modell.strekkKat != null) {
         meny.addItem(new WatchUi.MenuItem("Avslutt strekk", "Her slutter det", :slutt, {}));
         meny.addItem(new WatchUi.MenuItem("Avbryt strekk", "Ingen markering", :avbryt, {}));
@@ -317,7 +333,7 @@ class MarkeringDelegate extends WatchUi.Menu2InputDelegate {
         var id = item.getId();
         WatchUi.popView(WatchUi.SLIDE_DOWN);
         if (id == :strekk) {
-            var meny = new WatchUi.Menu2({ :title => "Strekk av" });
+            var meny = Skjerm.meny("Strekk av");
             leggTilKategorier(meny);
             WatchUi.pushView(meny, new MarkeringDelegate(true), WatchUi.SLIDE_UP);
             return;

@@ -1,6 +1,6 @@
 import type { Kartoppsett } from '../lib/kartoppsett'
 import { rutenett, samlenavn, type Samleark, type Samlevalg } from '../lib/trykk/utskriftsvalg'
-import { Valgknapper } from './LoypeleggerLayoutPaneler'
+import { Valgknapper } from './Valgknapper'
 import { mm, RUTEANTALL } from './UtskriftsmodusHjelpere'
 
 /** Rutene på arket, tegnet i liten størrelse, så retningen og antallet synes før de velges. */

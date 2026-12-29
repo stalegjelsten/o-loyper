@@ -63,6 +63,18 @@ describe('SporDialog', () => {
     expect(screen.getByText('Innom 1 av 2')).toBeInTheDocument()
   })
 
+  it('slår alle sporene fra løpet av og på samlet, og spiller av fra Spor', async () => {
+    const løp = ['1', '2'].map((n): Sporvalg => ({ ...FIL, enhet: `lop:${n}`, navn: `Løper ${n}` }))
+    const onSpillAv = vi.fn()
+    const p = oppsett({ spor: løp, viste: new Set(['lop:1']), delt: true, tilServeren: true, bareLøpet: true, onSpillAv })
+    const alle = screen.getByLabelText('Alle de 2 sporene')
+    expect(alle).not.toBeChecked()
+    await userEvent.click(alle)
+    expect(p.onEndre).toHaveBeenLastCalledWith(new Set(['lop:1', 'lop:2']))
+    await userEvent.click(screen.getByRole('button', { name: 'Spill av' }))
+    expect(onSpillAv).toHaveBeenCalled()
+  })
+
   it('viser bare klubbens spor i Poster, og lenker til Spor for løpet', async () => {
     const onTilSpor = vi.fn()
     const lag: Sporvalg = { ...FIL, enhet: 'telefon-1', navn: 'Kari' }

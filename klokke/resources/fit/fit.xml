@@ -1,0 +1,5 @@
+<fitContributions>
+    <!-- Hva hver runde i et klokkeløp er (Opptak.mc), i rundene i Garmin Connect.
+         Connect viser det bare for apper fra Connect IQ-butikken. -->
+    <fitField id="0" displayInActivityLaps="true" sortOrder="0" precision="0" dataLabel="@Strings.RundeLabel" unitLabel="@Strings.RundeEnhet"/>
+</fitContributions>

@@ -1,30 +1,26 @@
-import { useEffect } from 'react'
-import type { LucideIcon } from 'lucide-react'
-import { ArkHank } from './Ark'
+import { type ReactNode, useId } from 'react'
+import { ChevronRight, Download, type LucideIcon } from 'lucide-react'
 import type { Kortflis } from './Omradekort'
 /**
- * Radene med verktøy: i områdene i appen, og i menyen bak tittelen.
+ * Radene med verktøy: i områdene i appen, i kartmenyen og i Oppsett.
  *
- * Historikken under forklarer hvorfor radene bærer tilstanden sin. Toppbaren
- * har siden gått fra enkeltverktøy til fire områder, se CLAUDE.md.
+ * Hver rad bærer tilstanden sin — versjonsnummeret, om synkingen henger etter,
+ * hvilken målestokk påtrykket står i — så den er å lese uten å åpne noe, og et
+ * gult merke på en rad arves av fanen den ligger bak.
  *
- * Toppbaren hadde sju ting på én rad, og på en telefon var det for mange: de
- * fem faste knappene og kart/liste-vekslingen tok all plassen, og løypevelgeren
- * — det ene man bytter på hele tiden — ble presset ned til en strimmel på
- * 24 px, altså bare pila. Under 340 px rant raden i tillegg utenfor skjermen.
- *
- * Fire av de sju er ting man gjør, ikke ting man styrer med: versjonene,
- * delinga, eksporten og innstillingene. De hører hjemme bak én knapp. Det som
- * gikk tapt ved å skjule dem, var tilstanden de bar — versjonsnummeret, om
- * synkingen henger etter, hvilken målestokk påtrykket står i. Den står derfor
- * på hver rad i menyen framfor å forsvinne, og «⋯» arver varselet fra radene
- * under seg, slik at et gult merke fortsatt er synlig uten å åpne noe.
+ * Er det mer enn en håndfull rader, deles de i bolker (`bolk`): en lang liste
+ * uten overskrifter må leses fra toppen hver gang.
  */
 
 export interface Verktoy {
   id: string
   /** Hva raden heter i menyen. */
   navn: string
+  /**
+   * Overskriften raden står under. Rader med samme bolk må stå etter hverandre;
+   * rader uten står øverst, uten overskrift.
+   */
+  bolk?: string
   /** Kortere navn på flisa på en telefon, der det trengs. */
   kort?: string
   /** Ikonet foran navnet: det man skal kjenne raden igjen på uten å lese. */
@@ -45,6 +41,13 @@ export interface Verktoy {
   av?: boolean
   ariaLabel: string
   onClick: () => void
+  /**
+   * Tegnet ytterst på raden, der radene i en liste gjør ulike ting: «last-ned»
+   * gir fila med ett trykk, «videre» åpner noe med valg.
+   */
+  ende?: 'last-ned' | 'videre'
+  /** Det som hører til raden, men ikke er en del av knappen: et valg, et varsel eller svaret. */
+  under?: ReactNode
 }
 
 /** Radene som fliser, slik kortet over fanen på en telefon viser dem. */
@@ -52,6 +55,7 @@ export function somFliser(verktoy: Verktoy[]): Kortflis[] {
   return verktoy.map((v) => ({
     id: v.id,
     navn: v.kort ?? v.navn,
+    bolk: v.bolk,
     ikon: v.ikon,
     merkelapp: v.merkelapp,
     hjelp: v.hjelp,
@@ -61,10 +65,21 @@ export function somFliser(verktoy: Verktoy[]): Kortflis[] {
   }))
 }
 
+/** Det som står etter hverandre med samme `bolk`, samlet, i samme rekkefølge. */
+export function iBolker<T extends { bolk?: string }>(rader: readonly T[]): { navn?: string; rader: T[] }[] {
+  const bolker: { navn?: string; rader: T[] }[] = []
+  for (const rad of rader) {
+    const siste = bolker.at(-1)
+    if (siste && siste.navn === rad.bolk) siste.rader.push(rad)
+    else bolker.push({ navn: rad.bolk, rader: [rad] })
+  }
+  return bolker
+}
+
 /**
- * Radene alene, uten ark rundt. Områdene i appen viser sine egne verktøy som
- * en slik liste rett i sidespalta, og menyen bak tittelen bruker den samme —
- * så en rad ser lik ut og leses likt uansett hvor den står.
+ * Radene, bolk for bolk. Områdene i appen viser sine egne verktøy som en slik
+ * liste rett i sidespalta, og kartmenyen bruker den samme — så en rad ser lik
+ * ut og leses likt uansett hvor den står.
  */
 export function Verktoyliste({
   verktoy,
@@ -74,77 +89,56 @@ export function Verktoyliste({
   /** Kalles før radens egen handling, til å lukke menyen den står i. */
   onValgt?: () => void
 }) {
+  const id = useId()
   return (
-    <ul className="verktoyliste">
-      {verktoy.map((v) => (
-        <li key={v.id}>
-          <button
-            role={onValgt ? 'menuitem' : undefined}
-            aria-label={v.ariaLabel}
-            disabled={v.av}
-            onClick={() => {
-              onValgt?.()
-              v.onClick()
-            }}
-          >
-            <v.ikon className="verktoy-ikon" aria-hidden="true" />
-            <span className="verktoy-tekst">
-              <strong>{v.navn}</strong>
-              <small>{v.hjelp}</small>
-            </span>
-            {v.merkelapp && (
-              <span
-                className={`verktoy-status${v.varsel ? ' varsel' : ''}`}
-                aria-hidden="true"
-              >
-                {v.merkelapp}
-              </span>
-            )}
-          </button>
-        </li>
+    <>
+      {iBolker(verktoy).map((bolk, i) => (
+        <section
+          key={bolk.navn ?? ''}
+          className="verktoybolk"
+          role={bolk.navn ? 'group' : undefined}
+          aria-labelledby={bolk.navn ? `${id}-${i}` : undefined}
+        >
+          {bolk.navn && (
+            <h3 id={`${id}-${i}`} className="verktoybolk-tittel">
+              {bolk.navn}
+            </h3>
+          )}
+          <ul className="verktoyliste">
+            {bolk.rader.map((v) => (
+              <li key={v.id}>
+                <button
+                  data-verktoy={v.id}
+                  role={onValgt ? 'menuitem' : undefined}
+                  aria-label={v.ariaLabel}
+                  disabled={v.av}
+                  onClick={() => {
+                    onValgt?.()
+                    v.onClick()
+                  }}
+                >
+                  <v.ikon className="verktoy-ikon" aria-hidden="true" />
+                  <span className="verktoy-tekst">
+                    <strong>{v.navn}</strong>
+                    <small>{v.hjelp}</small>
+                  </span>
+                  {v.merkelapp && (
+                    <span
+                      className={`verktoy-status${v.varsel ? ' varsel' : ''}`}
+                      aria-hidden="true"
+                    >
+                      {v.merkelapp}
+                    </span>
+                  )}
+                  {v.ende === 'last-ned' && <Download className="verktoy-ende" aria-hidden="true" />}
+                  {v.ende === 'videre' && <ChevronRight className="verktoy-ende" aria-hidden="true" />}
+                </button>
+                {v.under && <div className="verktoy-under">{v.under}</div>}
+              </li>
+            ))}
+          </ul>
+        </section>
       ))}
-    </ul>
-  )
-}
-
-export function VerktoyMeny({
-  tittel = 'Verktøy',
-  verktoy,
-  onClose,
-}: {
-  tittel?: string
-  verktoy: Verktoy[]
-  onClose: () => void
-}) {
-  // Escape lukker menyen, som de andre dialogene.
-  useEffect(() => {
-    const tast = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.preventDefault()
-      e.stopPropagation()
-      onClose()
-    }
-    window.addEventListener('keydown', tast, true)
-    return () => window.removeEventListener('keydown', tast, true)
-  }, [onClose])
-
-  return (
-    <div className="overlegg" onClick={onClose}>
-      <div
-        className="dialog verktoymeny"
-        role="menu"
-        aria-label={tittel}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <ArkHank onClose={onClose} />
-        <h2>{tittel}</h2>
-
-        <Verktoyliste verktoy={verktoy} onValgt={onClose} />
-
-        <div className="knapperad fyll">
-          <button onClick={onClose}>Lukk</button>
-        </div>
-      </div>
-    </div>
+    </>
   )
 }

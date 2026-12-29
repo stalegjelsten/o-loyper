@@ -12,6 +12,9 @@ export function testveimotor(felt: Partial<Veivalgsmotor> = {}): Veivalgsmotor {
     feil: null,
     regnPåNytt: vi.fn<() => void>(),
     hvorforIkke: null,
+    hentArbeider: () => {
+      throw new Error('Ingen arbeider i testene.')
+    },
     stigning: { siste: null, fersk: false, grunnlag: '', regner: false, feil: null, regn: vi.fn(async () => null) },
     ...felt,
   }

@@ -55,53 +55,63 @@ class DataView extends WatchUi.View {
         var hoyde = info != null ? info.altitude : null;
         var puls = info != null ? info.currentHeartRate : null;
 
+        // Hva START gjør, når aktiviteten ikke går.
+        var knapp = !Opptak.erIGang() ? "start" : Opptak.erPause() ? "fortsett" : "";
+
+        // En beskjed står nederst når den får plass der, og ellers øverst,
+        // der klokkeslettet er.
+        var beskjed = Modell.gjeldendeBeskjed();
+        var bunnY = (h * 0.88).toNumber();
+        var nede = beskjed == null || Skjerm.passer(dc, bunnY, Graphics.FONT_XTINY, beskjed as Lang.String);
+
         // Klokkeslett øverst, stort.
         var klokka = System.getClockTime();
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt, (h * 0.19).toNumber(), Graphics.FONT_NUMBER_MILD,
-            klokka.hour.format("%02d") + ":" + klokka.min.format("%02d"),
-            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        var klokkeTekst = klokka.hour.format("%02d") + ":" + klokka.min.format("%02d");
+        var klokkeY = (h * 0.19).toNumber();
+        if (nede) {
+            dc.drawText(midt, klokkeY,
+                Graphics.FONT_NUMBER_MILD, klokkeTekst,
+                Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        } else {
+            Skjerm.beskjed(dc, klokkeY, beskjed as Lang.String, varsel, lys);
+        }
 
         // Skillelinjer: én vannrett under klokka, og et kryss mellom feltene.
         var y1 = (h * 0.32).toNumber();
         var y2 = (h * 0.56).toNumber();
         var y3 = (h * 0.80).toNumber();
         dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-        dc.drawLine((w * 0.08).toNumber(), y1, (w * 0.92).toNumber(), y1);
+        dc.drawLine((w * 0.08).toNumber(), y1, (w * (knapp.length() > 0 ? 0.76 : 0.92)).toNumber(), y1);
         dc.drawLine((w * 0.04).toNumber(), y2, (w * 0.96).toNumber(), y2);
         dc.drawLine((w * 0.10).toNumber(), y3, (w * 0.90).toNumber(), y3);
         dc.drawLine(midt, y1, midt, y3);
 
         var venstre = (w * 0.28).toNumber();
         var hoyre = (w * 0.72).toNumber();
-        felt(dc, venstre, y1, y2, "TID", tid != null ? tidTekst(tid) : "--", fg, dempet);
-        felt(dc, hoyre, y1, y2, "KM", Modell.kmTekst(dist), fg, dempet);
+        // I et klokkeløp har løpsskjermen tida og distansen i løypa. Her er de
+        // for hele aktiviteten, med oppvarmingen.
+        // Ordet viker når de to feltene ellers ville møttes.
+        var alt = Lop.startet() ? " TOTALT" : "";
+        if (dc.getTextWidthInPixels("TID" + alt, Graphics.FONT_XTINY) > w * 40 / 100) {
+            alt = "";
+        }
+        felt(dc, venstre, y1, y2, "TID" + alt, tid != null ? Skjerm.tid(tid / 1000) : "--", fg, dempet);
+        // Ved siden av ordet ved START er det ikke plass til begge ordene.
+        felt(dc, hoyre, y1, y2, knapp.length() > 0 ? "KM" : "KM" + alt, Modell.kmTekst(dist), fg, dempet);
         felt(dc, venstre, y2, y3, "HØYDE M", hoyde != null ? hoyde.toNumber().toString() : "--", fg, dempet);
         felt(dc, hoyre, y2, y3, "PULS", puls != null ? puls.toString() : "--", fg, dempet);
 
-        // Nederst: beskjeden, ellers om opptaket går.
-        var beskjed = Modell.gjeldendeBeskjed();
-        var bunnY = (h * 0.88).toNumber();
-        if (beskjed != null) {
+        // Nederst: beskjeden, ellers aktiviteten.
+        if (beskjed != null && nede) {
             dc.setColor(varsel, Graphics.COLOR_TRANSPARENT);
             dc.drawText(midt, bunnY, Graphics.FONT_XTINY, beskjed as Lang.String,
                 Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
-        } else if (Opptak.erPause()) {
-            dc.setColor(varsel, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, bunnY, Graphics.FONT_TINY, "PAUSE",
-                Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
-        } else if (Opptak.erIGang()) {
-            var tekst = "Opptak";
-            var bredde = dc.getTextWidthInPixels(tekst, Graphics.FONT_XTINY);
-            dc.setColor(Graphics.COLOR_RED, Graphics.COLOR_TRANSPARENT);
-            dc.fillCircle(midt - bredde / 2 - 8, bunnY, 4);
-            dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt + 4, bunnY, Graphics.FONT_XTINY, tekst,
-                Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
         } else {
-            dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(midt, bunnY, Graphics.FONT_XTINY, "START: start opptak",
-                Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+            Skjerm.opptak(dc);
+        }
+        if (knapp.length() > 0) {
+            Skjerm.knapp(dc, Skjerm.START, knapp, fg, false);
         }
     }
 
@@ -118,11 +128,14 @@ class DataView extends WatchUi.View {
     ) as Void {
         var hoyde = bunn - topp;
         dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(x, topp + (hoyde * 0.22).toNumber(), Graphics.FONT_XTINY, etikett,
+        // Så høyt som mulig: tallene i noen av fontene er like høye som fonten.
+        var luft = dc.getFontHeight(Graphics.FONT_XTINY) * 3 / 10 + 2;
+        var etikettY = topp + (hoyde * 0.18 > luft ? hoyde * 0.18 : luft).toNumber();
+        dc.drawText(x, etikettY, Graphics.FONT_XTINY, etikett,
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
         var font = verdifont(dc, verdi, hoyde);
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(x, topp + (hoyde * 0.62).toNumber(), font, verdi,
+        dc.drawText(x, topp + (hoyde * 0.66).toNumber(), font, verdi,
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
     }
 
@@ -149,18 +162,6 @@ class DataView extends WatchUi.View {
         }
         return Graphics.FONT_TINY;
     }
-
-    // Aktivitetstiden som m:ss, eller t:mm:ss fra en time.
-    function tidTekst(ms as Lang.Number) as Lang.String {
-        var s = ms / 1000;
-        var t = s / 3600;
-        var m = (s % 3600) / 60;
-        var sek = s % 60;
-        if (t > 0) {
-            return t.toString() + ":" + m.format("%02d") + ":" + sek.format("%02d");
-        }
-        return m.toString() + ":" + sek.format("%02d");
-    }
 }
 
 // Skjerm 3. START starter aktiviteten, og setter den på pause og i gang igjen.
@@ -170,8 +171,15 @@ class DataDelegate extends SideDelegate {
     }
 
     function kortStart() as Void {
+        // I et klokkeløp gjør START det samme som på løpsskjermen.
+        if (startILop()) {
+            return;
+        }
+        var ny = !Opptak.erIGang();
         Opptak.veksle();
-        Modell.dirrBekreft();
+        if (!ny) {
+            Opptak.dirrSkift();
+        }
         WatchUi.requestUpdate();
     }
 }

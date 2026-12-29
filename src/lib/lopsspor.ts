@@ -9,7 +9,7 @@
  * Modulen er ren og uten avhengigheter, og importeres av serveren.
  */
 import { SPOR_HULL_MS } from './loggspor.ts'
-import type { Sporpunkt } from './sporfil.ts'
+import { gyldigPuls, type Pulspunkt, type Sporpunkt } from './sporfil.ts'
 
 /** Hvor sporet kom fra. */
 export type Løpssporkilde = 'fil' | 'klokke'
@@ -136,8 +136,8 @@ export function pakk(punkter: readonly Sporpunkt[]): Uint8Array {
   return Uint8Array.from(ut)
 }
 
-/** Punktene ut av pakket form. Kaster på noe som ikke er det. */
-export function pakkUt(data: Uint8Array): Sporpunkt[] {
+/** Leser byte og tall etter hverandre ut av pakket form. */
+function tallleser(data: Uint8Array) {
   let p = 0
   const lesVarint = () => {
     let n = 0
@@ -155,19 +155,63 @@ export function pakkUt(data: Uint8Array): Sporpunkt[] {
     const n = lesVarint()
     return n % 2 === 0 ? n / 2 : -(n + 1) / 2
   }
-  if (data[p++] !== FORMAT) throw new Error('Ukjent sporformat.')
-  const antall = lesVarint()
+  return { byte: () => data[p++], varint: lesVarint, tall: lesTall }
+}
+
+/** Punktene ut av pakket form. Kaster på noe som ikke er det. */
+export function pakkUt(data: Uint8Array): Sporpunkt[] {
+  const les = tallleser(data)
+  if (les.byte() !== FORMAT) throw new Error('Ukjent sporformat.')
+  const antall = les.varint()
   const punkter: Sporpunkt[] = []
   let lat = 0
   let lon = 0
   let tid = 0
   for (let i = 0; i < antall; i++) {
-    lat += lesTall()
-    lon += lesTall()
-    tid += lesTall()
+    lat += les.tall()
+    lon += les.tall()
+    tid += les.tall()
     punkter.push([lat / SKALA, lon / SKALA, tid])
   }
   return punkter
+}
+
+// Pulsen pakkes for seg, på samme måte: tid og slag som forskjellen fra
+// målingen før. Den er ikke en del av punktene, så den kan holdes igjen for
+// dem som ikke skal se den, og en app fra før pulsen kom, leser sporet som før.
+
+const PULSFORMAT = 1
+
+/** Pulsen i pakket form. */
+export function pakkPuls(puls: readonly Pulspunkt[]): Uint8Array {
+  const ut: number[] = [PULSFORMAT]
+  skrivVarint(ut, puls.length)
+  let tid = 0
+  let slag = 0
+  for (const [t, s] of puls) {
+    const nyTid = Math.round(t)
+    skrivTall(ut, nyTid - tid)
+    skrivTall(ut, s - slag)
+    tid = nyTid
+    slag = s
+  }
+  return Uint8Array.from(ut)
+}
+
+/** Pulsen ut av pakket form. Kaster på noe som ikke er det. */
+export function pakkUtPuls(data: Uint8Array): Pulspunkt[] {
+  const les = tallleser(data)
+  if (les.byte() !== PULSFORMAT) throw new Error('Ukjent pulsformat.')
+  const antall = les.varint()
+  const ut: Pulspunkt[] = []
+  let tid = 0
+  let slag = 0
+  for (let i = 0; i < antall; i++) {
+    tid += les.tall()
+    slag += les.tall()
+    ut.push([tid, slag])
+  }
+  return ut
 }
 
 /** Base64 som virker likt i nettleseren og i Node, også for store spor. */
@@ -195,6 +239,11 @@ export function fraBase64(tekst: string): Uint8Array {
 // tegn: hvert tegn bærer fem biter, og de 32 siste tegnene sier at det kommer
 // flere. Det er rundt fem tegn per punkt i løp, og tekst går rett gjennom
 // JSON og Storage på klokka.
+//
+// Har løperen sagt ja til det på klokka, er pulsen med i `h`, kodet likt: en
+// måling hvert femte sekund, som sekunder og slag fra målingen før (den første
+// fra første punkt, og fra null slag). Den står for seg, så punktene leses som
+// før, og en bit uten `h` er en bit uten puls.
 
 const KLOKKETEGN = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 const KLOKKESKALA = 1e6
@@ -207,41 +256,50 @@ export interface Klokkebit {
   /** Forsøket i klokkeløpet, som `Løpsmelding.n`. */
   n: number
   punkter: Sporpunkt[]
+  /** Pulsen, når løperen har sagt ja til å sende den. */
+  puls?: Pulspunkt[]
 }
 
 /** Koder en bit slik klokka gjør det. Til testene, og som fasit for Monkey C-koden. */
-export function kodKlokkebit(n: number, punkter: readonly Sporpunkt[]): Record<string, unknown> {
+export function kodKlokkebit(
+  n: number,
+  punkter: readonly Sporpunkt[],
+  puls: readonly Pulspunkt[] = [],
+): Record<string, unknown> {
   const heltall = punkter.map(
     ([lat, lon, t]) => [Math.round(t / 1000), Math.round(lat * KLOKKESKALA), Math.round(lon * KLOKKESKALA)] as const,
   )
-  let d = ''
   const kod = (v: number) => {
     let z = v >= 0 ? v * 2 : -v * 2 - 1
+    let ut = ''
     while (z >= 32) {
-      d += KLOKKETEGN[32 + (z % 32)]
+      ut += KLOKKETEGN[32 + (z % 32)]
       z = Math.floor(z / 32)
     }
-    d += KLOKKETEGN[z]
+    return ut + KLOKKETEGN[z]
   }
+  let d = ''
   for (let i = 1; i < heltall.length; i++) {
-    for (let j = 0; j < 3; j++) kod(heltall[i][j] - heltall[i - 1][j])
+    for (let j = 0; j < 3; j++) d += kod(heltall[i][j] - heltall[i - 1][j])
   }
   const [t, a, o] = heltall[0]
-  return { n, t, a, o, d }
+  let h = ''
+  let [sek, slag] = [t, 0]
+  for (const [ms, s] of puls) {
+    const nå = Math.round(ms / 1000)
+    h += kod(nå - sek) + kod(s - slag)
+    sek = nå
+    slag = s
+  }
+  return { n, t, a, o, d, ...(h ? { h } : {}) }
 }
 
-/** Leser en bit fra klokka, eller `null` når den ikke er gyldig. */
-export function lesKlokkebit(rå: unknown): Klokkebit | null {
-  if (!rå || typeof rå !== 'object') return null
-  const { n, t, a, o, d } = rå as Record<string, unknown>
-  const heltall = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v)
-  if (!heltall(n) || n < 0 || n >= 1000) return null
-  if (!heltall(t) || t <= 0 || !heltall(a) || !heltall(o)) return null
-  if (typeof d !== 'string' || d.length > MAKS_KLOKKEBIT) return null
+/** Tallene i teksten fra klokka, eller `null` når den er avkuttet eller har ukjente tegn. */
+function lesKlokketall(tekst: string): number[] | null {
   const verdier: number[] = []
   let v = 0
   let vekt = 1
-  for (const tegn of d) {
+  for (const tegn of tekst) {
     const i = KLOKKETEGN.indexOf(tegn)
     if (i < 0) return null
     if (i >= 32) {
@@ -255,7 +313,37 @@ export function lesKlokkebit(rå: unknown): Klokkebit | null {
       vekt = 1
     }
   }
-  if (vekt !== 1 || verdier.length % 3 !== 0) return null
+  return vekt === 1 ? verdier : null
+}
+
+/**
+ * Pulsen i en bit som begynner ved sekundet `fra`. En puls som ikke kan leses,
+ * er ingen puls: sporet skal ikke avvises for den, for da kaster klokka biten.
+ */
+function lesKlokkepuls(rå: unknown, fra: number): Pulspunkt[] {
+  if (typeof rå !== 'string' || rå.length > MAKS_KLOKKEBIT) return []
+  const verdier = lesKlokketall(rå)
+  if (!verdier || verdier.length % 2 !== 0) return []
+  const ut: Pulspunkt[] = []
+  let [sek, slag] = [fra, 0]
+  for (let i = 0; i < verdier.length; i += 2) {
+    sek += verdier[i]
+    slag += verdier[i + 1]
+    if (gyldigPuls(slag)) ut.push([sek * 1000, slag])
+  }
+  return ut
+}
+
+/** Leser en bit fra klokka, eller `null` når den ikke er gyldig. */
+export function lesKlokkebit(rå: unknown): Klokkebit | null {
+  if (!rå || typeof rå !== 'object') return null
+  const { n, t, a, o, d, h } = rå as Record<string, unknown>
+  const heltall = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v)
+  if (!heltall(n) || n < 0 || n >= 1000) return null
+  if (!heltall(t) || t <= 0 || !heltall(a) || !heltall(o)) return null
+  if (typeof d !== 'string' || d.length > MAKS_KLOKKEBIT) return null
+  const verdier = lesKlokketall(d)
+  if (!verdier || verdier.length % 3 !== 0) return null
   const punkter: Sporpunkt[] = []
   let [sek, lat, lon] = [t, a, o]
   const legg = () => {
@@ -270,7 +358,8 @@ export function lesKlokkebit(rå: unknown): Klokkebit | null {
     lon += verdier[i + 2]
     legg()
   }
-  return { n, punkter }
+  const puls = lesKlokkepuls(h, t)
+  return { n, punkter, ...(puls.length > 0 ? { puls } : {}) }
 }
 
 /**
@@ -286,6 +375,12 @@ export function flett(gamle: readonly Sporpunkt[], nye: readonly Sporpunkt[]): S
     ut.push(p)
   }
   return iTidsrekkefølge(ut)
+}
+
+/** Som `flett`, for pulsen: på tid, og en måling som alt er der, tas ikke med igjen. */
+export function flettPuls(gamle: readonly Pulspunkt[], nye: readonly Pulspunkt[]): Pulspunkt[] {
+  const tider = new Set(gamle.map(([t]) => t))
+  return [...gamle, ...nye.filter(([t]) => !tider.has(t))].sort((a, b) => a[0] - b[0])
 }
 
 // --- Lista ---------------------------------------------------------------------
@@ -314,6 +409,10 @@ export function lesLøpssporinfo(rå: unknown): Løpssporinfo | null {
   }
 }
 
+/**
+ * Passeringene fra serveren. Hvert felt i `Passeringer` må leses her, ellers er
+ * det borte for avspillingen uten at noe sier fra.
+ */
 function lesPasseringer(rå: unknown): Passeringer | null {
   if (!rå || typeof rå !== 'object') return null
   const p = rå as Record<string, unknown>
@@ -321,14 +420,30 @@ function lesPasseringer(rå: unknown): Passeringer | null {
   if (!Array.isArray(p.koder) || !p.koder.every((k) => typeof k === 'string')) return null
   if (!Array.isArray(p.tider) || p.tider.length !== p.koder.length + 1) return null
   if (!p.tider.every((t) => t === null || (typeof t === 'number' && Number.isFinite(t)))) return null
+  const tider = p.tider as (number | null)[]
+  const drag = lesDrag(p.drag, tider.length)
   return {
     løype: p.løype,
     løypenavn: p.løypenavn,
     ...(typeof p.gafling === 'string' && p.gafling ? { gafling: p.gafling } : {}),
     ...(typeof p.klasse === 'string' && p.klasse ? { klasse: p.klasse } : {}),
     koder: p.koder as string[],
-    tider: p.tider as (number | null)[],
+    tider,
+    ...(drag.length > 0 ? { drag } : {}),
+    ...(p.kilde === 'brikke' ? { kilde: 'brikke' as const } : {}),
+    ...(typeof p.navn === 'string' && p.navn ? { navn: p.navn } : {}),
   }
+}
+
+/** Dragene i `Passeringer.drag`: plassene er i `tider`, etter starten og før den siste posten. */
+function lesDrag(rå: unknown, antall: number): [plass: number, gikk: number | null][] {
+  if (!Array.isArray(rå)) return []
+  return (rå as unknown[]).flatMap((x): [number, number | null][] => {
+    if (!Array.isArray(x)) return []
+    const [plass, gikk] = x as unknown[]
+    if (typeof plass !== 'number' || !Number.isInteger(plass) || plass < 1 || plass >= antall - 1) return []
+    return [[plass, typeof gikk === 'number' && Number.isFinite(gikk) ? gikk : null]]
+  })
 }
 
 /** Navnet sporet får av filnavnet: uten endelse, og ikke uendelig langt. */
@@ -345,16 +460,26 @@ function xml(tekst: string): string {
 
 /**
  * Sporet som GPX, med alle punktene og full presisjon, til Livelox og andre
- * som tar imot spor.
+ * som tar imot spor. Pulsen er bare med når den som ber om fila, skal ha den
+ * (innsynet i `/api/personvern`).
  */
-export function sporSomGpx(navn: string, punkter: readonly Sporpunkt[]): string {
-  const linjer = punkter.map(
-    ([lat, lon, t]) =>
-      `      <trkpt lat="${lat.toFixed(7)}" lon="${lon.toFixed(7)}"><time>${new Date(t).toISOString()}</time></trkpt>`,
-  )
+export function sporSomGpx(navn: string, punkter: readonly Sporpunkt[], puls: readonly Pulspunkt[] = []): string {
+  const slag = new Map(puls)
+  const linjer = punkter.map(([lat, lon, t]) => {
+    const hr = slag.get(t)
+    return (
+      `      <trkpt lat="${lat.toFixed(7)}" lon="${lon.toFixed(7)}"><time>${new Date(t).toISOString()}</time>` +
+      (hr === undefined
+        ? ''
+        : `<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>${hr}</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions>`) +
+      '</trkpt>'
+    )
+  })
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<gpx version="1.1" creator="O-løyper" xmlns="http://www.topografix.com/GPX/1/1">',
+    `<gpx version="1.1" creator="O-løyper" xmlns="http://www.topografix.com/GPX/1/1"${
+      puls.length > 0 ? ' xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1"' : ''
+    }>`,
     '  <trk>',
     `    <name>${xml(navn)}</name>`,
     '    <trkseg>',
@@ -397,6 +522,21 @@ export interface Tidspunkt {
   m?: number
   /** Farten fram til punktet, m/s, jevnet ut (`medFart` i lib/avspilling.ts). */
   v?: number
+  /** Pulsen, slag i minuttet, når sporet har den (`medPuls`). */
+  p?: number
+}
+
+/** Så langt fra en pulsmåling (ms) kan et punkt være og fortsatt få den. */
+const PULS_GJELDER_MS = 15_000
+
+/** Punktene med pulsen (`p`) som ble målt nærmest i tid. Begge rekkene er i tidsrekkefølge. */
+export function medPuls(punkter: readonly Tidspunkt[], puls: readonly Pulspunkt[] | undefined): Tidspunkt[] {
+  if (!puls || puls.length === 0) return [...punkter]
+  let i = 0
+  return punkter.map((q) => {
+    while (i + 1 < puls.length && Math.abs(puls[i + 1][0] - q.t) <= Math.abs(puls[i][0] - q.t)) i++
+    return Math.abs(puls[i][0] - q.t) <= PULS_GJELDER_MS ? { ...q, p: puls[i][1] } : q
+  })
 }
 
 /** Punktet mellom `a` og `b` ved tiden `t` (a.t < t < b.t). */
@@ -408,6 +548,7 @@ function mellom(a: Tidspunkt, b: Tidspunkt, t: number): Tidspunkt {
     t,
     ...(a.m !== undefined && b.m !== undefined ? { m: a.m + (b.m - a.m) * andel } : {}),
     ...(b.v !== undefined ? { v: b.v } : {}),
+    ...(b.p !== undefined ? { p: b.p } : {}),
   }
 }
 

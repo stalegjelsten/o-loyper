@@ -70,6 +70,42 @@ export interface Kartutkast {
    * karttegneren (lib/kartretting.ts). Følger med til kartversjonen.
    */
   rettinger?: Kartretting[]
+  /**
+   * Det som ikke kunne følge med da utkastet ble flyttet til en ny
+   * kartversjon (lib/utkastflytting.ts), til brukeren har valgt. En del av
+   * utkastet, så valgene kan angres og ingenting forsvinner imens.
+   */
+  konflikter?: Utkastkonflikt[]
+}
+
+/**
+ * Et objekt brukeren har endret i utkastet, og som er endret, slettet eller
+ * mangler symbol i kartversjonen utkastet ble flyttet til.
+ */
+export interface Utkastkonflikt {
+  id: string
+  art: 'ny' | 'endret' | 'slettet'
+  /**
+   * `endret` og `slettet`: det den andre har gjort med objektet. `symbol`:
+   * symbolet finnes ikke i kartversjonen. `egen`: brukeren har selv endret
+   * objektet i et annet utkast på den nye versjonen.
+   */
+  grunn: 'endret' | 'slettet' | 'symbol' | 'egen'
+  /** Objektet slik det var før brukeren endret det. */
+  før?: Kartobjekt
+  /** Slik brukeren vil ha det. Mangler når brukeren slettet det. */
+  min?: Kartobjekt
+  /** Slik det står i kartversjonen nå, med nøkkelen der. Mangler når det er borte. */
+  deres?: Kartobjekt
+  /** Kartrettingen endringen hørte til. */
+  retting?: string
+  /**
+   * Nøkkelen objektet har i kartversjonen i bruk, også når det er slettet der.
+   * Mangler når den ikke er kjent: da tegnes brukerens utgave som et nytt objekt.
+   */
+  nøkkel?: number
+  /** Hvem som gjorde det andre, når det skjedde i det felles utkastet. */
+  av?: string
 }
 
 /**
@@ -93,16 +129,30 @@ export function erTomt(u: Kartutkast): boolean {
   return u.nye.length === 0 && u.slettet.length === 0 && Object.keys(u.endret).length === 0
 }
 
+/** Om det er noe å ta vare på: endringer, eller konflikter som ikke er avgjort. */
+export function harInnhold(u: Kartutkast): boolean {
+  return !erTomt(u) || (u.konflikter?.length ?? 0) > 0
+}
+
 export function antallEndringer(u: Kartutkast): number {
   return u.nye.length + u.slettet.length + Object.keys(u.endret).length
 }
 
-/** Legger til et nytt objekt, og gir det en nøkkel. */
+/**
+ * En nøkkel til et nytt objekt: et tilfeldig negativt tall, så to som tegner i
+ * det samme utkastet hver for seg, også uten dekning, aldri får den samme
+ * (lib/kartutkastsynk.ts). 48 bit får plass i et vanlig tall.
+ */
+function nyNøkkel(): number {
+  return -1 - Math.floor(Math.random() * 2 ** 48)
+}
+
+/** Legger til et nytt objekt, og gir det en nøkkel, om det ikke alt har en. */
 export function medNytt(
   u: Kartutkast,
   objekt: Omit<Kartobjekt, 'nøkkel'>,
+  nøkkel = nyNøkkel(),
 ): { utkast: Kartutkast; nøkkel: number } {
-  const nøkkel = Math.min(0, ...u.nye.map((o) => o.nøkkel)) - 1
   return { utkast: { ...u, nye: [...u.nye, { ...objekt, nøkkel }] }, nøkkel }
 }
 

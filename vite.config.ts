@@ -56,6 +56,8 @@ export default defineConfig({
         // Kartdata kan bli store; hev grensa så app-shellet caches i sin helhet.
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        // Skriften til sidene serveren skriver under `/lop`. Appen bruker den ikke.
+        globIgnores: ['**/node_modules/**/*', 'skrifter/**'],
         // Filene får nytt navn ved hver bygging. Uten opprydding kan en gammel
         // cache servere en index.html som peker på skript som ikke finnes
         // lenger, og appen blir helt blank uten feilmelding — en felle som er

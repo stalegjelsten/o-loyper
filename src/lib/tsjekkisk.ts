@@ -1,5 +1,6 @@
 import { harGafling } from './gafling'
 import type { Kartindeks } from './kartgjenkjenning'
+import { utenBuer } from './bueform'
 import { banelengde, legNøkkel, legOppslag } from './legs'
 import { strekkmål } from './strekkmal'
 import { ledigLøypenavn, leggTilPost, medLengder, nummerert, type Løypeutkast } from './loypelegging'
@@ -461,7 +462,7 @@ export function tsjekkiskeLengder(
   // Stien mellom to punkter er transporten som er lagt der, i den retningen som finnes.
   const sti = (i: number): number => {
     const [a, b] = [o.punkter[i]!, o.punkter[i + 1]!]
-    const leg = legs.get(legNøkkel(a.mål, b.start)) ?? legs.get(legNøkkel(b.mål, a.start))
+    const leg = utenBuer(legs.get(legNøkkel(a.mål, b.start)) ?? legs.get(legNøkkel(b.mål, a.start)), event.controls)
     const [p, q] = [perId.get(a.post), perId.get(b.post)]
     return p && q ? meter(banelengde([p, ...(leg ? retning(leg, a.mål) : []), q])) : 0
   }

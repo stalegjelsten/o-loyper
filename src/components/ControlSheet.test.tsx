@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { ControlSheet, DescriptionGrid, type ControlSheetProps } from './ControlSheet'
@@ -879,6 +879,15 @@ describe('streng modus', () => {
 describe('utstyret posten trenger', () => {
   const teller = () => screen.getByRole('group', { name: 'Stemplingsenheter' })
 
+  it('teller ikke enheter når posten er et merkebånd, og har ikke utstyr når ingenting står ute', () => {
+    oppsett({ postmarkering: 'merkebånd' })
+    expect(screen.queryByText('Stemplingsenheter')).toBeNull()
+    expect(screen.getByText('Trenger stativ eller fot')).toBeInTheDocument()
+    cleanup()
+    oppsett({ postmarkering: 'ingen' })
+    expect(screen.queryByText('Trenger stativ eller fot')).toBeNull()
+  })
+
   it('regner én stemplingsenhet når ingen har sagt noe annet', () => {
     // Det aller vanligste, og derfor det som skal stå der uten at noen gjør noe.
     oppsett()
@@ -900,8 +909,7 @@ describe('utstyret posten trenger', () => {
     expect(props.onUtstyr).toHaveBeenCalledWith({ enheter: 0 })
   })
 
-  it('stopper på null framfor å gå i minus', async () => {
-    const bruker = userEvent.setup()
+  it('stopper på null framfor å gå i minus', () => {
     oppsett({ status: { controlId: 'c1', state: 'planlagt', enheter: 0 } })
 
     expect(
@@ -1617,7 +1625,7 @@ describe('forslag til postbeskrivelse fra kartet', () => {
     expect(onEditDescriptions).toHaveBeenCalledWith([{ box: 'D', ref: '2.4' }])
 
     // Shift+G tømmer kolonne G direkte.
-    onEditDescriptions.mockClear()
+    vi.mocked(onEditDescriptions).mockClear()
     await user.keyboard('{Shift>}G{/Shift}')
     expect(onEditDescriptions).toHaveBeenCalledWith([{ box: 'D', ref: '2.4' }])
 
@@ -1727,6 +1735,29 @@ describe('tagger og sjekkpunkter per post', () => {
     n: 0,
     at: '2026-06-12T14:22:00.000Z',
     ...over,
+  })
+
+  it('merker et gjøremål som ordnet rett ved taggen, og lager nye', async () => {
+    const onTagg = vi.fn()
+    const onOrdnet = vi.fn()
+    oppsett({
+      status: {
+        controlId: 'c1',
+        state: 'planlagt',
+        tagger: { 'Må bygges': { by: 'Kari N.', at: '2026-06-12T14:22:00.000Z' } },
+      },
+      gjøremål: [{ navn: 'Må bygges' }],
+      onTagg,
+      onOrdnet,
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Må bygges: gjenstår' }))
+    expect(onOrdnet).toHaveBeenCalledWith('Må bygges', true)
+
+    await userEvent.click(screen.getByRole('button', { name: '+ Ny tagg' }))
+    await userEvent.type(screen.getByLabelText('Navnet på den nye taggen'), 'Må lånes strøm')
+    await userEvent.click(screen.getByLabelText('Må ordnes før løpet'))
+    await userEvent.click(screen.getByRole('button', { name: 'Legg til' }))
+    expect(onTagg).toHaveBeenCalledWith('Må lånes strøm', true, true)
   })
 
   it('viser taggene øverst, og setter dem på og av under «Mer om posten»', async () => {

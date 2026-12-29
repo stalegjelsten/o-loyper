@@ -137,7 +137,7 @@ export function personvernruter(k: Rutekontekst) {
       return [{
         løp: { tittel: løp.tittel, arrangement: navn(løp.eventId), opprettet: new Date(løp.opprettet).toISOString() },
         resultat,
-        ...(punkter ? { gpx: sporSomGpx(resultat.navn, punkter) } : {}),
+        ...(punkter ? { gpx: sporSomGpx(resultat.navn, punkter, løpsspor.pulsForResultat(løpId, id)) } : {}),
       }]
     })
     const spor = utvalg.spor.flatMap(({ eventId, id }) => {
@@ -150,7 +150,7 @@ export function personvernruter(k: Rutekontekst) {
         kilde: info.kilde,
         filnavn: info.filnavn,
         lastetOpp: new Date(info.opprettet).toISOString(),
-        gpx: sporSomGpx(info.navn, pakkUt(pakket)),
+        gpx: sporSomGpx(info.navn, pakkUt(pakket), løpsspor.pulsen(eventId, id)),
       }]
     })
     const tildelinger = utvalg.tildelinger.flatMap(({ løpId, navn: løper }) => {

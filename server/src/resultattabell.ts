@@ -3,6 +3,7 @@ import {
   erPoengløp,
   postmerke,
   dragliste,
+  grunnløype,
   type Dragresultat,
   type Løpspost,
   type Løpsløype,
@@ -24,8 +25,8 @@ import {
 import { tryggHtml } from './innlogging.ts'
 
 /**
- * Resultatene for én klasse på resultatsida (`løpsside`): en oppsummering,
- * strekktabellen og grafen over tiden bak idealløperen, med en veksler
+ * Resultatene for én klasse på resultatsida (`løpsside`): en linje om løypa og
+ * hvor langt klassen er kommet, strekktabellen og grafen over tiden bak idealløperen, med en veksler
  * mellom de to. Analysen er `strekkanalyse` i `src/lib/strekkanalyse.ts`.
  */
 
@@ -61,8 +62,9 @@ const lengdetekst = (m: number) => (m >= 1000 ? `${km(m)} km` : `${Math.round(m 
 /** «6:12 min/km». */
 const fart = (sPerKm: number) => `${tidTekst(sPerKm)}<span class="enhet">/km</span>`
 
-export function klasseseksjon(gruppe: Resultatgruppe, g: number, kanSes: boolean): string {
-  if (erPoengløp(gruppe.løype)) return poengseksjon(gruppe, g)
+/** `åpent`: koden slipper fortsatt inn, så plassen løypa har på klokka, er til nytte. */
+export function klasseseksjon(gruppe: Resultatgruppe, g: number, kanSes: boolean, åpent = false): string {
+  if (erPoengløp(gruppe.løype)) return poengseksjon(gruppe, g, åpent)
   const { løype, indeks: i, navn: gruppenavn, klasse, resultater, varianter } = gruppe
   const gaflet = varianter.length > 1
   // Kolonnene i en gaflet løype er plassene i den lengste gaflingen.
@@ -78,73 +80,65 @@ export function klasseseksjon(gruppe: Resultatgruppe, g: number, kanSes: boolean
   const spenn = km1.length > 0 ? [...new Set([Math.min(...km1), Math.max(...km1)].map(km))].join('–') : ''
   const iMål = tabell.filter((s) => s.plass !== null).length
   const ute = tabell.filter((s) => s.status === 'underveis').length
-  const vinner = tabell.find((s) => s.plass === 1)
+  const uten = tabell.length - iMål - ute
   const idealtid = analyse.ideal.at(-1) ?? null
 
   const meta = [
     klasse && klasse !== løypenavn ? tryggHtml(løypenavn) : '',
-    `${poster.length} poster`,
     spenn ? `${spenn} km` : '',
-    gaflet ? `${varianter.length} gaflinger` : `løype ${i + 1} på klokka`,
+    `${poster.filter((p) => p[3] !== 'm').length} poster`,
+    gaflet ? `${varianter.length} gaflinger` : åpent ? `løype ${i + 1} på klokka` : '',
   ]
-    .filter(Boolean)
-    .join(' · ')
+  const stilling = [
+    `${iMål} i mål`,
+    ute ? `${ute} ute` : '',
+    uten ? `${uten} uten plass` : '',
+    idealtid !== null && iMål > 1
+      ? `<span title="Beste strekktid på hvert strekk, lagt sammen">idealtid ${tidTekst(idealtid)}</span>`
+      : '',
+  ]
+  if (tabell.length === 0) return tomSeksjon(g, gruppenavn, meta)
 
-  const fliser =
-    tabell.length === 0
-      ? ''
-      : `<dl class="fliser">
-      <div><dt>Løpere</dt><dd>${tabell.length}<small>${iMål} i mål${ute ? ` · ${ute} ute` : ''}${
-        tabell.length - iMål - ute ? ` · ${tabell.length - iMål - ute} uten plass` : ''
-      }</small></dd></div>
-      ${
-        vinner && vinner.tid !== null
-          ? `<div><dt>Vinner</dt><dd>${tidTekst(vinner.tid)}<small>${tryggHtml(vinner.resultat.navn)}${
-              analyse.rader[0]?.perKm ? ` · ${fart(analyse.rader[0].perKm)}` : ''
-            }</small></dd></div>`
-          : ''
-      }
-      ${
-        idealtid !== null && iMål > 1
-          ? `<div title="Beste strekktid på hvert strekk, lagt sammen"><dt>Idealtid</dt><dd>${tidTekst(idealtid)}<small>beste strekk lagt sammen</small></dd></div>`
-          : ''
-      }
-    </dl>`
-
-  const innhold =
-    tabell.length === 0
-      ? '<p class="tomt">Ingen har løpt den ennå.</p>'
-      : `<div class="visning" role="tablist" aria-label="Visning">
+  const veksler = `<div class="visning" role="tablist" aria-label="Visning">
         ${drag ? '<button type="button" role="tab" aria-selected="true" data-vis="drag">Drag</button>' : ''}
         <button type="button" role="tab" aria-selected="${!drag}" data-vis="tabell">Strekktider</button>
         <button type="button" role="tab" aria-selected="false" data-vis="graf">Tidstap</button>
-      </div>
-      ${drag ? `<div class="panel" data-panel="drag">${dragtabell(drag)}</div>` : ''}
-      <div class="panel" data-panel="tabell"${drag ? ' hidden' : ''}>${strekktabell(poster, lengder, analyse, løype.id, kanSes, varianter, kolonner)}</div>
-      <div class="panel" data-panel="graf" hidden>${graf(poster, analyse)}</div>`
+      </div>`
 
   return `<section id="g${g}" class="klasse">
-      <header class="klassehode">
-        <h2>${tryggHtml(gruppenavn)}<small>${meta}</small></h2>
-        ${fliser}
-      </header>
-      ${innhold}
+      ${klassehode(gruppenavn, meta, stilling, veksler)}
+      ${drag ? `<div class="panel" data-panel="drag">${dragtabell(drag, grunnløype(løype), kanSes)}</div>` : ''}
+      <div class="panel" data-panel="tabell"${drag ? ' hidden' : ''}>${strekktabell(poster, lengder, analyse, løype.id, kanSes, varianter, kolonner)}</div>
+      <div class="panel" data-panel="graf" hidden>${graf(poster, analyse)}</div>
     </section>`
 }
+
+const ramse = (deler: string[]) => deler.filter(Boolean).join(', ')
+
+/** Navnet på klassen, løypa og hvor langt klassen er kommet, med veksleren til høyre. */
+const klassehode = (navn: string, meta: string[], stilling: string[], veksler = '') => `<header class="klassehode">
+        <h2>${tryggHtml(navn)}</h2>
+        <p>${ramse(meta)}<br />${ramse(stilling)}</p>
+        ${veksler}
+      </header>`
+
+/** En klasse ingen har løpt: bare en linje. */
+const tomSeksjon = (g: number, navn: string, meta: string[]) =>
+  `<section id="g${g}" class="klasse tom"><h2>${tryggHtml(navn)}</h2><p>${ramse(meta)}. Ingen har løpt den ennå.</p></section>`
 
 /**
  * Resultatene i en poengløype: etter poengsummen, med trekket for tid over
  * makstida, og for hver post når løperen tok den og som nummer hvor mange
  * (rekkefølgen er løperens egen).
  */
-function poengseksjon(gruppe: Resultatgruppe, g: number): string {
+function poengseksjon(gruppe: Resultatgruppe, g: number, åpent: boolean): string {
   const { løype, indeks: i, navn: gruppenavn, klasse, resultater } = gruppe
   const regler = løype.poeng!
   const poster = stemplingsposter(løype)
   const tabell = sammenlign(resultater, løype)
   const iMål = tabell.filter((s) => s.plass !== null).length
   const ute = tabell.filter((s) => s.status === 'underveis').length
-  const vinner = tabell.find((s) => s.plass === 1)
+  const uten = tabell.length - iMål - ute
   const maks = regler.verdier.reduce((a, b) => a + b, 0)
   const meta = [
     klasse && klasse !== løype.navn ? tryggHtml(løype.navn) : '',
@@ -152,27 +146,13 @@ function poengseksjon(gruppe: Resultatgruppe, g: number): string {
     `${poster.filter((p) => p[3] !== 'm').length} poster`,
     `${maks} p i alt`,
     `makstid ${minuttTekst(regler.makstid)}`,
-    `løype ${i + 1} på klokka`,
+    åpent ? `løype ${i + 1} på klokka` : '',
   ]
-    .filter(Boolean)
-    .join(' · ')
+  const stilling = [`${iMål} i mål`, ute ? `${ute} ute` : '', uten ? `${uten} uten plass` : '']
+  if (tabell.length === 0) return tomSeksjon(g, gruppenavn, meta)
   const regeltekst = `Postene tas i den rekkefølgen løperen vil, innen ${minuttTekst(regler.makstid)}. ${
     regler.trekk > 0 ? `For sent i mål: −${regler.trekk} p per påbegynte minutt.` : 'Ingen trekk for å komme for sent.'
   }${regler.grense !== null ? ` Mer enn ${regler.grense} min for sent teller ikke.` : ''}`
-
-  const fliser =
-    tabell.length === 0
-      ? ''
-      : `<dl class="fliser">
-      <div><dt>Løpere</dt><dd>${tabell.length}<small>${iMål} i mål${ute ? ` · ${ute} ute` : ''}</small></dd></div>
-      ${
-        vinner?.poeng
-          ? `<div><dt>Vinner</dt><dd>${vinner.poeng.sum} p<small>${tryggHtml(vinner.resultat.navn)}${
-              vinner.tid !== null ? ` · ${tidTekst(vinner.tid)}` : ''
-            }</small></dd></div>`
-          : ''
-      }
-    </dl>`
 
   const topp = poster
     .map(
@@ -226,10 +206,10 @@ function poengseksjon(gruppe: Resultatgruppe, g: number): string {
     })
     .join('')
 
-  const innhold =
-    tabell.length === 0
-      ? '<p class="tomt">Ingen har løpt den ennå.</p>'
-      : `<div class="rull"><table class="resultater">
+  return `<section id="g${g}" class="klasse">
+      ${klassehode(gruppenavn, meta, stilling)}
+      <p class="regler">${regeltekst}</p>
+      <div class="rull"><table class="resultater">
       <thead><tr>
         <th scope="col" class="hode-navn">Navn</th>
         <th scope="col" class="sum">Poeng</th>
@@ -238,15 +218,7 @@ function poengseksjon(gruppe: Resultatgruppe, g: number): string {
         ${topp}
       </tr></thead>
       <tbody>${rader}</tbody>
-    </table></div>`
-
-  return `<section id="g${g}" class="klasse">
-      <header class="klassehode">
-        <h2>${tryggHtml(gruppenavn)}<small>${meta}</small></h2>
-        ${fliser}
-      </header>
-      <p class="tomt">${regeltekst}</p>
-      ${innhold}
+    </table></div>
     </section>`
 }
 
@@ -289,8 +261,12 @@ function gaflingsmerke(r: Løpsresultat): string {
   return ` <span class="fil gafling" title="${valgt}">${tryggHtml(r.gafling.kode)}${r.valgtGafling ? '≈' : ''}</span>`
 }
 
-/** Tidene på hvert drag i en intervalløype, uten pausene, og dem lagt sammen. */
-function dragtabell(rader: Dragresultat[]): string {
+/**
+ * Tidene på hvert drag i en intervalløype, uten pausene, og dem lagt sammen.
+ * `løypeId` er løypa i løypefila: draget er det samme i alle gaflingene. Med
+ * kartet åpent (`kanSes`) er hvert drag en vei rett inn i avspillingen av det.
+ */
+function dragtabell(rader: Dragresultat[], løypeId: string, kanSes: boolean): string {
   if (rader.length === 0) return '<p class="tomt">Ingen drag ennå.</p>'
   const antall = rader[0].drag.length
   const beste = Array.from({ length: antall }, (_, i) =>
@@ -300,7 +276,15 @@ function dragtabell(rader: Dragresultat[]): string {
       <thead><tr>
         <th scope="col" class="hode-navn">Navn</th>
         <th scope="col" class="sum" title="Dragene lagt sammen, uten pausene">Sum</th>
-        ${beste.map((_, i) => `<th scope="col"><span class="strekkhode">Drag ${i + 1}</span></th>`).join('')}
+        ${beste
+          .map((_, i) =>
+            kanSes
+              ? `<th scope="col"><button type="button" class="strekk" data-drag="${tryggHtml(
+                  JSON.stringify({ løype: løypeId, nr: i }),
+                )}" title="Se draget i kartet">Drag ${i + 1}</button></th>`
+              : `<th scope="col"><span class="strekkhode">Drag ${i + 1}</span></th>`,
+          )
+          .join('')}
       </tr></thead>
       <tbody>${rader
         .map(
@@ -576,21 +560,38 @@ function graf(poster: Løpspost[], analyse: Strekkanalyse): string {
 
 /** Stilen til resultatene, lagt inn i `ramme` i `lopsside.ts`. */
 export const RESULTATSTIL = `
-  section.klasse { padding: 0; overflow: hidden; }
-  .klassehode { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: 0.75rem 1.5rem;
-    padding: 1rem 1rem 0.75rem; background: linear-gradient(180deg, var(--aksent-flate), var(--flate)); border-bottom: 1px solid var(--linje); }
-  .klassehode h2 { margin: 0; font-size: 1.25rem; color: var(--tittel); }
-  dl.fliser { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0; }
-  dl.fliser div { min-width: 7.5rem; padding: 0.45rem 0.75rem; border: 1px solid var(--aksent-kant); border-radius: 10px; background: var(--flate); }
-  dl.fliser dt { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--svakere); }
-  dl.fliser dd { margin: 0; font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--tekst); }
-  dl.fliser dd small { display: block; font-size: 0.75rem; font-weight: 400; color: var(--svak); }
+  section.klasse { margin-top: 2.25rem; scroll-margin-top: 0.75rem; }
+  .klassehode { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; gap: 0.5rem 1.5rem; margin-bottom: 0.75rem; }
+  .klassehode h2, .klasse.tom h2 { font-size: 1.9rem; font-weight: 800; line-height: 1; letter-spacing: -0.02em; }
+  .klassehode p { margin: 0; line-height: 1.35; color: var(--svak); font-variant-numeric: tabular-nums; }
+  .klasse.tom { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1.5rem; padding-top: 1rem; border-top: 1px solid var(--linje); }
+  .klasse.tom + .klasse.tom { margin-top: 1rem; }
+  .klasse.tom h2 { font-size: 1.15rem; letter-spacing: -0.01em; }
+  .klasse.tom p, p.regler { margin: 0; color: var(--svak); }
+  p.regler { margin-bottom: 0.75rem; }
+  p.tomt { color: var(--svak); }
   .enhet { font-size: 0.8em; color: var(--svakere); font-weight: 400; }
-  .tomt { padding: 0 1rem 1rem; }
 
-  .visning { display: inline-flex; margin: 0.75rem 1rem 0.5rem; padding: 3px; gap: 2px; border-radius: 10px; background: var(--linje); }
-  .visning button { font-size: 0.85rem; font-weight: 600; padding: 0.3rem 0.8rem; border-radius: 8px; background: none; color: var(--tekst2); cursor: pointer; }
-  .visning button[aria-selected="true"] { background: var(--flate); color: var(--aksent); box-shadow: 0 1px 2px rgb(0 0 0 / 0.15); }
+  .visning { display: inline-flex; padding: 3px; gap: 2px; border-radius: 9px; background: var(--veksler); }
+  .visning button { font-size: 0.9rem; font-weight: 600; padding: 0.35rem 0.8rem; border-radius: 7px; background: none; color: var(--tekst2); }
+  .visning button:hover { filter: none; color: var(--aksent); }
+  .visning button[aria-selected="true"] { background: var(--bg); color: var(--aksent); box-shadow: 0 1px 2px rgb(0 0 0 / 0.2); }
+
+  /* Teksten i navnekolonna står på linje med overskriften over. */
+  .rull { overflow-x: auto; margin-left: -0.55rem; }
+  .graf .rull { margin-left: 0; }
+  table { border-collapse: collapse; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  th, td { text-align: right; vertical-align: top; }
+  thead th { font-size: 0.8rem; color: var(--svak); font-weight: 600; }
+  th small, td small { display: block; font-size: 0.72rem; color: var(--svakere); font-weight: 400; }
+  td.sum { font-weight: 600; }
+  td.best { color: var(--best); font-weight: 600; }
+  td.tom { color: var(--svakest); }
+  /* Et strekk eller et drag i tabellhodet åpner det i kartet. */
+  button.strekk { font: inherit; font-weight: 600; padding: 0.15rem 0.4rem; margin: -0.15rem -0.4rem; background: none;
+    color: var(--aksent); border-radius: 6px; text-align: right; }
+  button.strekk:hover, button.strekk:focus-visible { background: var(--aksent-bg); filter: none; }
+  button.strekk small { color: var(--aksent); opacity: 0.75; }
 
   table.resultater { margin: 0 0 0.5rem; font-size: 0.9rem; }
   table.resultater th, table.resultater td { padding: 0.4rem 0.55rem; border-bottom: 1px solid var(--linje); }
@@ -634,7 +635,7 @@ export const RESULTATSTIL = `
   .kode { font-size: 0.72rem; font-weight: 400; color: var(--svakere); margin-left: 0.25rem; }
   button.strekk .kode { color: var(--aksent); opacity: 0.75; }
 
-  figure.graf { margin: 0; padding: 0 1rem 1rem; }
+  figure.graf { margin: 0; }
   figure.graf figcaption { font-size: 0.85rem; color: var(--svak); margin-bottom: 0.5rem; max-width: 46rem; }
   figure.graf svg { width: 100%; max-width: 54rem; min-width: 30rem; height: auto; display: block; font: 11px system-ui, sans-serif; }
   .graf .rute { stroke: var(--linje); }
@@ -655,15 +656,10 @@ export const RESULTATSTIL = `
   ul.forklaring-graf small { color: var(--svakere); }
   /* Smal skjerm: til slutt, så det går foran det over. */
   @media (max-width: 600px) {
-    body { padding: 0.6rem; }
-    section { margin: 0.6rem 0; }
-    .klassehode { padding: 0.85rem 0.75rem 0.65rem; }
-    dl.fliser { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; gap: 0.35rem; }
-    dl.fliser div { min-width: 0; padding: 0.35rem 0.5rem; }
-    dl.fliser dd { font-size: 1rem; }
-    dl.fliser dd small { font-size: 0.68rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-    .visning { margin: 0.6rem 0.75rem 0.4rem; }
-    figure.graf { padding: 0 0.75rem 0.75rem; }
+    .klassehode { grid-template-columns: minmax(0, 1fr); justify-items: start; }
+    /* Tabellen går helt ut til kanten av skjermen, så flere strekk får plass. */
+    .panel > .rull, .klasse > .rull { margin-inline: calc(-1 * var(--side)); }
+    table.resultater th:first-child { padding-left: var(--side) !important; }
     /* Bare navnekolonna står fast mens strekkene og tida rulles, og den er
        smal. Alle radene har samme høyde: navnet og klubben kortes inn på én
        linje hver (fornavn og etternavn hver for seg), og bomtiden står bare
@@ -671,7 +667,7 @@ export const RESULTATSTIL = `
     table.resultater { font-size: 0.82rem; }
     table.resultater th, table.resultater td { padding: 0.3rem 0.35rem; }
     table.resultater tbody th, table.resultater tbody td { height: 3.4rem; }
-    table.resultater th[scope="row"], table.resultater .hode-navn { width: 6.6rem; min-width: 6.6rem; max-width: 6.6rem; }
+    table.resultater th[scope="row"], table.resultater .hode-navn { width: 7.4rem; min-width: 7.4rem; max-width: 7.4rem; }
     .navnecelle { gap: 0.3rem; align-items: center; }
     .plass { min-width: 1.3rem; height: 1.3rem; padding: 0 0.2rem; font-size: 0.68rem; }
     .plass.ute, .plass.mp { font-size: 0.58rem; }

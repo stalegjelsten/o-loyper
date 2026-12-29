@@ -18,9 +18,15 @@
  * (se lib/statusflett.ts), så Kari kan tagge post 31 «Hardt underlag» mens
  * Ståle tagger den «Meldepost», uten at den ene visker ut den andre.
  *
+ * **Noen tagger er gjøremål.** «Hardt underlag» er en opplysning, mens
+ * «Trenger bukk» og «Må bygges» er noe som skal være ordnet før løpet. Et
+ * gjøremål kan merkes som ordnet på hver post (`Taggføring.ordnet`), og
+ * postoversikten viser hvor mange som står igjen. Taggen blir stående når det
+ * er ordnet: det som er bygget, skal også rives.
+ *
  * Modulen er ren og importeres av serveren.
  */
-import type { ControlStatus, Utført } from './types.ts'
+import type { ControlStatus, Taggføring, Utført } from './types.ts'
 
 /**
  * Taggene som står framme før noen har laget sine egne.
@@ -31,11 +37,19 @@ import type { ControlStatus, Utført } from './types.ts'
 export const FORSLAG_TAGGER = [
   'Meldepost',
   'Postvakt',
-  'Hardt underlag',
+  'Trenger bukk',
   'Trenger spesiell bukk',
   'Trenger fot',
+  'Må bygges',
+  'Hardt underlag',
   'Stripses til gjerde',
 ] as const
+
+/**
+ * Taggene som er gjøremål uten at noen har sagt det. Andre blir det når de
+ * lages med «Må ordnes», se `Taggføring.ordnes`.
+ */
+const GJØREMÅL = ['trenger bukk', 'trenger spesiell bukk', 'trenger fot', 'må bygges']
 
 /**
  * Taggene som er viktige nok til å stå uthevet: de sier noe om hvordan løpet
@@ -86,17 +100,80 @@ export function medTagg(
   på: boolean,
   signatur: string | undefined,
   nå: string,
-): Record<string, Utført> | undefined {
+  /** Taggen er et gjøremål. Trengs bare for dem appen ikke kjenner igjen på navnet. */
+  ordnes = false,
+): Record<string, Taggføring> | undefined {
   const rein = rensTagg(navn)
   const n = taggNøkkel(rein)
   const fra = { ...(status?.tagger ?? {}) }
   const finnes = Object.keys(fra).filter((k) => taggNøkkel(k) === n)
   if (på) {
-    if (rein && finnes.length === 0) fra[rein] = { by: signatur ?? '', at: nå }
+    if (rein && finnes.length === 0) {
+      fra[rein] = {
+        by: signatur ?? '',
+        at: nå,
+        ...(ordnes && !GJØREMÅL.includes(n) ? { ordnes: true } : {}),
+      }
+    }
   } else {
     for (const k of finnes) delete fra[k]
   }
   return Object.keys(fra).length > 0 ? fra : undefined
+}
+
+/**
+ * Nøklene (`taggNøkkel`) til taggene som er gjøremål i arrangementet.
+ *
+ * Er taggen satt som gjøremål på én post, er den det på alle: «Må lånes strøm»
+ * kan ikke være noe som skal ordnes på post 31 og en opplysning på post 32.
+ */
+export function gjøremålstagger(statuser: Iterable<ControlStatus>): ReadonlySet<string> {
+  const ut = new Set(GJØREMÅL)
+  for (const s of statuser) {
+    for (const [navn, føring] of Object.entries(s.tagger ?? {})) {
+      if (føring.ordnes) ut.add(taggNøkkel(navn))
+    }
+  }
+  return ut
+}
+
+/** Et gjøremål på en post, og hvem som ordnet det. Uten `ordnet` gjenstår det. */
+export interface Gjøremål {
+  navn: string
+  ordnet?: Utført
+}
+
+/** Gjøremålene på posten, i den rekkefølgen de ble satt. Se `gjøremålstagger`. */
+export function gjøremålPå(
+  status: ControlStatus | undefined,
+  gjøremål: ReadonlySet<string>,
+): Gjøremål[] {
+  return taggerPå(status)
+    .filter((navn) => gjøremål.has(taggNøkkel(navn)))
+    .map((navn) => ({ navn, ordnet: status?.tagger?.[navn]?.ordnet }))
+}
+
+/**
+ * `tagger` etter at et gjøremål er merket som ordnet på posten, eller åpnet
+ * igjen. En post uten taggen er urørt: det er ingenting å ordne der.
+ */
+export function medOrdnet(
+  status: ControlStatus | undefined,
+  navn: string,
+  ordnet: boolean,
+  signatur: string | undefined,
+  nå: string,
+): Record<string, Taggføring> | undefined {
+  const n = taggNøkkel(navn)
+  const fra = status?.tagger
+  if (!fra) return undefined
+  return Object.fromEntries(
+    Object.entries(fra).map(([k, føring]): [string, Taggføring] => {
+      if (taggNøkkel(k) !== n || Boolean(føring.ordnet) === ordnet) return [k, føring]
+      const { ordnet: _borte, ...uten } = føring
+      return [k, ordnet ? { ...uten, ordnet: { by: signatur ?? '', at: nå } } : uten]
+    }),
+  )
 }
 
 /**
@@ -127,26 +204,4 @@ export function kjenteTagger(
     .map(([, navn]) => navn)
     .sort((a, b) => a.localeCompare(b, 'nb'))
   return [...FORSLAG_TAGGER.map((t) => ut.get(taggNøkkel(t))!), ...egne]
-}
-
-/** Hvor mange poster hver tagg står på, og hvilke. Bare tagger som er i bruk. */
-export function posterPerTagg(
-  statuser: Iterable<ControlStatus>,
-  innenfor?: ReadonlySet<string>,
-): { navn: string; poster: string[] }[] {
-  const ut = new Map<string, { navn: string; poster: string[] }>()
-  for (const s of statuser) {
-    if (innenfor && !innenfor.has(s.controlId)) continue
-    for (const navn of taggerPå(s)) {
-      const n = taggNøkkel(navn)
-      const rad = ut.get(n) ?? { navn, poster: [] }
-      rad.poster.push(s.controlId)
-      ut.set(n, rad)
-    }
-  }
-  return [...ut.values()].sort(
-    (a, b) =>
-      Number(erViktigTagg(b.navn)) - Number(erViktigTagg(a.navn)) ||
-      a.navn.localeCompare(b.navn, 'nb'),
-  )
 }

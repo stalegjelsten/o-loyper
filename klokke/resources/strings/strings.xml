@@ -13,4 +13,7 @@
     <string id="EventorIdPrompt">Person-ID-en din i Eventor (bare tall). Knytter sporet ditt til brikketidene dine, også når flere har samme navn</string>
     <string id="LopskodeTitle">Løpskode (valgfritt)</string>
     <string id="LopskodePrompt">De seks sifrene til et løp med klokka. Klokka kobler seg til løpet neste gang appen er åpen, så du slipper å taste koden på klokka</string>
+    <!-- Navnet på runden i Garmin Connect, se fit/fit.xml. Uten enhet. -->
+    <string id="RundeLabel">Del av løpet</string>
+    <string id="RundeEnhet"> </string>
 </strings>

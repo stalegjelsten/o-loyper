@@ -34,6 +34,13 @@ export interface Sideoppsett {
    */
   forstørrelse: number
   tittel: string
+  /**
+   * Sida er til å legges oppå en annen, som løypetrykket uten kart: den får
+   * ingen egen gjennomsiktighetsgruppe. Quartz (macOS) holder innholdet i en
+   * slik gruppe for seg, så det som skal blandes, ble heldekkende når sida ble
+   * lagt inn oppå et kart.
+   */
+  overlegg?: boolean
 }
 
 /** Punkt per millimeter. Punktet, 1/72 tomme, er PDF-ens egen enhet. */
@@ -233,7 +240,7 @@ export async function skrivPdfArk(sider: Pdfark[], tittel: string): Promise<Uint
         `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${tall(side.bredde * PT)} ${tall(side.høyde * PT)}]` +
           // Gruppa sier at sida blandes i CMYK. Uten den regner noen lesere
           // blandingen i RGB, og lilla over gult blir en annen farge enn på trykk.
-          ` /Group << /S /Transparency /CS /DeviceCMYK >>` +
+          (side.felt.some((f) => f.side.overlegg) ? '' : ` /Group << /S /Transparency /CS /DeviceCMYK >>`) +
           ` /Resources << ${SKRIFTER}` +
           ` /ExtGState << /Bland << /Type /ExtGState /BM /Multiply >>` +
           dekninger.map((n) => ` /${n} << /Type /ExtGState /ca ${Number(n.slice(1)) / 100} /CA ${Number(n.slice(1)) / 100} >>`).join('') +

@@ -150,6 +150,8 @@ module Modell {
     var kvalitet as Lang.Number = Position.QUALITY_NOT_AVAILABLE;
     // Retningen du beveger deg, i radianer fra nord. Reserve for kompasset.
     var kurs as Lang.Float or Null = null;
+    // Farten fra GPS-en (m/s), eller `null`.
+    var fart as Lang.Float or Null = null;
 
     // Sporpunktene som venter på å bli sendt, flatt: lat, lon, getTimer(), …
     (:arrangor)
@@ -176,6 +178,15 @@ module Modell {
     var sistForrigeKode as Lang.String = "";
     (:arrangor)
     var sistMeldingTid as Lang.Number = 0;
+
+    // Kvitteringen etter en avkryssing: hva posten (`sistKode`) ble ført til,
+    // og til når den vises (System.getTimer), eller 0. Se `tegnKvittering`.
+    (:arrangor)
+    const KVITTERING_MS = 4000;
+    (:arrangor)
+    var kvitteringStatus as Lang.String = "";
+    (:arrangor)
+    var kvitteringTil as Lang.Number = 0;
 
     // --- Lagring og lasting ---------------------------------------------------
 
@@ -261,7 +272,7 @@ module Modell {
                 if (blokk instanceof Lang.Array) {
                     for (var i = 0; i < blokk.size(); i++) {
                         if (blokk[i] instanceof Lang.Array) {
-                            poster.add(blokk[i] as Lang.Array);
+                            poster.add(medDeltStatus(blokk[i] as Lang.Array));
                         }
                     }
                 } else {
@@ -839,11 +850,22 @@ module Modell {
                     if (tekst instanceof Lang.String && tekst.length() > MAKS_BESKRIVELSE) {
                         post[BESKRIVELSE] = tekst.substring(0, MAKS_BESKRIVELSE - 3) + "...";
                     }
-                    ut.add(post);
+                    ut.add(medDeltStatus(post));
                 }
             }
         }
         return ut;
+    }
+
+    // Posten med statusen fra lista over trinnene: hver post kommer med sin egen
+    // tekst, og med mange poster er det minnet de minste klokkene mangler.
+    (:arrangor)
+    function medDeltStatus(post as Lang.Array) as Lang.Array {
+        var i = post.size() > STATUS ? steg.indexOf(post[STATUS] as Lang.String) : -1;
+        if (i >= 0) {
+            post[STATUS] = steg[i];
+        }
+        return post;
     }
 
     (:arrangor)
@@ -1146,23 +1168,54 @@ module Modell {
         if (m.equals("sjekket")) { return "SJEKK"; }
         if (m.equals("merket")) { return "MERK"; }
         if (m.equals("merke-kontrollert")) { return "MKONT"; }
-        if (m.equals("utsatt")) { return ""; }
+        if (m.equals("utsatt")) { return "UTSETT"; }
         if (m.equals("kontrollert")) { return "KONTR"; }
         if (m.equals("prøveløpt")) { return "PRØVE"; }
         if (m.equals("innhentet")) { return "HENT"; }
         return "";
     }
 
+    // Modusen med store bokstaver, øverst på skjermene. `toUpper` tar ikke
+    // nødvendigvis ø.
     (:arrangor)
-    function modusBekreftTekst(m as Lang.String) as Lang.String {
-        if (m.equals("sjekket")) { return "START: sjekket"; }
-        if (m.equals("merket")) { return "START: merket"; }
-        if (m.equals("merke-kontrollert")) { return "START: merke OK"; }
-        if (m.equals("utsatt")) { return "START: satt ut"; }
-        if (m.equals("kontrollert")) { return "START: kontrollert"; }
-        if (m.equals("prøveløpt")) { return "START: prøveløpt"; }
-        if (m.equals("innhentet")) { return "START: hentet inn"; }
-        return "START: bekreft";
+    function modusTittel(m as Lang.String) as Lang.String {
+        return m.equals("prøveløpt") ? "PRØVELØPING" : modusNavn(m).toUpper();
+    }
+
+    // Det START gjør med posten i modusen, ved knappen på postskjermen.
+    (:arrangor)
+    function modusKnapp(m as Lang.String) as Lang.String {
+        if (m.equals("sjekket")) { return "sjekk"; }
+        if (m.equals("merket")) { return "merk"; }
+        if (m.equals("utsatt")) { return "sett ut"; }
+        if (m.equals("prøveløpt")) { return "prøveløp"; }
+        if (m.equals("innhentet")) { return "hent inn"; }
+        return "kontroller";
+    }
+
+    // Svaret START gir på spørsmålet i bekreftelsen (`modusOverskrift`), når
+    // posten føres med en gang.
+    (:arrangor)
+    function modusSvar(m as Lang.String) as Lang.String {
+        if (m.equals("merket")) { return "merket"; }
+        if (m.equals("utsatt")) { return "sett ut"; }
+        if (m.equals("prøveløpt")) { return "funnet"; }
+        if (m.equals("innhentet")) { return "hent inn"; }
+        return "riktig";
+    }
+
+    // Kvitteringen når posten er ført: «31 er satt ut».
+    (:arrangor)
+    function kvitteringTekst(kode as Lang.String, status as Lang.String) as Lang.String {
+        if (status.equals("sjekket")) { return kode + " er sjekket"; }
+        if (status.equals("merket")) { return kode + " er merket"; }
+        if (status.equals("merke-kontrollert")) { return kode + ": merking OK"; }
+        if (status.equals("utsatt")) { return kode + " er satt ut"; }
+        if (status.equals("kontrollert")) { return kode + " er kontrollert"; }
+        if (status.equals("prøveløpt")) { return kode + " er prøveløpt"; }
+        if (status.equals("innhentet")) { return kode + " er hentet inn"; }
+        if (status.equals("problem")) { return kode + " er meldt"; }
+        return kode + " er ført";
     }
 
     (:arrangor)
@@ -1170,7 +1223,7 @@ module Modell {
         if (m.equals("sjekket")) { return "Postplass OK?"; }
         if (m.equals("merket")) { return "Merking ferdig?"; }
         if (m.equals("merke-kontrollert")) { return "Merking OK?"; }
-        if (m.equals("utsatt")) { return "Henger koden her?"; }
+        if (m.equals("utsatt")) { return "Koden på plass?"; }
         if (m.equals("kontrollert")) { return "Stemmer koden?"; }
         if (m.equals("prøveløpt")) { return "Funnet posten?"; }
         if (m.equals("innhentet")) { return "Hentet inn?"; }
@@ -1313,7 +1366,7 @@ module Modell {
         lat = grader[0].toDouble();
         lon = grader[1].toDouble();
         cosLat = Math.cos(Math.toRadians(lat as Lang.Double)).toDouble();
-        var fart = info.speed;
+        fart = info.speed;
         if (info.heading != null && fart != null && fart > 0.5) {
             kurs = info.heading;
         }
@@ -1496,6 +1549,7 @@ module Modell {
         if (naermesteNyId != null) {
             // Posten du står nærmest er den du vil krysse av.
             valgt = naermesteNyId;
+            slippKvittering();
             return true;
         }
         return false;
@@ -1902,6 +1956,32 @@ module Modell {
         return Math.sqrt(nord * nord + ost * ost).toDouble();
     }
 
+    // Posten som nettopp ble ført: viser kvitteringen en liten stund.
+    (:arrangor)
+    function visKvittering(status as Lang.String) as Void {
+        kvitteringStatus = status;
+        // «Angret: 31» like før gjelder ikke lenger.
+        beskjed = null;
+        kvitteringTil = System.getTimer() + KVITTERING_MS;
+        if (kvitteringTil == 0) {
+            kvitteringTil = 1;
+        }
+    }
+
+    (:arrangor)
+    function harKvittering() as Lang.Boolean {
+        if (kvitteringTil != 0 && System.getTimer() - kvitteringTil > 0) {
+            kvitteringTil = 0;
+        }
+        return kvitteringTil != 0;
+    }
+
+    // Kvitteringen viker for det neste: en knapp, eller en ny post.
+    (:arrangor)
+    function slippKvittering() as Void {
+        kvitteringTil = 0;
+    }
+
     (:arrangor)
     function kanAngre() as Lang.Boolean {
         return sistId != null && finn(sistId as Lang.String) != null;
@@ -1957,6 +2037,7 @@ module Modell {
         lagreKo();
         valgt = id;
         sistId = null;
+        slippKvittering();
         dataVersjon++;
         return true;
     }
@@ -2016,7 +2097,24 @@ module Modell {
         }
     }
 
+    // To korte når et problem er meldt, og ingen lyd: det skal ikke kunne tas
+    // for at posten er ført.
+    (:arrangor)
+    function dirrProblem() as Void {
+        if (Attention has :vibrate) {
+            Attention.vibrate([
+                new Attention.VibeProfile(100, 100),
+                new Attention.VibeProfile(0, 120),
+                new Attention.VibeProfile(100, 100)
+            ]);
+        }
+    }
+
     // --- Uten postutsetting (O-løyper løper, se Smaa.mc) -------------------------
+
+    (:ikkeArrangor)
+    function slippKvittering() as Void {
+    }
 
     (:ikkeArrangor)
     function lastPostvalg(innst as Lang.Dictionary) as Void {

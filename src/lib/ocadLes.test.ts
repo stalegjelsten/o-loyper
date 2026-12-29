@@ -78,7 +78,8 @@ describe.skipIf(!existsSync(OCAD9))('lesOcadFil mot en ekte OCAD 9-fil', () => {
     // Hvert objekt peker på et symbol som finnes, og ligger innenfor kartet:
     // en feil i objektstrukturen gir fort søppel i både symbol og koordinater.
     const symboler = new Set(ocad.symbols.map((s) => s.symNum))
-    for (const objekt of ocad.objects) {
+    const objekter = ocad.objects as unknown as { sym: number; coordinates: [number, number][] }[]
+    for (const objekt of objekter) {
       expect(symboler.has(objekt.sym)).toBe(true)
       for (const [x, y] of objekt.coordinates) {
         expect(Math.abs(x)).toBeLessThan(100_000)

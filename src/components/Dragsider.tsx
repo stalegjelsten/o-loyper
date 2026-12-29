@@ -1,4 +1,4 @@
-import { draglengde, type Dragspenn } from '../lib/loypedeler'
+import { draglengde, type Dragspenn } from '../lib/drag'
 import { MAKS_DRAGSIDER } from '../lib/trykk/utgaver'
 
 /**

@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Eksportpanel, type EksportpanelProps } from './Eksportpanel'
+import { Eksportpanel, type EksportpanelProps, type Eksportside } from './Eksportpanel'
 import type { CourseRevision, MapRevision } from '../lib/revisions'
 import type { EventData } from '../lib/types'
 
@@ -44,8 +45,17 @@ const KARTREV: MapRevision = {
   byteLength: 4096,
 }
 
-function oppsett(over: Partial<EksportpanelProps> = {}) {
-  const props: EksportpanelProps = {
+type Props = Omit<EksportpanelProps, 'side' | 'onSide'>
+
+/** Siden ligger i App; her holdes den av testen. */
+function MedSide({ start, ...props }: Props & { start: Eksportside | null }) {
+  const [side, setSide] = useState(start)
+  return <Eksportpanel {...props} side={side} onSide={setSide} />
+}
+
+/** `side` åpner eksporten på siden sin, uten den vises lista. */
+function oppsett(over: Partial<Props> = {}, side: Eksportside | null = null) {
+  const props: Props = {
     event: EVENT,
     statuses: new Map(),
     annotations: [],
@@ -57,16 +67,14 @@ function oppsett(over: Partial<EksportpanelProps> = {}) {
     onLastNedFil: vi.fn().mockResolvedValue(undefined),
     ...over,
   }
-  render(<Eksportpanel {...props} />)
-  // Bolkene er lagt sammen til de åpnes; testene ser på det som står i dem.
-  for (const b of screen.getAllByRole('button', { expanded: false })) fireEvent.click(b)
+  render(<MedSide {...props} start={side} />)
   return props
 }
 
-const knapp = (navn: RegExp) => screen.getByRole('button', { name: navn })
+const knapp = (navn: RegExp | string) => screen.getByRole('button', { name: navn })
 
 beforeEach(() => {
-  // Åpne bolker og valg huskes på enheten, og skal ikke følge med til neste test.
+  // Valgene huskes på enheten, og skal ikke følge med til neste test.
   localStorage.clear()
   // jsdom har ingen nedlastingsmappe, og `click()` på en lenke med `download`
   // ville forsøkt å navigere. Det er selve blob-en og filnavnet som er verdt å
@@ -124,7 +132,7 @@ describe('eksportpanelet', () => {
     })
 
     oppsett()
-    await userEvent.click(knapp(/IOF XML/))
+    await userEvent.click(knapp(/Last ned løypene som IOF XML/))
     expect(lenker).toEqual(['2026-08-14 Sommercup løyper v03.xml'])
 
     const blob = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob
@@ -181,25 +189,26 @@ describe('eksportpanelet', () => {
 describe('kartet som bilde', () => {
   it('ber om formatet og oppløsningen som er valgt, og sier hva det ble', async () => {
     const onKartbilde = vi.fn().mockResolvedValue({ bredde: 4000, høyde: 3000, dpi: 300, epsg: 25832 })
-    oppsett({ onKartbilde })
-    await userEvent.selectOptions(screen.getByLabelText('Bildeformat'), 'jpeg')
+    oppsett({ onKartbilde }, 'kartbilde')
+    await userEvent.selectOptions(screen.getByLabelText('Format'), 'jpeg')
     await userEvent.selectOptions(screen.getByLabelText('Oppløsning'), '300')
-    await userEvent.click(knapp(/Last ned bilde$/))
+    await userEvent.click(knapp('Last ned bildet'))
     expect(onKartbilde).toHaveBeenCalledWith({ format: 'jpeg', dpi: 300, somZip: true, relieff: null })
     await waitFor(() => expect(screen.getByText(/4000 × 3000 piksler/)).toBeInTheDocument())
   })
 
   it('kan laste ned filene hver for seg', async () => {
     const onKartbilde = vi.fn().mockResolvedValue({ bredde: 100, høyde: 100, dpi: 150, epsg: 25832 })
-    oppsett({ onKartbilde })
+    oppsett({ onKartbilde }, 'kartbilde')
     await userEvent.selectOptions(screen.getByLabelText('Pakking'), 'filer')
-    await userEvent.click(knapp(/Last ned bilde$/))
+    await userEvent.click(knapp('Last ned bildet'))
     expect(onKartbilde).toHaveBeenCalledWith({ format: 'png', dpi: 150, somZip: false, relieff: null })
   })
 
   it('er stengt når kartet ikke er georeferert', () => {
     oppsett()
-    expect(knapp(/Last ned bilde$/)).toBeDisabled()
+    expect(knapp('Kartet som georeferert bilde')).toBeDisabled()
+    expect(screen.getByText(/må være georeferert i UTM/)).toBeInTheDocument()
   })
 })
 
@@ -216,10 +225,10 @@ describe('bildene med høyderelieff', () => {
 
   it('lager løypene som bilder med kartet under og relieff, og husker valget for seg', async () => {
     const onLøypebilder = vi.fn().mockResolvedValue({ bilder: 2, advarsler: [] })
-    oppsett({ onLøypebilder, kanRelieff: true, georeferert: true })
+    oppsett({ onLøypebilder, kanRelieff: true, georeferert: true }, 'løypebilder')
     expect(screen.getByText(/Bildene har plasseringen i seg, og world-fil og .prj/)).toBeInTheDocument()
-    await userEvent.selectOptions(screen.getByLabelText('Bildeformat for løypene'), 'jpeg')
-    await userEvent.selectOptions(screen.getByLabelText('Høyderelieff for løypene'), 'sterk')
+    await userEvent.selectOptions(screen.getByLabelText('Format'), 'jpeg')
+    await userEvent.selectOptions(screen.getByLabelText('Høyderelieff'), 'sterk')
     await userEvent.click(knapp(/Last ned bildene/))
     expect(onLøypebilder).toHaveBeenCalledWith({
       format: 'jpeg',
@@ -239,7 +248,7 @@ describe('bildene med høyderelieff', () => {
 
   it('spør hvordan de gaflede løypene skal bli bilder', async () => {
     const onLøypebilder = vi.fn().mockResolvedValue({ bilder: 5, advarsler: [] })
-    oppsett({ onLøypebilder, gaflinger: { alle: 16, valgte: 4 } })
+    oppsett({ onLøypebilder, gaflinger: { alle: 16, valgte: 4 } }, 'løypebilder')
     // Kartet med alle gaflingene er med til det krysses bort.
     expect(screen.getByLabelText('Også alle gaflingene på ett kart')).toBeChecked()
     await userEvent.click(screen.getByLabelText('Også kartet uten løype'))
@@ -250,7 +259,7 @@ describe('bildene med høyderelieff', () => {
     }))
     await userEvent.click(screen.getByLabelText(/Bare de 4 av 16/))
     await userEvent.click(screen.getByLabelText('Også alle gaflingene på ett kart'))
-    await userEvent.selectOptions(screen.getByLabelText('Gaflede løyper'), 'hver')
+    await userEvent.selectOptions(screen.getByLabelText('Bilder av gaflingene'), 'hver')
     await userEvent.click(knapp(/Last ned bildene/))
     expect(onLøypebilder).toHaveBeenLastCalledWith(expect.objectContaining({
       gaflinger: { slag: 'hver', medSamlet: false, bareValgte: false },
@@ -259,14 +268,14 @@ describe('bildene med høyderelieff', () => {
 
   it('gir hele kartet høyderelieff når det er valgt', async () => {
     const onKartbilde = vi.fn().mockResolvedValue({ bredde: 100, høyde: 100, dpi: 150, epsg: 25832, advarsler: [] })
-    oppsett({ onKartbilde, kanRelieff: true })
-    await userEvent.selectOptions(screen.getByLabelText('Høyderelieff for kartet'), 'svak')
-    await userEvent.click(knapp(/Last ned bilde$/))
+    oppsett({ onKartbilde, kanRelieff: true }, 'kartbilde')
+    await userEvent.selectOptions(screen.getByLabelText('Høyderelieff'), 'svak')
+    await userEvent.click(knapp('Last ned bildet'))
     expect(onKartbilde).toHaveBeenCalledWith({ format: 'png', dpi: 150, somZip: true, relieff: 'svak' })
   })
 
   it('har ikke høyderelieff når kartet ikke er i UTM', () => {
-    oppsett({ onLøypebilder: vi.fn(), onKartbilde: vi.fn() })
+    oppsett({ onLøypebilder: vi.fn(), onKartbilde: vi.fn() }, 'løypebilder')
     expect(screen.queryByLabelText(/Høyderelieff/)).toBeNull()
     expect(screen.getByText(/bildene får ingen world-fil/)).toBeInTheDocument()
   })
@@ -279,6 +288,8 @@ describe('til Livelox', () => {
     utenLayout: false,
     anbefaltOppløsning: false,
     løypetrykk: 'svg',
+    dekning: { strek: 'blandet', numre: 1 },
+    nummerkant: true,
     løypefil: 'iof',
   }
   const lager = new Map<string, string>()
@@ -290,11 +301,43 @@ describe('til Livelox', () => {
     })
   })
   afterEach(() => vi.unstubAllGlobals())
+  const åpneAvansert = () => userEvent.click(knapp(/Avanserte innstillinger/))
+
+  it('viser bare utsnittet og høyderelieffet til vanlig', async () => {
+    const utsnitt = {
+      valg: { valgt: { ark: '' }, eget: null },
+      ark: [{ nøkkel: '', navn: 'Alle poster' }],
+      onVelg: vi.fn(),
+      onEndre: vi.fn(),
+      endrer: false,
+      størrelse: null,
+    }
+    oppsett({ onLivelox: vi.fn(), kanRelieff: true, utsnitt }, 'livelox')
+    expect(screen.getAllByRole('combobox')).toEqual([screen.getByLabelText('Utsnitt'), screen.getByLabelText('Høyderelieff')])
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    await åpneAvansert()
+    expect(screen.getByLabelText('Ringer og streker')).toHaveValue('blandet')
+    expect(screen.getByLabelText('Postnumre')).toHaveValue('100')
+    expect(screen.getByLabelText('Hvit kant på postnumrene')).toBeChecked()
+  })
+
+  it('sier hvor mange avanserte valg som er endret, og går tilbake til standard', async () => {
+    lager.set('livelox.loypetrykk', '"pdf"')
+    lager.set('livelox.nordlinjer', 'true')
+    const onLivelox = vi.fn().mockResolvedValue({ løyper: 1, advarsler: [] })
+    oppsett({ onLivelox }, 'livelox')
+    expect(knapp(/Avanserte innstillinger/)).toHaveTextContent('2 endret')
+    await åpneAvansert()
+    await userEvent.click(knapp('Tilbake til standard'))
+    expect(screen.queryByRole('button', { name: 'Tilbake til standard' })).toBeNull()
+    await userEvent.click(knapp(/Last ned til Livelox/))
+    expect(onLivelox).toHaveBeenCalledWith(STANDARD)
+  })
 
   it('lager filene og sier hvor mange løyper det ble', async () => {
     const onLivelox = vi.fn().mockResolvedValue({ løyper: 3, advarsler: [] })
-    oppsett({ onLivelox, tilWgs84: () => ({ lat: 60, lon: 10 }) })
-    expect(screen.getByText(/postene GPS-posisjon, så alt legger seg på plass/)).toBeInTheDocument()
+    oppsett({ onLivelox, tilWgs84: () => ({ lat: 60, lon: 10 }) }, 'livelox')
+    expect(screen.getByText(/Kartet er georeferert, så alt legger seg på plass/)).toBeInTheDocument()
     await userEvent.click(knapp(/Last ned til Livelox/))
     expect(onLivelox).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(screen.getByText(/3 løyper lastet ned/)).toBeInTheDocument())
@@ -302,7 +345,7 @@ describe('til Livelox', () => {
 
   it('tilbyr høyderelieff når kartet er i UTM, og husker valget', async () => {
     const onLivelox = vi.fn().mockResolvedValue({ løyper: 1, advarsler: [] })
-    oppsett({ onLivelox, kanRelieff: true })
+    oppsett({ onLivelox, kanRelieff: true }, 'livelox')
     await userEvent.selectOptions(screen.getByLabelText('Høyderelieff'), 'middels')
     await userEvent.click(knapp(/Last ned til Livelox/))
     expect(onLivelox).toHaveBeenCalledWith({ ...STANDARD, relieff: 'middels' })
@@ -312,7 +355,7 @@ describe('til Livelox', () => {
   it('har ikke høyderelieff uten georeferering i UTM', async () => {
     lager.set('livelox.relieff', 'sterk')
     const onLivelox = vi.fn().mockResolvedValue({ løyper: 1, advarsler: [] })
-    oppsett({ onLivelox })
+    oppsett({ onLivelox }, 'livelox')
     expect(screen.queryByLabelText('Høyderelieff')).toBeNull()
     await userEvent.click(knapp(/Last ned til Livelox/))
     expect(onLivelox).toHaveBeenCalledWith(STANDARD)
@@ -329,13 +372,14 @@ describe('til Livelox', () => {
       endrer: false,
       størrelse: null,
     }
-    oppsett({ onLivelox, utsnitt })
-    const velger = screen.getByLabelText('Utsnitt for kartet til Livelox')
+    oppsett({ onLivelox, utsnitt }, 'livelox')
+    const velger = screen.getByLabelText('Utsnitt')
     await userEvent.selectOptions(velger, 'Arket til Lang')
     expect(onVelg).toHaveBeenLastCalledWith({ ark: '1' })
     await userEvent.selectOptions(velger, 'Eget utsnitt')
     expect(onVelg).toHaveBeenLastCalledWith('eget')
-    await userEvent.click(screen.getAllByLabelText('Nordlinjer').at(-1)!)
+    await åpneAvansert()
+    await userEvent.click(screen.getByLabelText('Nordlinjer'))
     await userEvent.click(knapp(/Last ned til Livelox/))
     expect(onLivelox).toHaveBeenCalledWith({ ...STANDARD, utenNordlinjer: false })
     expect(lager.get('livelox.nordlinjer')).toBe('true')
@@ -343,11 +387,11 @@ describe('til Livelox', () => {
 
   it('lar brukeren velge løypetrykk, løypefil og oppløsning, og husker det', async () => {
     const onLivelox = vi.fn().mockResolvedValue({ løyper: 1, advarsler: [] })
-    oppsett({ onLivelox })
+    oppsett({ onLivelox }, 'livelox')
+    await åpneAvansert()
     await userEvent.selectOptions(screen.getByLabelText('Løypetrykk'), 'pdf')
-    await userEvent.selectOptions(screen.getByLabelText('Løypefil'), 'ppen')
-    expect(screen.getByText(/postene må dras på plass i Livelox/)).toBeInTheDocument()
-    await userEvent.selectOptions(screen.getByLabelText('Oppløsning for kartet til Livelox'), 'anbefalt')
+    await userEvent.selectOptions(screen.getByLabelText('Poster'), 'ppen')
+    await userEvent.selectOptions(screen.getByLabelText('Oppløsning'), 'anbefalt')
     await userEvent.click(screen.getByLabelText('Ramme og tittel på kartet'))
     await userEvent.click(knapp(/Last ned til Livelox/))
     expect(onLivelox).toHaveBeenCalledWith({
@@ -356,8 +400,61 @@ describe('til Livelox', () => {
     expect(lager.get('livelox.loypefil')).toBe('"ppen"')
   })
 
+  it('lar strekene, numrene og kanten endres hver for seg, og husker det', async () => {
+    const onLivelox = vi.fn().mockResolvedValue({ løyper: 1, advarsler: [] })
+    oppsett({ onLivelox }, 'livelox')
+    await åpneAvansert()
+    await userEvent.selectOptions(screen.getByLabelText('Ringer og streker'), '70 %')
+    await userEvent.selectOptions(screen.getByLabelText('Postnumre'), 'Blandet (multiply)')
+    await userEvent.click(screen.getByLabelText('Hvit kant på postnumrene'))
+    await userEvent.click(knapp(/Last ned til Livelox/))
+    expect(onLivelox).toHaveBeenCalledWith({ ...STANDARD, dekning: { strek: 0.7, numre: 'blandet' }, nummerkant: false })
+    expect(lager.get('livelox.trykk.strek')).toBe('"70"')
+    expect(lager.get('livelox.trykk.kant')).toBe('false')
+    await userEvent.selectOptions(screen.getByLabelText('Løypetrykk'), 'uten')
+    expect(screen.queryByLabelText('Postnumre')).toBeNull()
+  })
+
   it('sier fra når kartet ikke er georeferert', () => {
-    oppsett({ onLivelox: vi.fn() })
+    oppsett({ onLivelox: vi.fn() }, 'livelox')
     expect(screen.getByText(/kartet og postene må legges på plass der/)).toBeInTheDocument()
+  })
+})
+
+describe('lista og sidene', () => {
+  it('åpner en eksport med valg på sin egen side, og går tilbake til raden', async () => {
+    oppsett({ onLivelox: vi.fn(), onLøypebilder: vi.fn() })
+    // Valgene står ikke i lista: den skal være lett å lese.
+    expect(screen.queryByRole('combobox')).toBeNull()
+    await userEvent.click(knapp('Til Livelox'))
+    expect(screen.getByRole('heading', { name: 'Til Livelox' })).toHaveFocus()
+    expect(screen.queryByRole('button', { name: /GPX/ })).toBeNull()
+    await userEvent.click(knapp('Alle eksportene'))
+    expect(knapp('Til Livelox')).toHaveFocus()
+  })
+
+  it('viser svaret ved raden når brukeren har gått tilbake mens filene lages', async () => {
+    let ferdig = (_: { løyper: number; advarsler: string[] }) => {}
+    const onLivelox = vi.fn(() => new Promise<{ løyper: number; advarsler: string[] }>((r) => { ferdig = r }))
+    oppsett({ onLivelox }, 'livelox')
+    await userEvent.click(knapp('Last ned til Livelox'))
+    await userEvent.click(knapp('Alle eksportene'))
+    expect(screen.getByText('Lager filene …')).toBeInTheDocument()
+    ferdig({ løyper: 2, advarsler: [] })
+    expect(await screen.findByText(/2 løyper lastet ned/)).toBeInTheDocument()
+  })
+
+  it('har bare kartet og filene for et kart uten løp', () => {
+    oppsett({ bareKart: true, onKartbilde: vi.fn(), onSomOcad: vi.fn() })
+    expect(screen.queryByText('Postene')).toBeNull()
+    expect(screen.queryByText('Løypene')).toBeNull()
+    expect(knapp('Kartet som georeferert bilde')).toBeEnabled()
+    expect(knapp(/Last ned bakgrunnskart v1/)).toBeEnabled()
+    expect(screen.queryByRole('button', { name: 'Løypene som OCAD-løypefil' })).toBeNull()
+  })
+
+  it('sier fra om en OCAD-fil appen har skrevet i', () => {
+    oppsett({ gjeldendeFiler: [LØYPEREV, { ...KARTREV, endringer: { objekter: [], basis: 'r0' } } as unknown as MapRevision] })
+    expect(screen.getByRole('note')).toHaveTextContent('ikke bruk den som ny originalfil')
   })
 })

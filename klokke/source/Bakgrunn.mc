@@ -93,6 +93,12 @@ class Bakgrunn extends System.ServiceDelegate {
                 "o" => b[4],
                 "d" => b[5]
             } as Lang.Dictionary<Lang.Object, Lang.Object>;
+            // Pulsen, når løperen har sagt ja til det (Lopsspor.sendPuls).
+            var pulsJa = Application.Storage.getValue("lspuls");
+            if (pulsJa instanceof Lang.Boolean && pulsJa
+                    && b.size() > 6 && b[6] instanceof Lang.String && (b[6] as Lang.String).length() > 0) {
+                sporKropp.put("h", b[6] as Lang.String);
+            }
             if (navn.length() > 0) {
                 sporKropp.put("navn", navn);
             }
@@ -111,7 +117,7 @@ class Bakgrunn extends System.ServiceDelegate {
         var til = (n instanceof Lang.Number) ? n : 0;
         while (bit < til) {
             var b = Application.Storage.getValue("ls" + bit.toString());
-            if (b instanceof Lang.Array && b.size() == 6) {
+            if (b instanceof Lang.Array && b.size() >= 6) {
                 return b as Lang.Array;
             }
             bit++;

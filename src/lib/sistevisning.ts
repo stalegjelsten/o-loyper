@@ -23,7 +23,7 @@ export interface Kartutsnitt {
 }
 
 /** Områdene i appen, slik de lagres. Uten feltet er det Poster (`felt`). */
-const OMRÅDER = ['kart', 'løyper', 'layout', 'felt', 'spor', 'eksport'] as const
+const OMRÅDER = ['oppsett', 'kart', 'løyper', 'layout', 'felt', 'spor', 'eksport'] as const
 export type Visningsområde = (typeof OMRÅDER)[number]
 
 export interface SisteVisning {
@@ -89,7 +89,8 @@ export function lesSisteVisning(lagret: unknown): SisteVisning | null {
  *
  * En telefon åpner aldri rett i en redigerer (Kart, Løyper og Utskrift): den
  * leser et kart til, og den som tar fram telefonen, skal som regel ut til
- * postene. Der er det Poster.
+ * postene. Der er det Poster. Oppsett er ikke et eget område på en telefon: det
+ * står bak «Mer».
  */
 export function områdeVedÅpning(
   sist: Pick<SisteVisning, 'område'> | null | undefined,
@@ -97,7 +98,9 @@ export function områdeVedÅpning(
 ): Visningsområde {
   const område = sist?.område ?? 'felt'
   if (bredSkjerm) return område
-  return område === 'kart' || område === 'løyper' || område === 'layout' ? 'felt' : område
+  return område === 'oppsett' || område === 'kart' || område === 'løyper' || område === 'layout'
+    ? 'felt'
+    : område
 }
 
 /**

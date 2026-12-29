@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mmToSynth, synthToMm, type MapCrs } from './geo'
-import { finnPlassering, flettetEtterFarge, Karttegnelag, karttegnelaget, KARTPLASS, velgBiter } from './karttegnelag'
+import { finnFlisplassering, finnPlassering, flettetEtterFarge, Karttegnelag, karttegnelaget, KARTPLASS, velgBiter } from './karttegnelag'
 import { brukRaskTegner, girOppRaskTegner, settRaskTegner, trekantvalg } from './karttegner'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import { byggKartgeometri, FYLL, objektbiter, STREK, type Geometribit } from './karttrekanter'
@@ -65,6 +65,35 @@ describe('plasseringen av kartet', () => {
     expect(p.synlig.map((v) => Math.round(v))).toEqual([-100, -75, 100, 75])
     const tomt = { ...kart([0, 0], 4, 0), getContainer: () => ({ clientWidth: 0, clientHeight: 0 }) }
     expect(finnPlassering(tomt as never, CRS, [0, 0], 1)).toBeNull()
+  })
+})
+
+describe('plasseringen i en flis av terrenget', () => {
+  it('legger punktene der flisa har dem, med nord opp', () => {
+    const z = 15
+    const n = 2 ** z
+    const iFlisa = ([lon, lat]: [number, number]) => ({
+      x: ((lon + 180) / 360) * n,
+      y: ((1 - Math.asinh(Math.tan((lat * Math.PI) / 180)) / Math.PI) / 2) * n,
+    })
+    const origo: [number, number] = [100, 100]
+    const her = iFlisa(mmToSynth(120, -40, CRS) as [number, number])
+    const flis = { z, x: Math.floor(her.x), y: Math.floor(her.y) }
+    const p = finnFlisplassering(flis, 1024, CRS, origo)!
+    for (const [x, y] of [
+      [120, -40],
+      [130, 0],
+      [60, -90],
+    ] as const) {
+      const fasit = iFlisa(mmToSynth(x, y, CRS) as [number, number])
+      const [dx, dy] = [x - origo[0] - p.midt[0], y - origo[1] - p.midt[1]]
+      const [a, b, c, d] = p.tilSkjerm
+      expect((a * dx + c * dy + 1) / 2).toBeCloseTo(fasit.x - flis.x, 3)
+      expect((1 - (b * dx + d * dy)) / 2).toBeCloseTo(fasit.y - flis.y, 3)
+    }
+    // Målestokken er pikslene i flisa per millimeter i kartet.
+    const bredde = iFlisa(mmToSynth(121, -40, CRS) as [number, number]).x - her.x
+    expect(p.px).toBeCloseTo((bredde * 1024) / Math.cos(CRS.grivation!), 1)
   })
 })
 

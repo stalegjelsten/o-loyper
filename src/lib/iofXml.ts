@@ -21,7 +21,8 @@ import type { Control, ControlKind, EventData } from './types.ts'
  * løypeleggerprogrammet ellers legger i sin egen eksport — plasseringen av
  * postnumrene, tekstfelt på kartet — er ikke med.
  *
- * Posisjonene står alltid i kartmillimeter (`MapPosition`). Lengde- og
+ * Posisjonene står alltid i kartmillimeter (`MapPosition`), med y oppover — et
+ * bevisst avvik fra skjemaet, se `kartpunkt` i `byggIofXml`. Lengde- og
  * breddegrad (`Position`) kommer i tillegg bare når den som bygger, har
  * georefereringen og gir den med (`IofMeta.tilWgs84`) — det gjør nedlastingen
  * i appen. Uten dem må Livelox og andre som legger løypa på et kart, flytte
@@ -110,15 +111,26 @@ export function byggIofXml(event: EventData, meta: IofMeta): string {
   const poster = event.controls.filter((c) => ider.has(c.id))
   const byId = new Map(event.controls.map((c) => [c.id, c]))
 
-  // Postene står i kartets egne millimeter med y oppover, som i Purple Pen.
-  // Standarden sier at y går nedover, men Livelox leser y oppover: med y
-  // nedover ble løypetrykket lagt dreid og i feil skala, siden en speilvendt
-  // løype aldri passer. Hjørnene til kartet viser retningen. Serveren kjenner
-  // ikke kartbladet, så rammen er den minste som rommer postene.
+  // Serveren kjenner ikke kartbladet, så rammen er den minste som rommer postene.
   const venstre = Math.min(...poster.map((c) => c.x))
   const topp = Math.max(...poster.map((c) => c.y))
   const høyre = Math.max(...poster.map((c) => c.x))
   const bunn = Math.min(...poster.map((c) => c.y))
+
+  // AVVIK FRA NORMEN, MED VILJE: y går OPPOVER i `MapPosition`,
+  // `MapPositionTopLeft` og `MapPositionBottomRight`.
+  //
+  // IOF.xsd (3.0) sier at y er «the number of units below the center of the
+  // coordinate system», altså nedover. De store løypeleggerprogrammene følger det
+  // ikke: Condes (9 og 11), OCAD (11) og Purple Pen (3) skriver alle y oppover,
+  // sett i filer de har eksportert (desember 2026). IOFs egne eksempelfiler
+  // måler også fra «the map's lower left corner».
+  //
+  // Ikke snu fortegnet for å følge skjemaet. Livelox leser y oppover, og med y
+  // nedover ble løypetrykket lagt dreid og i feil skala, siden en speilvendt
+  // løype aldri passer. `xmllint` mot skjemaet merker ikke forskjellen: retningen
+  // står bare i beskrivelsen. En mottaker kan se den av hjørnene til kartet, der
+  // y er større øverst enn nederst.
   const kartpunkt = (c: { x: number; y: number }) =>
     `x="${tall(c.x)}" y="${tall(c.y)}" unit="mm"`
 

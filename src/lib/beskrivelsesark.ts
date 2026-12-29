@@ -14,7 +14,8 @@ import {
   variantLøype,
   type Strukturledd,
 } from './gafling'
-import { delvisning, dragILøypa, dragnavn, dragtekst, parIVisningen } from './loypedeler'
+import { dragILøypa, dragtekst } from './drag'
+import { delvisning, dragnavn, parIVisningen } from './loypedeler'
 import { klypevisning } from './klypeo'
 import { beskrivPost, merkeradEtter, postrad, type Spesialrad } from './merking'
 import type { Beskrivelsesmodus, Control, Course, DescriptionBox, EventData, KartbyttePåPost, Delvalg } from './types'

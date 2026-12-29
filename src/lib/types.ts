@@ -142,6 +142,13 @@ export interface Kartobjekt {
    */
   utenStrekk?: boolean
   /**
+   * Korridor på deler av løypa: hvor langt ut fra kanten det er hvitt, i
+   * kartets millimeter. Kartet synes da ellers, og `utenStrekk` gjelder bare
+   * strekkene korridoren går langs. Uten det er alt utenfor hvitt. I .ppen
+   * `layout-corridor-belt`.
+   */
+  belte?: number
+  /**
    * Korridor: et strøk med skrapepenselen (forenklingskart, `lib/pensel.ts`).
    * Tegnes som en annen korridor, men lages med et drag, og kartet viser
    * ikke midtlinja eller knottene for hvert punkt. I .ppen
@@ -238,6 +245,10 @@ export interface Kartobjekt {
    * ankerpunktene kurven formes i, i enhetsruta til området (0–1 i boksen
    * rundt det), så de følger med når feltet flyttes eller skaleres. `punkter`
    * er kurven delt i rette stykker. I .ppen står den som `layout-map-curve`.
+   *
+   * Ramma rundt et innfelt kart kan også ha en kurve: `punkter` er da
+   * hjørnene i boksen rundt den, som i en vanlig ramme, og `kartform` sier at
+   * det er boksen det dras i.
    */
   kurve?: Kurvepunkt[]
   /**
@@ -255,6 +266,26 @@ export interface Kartobjekt {
    * `layout-map-filter`, som Purple Pen lar ligge.
    */
   filter?: { skjul: import('./trykk/kartfilter').Filtergruppe[] }
+  /**
+   * Ramme: et innfelt kart i større målestokk (`lib/innfelt.ts`), til
+   * mikroorientering. `midt` er midten av området det viser, i kartets
+   * millimeter, og størrelsen på området følger av ramma og målestokken.
+   * Postene løypa både kommer til og går fra inne i området, står bare i det
+   * innfelte kartet, med mindre `allePoster` er satt. Målestokken står over
+   * ramma uten `utenMålestokk`. `filter` er kartinnholdet i det (kurvekart,
+   * uten stier …); uten følger det kartet rundt. I .ppen
+   * `layout-inset-scale`, `layout-inset-x` og `-y`,
+   * `layout-inset-all-controls`, `layout-inset-no-label`,
+   * `layout-inset-filter` og `layout-inset-grayscale`; Purple Pen ser en
+   * vanlig ramme.
+   */
+  innfelt?: {
+    midt: Punkt
+    målestokk: number
+    allePoster?: true
+    utenMålestokk?: true
+    filter?: import('./trykk/kartfilter').Kartfilter
+  }
 }
 
 /**
@@ -407,20 +438,50 @@ export interface LovligVei {
 }
 
 /**
- * Veiene man løper mellom to poster (lib/veivalg.ts): det beste veivalget, som
- * løypeleggeren tegner og stigningen regnes langs, og den korteste lovlige,
- * som lengden i sprint måles langs. De hører til postparet og ikke til én
- * løype, og gjelder begge veier når det andre paret ikke har sin egen.
+ * Ett av veivalgene på et strekk. Det er punktene i `via` som er veivalget;
+ * resten av veien finner appen i kartet, og på nytt når en post flyttes
+ * (lib/veiforslag.ts).
+ */
+export interface Veialternativ {
+  /** Punktene veien går innom, i kartets millimeter. Tom: den beste veien. */
+  via: Punkt[]
+  /** Knekkpunktene mellom postene. */
+  punkter: Punkt[]
+  /** Det veien er regnet av (`strekkgrunnlag`). Tomt når den ikke er regnet ennå. */
+  grunnlag: string
+  /** Rett fra punkt til punkt: tegnet for hånd, uten å spørre kartet. */
+  rett?: true
+  /** Foreslått av appen, og ikke rørt siden. */
+  auto?: true
+  /** Løypeleggeren har merket dette som det beste. Ellers er det det korteste. */
+  best?: true
+}
+
+/** Et forslag løypeleggeren har avvist, så appen ikke kommer med det igjen. */
+export type Avvistvei = Pick<Veialternativ, 'via' | 'punkter'>
+
+/**
+ * Veiene man løper mellom to poster (lib/veivalg.ts): veivalgene løypeleggeren
+ * vurderer strekket etter, og den korteste lovlige veien, som lengden i sprint
+ * måles langs. De hører til postparet og ikke til én løype, og gjelder begge
+ * veier når det andre paret ikke har sine egne.
  */
 export interface Veivalg {
   fromId: string
   toId: string
   /**
-   * Løypa den lovlige veien gjelder, når løypa har egne forbudte områder.
-   * Mangler den, gjelder den alle.
+   * Løypa veiene gjelder, når løypa har egne forbudte områder. Mangler den,
+   * gjelder de alle.
    */
   courseId?: string
-  /** Knekkpunktene i det beste veivalget. Tom når det er rett fram. */
+  /**
+   * Veivalgene, i rekkefølgen bokstavene A, B, C … følger. En tom liste er at
+   * løypeleggeren har tatt bort alle; mangler den, foreslår appen noen.
+   */
+  valg?: Veialternativ[]
+  /** Forslagene som er avvist. De gjelder også når appen foreslår på nytt. */
+  avvist?: Avvistvei[]
+  /** Det ene veivalget strekket kunne ha før. Leses med `valgene` i strekkmal.ts, og skrives aldri. */
   beste?: Punkt[]
   lovlig?: LovligVei
 }
@@ -492,6 +553,14 @@ export interface Løypeledd {
   vending?: boolean
   /** Byttet er et nytt drag på samme kart, se `KartbyttePåPost.drag`. */
   drag?: Dragrad
+  /**
+   * Kartbyttet på midten i en sommerfugl skjer når løperen er tilbake på posten
+   * etter så mange sløyfer, uansett hvilke hen tok først (0 = før den første).
+   * Står på leddet ut av sommerfuglen (`gafling.greiner[0]`). Uten er alle
+   * sløyfene løpt. I .ppen `layout-loop-exchange`, uten `map-exchange`: Purple
+   * Pen fester byttet til ett ledd, og kan ikke si «etter den første sløyfa».
+   */
+  etterSløyfe?: number
   /** Poengverdi på dette leddet i en poengløype (`points="..."`). */
   poeng?: number
 }
@@ -743,8 +812,9 @@ export interface EventData {
    */
   legs?: Leg[]
   /**
-   * Beste veivalg og korteste lovlige vei på strekkene. I .ppen
-   * `layout-best-route` og `layout-legal-route` på `<leg>`.
+   * Veivalgene og korteste lovlige vei på strekkene. I .ppen
+   * `layout-route-choices`, `layout-rejected-routes` og `layout-legal-route` på
+   * `<leg>`.
    */
   veivalg?: Veivalg[]
   /**
@@ -830,6 +900,23 @@ export interface Utført {
   at: string
 }
 
+/**
+ * En tagg på en post: hvem som satte den, og om det den ber om, er ordnet.
+ *
+ * Utgaver av appen fra før dette leser bare `by` og `at`, og sender resten
+ * videre urørt.
+ */
+export interface Taggføring extends Utført {
+  /**
+   * Satt når taggen er noe som må ordnes før løpet («Må lånes strøm»), og ikke
+   * bare en opplysning om posten. De vanlige kjennes igjen på navnet, se
+   * `gjøremålstagger` i lib/tagger.ts.
+   */
+  ordnes?: boolean
+  /** Hvem som ordnet det, og når. Mangler så lenge det gjenstår. */
+  ordnet?: Utført
+}
+
 /** Feltstatus for én post. Dette er dataene som endres underveis og synkes. */
 export interface ControlStatus {
   controlId: string
@@ -890,10 +977,10 @@ export interface ControlStatus {
   avkrysset?: Record<string, Utført>
   /**
    * Taggene på posten («Hardt underlag», «Meldepost»), nøklet på navnet, med
-   * hvem som satte dem og når. Se lib/tagger.ts. Flettes oppføring for
-   * oppføring som `avkrysset`.
+   * hvem som satte dem og når, og om det de ber om er ordnet. Se
+   * lib/tagger.ts. Flettes oppføring for oppføring som `avkrysset`.
    */
-  tagger?: Record<string, Utført>
+  tagger?: Record<string, Taggføring>
   /**
    * Hvem som har ansvar for hvert trinn, når noen har fått det.
    *

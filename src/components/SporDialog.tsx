@@ -1,4 +1,4 @@
-import { Check, Download, ListChecks, Trash2, X } from 'lucide-react'
+import { Check, Download, EyeOff, ListChecks, Trash2, X } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { ArkHank } from './Ark'
 import { useFilslipp } from '../lib/filslipp'
@@ -63,6 +63,10 @@ export interface SporDialogProps {
    * spor fra i dag hører til Poster, ikke til avspillingen av et løp.
    */
   bareLøpet?: boolean
+  /** Sporene som er skjult for alle: de spilles ikke av, også når de er krysset av. */
+  skjultForAlle?: ReadonlySet<string>
+  /** Tar et av dem fram igjen, for alle. */
+  onVisForAlle?: (enhet: string) => void
 }
 
 function siden(tid: number, nå: number) {
@@ -118,6 +122,8 @@ export function SporDialog({
   onEndre,
   onClose,
   tilServeren = false,
+  skjultForAlle,
+  onVisForAlle,
   nedlasting,
   onSpillAv,
   onTrengerPunkter,
@@ -190,7 +196,8 @@ export function SporDialog({
             onChange={(e) => veksle(s.enhet, e.target.checked)}
           />
           <span>
-            <span className="sporfarge" style={{ background: s.farge }} aria-hidden="true" />
+            {/* I avspillingen har løperne fargene derfra, og en annen farge her ville forvirret. */}
+            {!bareLøpet && <span className="sporfarge" style={{ background: s.farge }} aria-hidden="true" />}
             {s.navn}
             {s.enhet === egenEnhet
               ? ' (deg)'
@@ -198,9 +205,20 @@ export function SporDialog({
                 ? ' (klokke)'
                 : ''}
             <small>{fil ? filtekst(s) : `Sist ${siden(s.sist, nå)}`}</small>
+            {skjultForAlle?.has(s.enhet) && <small>Skjult for alle, og spilles ikke av</small>}
           </span>
         </label>
         <div className="sporrad-knapper">
+          {onVisForAlle && skjultForAlle?.has(s.enhet) && (
+            <button
+              className="sporrad-ikon"
+              aria-label={`Vis ${s.navn} for alle igjen`}
+              title="Vis for alle igjen"
+              onClick={() => onVisForAlle(s.enhet)}
+            >
+              <EyeOff aria-hidden="true" />
+            </button>
+          )}
           <button
             className="sporrad-ikon"
             aria-expanded={sjekker === s.enhet}
@@ -268,7 +286,24 @@ export function SporDialog({
     )
   }
 
-  const alleLagets = lagets.length > 0 && lagets.every((s) => viste.has(s.enhet))
+  /** Slår alle sporene i en liste av eller på samlet. */
+  const alle = (navn: string, liste: Sporvalg[]) => (
+    <label className="avkryss">
+      <input
+        type="checkbox"
+        checked={liste.every((s) => viste.has(s.enhet))}
+        onChange={(e) => {
+          const ny = new Set(viste)
+          for (const s of liste) {
+            if (e.target.checked) ny.add(s.enhet)
+            else ny.delete(s.enhet)
+          }
+          onEndre(ny)
+        }}
+      />
+      <span>{navn}</span>
+    </label>
+  )
 
   const opplasting = (
     <>
@@ -320,21 +355,7 @@ export function SporDialog({
           </p>
         ) : (
           <>
-            <label className="avkryss">
-              <input
-                type="checkbox"
-                checked={alleLagets}
-                onChange={(e) => {
-                  const ny = new Set(viste)
-                  for (const s of lagets) {
-                    if (e.target.checked) ny.add(s.enhet)
-                    else ny.delete(s.enhet)
-                  }
-                  onEndre(ny)
-                }}
-              />
-              <span>Vis alle i klubben</span>
-            </label>
+            {alle('Vis alle i klubben', lagets)}
             {lagets.map(rad)}
           </>
         )}
@@ -366,6 +387,7 @@ export function SporDialog({
               med alle punktene, så hele klubben kan se dem og spille dem av, og
               ryddes etter {LEVETID_DAGER} dager.
             </p>
+            {løpsspor.length > 1 && alle(`Alle de ${løpsspor.length} sporene`, løpsspor)}
             {løpsspor.map(rad)}
             {tilServeren && opplasting}
           </>
@@ -403,6 +425,8 @@ export function SporDialog({
         <div className="knapperad fyll" style={{ marginTop: 'var(--rom-2)' }}>
           {onSpillAv && (
             <button
+              // Fra Spor er avspillingen det man er ute etter.
+              className={bareLøpet ? 'primar' : undefined}
               disabled={!kanSpilles}
               title={kanSpilles ? undefined : 'Slå på sporene som skal spilles av'}
               onClick={onSpillAv}
@@ -410,7 +434,7 @@ export function SporDialog({
               Spill av
             </button>
           )}
-          <button className="primar" onClick={onClose}>
+          <button className={bareLøpet && onSpillAv ? undefined : 'primar'} onClick={onClose}>
             Lukk
           </button>
         </div>

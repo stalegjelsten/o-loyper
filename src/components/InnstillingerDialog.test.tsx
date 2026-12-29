@@ -35,6 +35,7 @@ function oppsett(over: Partial<InnstillingerDialogProps> = {}) {
     georefFraKart: null,
     brukerEgenKalibrering: false,
     justering: undefined,
+    justeringsavvik: null,
     kanJustere: true,
     gpsAccuracy: null,
     onStartPick: vi.fn(),

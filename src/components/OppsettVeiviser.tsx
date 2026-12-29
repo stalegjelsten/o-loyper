@@ -11,6 +11,7 @@ import {
   FileText,
   Lock,
   Map as MapIcon,
+  MapPinned,
   Plus,
   Printer,
   Route,
@@ -20,6 +21,7 @@ import {
   X,
 } from 'lucide-react'
 import { ArkHank } from './Ark'
+import { Postmarkeringvalg } from './Postmarkeringvalg'
 import TreningskartEksempler from './TreningskartEksempler'
 import { Framdrift } from './ShareDialog'
 import type { DelingsFramdrift, MeldFramdrift } from '../lib/deltarrangement'
@@ -31,11 +33,14 @@ import type { Course, Georef, ProjectedGeoref } from '../lib/types'
 import type { Modul } from '../lib/moduler'
 import type { Klubbutskrift } from '../lib/klubbprofilformat'
 import type { Løpstype } from '../lib/lopstype'
+import { postmarkeringsnavn, type Postmarkering } from '../lib/postmarkering'
+import type { Brikkesystem } from '../lib/postregister'
 import { klubbutskriftDetaljer } from '../lib/trykk/klubbutskrift'
 
 export type VeiviserSteg =
   | 'kart'
   | 'lopstype'
+  | 'postmarkering'
   | 'georef'
   | 'utsnitt'
   | 'kartinfo'
@@ -51,6 +56,7 @@ interface StegDef {
 const ALLE_STEG: StegDef[] = [
   { id: 'kart', kort: 'Kart', tittel: 'Kart og grunndata' },
   { id: 'lopstype', kort: 'Løpet', tittel: 'Hva slags løp?' },
+  { id: 'postmarkering', kort: 'Poster', tittel: 'Hva står ute på postene?' },
   { id: 'georef', kort: 'Georef', tittel: 'Georeferering' },
   { id: 'utsnitt', kort: 'Utsnitt', tittel: 'Velg kartutsnitt' },
   { id: 'kartinfo', kort: 'Kartinfo', tittel: 'Opplysninger om kartet' },
@@ -162,6 +168,12 @@ export interface OppsettVeiviserProps {
    * klubbens innstillinger, eller normen). Uten den er steget «Løpet» borte.
    */
   onVelgLøpstype?: (type: Løpstype, utskrift: string | 'norm') => Promise<void>
+  /** Hva som står ute på postene (lib/postmarkering.ts), eller `null` når ingen har svart. */
+  postmarkering?: Postmarkering | null
+  /** Brikkesystemet i klubbens postregister, som da er forslaget. */
+  registersystem?: Brikkesystem
+  /** Tar i bruk postmarkeringen. Uten den er steget «Poster» borte. */
+  onVelgPostmarkering?: (postmarkering: Postmarkering) => Promise<void>
   onStegEndret?: (steg: VeiviserSteg) => void
   onEndreArrangement: () => void
   onByttKart: () => void
@@ -218,6 +230,9 @@ export function OppsettVeiviser({
   utskriftValgt = null,
   løpstype = 'konkurranse',
   onVelgLøpstype,
+  postmarkering = null,
+  registersystem,
+  onVelgPostmarkering,
   onStegEndret,
   onEndreArrangement,
   onByttKart,
@@ -254,7 +269,8 @@ export function OppsettVeiviser({
       !(s.id === 'synk' && iOrden.synk) &&
       (s.id !== 'kartinfo' || medKartinfo) &&
       (s.id !== 'loyper' || (medLøyper && !iOrden.løyper)) &&
-      (s.id !== 'lopstype' || Boolean(onVelgLøpstype)),
+      (s.id !== 'lopstype' || Boolean(onVelgLøpstype)) &&
+      (s.id !== 'postmarkering' || Boolean(onVelgPostmarkering)),
   )
   const [steg, setStegIntern] = useState<VeiviserSteg>(() => {
     // Er steget den skulle åpne på, hoppet over, går den til det neste (eller
@@ -307,6 +323,15 @@ export function OppsettVeiviser({
     type === 'trening'
       ? `Trening eller nærløp${klubbutskrift.length > 0 ? ` · ${treningsutskrift === 'norm' ? 'utskrift som normen' : treningsutskrift}` : ''}`
       : 'Løp der normen skal følges'
+
+  // Hva som står ute på postene. Uten svar står ingenting valgt — det er et
+  // spørsmål, ikke en standard — med mindre klubbens postregister sier det.
+  const [markering, setMarkering] = useState<Postmarkering | null>(
+    postmarkering ?? registersystem ?? null,
+  )
+  // Det som er lagret. Et forslag fra registeret er ikke et svar før man går
+  // videre fra steget, og skal ikke stå som et i oppsummeringen.
+  const [lagretMarkering, setLagretMarkering] = useState(postmarkering)
 
   // Steg 6: Valg for synk (kun relevant når innlogget og ikke allerede på server)
   const [synkValg, setSynkValg] = useState<'server' | 'enhet'>(() =>
@@ -379,11 +404,28 @@ export function OppsettVeiviser({
     }
   }
 
+  const lagrePostmarkeringHvisEndret = async (): Promise<boolean> => {
+    if (!onVelgPostmarkering || !markering || markering === lagretMarkering) return true
+    setLagrer(true)
+    setFeil(null)
+    try {
+      await onVelgPostmarkering(markering)
+      setLagretMarkering(markering)
+      return true
+    } catch (err) {
+      setFeil(err instanceof Error ? err.message : 'Kunne ikke lagre postmarkeringen.')
+      return false
+    } finally {
+      setLagrer(false)
+    }
+  }
+
   const gåTilSteg = async (mål: VeiviserSteg) => {
     if (lagrer || synkFramdrift) return
     if (steg === 'kartinfo' && !(await lagreKartinfoHvisEndret())) return
     if (steg === 'loyper' && !(await lagreNyeLøyperHvisNoen())) return
     if (steg === 'lopstype' && !(await lagreLøpstypeHvisEndret())) return
+    if (steg === 'postmarkering' && !(await lagrePostmarkeringHvisEndret())) return
     settSteg(mål)
   }
 
@@ -413,6 +455,7 @@ export function OppsettVeiviser({
     if (steg === 'kartinfo' && !(await lagreKartinfoHvisEndret())) return
     if (steg === 'loyper' && !(await lagreNyeLøyperHvisNoen())) return
     if (steg === 'lopstype' && !(await lagreLøpstypeHvisEndret())) return
+    if (steg === 'postmarkering' && !(await lagrePostmarkeringHvisEndret())) return
 
     // Utfør valgt synkronisering fra steg 6 når brukeren er innlogget og ikke allerede har synk på.
     if (steg === 'synk' && innlogget && !deltPåServer && vert) {
@@ -457,6 +500,8 @@ export function OppsettVeiviser({
         return harLøyper ? 'ok' : 'tom'
       case 'lopstype':
         return 'ok'
+      case 'postmarkering':
+        return lagretMarkering ? 'ok' : 'tom'
       case 'synk':
         return deltPåServer ? 'ok' : 'tom'
     }
@@ -1071,6 +1116,26 @@ export function OppsettVeiviser({
             </div>
           )}
 
+          {steg === 'postmarkering' && (
+            <div className="veiviser-bolk">
+              <p>
+                Hvordan stempler løperne, og hva henger på postene?
+                {medPoster ? ' Svaret avgjør hva appen spør om når postene settes ut og kontrolleres.' : ''}
+              </p>
+              <Postmarkeringvalg
+                valgt={markering}
+                onVelg={setMarkering}
+                registersystem={registersystem}
+                medPoster={medPoster}
+                låst={låst}
+              />
+              <p className="hjelp">
+                Er det ikke bestemt ennå, går du bare videre. Det settes og endres under
+                «Postmarkering» i Oppsett.
+              </p>
+            </div>
+          )}
+
           {steg === 'synk' && (
             <div className="veiviser-bolk">
               <div className="veiviser-oppsummering">
@@ -1146,6 +1211,20 @@ export function OppsettVeiviser({
                           <Printer size={16} aria-hidden="true" />
                           <span>
                             <strong>Løpet:</strong> {løpstypeTekst}
+                          </span>
+                        </>,
+                      )}
+                    </li>
+                  )}
+                  {harSteg('postmarkering') && (
+                    <li>
+                      {oppsummeringsrad(
+                        'postmarkering',
+                        <>
+                          <MapPinned size={16} aria-hidden="true" />
+                          <span>
+                            <strong>Postmarkering:</strong>{' '}
+                            {lagretMarkering ? postmarkeringsnavn(lagretMarkering) : 'Ikke valgt ennå'}
                           </span>
                         </>,
                       )}
@@ -1246,8 +1325,7 @@ export function OppsettVeiviser({
                       <p className="hjelp">
                         Ingenting sendes til noen server nå — kartet og løypene ligger kun lokalt i
                         nettleseren din. Vil du synkronisere mellom enheter eller dele med klubben
-                        senere, finner du det under <strong>Del med klubben</strong> i menyen bak
-                        tittelen.
+                        senere, finner du det under <strong>Del med klubben</strong> i Oppsett.
                       </p>
                     </div>
                   </div>

@@ -1,0 +1,39 @@
+.tegnere {
+  position: absolute;
+  top: 0.7rem;
+  right: 0.7rem;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--rom-1);
+  max-width: 30%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tegnere button {
+  min-height: 30px;
+  padding: 0 var(--rom-3);
+  border: 2px solid #ffffff;
+  border-radius: 999px;
+  color: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 600;
+  box-shadow: var(--skygge);
+}
+
+/* På en telefon under meldingen, langs venstre kant. */
+.tegnere.korte {
+  top: 3.6rem;
+  right: auto;
+  left: 0.5rem;
+  flex-direction: column;
+}
+
+.tegnere.korte button {
+  width: 38px;
+  min-height: 38px;
+  padding: 0;
+}

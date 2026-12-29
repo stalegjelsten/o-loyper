@@ -11,7 +11,8 @@ import {
 } from '../lib/etikett'
 import { KOLONNE_NAVN } from '../lib/iof'
 import { harGafling, variantLøype } from '../lib/gafling'
-import { delvisning, dragILøypa, dragtekst } from '../lib/loypedeler'
+import { dragILøypa, dragtekst } from '../lib/drag'
+import { delvisning } from '../lib/loypedeler'
 import { beskrivPost, merkeradEtter, postrad, type Spesialrad } from '../lib/merking'
 import {
   endreTekstlinje,

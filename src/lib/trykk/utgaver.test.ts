@@ -115,7 +115,7 @@ describe('fraProfiler', () => {
     mapFile: 'kart.ocd',
     mapScale: 10000,
     controls: [],
-    courses: [{ id: '1', name: 'A', controlIds: [] }],
+    courses: [{ id: '1', name: 'A', controlIds: [], lengthM: 0 }],
   }
   const ref = (n: string) => ({ løypeId: n || null })
   const felles = { lilla: 'under' as const, grupper: [], samle: null }

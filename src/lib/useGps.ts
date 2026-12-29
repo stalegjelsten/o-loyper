@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { erFersk, ferskI, gpsFeiltekst } from './gpsalder'
 
 export interface Gps {
@@ -12,16 +12,26 @@ export interface Gps {
    * noe stedfestes, se `erFersk` i gpsalder.ts.
    */
   gpsMottatt: RefObject<number>
+  /** Om GPS-en er startet, altså om nettleseren er spurt om posisjonen. */
+  gpsStartet: boolean
+  /** Starter GPS-en. Den går videre til appen lukkes; å kalle igjen gjør ingenting. */
+  startGps: () => void
 }
 
-/** Følger GPS-en så lenge appen er åpen, og holder rede på om posisjonen er fersk. */
+/**
+ * Følger GPS-en fra noe trenger den (`startGps`, se gpsbehov.ts), og holder rede
+ * på om posisjonen er fersk. Nettleseren spør brukeren i det den startes.
+ */
 export function useGps(): Gps {
   const [gps, setGps] = useState<GeolocationPosition | null>(null)
   const [gpsError, setGpsError] = useState<string | null>(null)
   const gpsMottatt = useRef(0)
   const [gpsFersk, setGpsFersk] = useState(false)
+  const [gpsStartet, setGpsStartet] = useState(false)
+  const startGps = useCallback(() => setGpsStartet(true), [])
 
   useEffect(() => {
+    if (!gpsStartet) return
     if (!('geolocation' in navigator)) {
       setGpsError('Enheten har ikke posisjonstjeneste.')
       return
@@ -37,7 +47,7 @@ export function useGps(): Gps {
       { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 },
     )
     return () => navigator.geolocation.clearWatch(id)
-  }, [])
+  }, [gpsStartet])
 
   // Nettleseren sier ikke fra når posisjonene slutter å komme, så alderen må
   // følges herfra. Uret holder når appen er framme; kommer den fram igjen
@@ -54,5 +64,5 @@ export function useGps(): Gps {
     }
   }, [gps])
 
-  return { gps, gpsError, gpsFersk, gpsMottatt }
+  return { gps, gpsError, gpsFersk, gpsMottatt, gpsStartet, startGps }
 }

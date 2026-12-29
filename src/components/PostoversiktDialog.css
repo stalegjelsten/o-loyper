@@ -13,9 +13,185 @@
   overflow: hidden;
 }
 
-/* Tallene, advarslene og knappene står fast; tabellen og kartutsnittet deler
-   på det som blir igjen. Uten dette ville knapperaden nederst blitt skjøvet ut
-   av skjermen av en lang liste. */
+.oversikt-topp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--rom-4);
+  margin-bottom: var(--rom-2);
+}
+
+.oversikt-topp h2,
+.oversikt-topp p {
+  margin: 0;
+}
+
+/* --- Filtrene --- */
+
+/* Søket og nedtrekkene på én linje. Søket får resten av bredden: det er det
+   man tar i først når man vet hvilken post man leter etter. */
+.oversikt-verktøy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-2);
+  margin-bottom: var(--rom-2);
+}
+
+.oversikt-verktøy input[type='search'] {
+  flex: 1 1 14rem;
+  max-width: 26rem;
+  min-width: 0;
+}
+
+.oversikt-verktøy select {
+  width: auto;
+  max-width: 12rem;
+}
+
+.oversikt-verktøy .kolonnevalg {
+  margin: 0 0 0 auto;
+}
+
+.oversikt-verktøy .oversikt-flere {
+  display: none;
+}
+
+/* Kontrollene er lavere enn ellers der det er mus: høyden trengs til postene. */
+@media (min-width: 900px) and (pointer: fine) {
+  .oversikt-verktøy :is(input, select, button) {
+    min-height: 2.1rem;
+    padding-block: 0;
+    font-size: 0.88rem;
+  }
+
+  .oversikt .lenkeknapp {
+    min-height: 0;
+    padding-block: 2px;
+  }
+}
+
+/* Statusen har sin egen linje; resten legger seg etter hverandre så langt det
+   er plass. */
+.filtre {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--rom-5);
+}
+
+.statusfilter {
+  flex: 1 0 100%;
+}
+
+/* Hvor langt laget er kommet, i ett blikk: bredden er andelen poster som står
+   på hvert trinn, i de samme fargene som i kartet. */
+.statussøyle {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  margin-bottom: var(--rom-2);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.statussøyle .prikk {
+  flex: 0 1 0;
+  width: auto;
+  height: 100%;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.filterrad {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-1);
+  margin-bottom: var(--rom-2);
+}
+
+.filternavn {
+  margin-right: var(--rom-1);
+  font-size: 0.78rem;
+  color: var(--tekst-svak);
+}
+
+.filterbrikke + .filternavn {
+  margin-left: var(--rom-3);
+}
+
+.filterbrikke {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rom-1);
+  min-height: 1.9rem;
+  padding: 2px var(--rom-3);
+  border-radius: 999px;
+  background: var(--bg);
+  font-size: 0.82rem;
+  text-align: left;
+}
+
+.filterbrikke .prikk {
+  width: 10px;
+  height: 10px;
+}
+
+.filterbrikke b {
+  font-variant-numeric: tabular-nums;
+}
+
+.filterbrikke.tom {
+  color: var(--tekst-svak);
+}
+
+.filterbrikke.tom .prikk {
+  opacity: 0.4;
+}
+
+.filterbrikke.viktig {
+  color: var(--lenke);
+}
+
+.filterbrikke.ordnet {
+  color: var(--gronn);
+}
+
+.filterbrikke.obs {
+  border-color: color-mix(in srgb, var(--gul) 55%, var(--kant));
+  color: var(--gul);
+}
+
+.filterbrikke.fare {
+  border-color: var(--raud);
+  color: var(--raud);
+  font-weight: 600;
+}
+
+/* Lilla som alt annet som er valgt. Etter fargene over: et filter som står på,
+   skal se likt ut uansett hva det gjelder. */
+.filterbrikke.valgt {
+  background: var(--lilla-mork);
+  border-color: var(--lilla-mork);
+  color: #fff;
+}
+
+.oversikt-handling {
+  display: flex;
+  flex-wrap: wrap;
+  margin-left: auto;
+  gap: var(--rom-1);
+  margin-bottom: var(--rom-2);
+}
+
+.oversikt-handling:empty {
+  display: none;
+}
+
+/* Tallene, filtrene og knappene står fast; tabellen og kartutsnittet deler på
+   det som blir igjen. Uten dette ville knapperaden nederst blitt skjøvet ut av
+   skjermen av en lang liste. */
 .oversiktsrom {
   display: flex;
   gap: var(--rom-3);
@@ -25,8 +201,7 @@
 }
 
 /*
- * Tabellen ruller for seg selv, både ned og sidelengs — og er bredere enn en
- * telefon.
+ * Tabellen ruller for seg selv, både ned og sidelengs.
  *
  * Uten et tegn på det ser en beskrivelse som er kuttet midt i et ord ut som en
  * feil framfor som noe man kan rulle til — den samme grunnen til at knapperaden
@@ -34,16 +209,6 @@
  * rullingen: den til høyre forsvinner når man er kommet helt ut, og den til
  * venstre kommer først når det faktisk er noe bak kanten.
  */
-.oversikt-rullehint {
-  margin: 0 0 var(--rom-2);
-}
-
-@media (min-width: 720px) {
-  .oversikt-rullehint {
-    display: none;
-  }
-}
-
 .tabellrom {
   overflow: auto;
   flex: 1;
@@ -71,13 +236,15 @@
   min-width: 0;
   border-left: 1px solid var(--kant);
   padding-left: var(--rom-3);
+  /* Med utvalget åpent nederst er det lite høyde igjen på en liten skjerm. */
+  overflow: hidden;
 }
 
 /* MapView legger kartet absolutt inne i denne, se `.kart`. */
 .forhandsvisning-kart {
   position: relative;
   flex: 1;
-  min-height: 12rem;
+  min-height: 7rem;
   border: 1px solid var(--kant);
   border-radius: 10px;
   overflow: hidden;
@@ -145,14 +312,13 @@
 .kolonnevalg {
   display: flex;
   gap: var(--rom-1);
-  margin: var(--rom-2) 0;
 }
 
 /* Lilla som alt annet som er valgt — fanene, kart/liste-vekslingen og trinnet
    i stigen. Den blå her var det eneste stedet valgt betydde noe annet. */
 .kolonnevalg button.valgt {
-  border-color: var(--lilla-mork);
-  color: var(--lilla-mork);
+  border-color: var(--lenke);
+  color: var(--lenke);
   font-weight: 700;
 }
 
@@ -173,6 +339,8 @@
 .oversikt thead th {
   position: sticky;
   top: 0;
+  /* Over merkene i radene, som ellers glir oppå hodet når lista rulles. */
+  z-index: 1;
   background: var(--bg);
   font-size: 0.74rem;
   text-transform: uppercase;
@@ -184,7 +352,7 @@
   cursor: pointer;
 }
 
-.oversikt tbody tr:hover {
+.oversikt tbody tr:not(.valgt, .markert):hover {
   background: var(--bg-2);
 }
 
@@ -226,6 +394,218 @@
   letter-spacing: inherit;
   text-transform: inherit;
   cursor: pointer;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* Taggene får bryte linja: en post med fire av dem skal ikke skyve
+   beskrivelsen ut av skjermen. */
+.oversikt td.tagger {
+  white-space: normal;
+  min-width: 9rem;
+  max-width: 18rem;
+}
+
+.oversikt td.tagger .taggrad {
+  display: flex;
+  margin: 0;
+}
+
+.oversikt :is(th, td).notat {
+  white-space: normal;
+  min-width: 10rem;
+}
+
+/* Overskriften for en gruppe: løypa, taggen eller personen, med framdriften. */
+.oversikt .gruppehode td,
+.oversikt .gruppehode th {
+  background: var(--bg-2);
+}
+
+.oversikt tbody .gruppehode {
+  cursor: default;
+}
+
+/* To klasser: `button:has(.lucide)` i styles.css midtstiller ellers innholdet. */
+.oversikt .gruppeknapp {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-start;
+  gap: var(--rom-1);
+  width: 100%;
+  min-height: 0;
+  padding: var(--rom-1) 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+}
+
+.gruppeknapp small {
+  margin-left: var(--rom-2);
+  font-weight: 400;
+  color: var(--tekst-svak);
+}
+
+/* --- Det som gjøres med utvalget --- */
+
+/* Under tabellen, ikke over: den kommer fram idet den første posten hukes av,
+   og over tabellen ville den skjøvet radene unna fingeren. */
+.utvalgsfelt {
+  margin-bottom: var(--rom-3);
+  padding: var(--rom-2) var(--rom-3);
+  border: 1px solid var(--valgt);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--valgt) 7%, var(--bg));
+}
+
+.utvalg-kvittering {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+  font-size: 0.88rem;
+}
+
+.utvalg-kvittering + .utvalg {
+  margin-top: var(--rom-2);
+  padding-top: var(--rom-2);
+  border-top: 1px solid var(--kant);
+}
+
+.utvalg-kvittering .ikonknapp {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--knapp-lav);
+  min-height: var(--knapp-lav);
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--tekst-svak);
+}
+
+.utvalg-topp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-2) var(--rom-3);
+}
+
+.utvalg-topp .hjelp {
+  margin: 0;
+}
+
+.utvalg-topp > button {
+  margin-left: auto;
+}
+
+.utvalg-tall {
+  font-weight: 700;
+}
+
+/* Fanene for hva som skal endres. En strek under den valgte, så de ikke
+   forveksles med brikkene under, som gjør noe med postene. */
+.utvalg-faner {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.utvalg-faner button {
+  min-height: var(--knapp-lav);
+  padding: 0 var(--rom-3);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  font-size: 0.88rem;
+}
+
+.utvalg-faner button.valgt {
+  border-bottom-color: var(--lilla-mork);
+  color: var(--lenke);
+  font-weight: 700;
+}
+
+.utvalg-innhold {
+  display: grid;
+  gap: var(--rom-2);
+  margin-top: var(--rom-2);
+}
+
+.utvalg-brikker,
+.utvalg-felt,
+.utvalg-spør {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-1);
+}
+
+.utvalg-spør {
+  gap: var(--rom-2);
+  font-size: 0.88rem;
+}
+
+.utvalg-navn {
+  margin-right: var(--rom-1);
+  font-size: 0.82rem;
+  color: var(--tekst-svak);
+}
+
+.utvalg-brikker button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rom-1);
+  min-height: var(--knapp-lav);
+  padding: 0 var(--rom-3);
+  border-radius: 999px;
+  background: var(--bg);
+  font-size: 0.86rem;
+}
+
+.utvalg-brikker button small {
+  color: var(--tekst-svak);
+  font-variant-numeric: tabular-nums;
+}
+
+.utvalg-brikker button.valgt {
+  background: var(--lilla-mork);
+  border-color: var(--lilla-mork);
+  color: #fff;
+}
+
+.utvalg-brikker button.valgt small {
+  color: inherit;
+}
+
+/* Bare noen av postene har taggen: ramma til den valgte, uten fyllet. */
+.utvalg-brikker button.noen {
+  border-color: var(--lenke);
+  color: var(--lenke);
+}
+
+.utvalg-brikker button.ordnet {
+  border-color: var(--gronn);
+  color: var(--gronn);
+}
+
+.utvalg-felt {
+  gap: var(--rom-2);
+}
+
+.utvalg-felt input[type='text'] {
+  flex: 1 1 12rem;
+  max-width: 28rem;
+  min-width: 0;
+}
+
+.utvalg-felt label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rom-1);
+  font-size: 0.86rem;
 }
 
 /* Beskrivelsen er den ene kolonnen som tåler å bli lang, og den eneste som
@@ -233,7 +613,8 @@
    kolonnesettene har den ikke på samme sted. */
 .oversikt td.beskrivelse {
   white-space: normal;
-  min-width: 14rem;
+  min-width: 10rem;
+  font-size: inherit;
 }
 
 .oversikt .prikk {
@@ -272,3 +653,193 @@
   font-weight: 700;
 }
 
+/* --- Telefon --------------------------------------------------------------- */
+
+/*
+ * Tabellen blir en liste med kort.
+ *
+ * Elleve kolonner på 375 piksler er en tabell man ruller sidelengs, og da ser
+ * man enten koden eller statusen. Her står koden, statusen og det som må ordnes
+ * på samme sted på hvert kort. Hele dialogen ruller, så filtrene ikke spiser
+ * halve skjermen, og utvalget fester seg nederst.
+ */
+@media (max-width: 899px) {
+  .dialog.oversiktsflate {
+    display: block;
+    overflow-y: auto;
+  }
+
+  .oversiktsrom {
+    display: block;
+  }
+
+  .tabellrom {
+    overflow: visible;
+    background: none;
+  }
+
+  .oversikt-verktøy input[type='search'] {
+    flex: 1 1 0;
+    max-width: none;
+  }
+
+  .oversikt-verktøy .oversikt-flere {
+    display: block;
+    white-space: nowrap;
+  }
+
+  .oversikt-verktøy:not(.flere) :is(select, .kolonnevalg) {
+    display: none;
+  }
+
+  .oversikt-verktøy select {
+    flex: 1 1 9rem;
+    max-width: none;
+    min-width: 0;
+  }
+
+  .oversikt-verktøy .kolonnevalg {
+    margin: 0;
+  }
+
+  .filtre {
+    display: block;
+  }
+
+  /* Brikkene ruller sidelengs på én linje, framfor å skyve lista ned. */
+  .filterrad {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    margin-inline: calc(var(--flatekant) * -1);
+    padding-inline: var(--flatekant);
+    scrollbar-width: none;
+  }
+
+  .filterrad > * {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+
+  .filterbrikke {
+    min-height: var(--knapp-lav);
+  }
+
+  .oversikt,
+  .oversikt tbody {
+    display: block;
+    font-size: 0.88rem;
+  }
+
+  .oversikt thead {
+    display: none;
+  }
+
+  .oversikt tbody tr {
+    display: grid;
+    grid-template-columns: 2.25rem auto 1fr;
+    align-items: center;
+    gap: 0 var(--rom-2);
+    padding: var(--rom-2) 0;
+    border-bottom: 1px solid var(--kant);
+  }
+
+  .oversikt tbody td,
+  .oversikt tbody th {
+    padding: 0;
+    border: 0;
+    white-space: normal;
+  }
+
+  .oversikt td.velg {
+    /* Boksen er liten, feltet rundt er det fingeren treffer. */
+    grid-row: 1 / span 2;
+    align-self: stretch;
+    display: grid;
+    place-items: center;
+  }
+
+  .oversikt td.velg input {
+    width: 1.35rem;
+    height: 1.35rem;
+  }
+
+  .oversikt tbody th[scope='row'] {
+    font-size: 1.05rem;
+  }
+
+  .oversikt td.status {
+    justify-self: end;
+    color: var(--tekst-svak);
+  }
+
+  .oversikt td.beskrivelse,
+  .oversikt td.tagger,
+  .oversikt td.neste,
+  .oversikt td.notat,
+  .oversikt td.oppgave {
+    grid-column: 2 / -1;
+    min-width: 0;
+    max-width: none;
+  }
+
+  .oversikt td.tagger .taggrad {
+    padding-block: var(--rom-1);
+  }
+
+  .oversikt td.neste,
+  .oversikt td.notat,
+  .oversikt td.oppgave {
+    color: var(--tekst-svak);
+  }
+
+  .oversikt td.oppgave::before {
+    content: attr(data-navn) ': ';
+  }
+
+  .oversikt td:empty,
+  .oversikt td.løyper,
+  .oversikt td.enheter,
+  .oversikt td.stativ,
+  .oversikt td.endret {
+    display: none;
+  }
+
+  .oversikt tbody tr.gruppehode {
+    grid-template-columns: 2.25rem 1fr;
+    background: var(--bg-2);
+  }
+
+  .oversikt .gruppehode th {
+    grid-row: 1 / span 2;
+  }
+
+  /* Fast nederst, i hele bredden. Bunnen går ned forbi hjemstreken. */
+  .utvalgsfelt {
+    position: sticky;
+    bottom: calc((var(--flatekant) + var(--bunn)) * -1);
+    z-index: 2;
+    margin-inline: calc(var(--flatekant) * -1);
+    padding: var(--rom-2) var(--flatekant) calc(var(--rom-2) + var(--bunn));
+    border-width: 1px 0 0;
+    border-radius: 14px 14px 0 0;
+  }
+
+  .utvalg-faner {
+    order: 3;
+    flex-basis: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .utvalg-faner button {
+    flex: 1 0 auto;
+    padding: 0 var(--rom-2);
+  }
+
+  /* Høyst halve skjermen: man skal se postene man endrer. */
+  .utvalg-innhold {
+    max-height: 11.5rem;
+    overflow-y: auto;
+  }
+}

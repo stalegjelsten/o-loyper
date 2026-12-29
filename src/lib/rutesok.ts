@@ -43,6 +43,9 @@ export interface Hopp {
   via: Punkt[]
 }
 
+/** Det tegnefunksjonene skriver i: hindrene, eller en annen verdi per rute. */
+type Tegnelag = Omit<Rutenett, 'stengt' | 'hopp'> & { stengt: Uint8Array | Float32Array }
+
 /** Et tomt rutenett over boksen. */
 export function nyttRutenett(boks: Boks, rute: number): Rutenett {
   const bredde = Math.max(1, Math.ceil((boks.maxX - boks.minX) / rute))
@@ -66,13 +69,13 @@ const HALV = 0.5
  * lite glipp i tegningen tettes.
  */
 export function tegnStrek(
-  nett: Rutenett,
+  nett: Tegnelag,
   x: ArrayLike<number>,
   y: ArrayLike<number>,
   fra: number,
   antall: number,
   halv: number,
-  verdi: 0 | 1,
+  verdi: number,
 ): void {
   const r = Math.max(halv / nett.rute, HALV)
   const gx = (i: number) => (x[i]! - nett.x0) / nett.rute
@@ -87,7 +90,7 @@ export function tegnStrek(
 }
 
 /** En rund flekk, i ruter. */
-function tegnSkive(nett: Rutenett, cx: number, cy: number, r: number, verdi: 0 | 1): void {
+function tegnSkive(nett: Tegnelag, cx: number, cy: number, r: number, verdi: number): void {
   const y1 = Math.min(nett.høyde - 1, Math.floor(cy + r))
   for (let y = Math.max(0, Math.ceil(cy - r)); y <= y1; y++) {
     const d = r * r - (y - cy) * (y - cy)
@@ -98,19 +101,19 @@ function tegnSkive(nett: Rutenett, cx: number, cy: number, r: number, verdi: 0 |
 }
 
 /** En rund flekk i kartets millimeter. */
-export function tegnFlekk(nett: Rutenett, p: Punkt, radius: number, verdi: 0 | 1): void {
+export function tegnFlekk(nett: Rutenett, p: Punkt, radius: number, verdi: number): void {
   tegnSkive(nett, (p.x - nett.x0) / nett.rute, (p.y - nett.y0) / nett.rute, Math.max(radius / nett.rute, HALV), verdi)
 }
 
 /** Et rektangel langs stykket a–b, `r` til hver side. Alt i ruter. */
 function tegnStykke(
-  nett: Rutenett,
+  nett: Tegnelag,
   ax: number,
   ay: number,
   bx: number,
   by: number,
   r: number,
-  verdi: 0 | 1,
+  verdi: number,
 ): void {
   const dx = bx - ax
   const dy = by - ay
@@ -146,7 +149,7 @@ function tegnStykke(
   }
 }
 
-function fyllRad(nett: Rutenett, y: number, fra: number, til: number, verdi: 0 | 1): void {
+function fyllRad(nett: Tegnelag, y: number, fra: number, til: number, verdi: number): void {
   const a = Math.max(0, Math.ceil(fra - 1e-6))
   const b = Math.min(nett.bredde - 1, Math.floor(til + 1e-6))
   if (a <= b) nett.stengt.fill(verdi, y * nett.bredde + a, y * nett.bredde + b + 1)
@@ -158,11 +161,11 @@ function fyllRad(nett: Rutenett, y: number, fra: number, til: number, verdi: 0 |
  * er smalere enn en rute ikke lekker.
  */
 export function tegnFlate(
-  nett: Rutenett,
+  nett: Tegnelag,
   x: ArrayLike<number>,
   y: ArrayLike<number>,
   ringer: readonly (readonly [fra: number, antall: number])[],
-  verdi: 0 | 1,
+  verdi: number,
   medKant: boolean,
 ): void {
   const { bredde, høyde, rute, x0, y0 } = nett
@@ -279,8 +282,9 @@ export function hoppMellom(nett: Rutenett, a: number, b: number): Hopp | undefin
   return her.reduce((x, y) => (y.lengde < x.lengde ? y : x))
 }
 
-const NX = [1, -1, 0, 0, 1, 1, -1, -1]
-const NY = [0, 0, 1, -1, 1, -1, 1, -1]
+/** Naboene til en rute: de fire med felles side, og så de fire på skrå. */
+export const NX = [1, -1, 0, 0, 1, 1, -1, -1]
+export const NY = [0, 0, 1, -1, 1, -1, 1, -1]
 
 /**
  * Om det finnes en vei i det hele tatt: fyller ut fra begge endene, et lag om
@@ -333,7 +337,7 @@ export function henger(nett: Rutenett, a: number, b: number): 'ja' | 'kant' | 'i
 }
 
 /** Haug med rutene som venter, den med minst anslått lengde øverst. */
-class Haug {
+export class Haug {
   private f = new Float64Array(1024)
   private i = new Int32Array(1024)
   antall = 0

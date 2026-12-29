@@ -139,14 +139,29 @@ if [ "$1" = "arrangor" ] || [ "$1" = "loper" ]; then
   if [ "$ENHET" = "fenix6xpro" ]; then
     ENHET=fenix5
   fi
+  # Uten feilsøkingsinformasjon, som i `alle`: da er størrelsen den ekte.
+  UTEN_FEILSOKING="-r"
+  # Så store kan de være på fēnix 5 før det går ut over hvor mange poster det er
+  # plass til, se «To små apper» i README.md.
+  TAK=97000
+  [ "$1" = "loper" ] && TAK=105000
   shift
+  [ "$1" = "sim" ] && UTEN_FEILSOKING=""
 fi
 
 TEST=""
 if [ "$1" = "test" ]; then
   TEST="--unit-test"
 fi
-monkeyc -f "$JUNGLE" -d "$ENHET" -o "$PRG" -y "$NOKKEL" -l 3 -O 2 -w $TEST
+monkeyc -f "$JUNGLE" -d "$ENHET" -o "$PRG" -y "$NOKKEL" -l 3 -O 2 -w $UTEN_FEILSOKING $TEST
+if [ -n "$UTEN_FEILSOKING" ] && [ "$ENHET" = "fenix5" ]; then
+  BYTE="$(wc -c < "$PRG" | tr -d ' ')"
+  echo "$PRG er $BYTE byte (høyst $TAK)"
+  if [ "$BYTE" -gt "$TAK" ]; then
+    echo "For stor: hver kB er fire–fem poster færre på klokkene med 128 kB." >&2
+    exit 1
+  fi
+fi
 
 if [ "$1" = "sim" ] || [ "$1" = "test" ]; then
   # Simulatoren må være oppe før appen kan lastes inn i den. Den startes

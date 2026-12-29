@@ -40,6 +40,7 @@ let endre: (f: (u: Løypeutkast) => Løypeutkast) => void
 let nå: Løypeutkast
 function Skjema({ start, onIntervaller = vi.fn() }: { start: Løypeutkast; onIntervaller?: () => void }) {
   const [u, setU] = useState(start)
+  const [veivalgspanel, setVeivalgspanel] = useState(false)
   endre = (f) => setU(f)
   nå = u
   const løype = u.event.courses[0]!
@@ -73,6 +74,9 @@ function Skjema({ start, onIntervaller = vi.fn() }: { start: Løypeutkast; onInt
       veimotor={testveimotor()}
       sprint={false}
       onVeivalg={vi.fn()}
+      veivalgspanel={veivalgspanel}
+      onVeivalgspanel={setVeivalgspanel}
+      veivalgsliste={<p>Veivalgene på strekkene</p>}
       visVeivalg
       onVisVeivalg={vi.fn()}
       visLovlig
@@ -82,6 +86,28 @@ function Skjema({ start, onIntervaller = vi.fn() }: { start: Løypeutkast; onInt
   )
 }
 const knapp = () => screen.getByRole('button', { name: /Innstillinger/ })
+
+describe('visningen av løypa', () => {
+  const valgt = () => screen.getAllByRole('tab', { selected: true }).map((t) => t.textContent)
+
+  it('«Veivalg» står i stedet for postene, og de andre visningene lukker den', () => {
+    render(<Skjema start={løp(3).u} />)
+    expect(valgt()).toContain('Liste')
+    fireEvent.click(screen.getByRole('tab', { name: 'Veivalg' }))
+    expect(screen.getByText('Veivalgene på strekkene')).toBeTruthy()
+    expect(valgt()).toEqual(expect.arrayContaining(['Veivalg']))
+    expect(valgt()).not.toContain('Liste')
+    fireEvent.click(screen.getByRole('tab', { name: 'IOF-ark' }))
+    expect(screen.queryByText('Veivalgene på strekkene')).toBeNull()
+    expect(valgt()).toContain('IOF-ark')
+  })
+
+  it('en poengløype har ingen strekk, og ingen veivalg', () => {
+    const { u, id } = løp(3)
+    render(<Skjema start={{ ...u, event: { ...u.event, courses: u.event.courses.map((l) => (l.id === id ? { ...l, art: 'poeng' as const } : l)) } }} />)
+    expect(screen.queryByRole('tab', { name: 'Veivalg' })).toBeNull()
+  })
+})
 
 describe('Løypeskjema', () => {
   it('har bare hodet over postene, og innstillingene bak en knapp', () => {

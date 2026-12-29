@@ -6,6 +6,7 @@ ChevronsLeft,
 ClipboardPen,
 Copy,
 Footprints,
+GitMerge,
 Keyboard,
 Layers,
 Magnet,
@@ -19,13 +20,14 @@ RotateCw,
 SlidersHorizontal,
 Trash2,
 Undo2,
+Users,
 X,
 ZoomIn,
 ZoomOut
 } from 'lucide-react'
 import type { FilterSpecification,GeoJSONSource,LayerSpecification,Map as MapLibreMap } from 'maplibre-gl'
 import type { CSSProperties } from 'react'
-import { memo,useCallback,useEffect,useMemo,useRef,useState } from 'react'
+import { memo,useCallback,useEffect,useMemo,useRef,useState,useSyncExternalStore } from 'react'
 import { erNotat,skrevetNår } from '../lib/annotations'
 import type { UnderlagId } from '../lib/bakgrunnskart'
 import { UNDERLAG,underlag } from '../lib/bakgrunnskart'
@@ -33,18 +35,16 @@ import { norskDato } from '../lib/eksport'
 import { mmToSynth,synthToMm } from '../lib/geo'
 import type {
 Boks,
-Historikk,
 Kartobjekt,
 Kartutkast,
 SnappTreff,
-Tegnepunkt
+Tegnepunkt,
+Utkastkonflikt
 } from '../lib/kartobjekt'
 import {
 FLATEOBJEKT,
 LINJEOBJEKT,
 PUNKTOBJEKT,
-TOMT_UTKAST,
-angret,
 ankernaboer,
 antallEndringer,
 avstandTil,
@@ -54,11 +54,8 @@ dreidOm,
 endringslogg,
 erKontrollpunkt,
 erTomt,
-erstattet,
 flyttet,
 gjeldende,
-gjort,
-gjortOm,
 hullMed,
 klippFlate,
 klippLinje,
@@ -72,7 +69,6 @@ medNytt,
 medNyttPunkt,
 medVinkel,
 midtenAv,
-nyHistorikk,
 nærmesteSted,
 objekterI,
 objekterVed,
@@ -90,6 +86,7 @@ utenPunkt,
 vinkelI,
 } from '../lib/kartobjekt'
 import {
+endredeNøkler,
 medIRetting,
 medRetting,
 medRettingskommentar,
@@ -100,6 +97,11 @@ utenRetting,
 ventende,
 } from '../lib/kartretting'
 import { lesStreng,skrivStreng } from '../lib/lagring'
+import { objektpost,type Tegner } from '../lib/kartutkastdeling'
+import { pekepunkt } from '../lib/hender'
+import { tegnerfarge } from '../lib/tegnerfarger'
+import type { Angresvar } from '../lib/kartutkastkobling'
+import { kanBrukeMin,medKonfliktvalg } from '../lib/utkastflytting'
 import { minstemålsgrunnlag,underMinstemål } from '../lib/minstemal'
 import type { Kartredigering,Kartsymbol } from '../lib/ocadMap'
 import { åpneKartredigering } from '../lib/ocadMap'
@@ -116,8 +118,10 @@ import { type Verktøyvalg,Verktøyark,Verktøyskinne } from './Verktoyark'
 import { Kartvenstre,Kortfliser,Kortlagring,Områdekort,useUlagretPrikk } from './Omradekort'
 import { somFliser } from './VerktoyMeny'
 import { Hurtigtaster } from './Hurtigtaster'
+import { Tegnere } from './Tegnere'
+import { visHender } from './kartlagHender'
 import './Kartredigerer.css'
-import { type Drag,type Dreiing,type Kontekstmeny,type Props,type Verktøy,BAKGRUNNSVALG,BAKGRUNN_JUSTERING,BUEVALG,DREIESTEG,HURTIGTASTER,INGEN_KOMMENTARER,INGEN_SYMBOLER,KARTDEKKEVNE,MAC,MAKS_PANELBREDDE,MAKS_PUNKTHÅNDTAK,MERKEKILDE,MIN_PANELBREDDE,MOD,PANELBREDDE,RETTINGSMODUS,RETTMODUSVALG,SIDESPALTE_SAMMEN,SNAPPVALG,Symbolikon,Symbolvelger,TOM,TREFF_PX,TYPENAVN,TYPE_BESTEMT,Tips,UTKASTKILDE,VERKTØY,VIS_HJELP,VIS_KOMMENTARER,husk,lagMarkørbilde,lestBakgrunn,lestBakgrunnJustering,lestBuevalg,lestKartdekkevne,lestPanelbredde,lestRettModus,lestRettingsmodus,lestSnapp,lestVisHjelp,lestVisKommentarer,utenFokus } from './KartredigererHjelpere'
+import { type Drag,type Dreiing,type Kontekstmeny,type Props,type Verktøy,delingsstatus,BAKGRUNNSVALG,BAKGRUNN_JUSTERING,BUEVALG,DREIESTEG,HURTIGTASTER,ANDREKILDE,INGEN_KOMMENTARER,INGEN_KONFLIKTER,INGEN_SYMBOLER,KARTDEKKEVNE,MAC,MAKS_PANELBREDDE,MAKS_PUNKTHÅNDTAK,MERKEKILDE,MIN_PANELBREDDE,MOD,PANELBREDDE,RETTINGSMODUS,RETTMODUSVALG,SIDESPALTE_SAMMEN,SNAPPVALG,Symbolikon,Symbolvelger,TOM,TREFF_PX,TYPENAVN,TYPE_BESTEMT,Tips,UTKASTKILDE,VERKTØY,VIS_ANDRES,VIS_HJELP,VIS_KOMMENTARER,eiendoms,husk,konflikttekst,lagMarkørbilde,lestBakgrunn,lestBakgrunnJustering,lestBuevalg,lestKartdekkevne,lestPanelbredde,lestRettModus,lestRettingsmodus,lestSnapp,lestVisAndres,lestVisHjelp,lestVisKommentarer,utenFokus } from './KartredigererHjelpere'
 import { utkastlag } from '../lib/utkastlag'
 import { MapView } from './MapView'
 import { KartversjonVarselDialog,skalVarsleOmOriginalfil } from './OriginalfilVarsel'
@@ -143,8 +147,8 @@ export default memo(function Kartredigerer({
   opptatt = false,
   kartRevId,
   hentKart,
-  start,
-  onUtkast,
+  kobling,
+  versjon,
   onLagre,
   nesteVersjon,
   paatrykk,
@@ -167,10 +171,21 @@ export default memo(function Kartredigerer({
   const [red, setRed] = useState<Kartredigering | null>(null)
   const [feil, setFeil] = useState<string | null>(null)
 
-  const [historikk, setHistorikk] = useState<Historikk<Kartutkast>>(() =>
-    nyHistorikk(start ?? TOMT_UTKAST),
-  )
-  const utkast = historikk.nå
+  /** Utkastet, som kan være felles med laget. Se lib/kartutkastkobling.ts. */
+  const bilde = useSyncExternalStore(kobling.abonner, kobling.hentBilde)
+  const { utkast } = bilde
+  /** Det som ikke kunne følge med til denne kartversjonen, til brukeren har valgt. */
+  const konflikter = utkast.konflikter ?? INGEN_KONFLIKTER
+  /** Konflikten som er trykket på, vist i kartet med begge utgavene. */
+  const [vistKonflikt, setVistKonflikt] = useState<string | null>(null)
+  /** På en telefon kan panelet med konfliktene lukkes; «Lag kartversjon» tar det fram igjen. */
+  const [visKonflikter, setVisKonflikter] = useState(true)
+  /** Om det de andre har endret, er merket med fargene deres. Huskes på enheten. */
+  const [visAndres, setVisAndres] = useState(lestVisAndres)
+  const vekslAndres = () => {
+    setVisAndres(!visAndres)
+    husk(VIS_ANDRES, visAndres ? 'av' : 'på')
+  }
   const [verktøy, setVerktøy] = useState<Verktøy>('velg')
   const [symbol, setSymbol] = useState<Kartsymbol | null>(null)
   /**
@@ -249,7 +264,9 @@ export default memo(function Kartredigerer({
   const [kontekstmeny, setKontekstmeny] = useState<Kontekstmeny | null>(null)
   /** Bredden på sidepanelet på bred skjerm, justerbar ved å dra skillelinja. */
   const [panelBredde, setPanelBredde] = useState<number | null>(lestPanelbredde)
-  const [sidespalteSammen, setSidespalteSammen] = useState(() => lesStreng(SIDESPALTE_SAMMEN) === '1')
+  const [sidespalteSammen, setSidespalteSammen] = useState(
+    () => lesStreng(SIDESPALTE_SAMMEN) === '1' && !kobling.utkast.konflikter?.length,
+  )
   const leggSidespalteSammen = (sammen: boolean) => {
     setSidespalteSammen(sammen)
     skrivStreng(SIDESPALTE_SAMMEN, sammen ? '1' : null)
@@ -453,11 +470,21 @@ export default memo(function Kartredigerer({
   )
 
   /** Endret, men ikke med i noen kartretting ennå, og rettingene som er lagret. */
-  const venter = useMemo(() => ventende(utkast), [utkast])
+  // I et felles utkast er det bare det brukeren selv har endret: rettingen skal ikke
+  // samle opp det en annen holder på med.
+  const venter = useMemo(
+    () => ventende(bilde.utkast).filter((n) => kobling.erMitt(n)),
+    [bilde, kobling],
+  )
   const lagredeRettinger = useMemo(() => rettingene(utkast), [utkast])
   /** Objektet slik det er nå, eller slik det var for et slettet. */
   const objektFor = useCallback(
     (n: number) => gjeldende(utkast, n, fraFila) ?? fraFila(n),
+    [utkast, fraFila],
+  )
+  /** Det som gjelder nå for et objekt i konflikt; det kan være endret siden konflikten oppsto. */
+  const stårNå = useCallback(
+    (k: Utkastkonflikt) => (k.nøkkel === undefined ? k.deres : gjeldende(utkast, k.nøkkel, fraFila)),
     [utkast, fraFila],
   )
   const delnavn = (n: number) => {
@@ -467,85 +494,60 @@ export default memo(function Kartredigerer({
     return { slag, symbol: s ? `${s.nummer} ${s.navn}` : 'Ukjent symbol' }
   }
 
-  /**
-   * Grepet som pågår når mange små endringer hører sammen, som når dreiningen
-   * dras fram og tilbake: de blir ett steg å angre, ikke ett per grad.
-   */
-  const grep = useRef<string | null>(null)
-  const lagreTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const ventendeUtkast = useRef<{ utkast: Kartutkast | null } | null>(null)
-  const onUtkastRef = useRef(onUtkast)
-  onUtkastRef.current = onUtkast
-  useEffect(() => {
-    grep.current = null
-  }, [valgte])
-  useEffect(() => {
-    return () => {
-      if (lagreTimer.current !== null) {
-        clearTimeout(lagreTimer.current)
-        lagreTimer.current = null
-      }
-      if (ventendeUtkast.current) {
-        onUtkastRef.current(ventendeUtkast.current.utkast)
-        ventendeUtkast.current = null
-      }
-    }
-  }, [])
-  const gjør = useCallback(
-    (neste: Kartutkast, fortsetter?: string) => {
-      const samme = fortsetter !== undefined && grep.current === fortsetter
-      grep.current = fortsetter ?? null
-      setHistorikk((h) => (samme ? erstattet(h, neste) : gjort(h, neste)))
-      const lagres = erTomt(neste) ? null : neste
-      if (fortsetter !== undefined) {
-        ventendeUtkast.current = { utkast: lagres }
-        if (lagreTimer.current !== null) clearTimeout(lagreTimer.current)
-        lagreTimer.current = setTimeout(() => {
-          lagreTimer.current = null
-          if (ventendeUtkast.current) {
-            onUtkastRef.current(ventendeUtkast.current.utkast)
-            ventendeUtkast.current = null
-          }
-        }, 150)
-      } else {
-        if (lagreTimer.current !== null) {
-          clearTimeout(lagreTimer.current)
-          lagreTimer.current = null
-        }
-        ventendeUtkast.current = null
-        onUtkast(lagres)
-      }
-    },
-    [onUtkast],
-  )
-  const avbrytVentendeLagring = useCallback(() => {
-    if (lagreTimer.current !== null) {
-      clearTimeout(lagreTimer.current)
-      lagreTimer.current = null
-    }
-    ventendeUtkast.current = null
-  }, [])
+  /** Hvem i laget som endret objektet sist, eller `null` når det var brukeren selv. */
+  const avHvem = (n: number) => kobling.avPost(objektpost(n))
 
-  const angre = useCallback(() => {
-    grep.current = null
-    avbrytVentendeLagring()
-    const ny = angret(historikk)
-    if (ny !== historikk) {
-      setHistorikk(ny)
-      onUtkast(erTomt(ny.nå) ? null : ny.nå)
-    }
+  /**
+   * Et grep. `fortsetter` er navnet på noe som pågår, som når dreiningen dras
+   * fram og tilbake: da blir det ett steg å angre, ikke ett per grad. Grepet er
+   * regnet av `utkast` slik det sto på skjermen, og koblingen legger det på det
+   * som gjelder nå, så noe laget nettopp tegnet, ikke forsvinner.
+   */
+  const gjør = useCallback(
+    (neste: Kartutkast, fortsetter?: string) => kobling.gjør(neste, fortsetter, utkast),
+    [kobling, utkast],
+  )
+  useEffect(() => kobling.nyttSteg(), [kobling, valgte])
+
+  // Utkastet hører til kartversjonen. Byttes den — en annen i laget lagde en ny,
+  // eller det kom et nytt kart — kommer det en ny kobling, med utkastet slik det
+  // er flyttet dit (lib/utkastflytting.ts). Det som var valgt, var objekter i den
+  // gamle fila.
+  const forrigeKobling = useRef(kobling)
+  useEffect(() => {
+    if (forrigeKobling.current === kobling) return
+    forrigeKobling.current = kobling
+    setValgte([])
     setValgtPunkt(null)
-  }, [historikk, onUtkast, avbrytVentendeLagring])
-  const gjørOm = useCallback(() => {
-    grep.current = null
-    avbrytVentendeLagring()
-    const ny = gjortOm(historikk)
-    if (ny !== historikk) {
-      setHistorikk(ny)
-      onUtkast(erTomt(ny.nå) ? null : ny.nå)
+    setKlippFra(null)
+    setDrag(null)
+    setDreiing(null)
+    setVistKonflikt(null)
+    if (kobling.utkast.konflikter?.length) {
+      setVisKonflikter(true)
+      setSidespalteSammen(false)
     }
+  }, [kobling])
+  // Noe brukeren gjorde, ble en konflikt med det en annen gjorde: panelet fram.
+  useEffect(() => {
+    kobling.onKonflikt = () => {
+      setVisKonflikter(true)
+      setSidespalteSammen(false)
+    }
+    return () => {
+      kobling.onKonflikt = null
+    }
+  }, [kobling])
+
+  /** Sier fra når noe ikke ble angret, fordi en annen har endret det siden. */
+  const etterAngring = useCallback(({ hoppet, av }: Angresvar) => {
     setValgtPunkt(null)
-  }, [historikk, onUtkast, avbrytVentendeLagring])
+    if (hoppet === 0) return
+    const hvem = av.length > 0 ? av.join(' og ') : 'En annen'
+    setVarsel(`${hvem} har endret ${hoppet === 1 ? 'objektet' : `${hoppet} av objektene`} siden, så det står.`)
+  }, [])
+  const angre = useCallback(() => etterAngring(kobling.angre()), [kobling, etterAngring])
+  const gjørOm = useCallback(() => etterAngring(kobling.gjørOm()), [kobling, etterAngring])
 
   // --- Kartlagene ---
   const grunnfiltre = useRef(new Map<string, FilterSpecification | undefined>())
@@ -573,6 +575,62 @@ export default memo(function Kartredigerer({
       for (const { lag: l, under } of utkastlag(stil, 'kropp')) {
         kart.addLayer({ ...l, id: `${l.id}@utkast`, source: UTKASTKILDE } as never, under)
       }
+      // Det de andre har endret (svakt) og valgt (tydelig), under brukerens eget valg.
+      kart.addSource(ANDREKILDE, { type: 'geojson', data: TOM })
+      const andreStrek = (slag: string): FilterSpecification => [
+        'all',
+        ['==', ['geometry-type'], 'LineString'],
+        ['==', ['get', 'slag'], slag],
+      ]
+      kart.addLayer({
+        id: 'kart-andre-endret',
+        type: 'line',
+        source: ANDREKILDE,
+        filter: andreStrek('endret'),
+        paint: { 'line-color': ['get', 'farge'], 'line-width': 7, 'line-opacity': 0.35 },
+      })
+      // En klar strek i midten: på en tykk kurve forsvant det svake merket.
+      kart.addLayer({
+        id: 'kart-andre-endret-midt',
+        type: 'line',
+        source: ANDREKILDE,
+        filter: andreStrek('endret'),
+        paint: { 'line-color': ['get', 'farge'], 'line-width': 2 },
+      })
+      kart.addLayer({
+        id: 'kart-andre-slettet',
+        type: 'line',
+        source: ANDREKILDE,
+        filter: andreStrek('slettet'),
+        paint: { 'line-color': ['get', 'farge'], 'line-width': 2, 'line-opacity': 0.7, 'line-dasharray': [2, 2] },
+      })
+      kart.addLayer({
+        id: 'kart-andre-valgt-kant',
+        type: 'line',
+        source: ANDREKILDE,
+        filter: andreStrek('valgt'),
+        paint: { 'line-color': '#ffffff', 'line-width': 6, 'line-opacity': 0.8 },
+      })
+      kart.addLayer({
+        id: 'kart-andre-valgt',
+        type: 'line',
+        source: ANDREKILDE,
+        filter: andreStrek('valgt'),
+        paint: { 'line-color': ['get', 'farge'], 'line-width': 3 },
+      })
+      kart.addLayer({
+        id: 'kart-andre-punkt',
+        type: 'circle',
+        source: ANDREKILDE,
+        filter: ['==', ['geometry-type'], 'Point'],
+        paint: {
+          'circle-radius': 10,
+          'circle-color': 'rgba(0,0,0,0)',
+          'circle-stroke-color': ['get', 'farge'],
+          'circle-stroke-width': 4,
+          'circle-stroke-opacity': 0.45,
+        },
+      })
       // Hvit kant under den blå streken, så markeringen synes på alle farger.
       kart.addLayer({
         id: 'kart-merke-kant',
@@ -594,7 +652,11 @@ export default memo(function Kartredigerer({
           ['==', ['geometry-type'], 'LineString'],
           ['!', ['in', ['get', 'slag'], ['literal', ['hjelp', 'guide', 'arm']]]],
         ],
-        paint: { 'line-color': '#0a66ff', 'line-width': 2, 'line-dasharray': [2, 1.5] },
+        paint: {
+          'line-color': ['match', ['get', 'slag'], 'deres', '#e65100', '#0a66ff'],
+          'line-width': ['match', ['get', 'slag'], 'deres', 3, 'min', 3, 2],
+          'line-dasharray': [2, 1.5],
+        },
       })
       // Dempet hjelpelinje sendt ut fra startpunktet i 90°-modus før man snapper inn.
       kart.addLayer({
@@ -654,7 +716,7 @@ export default memo(function Kartredigerer({
           ? [
               'all',
               ['==', ['geometry-type'], 'Point'],
-              ['in', ['get', 'slag'], ['literal', ['ring', 'snapp', 'snapp-start']]],
+              ['in', ['get', 'slag'], ['literal', ['ring', 'min-ring', 'deres-ring', 'snapp', 'snapp-start']]],
             ]
           : ['==', ['geometry-type'], 'Point'],
         paint: {
@@ -663,6 +725,10 @@ export default memo(function Kartredigerer({
             ['get', 'slag'],
             'ring',
             11,
+            'min-ring',
+            11,
+            'deres-ring',
+            14,
             'snapp',
             8,
             'snapp-start',
@@ -677,6 +743,10 @@ export default memo(function Kartredigerer({
             'match',
             ['get', 'slag'],
             'ring',
+            'rgba(0,0,0,0)',
+            'min-ring',
+            'rgba(0,0,0,0)',
+            'deres-ring',
             'rgba(0,0,0,0)',
             'snapp',
             'rgba(255,109,0,0.18)',
@@ -693,6 +763,8 @@ export default memo(function Kartredigerer({
           'circle-stroke-color': [
             'match',
             ['get', 'slag'],
+            'deres-ring',
+            '#e65100',
             'snapp',
             '#e86a00',
             'snapp-start',
@@ -953,6 +1025,91 @@ export default memo(function Kartredigerer({
     }
   }, [kart, kartKlart, crs])
 
+  // --- De andre i laget ---
+  /** Objektene en annen har valgt, slik de er nå. */
+  const objekterTil = useCallback(
+    (t: Tegner) => t.valgt.map(objektFor).filter((o): o is Kartobjekt => o !== undefined),
+    [objektFor],
+  )
+  const framme = hode !== null
+  // Hvor brukeren selv holder på, til de andre.
+  useEffect(() => {
+    if (!framme) return kobling.settHer(null)
+    kobling.settHer({
+      valgt: valgte,
+      ...(synsfelt
+        ? {
+            utsnitt: [synsfelt.minX, synsfelt.minY, synsfelt.maxX, synsfelt.maxY].map(Math.round) as [
+              number,
+              number,
+              number,
+              number,
+            ],
+          }
+        : {}),
+    })
+  }, [kobling, framme, valgte, synsfelt])
+  useEffect(() => () => kobling.settHer(null), [kobling])
+
+  // Omrissene i fargene deres: det de har endret i utkastet, og det de har valgt.
+  useEffect(() => {
+    if (!kart || !kartKlart || !crs) return
+    const features: Feature[] = []
+    const omriss = (o: Kartobjekt, farge: string, slag: string) => {
+      const properties = { farge, slag }
+      const pos = (x: number, y: number) => mmToSynth(x / 100, y / 100, crs)
+      if (o.type === LINJEOBJEKT || o.type === FLATEOBJEKT) {
+        for (const p of polylinjer(o)) {
+          if (p.x.length < 2) continue
+          features.push({
+            type: 'Feature',
+            properties,
+            geometry: { type: 'LineString', coordinates: Array.from(p.x, (x, i) => pos(x, p.y[i]!)) },
+          })
+        }
+      } else if (o.punkter[0] && slag !== 'valgt') {
+        // Et valgt punkt har ringen ved hånda.
+        features.push({
+          type: 'Feature',
+          properties,
+          geometry: { type: 'Point', coordinates: pos(o.punkter[0].x, o.punkter[0].y) },
+        })
+      }
+    }
+    const valgtNå = new Set(bilde.andre.flatMap((t) => t.valgt))
+    if (visAndres) {
+      const slettet = new Set(bilde.utkast.slettet)
+      for (const { nøkkel, av } of kobling.andres()) {
+        const o = valgtNå.has(nøkkel) ? undefined : objektFor(nøkkel)
+        if (o) omriss(o, tegnerfarge(av), slettet.has(nøkkel) ? 'slettet' : 'endret')
+      }
+    }
+    for (const t of bilde.andre) for (const o of objekterTil(t)) omriss(o, tegnerfarge(t.navn), 'valgt')
+    const kilde = kart.getSource(ANDREKILDE) as GeoJSONSource | undefined
+    kilde?.setData({ type: 'FeatureCollection', features })
+  }, [kart, kartKlart, crs, bilde, kobling, visAndres, objektFor, objekterTil])
+
+  // Hånda med navnet, som peker på det hver av dem har valgt.
+  useEffect(() => {
+    if (!kart || !kartKlart || !crs) return
+    return visHender(
+      kart,
+      bilde.andre.flatMap((t) => {
+        const p = pekepunkt(objekterTil(t), synsfelt)
+        if (!p) return []
+        return [
+          {
+            id: t.enhet,
+            navn: t.navn,
+            farge: tegnerfarge(t.navn),
+            lngLat: mmToSynth(p.x / 100, p.y / 100, crs) as [number, number],
+            ...(p.punkt ? { ring: { px: 12 } } : {}),
+          },
+        ]
+      }),
+    )
+  }, [kart, kartKlart, crs, bilde.andre, objekterTil, synsfelt])
+
   /** Treffavstanden i hundredels millimeter, ved zoomen kartet står på. */
   const treffradius = useCallback((): number => {
     if (!kart || !red) return 50
@@ -1077,6 +1234,21 @@ export default memo(function Kartredigerer({
         geometry: { type: 'LineString', coordinates: xs.map((x, i) => pos(x, ys[i]!)) },
       })
 
+    const konflikt = konflikter.find((k) => k.id === vistKonflikt)
+    if (konflikt) {
+      // Den andres utgave under, brukerens over.
+      for (const [o, slag] of [
+        [stårNå(konflikt), 'deres'],
+        [konflikt.min, 'min'],
+      ] as const) {
+        if (!o) continue
+        if (o.type === LINJEOBJEKT || o.type === FLATEOBJEKT) {
+          for (const p of polylinjer(o)) if (p.x.length > 1) linje(p.x, p.y, slag)
+        } else if (o.punkter[0]) {
+          punkt(o.punkter[0].x, o.punkter[0].y, `${slag}-ring`)
+        }
+      }
+    }
     if (vistValgt) {
       if (vistValgt.type === LINJEOBJEKT || vistValgt.type === FLATEOBJEKT) {
         for (const p of polylinjer(vistValgt)) if (p.x.length > 1) linje(p.x, p.y)
@@ -1221,6 +1393,9 @@ export default memo(function Kartredigerer({
     buer,
     klippFra,
     treffradius,
+    konflikter,
+    vistKonflikt,
+    stårNå,
   ])
 
   // --- Tegning ---
@@ -1893,16 +2068,37 @@ export default memo(function Kartredigerer({
     kart.fitBounds(ramme, { padding: luftRundt(kart.getContainer()), duration: 220, bearing: kart.getBearing() })
   }, [kart, red, kropp])
 
-  const zoomTil = useCallback((objekter: Kartobjekt[]) => {
+  /** `rundt` er terrenget som skal med, i hundredels mm; `nede` er det et panel dekker av kartet. */
+  const zoomTil = useCallback((objekter: Kartobjekt[], rundt = 0, nede = 0) => {
     if (!kart || !red || objekter.length === 0) return
     const punkter = objekter.flatMap((o) => o.punkter)
     if (punkter.length === 0) return
     const b = boksRundt(punkter)
-    const marg = b.minX === b.maxX && b.minY === b.maxY ? 150 : 60
+    const marg = Math.max(rundt, b.minX === b.maxX && b.minY === b.maxY ? 150 : 60)
     const sw = mmToSynth((b.minX - marg) / 100, (b.minY - marg) / 100, red.mapData.crs)
     const ne = mmToSynth((b.maxX + marg) / 100, (b.maxY + marg) / 100, red.mapData.crs)
-    kart.fitBounds([sw, ne], { padding: luftRundt(kart.getContainer(), 72), maxZoom: 19, duration: 220, bearing: kart.getBearing() })
+    const luft = luftRundt(kart.getContainer(), nede > 0 ? 24 : 72)
+    kart.fitBounds([sw, ne], {
+      padding: { ...luft, bottom: luft.bottom + nede },
+      maxZoom: 19,
+      duration: 220,
+      bearing: kart.getBearing(),
+    })
   }, [kart, red])
+  /** Går dit en annen holder på: til det hen har valgt, eller det hen ser på. */
+  const visTegner = (t: Tegner) => {
+    const valgtAvHen = objekterTil(t)
+    if (valgtAvHen.length > 0) return zoomTil(valgtAvHen, 400)
+    if (!t.utsnitt || !kart || !red) return
+    const [minX, minY, maxX, maxY] = t.utsnitt.map((v) => v / 100) as [number, number, number, number]
+    kart.fitBounds(
+      [mmToSynth(minX, minY, red.mapData.crs), mmToSynth(maxX, maxY, red.mapData.crs)] as [
+        [number, number],
+        [number, number],
+      ],
+      { duration: 220, bearing: kart.getBearing() },
+    )
+  }
   const zoomTilValgt = useCallback(() => zoomTil(valgteObjekter), [zoomTil, valgteObjekter])
 
   const vekslBakgrunn = () => {
@@ -1980,7 +2176,7 @@ export default memo(function Kartredigerer({
   /** Det som er endret siden forrige retting, blir en kartretting med kommentaren. */
   const lagreRetting = () => {
     if (venter.length === 0) return
-    gjør(medRetting(utkast, rettingstekst))
+    gjør(medRetting(utkast, rettingstekst, venter))
     setRettingstekst('')
   }
   const vekslRettingsmodus = () => {
@@ -1997,6 +2193,33 @@ export default memo(function Kartredigerer({
     zoomTil(nøkler.map(objektFor).filter((o): o is Kartobjekt => o !== undefined))
   }
 
+  // --- Konflikter ---
+  const visKonflikt = (id: string) => {
+    const k = konflikter.find((x) => x.id === id)
+    if (!k) return
+    setValgt(null)
+    setValgtPunkt(null)
+    setVistKonflikt(id)
+    zoomTil(
+      [k.min, stårNå(k), k.min || k.deres ? undefined : k.før].filter((o) => o !== undefined),
+      // Nok terreng til å se hva som er riktig.
+      400,
+      appRef.current?.querySelector('.kartred-bunnpanel')?.getBoundingClientRect().height ?? 0,
+    )
+  }
+  /** Avgjør konflikten, og viser den neste i kartet. */
+  const avgjør = (id: string, valg: 'min' | 'deres') => {
+    const i = konflikter.findIndex((k) => k.id === id)
+    gjør(medKonfliktvalg(utkast, id, valg))
+    const neste = konflikter[i + 1] ?? konflikter.find((k) => k.id !== id)
+    if (neste) visKonflikt(neste.id)
+    else setVistKonflikt(null)
+  }
+  const beholdAlle = () => {
+    gjør(konflikter.reduce((u, k) => medKonfliktvalg(u, k.id, 'deres'), utkast))
+    setVistKonflikt(null)
+  }
+
   // --- Lagring ---
   /**
    * Før kartversjonen lages, sies det fra at den er appens kopi og ikke en ny
@@ -2005,7 +2228,20 @@ export default memo(function Kartredigerer({
    */
   const [varsleOriginal, setVarsleOriginal] = useState(false)
   const beOmVersjon = () => {
-    if (!red || erTomt(utkast) || lagrer) return
+    if (!red || lagrer) return
+    if (konflikter.length > 0) {
+      // En versjon uten dem ville sett ferdig ut, men manglet noe av arbeidet.
+      setValgt(null)
+      setVisKonflikter(true)
+      if (sidespalteSammen) leggSidespalteSammen(false)
+      setVarsel(
+        konflikter.length === 1
+          ? 'Velg hva som gjelder for objektet i konflikt, før du lager kartversjonen.'
+          : `Velg hva som gjelder for de ${konflikter.length} objektene i konflikt, før du lager kartversjonen.`,
+      )
+      return
+    }
+    if (erTomt(utkast)) return
     if (skalVarsleOmOriginalfil()) setVarsleOriginal(true)
     else void lagVersjon()
   }
@@ -2016,22 +2252,24 @@ export default memo(function Kartredigerer({
     setFeil(null)
     try {
       // En kommentar som er skrevet, men ikke lagret, følger med det som venter.
-      const medTekst =
-        rettingsmodus && rettingstekst.trim() && venter.length > 0
-          ? medRetting(utkast, rettingstekst)
-          : utkast
-      const buffer = await red.skriv(medTekst)
-      await onLagre(buffer, endringslogg(medTekst, kartRevId, fraFila))
-      setRettingstekst('')
-      avbrytVentendeLagring()
+      if (rettingsmodus && rettingstekst.trim() && venter.length > 0) {
+        gjør(medRetting(utkast, rettingstekst, venter))
+        setRettingstekst('')
+      }
+      // Et felles utkast hentes en siste gang, og ingen endrer det mens det
+      // skrives: ellers kunne noe falt mellom de to versjonene.
+      const klart = await kobling.lukk()
+      if ('feil' in klart) {
+        setVarsel(klart.feil)
+        return
+      }
+      const buffer = await red.skriv(klart.utkast)
       // Endringene står nå i kartfila, og den nye versjonen leses inn. Angre
       // går ikke tilbake over en lagret versjon; den forrige ligger i Versjoner.
-      setHistorikk(nyHistorikk(TOMT_UTKAST))
-      setValgt(null)
-      setValgtPunkt(null)
+      await onLagre(buffer, endringslogg(klart.utkast, kartRevId, fraFila), klart.utkast)
       setTegnes([])
-      setKlippFra(null)
     } catch (err) {
+      void kobling.åpne()
       setFeil(err instanceof Error ? err.message : String(err))
     } finally {
       setLagrer(false)
@@ -2039,10 +2277,17 @@ export default memo(function Kartredigerer({
   }
 
   const forkast = () => {
-    if (!window.confirm('Forkaste alt du har endret i kartet siden siste versjon? Det kan ikke angres.')) return
-    avbrytVentendeLagring()
-    setHistorikk(nyHistorikk(TOMT_UTKAST))
-    onUtkast(null)
+    const andres = bilde.deling !== 'av' && endringer + konflikter.length > antallMine
+    if (
+      !window.confirm(
+        andres
+          ? `Forkaste det du selv har endret i det felles utkastet (${antallMine})? Det de andre har tegnet, står. Det kan ikke angres.`
+          : 'Forkaste alt du har endret i kartet siden siste versjon? Det kan ikke angres.',
+      )
+    ) {
+      return
+    }
+    kobling.forkast()
     setValgt(null)
     setValgtPunkt(null)
     setTegnes([])
@@ -2050,7 +2295,19 @@ export default memo(function Kartredigerer({
   }
 
   const endringer = antallEndringer(utkast)
-  useUlagretPrikk(kort, endringer > 0)
+  const antallMine = useMemo(
+    () =>
+      endredeNøkler(bilde.utkast).filter((n) => kobling.erMitt(n)).length +
+      (bilde.utkast.konflikter ?? []).filter((k) => kobling.erMinPost(`k:${k.id}`)).length,
+    [bilde, kobling],
+  )
+  /** De andre som har valgt det samme objektet akkurat nå. */
+  const ogsåValgtAv = valgt === null ? [] : bilde.andre.filter((t) => t.valgt.includes(valgt)).map((t) => t.navn)
+  /** Hvordan det står til med delingen, til statuslinja og kortet på telefon. */
+  const delingstekst = delingsstatus(bilde, endringer - antallMine)
+  /** Alt som ikke er en kartversjon ennå, også det som må avgjøres først. */
+  const ulagret = endringer + konflikter.length
+  useUlagretPrikk(kort, ulagret > 0)
   const kanFormes =
     valgtObjekt?.type === LINJEOBJEKT || valgtObjekt?.type === FLATEOBJEKT
 
@@ -2268,6 +2525,7 @@ export default memo(function Kartredigerer({
     }
     else if (k === 'd') dupliser()
     else if (k === 'c') vekslRettingsmodus()
+    else if (k === 'u' && bilde.deling !== 'av') vekslAndres()
     else if (k === 'n') vekslNyttPunkt()
     else if (k === 'h') vekslHull()
     else if (k === 'j') vekslSlåSammen()
@@ -2648,9 +2906,69 @@ export default memo(function Kartredigerer({
     </section>
   )
 
+  const denne = versjon !== undefined ? `v${versjon}` : 'kartet i bruk'
+  const konfliktpanel = konflikter.length > 0 && (bredSkjerm || visKonflikter) && (
+    <section className="kartred-valgt kartred-konflikter" aria-label="Konflikter">
+      <h3>
+        <GitMerge aria-hidden="true" /> Velg hva som gjelder ({konflikter.length})
+      </h3>
+      <p className="hjelp">
+        To har endret det samme. Trykk på et objekt for å se begge utgavene i kartet:{' '}
+        <span className="kartred-konflikt-min">
+          {konflikter.some((k) => kobling.avPost(`k:${k.id}`)) ? 'den som venter på svar' : 'din'} er blå
+        </span>
+        ,{' '}
+        <span className="kartred-konflikt-deres">den som står nå, er oransje</span>.
+      </p>
+      <ul>
+        {konflikter.map((k) => {
+          const s = symboler.get((k.min ?? k.deres ?? k.før)?.sym ?? 0)
+          const navn = s ? `${s.nummer} ${s.navn}` : 'Ukjent symbol'
+          // I et felles utkast kan det være en annens endring som venter på svar.
+          const eier = kobling.avPost(`k:${k.id}`)
+          return (
+            <li key={k.id} className={k.id === vistKonflikt ? 'valgt' : undefined}>
+              <button
+                className="kartred-konflikt-navn"
+                onClick={() => visKonflikt(k.id)}
+                aria-pressed={k.id === vistKonflikt}
+                title="Vis objektet i kartet"
+              >
+                <b>{navn}</b>
+                <small>{konflikttekst(k, denne, eier)}</small>
+              </button>
+              <div className="kartred-knapper">
+                {kanBrukeMin(k) && (
+                  <button onClick={() => avgjør(k.id, 'min')}>
+                    {k.art === 'slettet' ? 'Slett det likevel' : eier ? `Bruk ${eiendoms(eier)}` : 'Bruk min'}
+                  </button>
+                )}
+                <button onClick={() => avgjør(k.id, 'deres')}>
+                  {k.grunn === 'egen' || (k.deres && eier)
+                    ? 'Behold det som står'
+                    : k.deres
+                      ? `Behold ${k.av ? eiendoms(k.av) : denne}`
+                      : eier
+                        ? `Dropp ${eiendoms(eier)}`
+                        : 'Dropp min'}
+                </button>
+              </div>
+            </li>
+          )
+        })}
+      </ul>
+      {konflikter.length > 1 && (
+        <div className="kartred-knapper">
+          <button onClick={beholdAlle}>Behold alt som står</button>
+        </div>
+      )}
+    </section>
+  )
+
   /** Det som gjelder det som er valgt, rettingen og kommentarene; symbolene står for seg. */
   const seksjoner = (
     <>
+      {konfliktpanel}
       {rettingspanel}
       {valgteObjekter.length > 1 && (
         <section className="kartred-valgt" aria-label="Valgte objekter">
@@ -2713,11 +3031,11 @@ export default memo(function Kartredigerer({
             {valgtSymbol ? `${valgtSymbol.nummer} ${valgtSymbol.navn}` : `Symbol ${valgtObjekt.sym / 1000}`}
           </h3>
           <p className="hjelp">
-            {valgtObjekt.nøkkel < 0
-              ? 'Nytt i utkastet.'
-              : utkast.endret[valgtObjekt.nøkkel]
-                ? 'Endret i utkastet.'
-                : 'Slik det står i kartfila.'}{' '}
+            {valgtObjekt.nøkkel < 0 || utkast.endret[valgtObjekt.nøkkel]
+              ? `${valgtObjekt.nøkkel < 0 ? 'Nytt' : 'Endret'} i utkastet${
+                  avHvem(valgtObjekt.nøkkel) ? ` av ${avHvem(valgtObjekt.nøkkel)}` : ''
+                }.`
+              : 'Slik det står i kartfila.'}{' '}
             {kanFormes
               ? verktøy === 'punkt'
                 ? 'Dra i et punkt for å endre formen.'
@@ -2726,6 +3044,11 @@ export default memo(function Kartredigerer({
                   : 'Dra i et punkt for å endre formen, eller i streken for å flytte alt.'
               : 'Dra for å flytte.'}
           </p>
+          {ogsåValgtAv.length > 0 && (
+            <p className="advarsel" role="status">
+              {ogsåValgtAv.join(' og ')} holder på med det nå.
+            </p>
+          )}
           {forLite && (
             <p className="advarsel kartred-minstemaal" role="status">
               <b>Under minstemålet.</b> {forLite}
@@ -2958,6 +3281,7 @@ export default memo(function Kartredigerer({
    * skal tegnes.
    */
   const harSeksjoner =
+    (konflikter.length > 0 && visKonflikter && verktøy !== 'tegn') ||
     rettingsmodus ||
     // Det som nettopp er tegnet, er valgt, men panelet ville dekket kartet mens
     // man tegner videre. «Velg» tar det fram.
@@ -2965,7 +3289,10 @@ export default memo(function Kartredigerer({
     (visKommentarer && kartkommentarer.length > 0)
   const lukkSeksjoner = () => {
     if (valgteObjekter.length > 0) setValgte([])
-    else if (visKommentarer && kartkommentarer.length > 0) vekslKommentarer()
+    else if (konflikter.length > 0 && visKonflikter) {
+      setVisKonflikter(false)
+      setVistKonflikt(null)
+    } else if (visKommentarer && kartkommentarer.length > 0) vekslKommentarer()
     else if (rettingsmodus) vekslRettingsmodus()
   }
 
@@ -3022,6 +3349,22 @@ export default memo(function Kartredigerer({
             kartet før og etter i rapporten til karttegneren.
           </Tips>
         </button>
+        {bilde.deling !== 'av' && (
+          <button
+            onMouseDown={utenFokus}
+            onClick={vekslAndres}
+            aria-pressed={visAndres}
+            aria-label="Vis hvem som har tegnet hva"
+            aria-keyshortcuts="U"
+          >
+            <Users aria-hidden="true" />
+            {!bredSkjerm && <span>Hvem har tegnet</span>}
+            <Tips navn="Hvem har tegnet hva" tast="U">
+              Merk det de andre har endret i det felles utkastet, med fargene deres. Det de har
+              slettet, er stiplet.
+            </Tips>
+          </button>
+        )}
         <label
           className={`kartred-bakgrunn${bakgrunnSkjult && bakgrunn ? ' skjult-bakgrunn' : ''}`}
           title={
@@ -3111,7 +3454,7 @@ export default memo(function Kartredigerer({
         <button
           onMouseDown={utenFokus}
           onClick={angre}
-          disabled={historikk.før.length === 0}
+          disabled={!bilde.kanAngre}
           aria-label="Angre"
           aria-keyshortcuts={MAC ? 'Meta+Z' : 'Control+Z'}
         >
@@ -3121,7 +3464,7 @@ export default memo(function Kartredigerer({
         <button
           onMouseDown={utenFokus}
           onClick={gjørOm}
-          disabled={historikk.etter.length === 0}
+          disabled={!bilde.kanGjøreOm}
           aria-label="Gjør om"
           aria-keyshortcuts={MAC ? 'Meta+Shift+Z' : 'Control+Shift+Z'}
         >
@@ -3141,7 +3484,7 @@ export default memo(function Kartredigerer({
             <Keyboard aria-hidden="true" />
             <Tips navn="Hurtigtaster og hjelp" tast="?" />
           </button>
-        {endringer > 0 && (
+        {ulagret > 0 && (
           <button onClick={forkast} title="Forkast alle endringene som ikke er lagret som versjon">
             Forkast
           </button>
@@ -3149,11 +3492,13 @@ export default memo(function Kartredigerer({
         <button
           className="primar kartred-lagre"
           onClick={beOmVersjon}
-          disabled={endringer === 0 || lagrer || !red}
+          disabled={ulagret === 0 || lagrer || !red}
           title={
-            endringer === 0
+            ulagret === 0
               ? 'Ingenting er endret'
-              : `Skriv endringene inn i kartfila som kartversjon ${nesteVersjon} (${MOD}S)`
+              : konflikter.length > 0
+                ? 'Velg først hva som gjelder for objektene i konflikt'
+                : `Skriv endringene inn i kartfila som kartversjon ${nesteVersjon} (${MOD}S)`
           }
         >
           {lagrer
@@ -3235,7 +3580,8 @@ export default memo(function Kartredigerer({
                 {verktøyknapper}
               </div>
             )}
-            {!bredSkjerm && historikk.før.length > 0 && <Kartvenstre onAngre={angre} />}
+            {!bredSkjerm && bilde.kanAngre && <Kartvenstre onAngre={angre} />}
+            <Tegnere andre={bilde.andre} onVis={visTegner} korte={!bredSkjerm} />
             {!bredSkjerm && (
               <Verktøyskinne
                 faste={[somValg('velg'), somValg('tegn')]}
@@ -3362,6 +3708,15 @@ export default memo(function Kartredigerer({
                 )}
               </div>
               <div className="kartred-status-hoyre">
+                {delingstekst && (
+                  <span
+                    className={`kartred-deling ${bilde.deling}`}
+                    title={delingstekst.hjelp}
+                    data-omvisning="kartdeling"
+                  >
+                    {delingstekst.tekst}
+                  </span>
+                )}
                 <button
                   type="button"
                   className="kartred-modusknapp"
@@ -3489,7 +3844,7 @@ export default memo(function Kartredigerer({
       )}
       {!bredSkjerm && kort?.åpent && (
         <Områdekort tittel="Kart" onLukk={kort.onLukk}>
-          {endringer > 0 && (
+          {ulagret > 0 && (
             <Kortlagring
               lagre={lagrer ? 'Lagrer …' : `Lag kartversjon (${endringer})`}
               av={lagrer || !red}
@@ -3497,6 +3852,11 @@ export default memo(function Kartredigerer({
               onForkast={forkast}
               onLukk={kort.onLukk}
             />
+          )}
+          {delingstekst && (
+            <p className={`kartred-deling ${bilde.deling}`} title={delingstekst.hjelp}>
+              {delingstekst.tekst}
+            </p>
           )}
           {/* Et trykk på en av knappene viser noe i kartet, så kortet går bort.
               Bakgrunnskartet velges i en nedtrekksliste, og kortet står. */}
@@ -3512,7 +3872,7 @@ export default memo(function Kartredigerer({
           </div>
           <Kortfliser
             fliser={[
-              ...(historikk.etter.length > 0
+              ...(bilde.kanGjøreOm
                 ? [{ id: 'gjør-om', navn: 'Gjør om', ikon: Redo2, onClick: gjørOm }]
                 : []),
               ...somFliser(menyrader ?? []),
@@ -3814,7 +4174,7 @@ export default memo(function Kartredigerer({
           )}
           <button
             role="menuitem"
-            disabled={historikk.før.length === 0}
+            disabled={!bilde.kanAngre}
             onClick={() => {
               angre()
               setKontekstmeny(null)
@@ -3825,7 +4185,7 @@ export default memo(function Kartredigerer({
           </button>
           <button
             role="menuitem"
-            disabled={historikk.etter.length === 0}
+            disabled={!bilde.kanGjøreOm}
             onClick={() => {
               gjørOm()
               setKontekstmeny(null)

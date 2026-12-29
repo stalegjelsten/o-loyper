@@ -13,23 +13,29 @@ import type { Course, Løypetype } from './types.ts'
 
 export type Løypetypevalg = 'vanlig' | Løypetype | 'poeng'
 
-/** Typene i den rekka de står i nedtrekket, med det som skjer når de velges. */
+/**
+ * Typene i den rekka de står i nedtrekket, med det som skjer når de velges.
+ *
+ * Teksten viser til postlista, ikke til kartet: en rad der velger alltid
+ * posten, mens et trykk i kartet med «Sett post» — som er valgt mens løypa
+ * legges — tar den med i løypa en gang til, og da kommer ikke panelet.
+ */
 export const LØYPETYPER: { verdi: Løypetypevalg; navn: string; hjelp: string | null }[] = [
   { verdi: 'vanlig', navn: 'Vanlig løype', hjelp: null },
   {
     verdi: 'gaflet',
     navn: 'Gaflet',
-    hjelp: 'Trykk på posten løypa skal dele seg ved, og velg gafling, sommerfugl eller diamant i panelet.',
+    hjelp: 'Trykk i postlista på posten løypa skal dele seg ved, og velg «+ Gafling», «+ Sommerfugl» eller «+ Diamant» i panelet for posten.',
   },
   {
     verdi: 'intervaller',
     navn: 'Intervaller',
-    hjelp: 'Merk alle dragene med «Intervaller …», eller trykk på en post og velg «Nytt drag». Løypa kan også gafles, som en gaflet løype.',
+    hjelp: 'Merk alle dragene med «Intervaller …», eller trykk på en post i postlista, og velg «Nytt drag». Løypa kan også gafles, som en gaflet løype.',
   },
   {
     verdi: 'klype',
     navn: 'Klype-O',
-    hjelp: 'Trykk på posten klypene skal henge på, og «+ Ekstrapost for klyper …», eller bruk verktøyet Klype-O (E).',
+    hjelp: 'Trykk i postlista på posten klypene skal henge på, og «+ Ekstrapost for klyper …», eller bruk verktøyet Klype-O (E).',
   },
   {
     verdi: 'tsjekkisk',

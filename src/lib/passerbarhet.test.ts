@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { passerbarhet, type Geometrislag } from './passerbarhet'
+import { passerbarhet, UNDERLAG, underlag, type Geometrislag } from './passerbarhet'
 
 const p = (nummer: number, navn: string, slag: Geometrislag, gammel = true) => passerbarhet(nummer, navn, slag, gammel)
 
@@ -80,5 +80,43 @@ describe('passerbarhet', () => {
     expect(p(704, 'Line', 2)).toBeNull()
     expect(p(702, 'Control point', 1)).toBeNull()
     expect(p(850, 'Ramme', 2)).toBeNull()
+  })
+})
+
+describe('underlaget', () => {
+  const u = (nummer: number, navn: string, slag: Geometrislag, gammel = true) => underlag(nummer, navn, slag, gammel)
+
+  it('leses av navnet, og ellers av nummeret i normen', () => {
+    expect(u(529, 'Paved area (urban)', 3)).toBe('hardt')
+    expect(u(529, 'Belagd yta (20%)', 3)).toBe('hardt')
+    expect(u(1, 'vei 0,55 mm 20%', 2)).toBe('hardt')
+    expect(u(526, 'Canopy', 3)).toBe('hardt')
+    expect(u(506, 'Unpaved footpath or track,urban', 2)).toBe('sti')
+    expect(u(507, 'Liten obelagd stig', 2)).toBe('sti')
+    expect(u(508, 'Less distinct small path', 2)).toBe('utydeligSti')
+    expect(u(529, 'Stairway', 2)).toBe('trapp')
+    expect(u(401, 'Open land', 3)).toBe('gult')
+    expect(u(403, 'Öppen mark m. grov botten', 3)).toBe('ujevntGult')
+    expect(u(406, 'Forest: slow running', 3)).toBe('lysegrønt')
+    expect(u(410, 'Vegetation: very diffic. to run', 3)).toBe('mørkegrønt')
+    expect(u(310, 'Marsh', 3)).toBe('myr')
+    expect(u(501, '', 3, false)).toBe('hardt')
+    expect(u(505, '', 2, false)).toBe('sti')
+  })
+
+  it('kanter, hinder og påtrykk er ikke noe å løpe på', () => {
+    expect(u(529, 'Step or edge of paved areas', 2)).toBeNull()
+    expect(u(526, 'Building inside (not passable)', 3)).toBeNull()
+    expect(u(416, 'Distinct vegetation boundary', 2)).toBeNull()
+    expect(u(304, 'Impassable body of water', 3)).toBeNull()
+    expect(u(709, 'Out-of-bounds area', 3)).toBeNull()
+  })
+
+  it('hardt går foran sti, sti foran gult, gult foran hvitt og hvitt foran grønt', () => {
+    const rekke = (['hardt', 'sti', 'gult', 'ujevntGult', 'hvitt', 'lysegrønt', 'mellomgrønt', 'mørkegrønt'] as const).map((k) => UNDERLAG[k])
+    expect(rekke).toEqual([...rekke].sort((a, b) => a - b))
+    expect(new Set(rekke).size).toBe(rekke.length)
+    // Søket bygger på at ingenting er raskere enn hardt underlag.
+    expect(Math.min(...Object.values(UNDERLAG))).toBe(1)
   })
 })

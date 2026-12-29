@@ -25,7 +25,7 @@ const fila = new Map([5, 6, 7].map((n) => [n, linje(n, n * 100)]))
 const fraFila = (n: number) => fila.get(n)
 
 function utkast(): Kartutkast {
-  const { utkast: u } = medNytt(TOMT_UTKAST, linje(0, 0))
+  const { utkast: u } = medNytt(TOMT_UTKAST, linje(0, 0), -1)
   return { ...u, endret: { 5: linje(5, 999) }, slettet: [6] }
 }
 

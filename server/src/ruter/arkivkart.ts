@@ -357,12 +357,16 @@ export function arkivkartruter(k: Rutekontekst) {
     send(res, 200, { fv })
   })
 
-  /** Merket til arkivkartet serveren har, så appen slipper å tegne det på nytt. */
+  /**
+   * Merket til arkivkartet serveren har, så appen slipper å tegne det på nytt,
+   * og området og hjørnene, som gir postene bredde- og lengdegrad for den som
+   * ikke har kartfila (`mmTilWgs84`; MCP bruker det).
+   */
   lukket('GET', '/api/events/:kode/arkivkart', ({ res, params }) => {
     const arrangement = krev(params.kode)
     const info = store.hentArkivkartinfo(arrangement.id)
     if (!info) throw new HttpFeil(404, 'Arrangementet har ikke noe arkivkart.', 'ingen-arkivkart')
-    send(res, 200, { fv: info.fv })
+    send(res, 200, { fv: info.fv, omrade: info.område, hjorner: info.hjørner })
   })
 
   // --- Løypebildene ------------------------------------------------------------

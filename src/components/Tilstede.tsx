@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Users } from 'lucide-react'
 import { sendTilstede, type ServerConfig } from '../lib/server'
+import { tegnerfarge } from '../lib/tegnerfarger'
 import {
   harUtestående,
-  LIVSTEGN_MS,
+  livstegnMs,
   tilstedelinjer,
   type DeltTilstede,
   type Tilstedemelding,
@@ -12,8 +13,17 @@ import {
 
 /** Det App vet om utkastene og køen, lest når livstegnet skal sendes. */
 export type Tilstandsleser = () => Promise<
-  Pick<Tilstedemelding, 'ulagretKart' | 'ulagretLøyper' | 'usendt' | 'endret'>
+  Pick<Tilstedemelding, 'ulagretKart' | 'ulagretLøyper' | 'usendt' | 'endret' | 'post'>
 >
+
+/** Så lenge etter at en post er valgt, sendes det, så en rask blaing blir én sending. */
+const POST_MS = 400
+
+/** Om de andre er de samme, uten klokkeslettet, som er nytt hver gang for dem som er inne. */
+const uendret = (a: DeltTilstede[], b: DeltTilstede[]) => {
+  const form = (l: DeltTilstede[]) => JSON.stringify(l.map((t) => (t.inne ? { ...t, tid: '' } : t)))
+  return form(a) === form(b)
+}
 
 /**
  * Sender livstegn om denne enheten mens et delt arrangement er åpent, og gir
@@ -22,7 +32,8 @@ export type Tilstandsleser = () => Promise<
  * Sender hvert `LIVSTEGN_MS` mens appen er framme, med en gang den kommer fram
  * igjen, og «ikke inne» (med det som er ulagret) når den skjules eller
  * arrangementet lukkes. `puls` ber om et livstegn snart, etter et grep i et
- * utkast, så de andre ser det uten å vente på neste runde.
+ * utkast, så de andre ser det uten å vente på neste runde. `postValgt` sier at en
+ * annen post er valgt, og sender med en gang når noen er der til å se det.
  */
 export function useTilstede(
   server: ServerConfig | null,
@@ -31,7 +42,7 @@ export function useTilstede(
   navn: string,
   område: Tilstedeområde,
   les: Tilstandsleser,
-): { andre: DeltTilstede[]; puls: () => void } {
+): { andre: DeltTilstede[]; puls: () => void; postValgt: () => void } {
   const [andre, setAndre] = useState<DeltTilstede[]>([])
   const lesRef = useRef(les)
   lesRef.current = les
@@ -40,6 +51,9 @@ export function useTilstede(
   /** Den siste meldingen som ble sendt, til «ikke inne» når siden lukkes. */
   const sist = useRef<Tilstedemelding | null>(null)
   const pulsTimer = useRef<number | null>(null)
+  const postTimer = useRef<number | null>(null)
+  const andreRef = useRef(andre)
+  andreRef.current = andre
   const sendRef = useRef<(() => Promise<void>) | null>(null)
 
   useEffect(() => {
@@ -58,7 +72,7 @@ export function useTilstede(
         }
         sist.current = melding
         const svar = await sendTilstede(server, kode, enhet, melding)
-        if (aktiv) setAndre(svar)
+        if (aktiv) setAndre((før) => (uendret(før, svar) ? før : svar))
       } catch {
         // Uten dekning: de andre står som de sto til neste runde.
       }
@@ -67,12 +81,11 @@ export function useTilstede(
     const gå = () => {
       const forrige = sist.current
       if (!forrige) return
-      const { endret: _endret, område: _område, ...resten } = forrige
+      const { endret: _endret, område: _område, post: _post, ...resten } = forrige
       void sendTilstede(server, kode, enhet, { ...resten, inne: false }, true).catch(() => {})
     }
 
     void send()
-    const timer = window.setInterval(() => void send(), LIVSTEGN_MS)
     const vedSynlig = () => {
       if (document.visibilityState === 'visible') void send()
       else gå()
@@ -81,9 +94,10 @@ export function useTilstede(
     window.addEventListener('pagehide', gå)
     return () => {
       aktiv = false
-      clearInterval(timer)
-      if (pulsTimer.current !== null) clearTimeout(pulsTimer.current)
-      pulsTimer.current = null
+      for (const t of [pulsTimer, postTimer]) {
+        if (t.current !== null) clearTimeout(t.current)
+        t.current = null
+      }
       sendRef.current = null
       document.removeEventListener('visibilitychange', vedSynlig)
       window.removeEventListener('pagehide', gå)
@@ -91,6 +105,13 @@ export function useTilstede(
       sist.current = null
     }
   }, [server, kode, enhet])
+
+  const takt = livstegnMs(område, andre)
+  useEffect(() => {
+    if (!server || !kode || !enhet) return
+    const timer = window.setInterval(() => void sendRef.current?.(), takt)
+    return () => clearInterval(timer)
+  }, [server, kode, enhet, takt])
 
   // Et nytt område sies fra om med en gang.
   const forrigeOmråde = useRef(område)
@@ -108,7 +129,16 @@ export function useTilstede(
     }, 3_000)
   }, [])
 
-  return { andre, puls }
+  const postValgt = useCallback(() => {
+    if (!andreRef.current.some((t) => t.inne)) return
+    if (postTimer.current !== null) clearTimeout(postTimer.current)
+    postTimer.current = window.setTimeout(() => {
+      postTimer.current = null
+      void sendRef.current?.()
+    }, POST_MS)
+  }, [])
+
+  return { andre, puls, postValgt }
 }
 
 /**
@@ -170,6 +200,8 @@ export function TilstedeKnapp({ andre }: { andre: DeltTilstede[] }) {
                 <span className="tilstede-navn">
                   <span
                     className={`tilstede-prikk${t.inne ? ' inne' : ''}`}
+                    // Den samme fargen som hånda hens har i kartet.
+                    style={t.inne ? { background: tegnerfarge(t.navn) } : undefined}
                     aria-hidden="true"
                   />
                   {t.navn}
@@ -186,9 +218,9 @@ export function TilstedeKnapp({ andre }: { andre: DeltTilstede[] }) {
             ))}
           </ul>
           <p className="tilstede-forklaring">
-            Ulagrede endringer er et utkast i Kart eller Løyper som ikke er lagret
-            som versjon. Endringer som ikke er sendt, kommer fram når enheten får
-            dekning.
+            Ulagrede endringer er et utkast i Løyper som ikke er lagret som versjon.
+            Endringer som ikke er sendt eller ikke er kommet fram, kommer når enheten
+            får dekning.
           </p>
         </div>
       )}

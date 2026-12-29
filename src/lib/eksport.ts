@@ -45,6 +45,7 @@ function celler(rad: OversiktRad): string[] {
     String(rad.enheter),
     rad.stativ ? 'Ja' : '',
     rad.tagger.join(', '),
+    rad.gjøremål.filter((g) => !g.ordnet).map((g) => g.navn).join(', '),
     rad.av ?? '',
     rad.når ? norskTid(rad.når) : '',
     rad.åpne > 0 ? String(rad.åpne) : '',
@@ -62,6 +63,7 @@ const OVERSKRIFTER = [
   'Stemplingsenheter',
   'Stativ eller fot',
   'Tagger',
+  'Må ordnes',
   'Sist endret av',
   'Sist endret',
   'Åpne kommentarer',
@@ -164,7 +166,9 @@ export function pdfBytes(
       rad.stativ ? 'Ja' : '',
       [rad.av, rad.når ? norskTid(rad.når) : ''].filter(Boolean).join(' '),
       [
-        ...rad.tagger,
+        ...rad.tagger.map((t) =>
+          rad.gjøremål.some((g) => g.navn === t && g.ordnet) ? `${t} (ordnet)` : t,
+        ),
         rad.åpne > 0 ? `${rad.åpne} åpne` : '',
         ...rad.notat,
       ]
@@ -179,9 +183,11 @@ function bunntekst(sum: ReturnType<typeof oppsummer>): string {
   const deler = [
     `${sum.poster} poster`,
     `${sum.utsatt} satt ut`,
-    `${sum.enheter} stemplingsenheter`,
+    // Null når postene er merkebånd, og da er det ikke noe å pakke.
+    ...(sum.enheter > 0 ? [`${sum.enheter} stemplingsenheter`] : []),
     `${sum.stativ} med stativ eller fot`,
   ]
+  if (sum.gjøremål > 0) deler.push(`${sum.ordnet} av ${sum.gjøremål} gjøremål ordnet`)
   if (sum.åpne > 0) deler.push(`${sum.åpne} åpne kommentarer`)
   // Utropstegnet i kodekolonnen trenger en forklaring, og den hører hjemme på
   // arket — den som leser papiret har ikke appen foran seg.

@@ -40,6 +40,8 @@ import { strekkmål, type Strekkmål } from './strekkmal'
 import {
   besteFraAttributt,
   lovligFraAttributt,
+  valgFraAttributt,
+  avvistFraAttributt,
   ryddVeivalg,
   veivalgPerStrekk,
   veivalgtekst,
@@ -88,6 +90,7 @@ function parsePpenDoc(doc: Document): EventData {
     kartbytte?: boolean
     vending?: boolean
     drag?: Dragrad
+    etterSløyfe?: number
     poeng?: number
     gafling?: Løypeledd['gafling']
   }
@@ -97,10 +100,14 @@ function parsePpenDoc(doc: Document): EventData {
     const controlId = cc.getAttribute('control')
     if (!id || !controlId) continue
     const byttekart = cc.getAttribute('map-exchange') === 'true'
-    const vending = byttekart && cc.getAttribute('map-flip') === 'true'
-    // Et kartbytte lagt inn i Purple Pen på en start- og stopp-post går foran.
-    const drag = byttekart ? undefined : DRAGRAD[cc.getAttribute('layout-interval') ?? '']
-    const kartbytte = byttekart || Boolean(drag)
+    // Et kartbytte lagt inn i Purple Pen på posten går foran appens egne.
+    const etterSløyfe = byttekart ? undefined : lesEtterSløyfe(cc.getAttribute('layout-loop-exchange'))
+    const vending =
+      (byttekart && cc.getAttribute('map-flip') === 'true') ||
+      (etterSløyfe !== undefined && cc.getAttribute('layout-loop-exchange-flip') === 'true')
+    const drag =
+      byttekart || etterSløyfe !== undefined ? undefined : DRAGRAD[cc.getAttribute('layout-interval') ?? '']
+    const kartbytte = byttekart || etterSløyfe !== undefined || Boolean(drag)
     const poengRå = Number(cc.getAttribute('points'))
     const poeng = Number.isFinite(poengRå) && poengRå > 0 ? poengRå : undefined
     const varAttr = cc.getAttribute('variation')
@@ -122,6 +129,7 @@ function parsePpenDoc(doc: Document): EventData {
       ...(kartbytte ? { kartbytte: true } : {}),
       ...(vending ? { vending: true } : {}),
       ...(drag ? { drag } : {}),
+      ...(etterSløyfe !== undefined ? { etterSløyfe } : {}),
       ...(poeng ? { poeng } : {}),
       ...(gafling ? { gafling } : {}),
     })
@@ -137,7 +145,7 @@ function parsePpenDoc(doc: Document): EventData {
   const courses = [...doc.querySelectorAll('course')]
     // <course course="3"/> inne i <special-object> er referanser, ikke løyper.
     .filter((el) => el.hasAttribute('id') && el.querySelector('name'))
-    .map((el) => parseCourse(el, links, byId, mapScale, { legs, ...(veivalg.length > 0 ? { veivalg } : {}) }))
+    .map((el) => parseCourse(el, links, byId, mapScale, { controls, legs, ...(veivalg.length > 0 ? { veivalg } : {}) }))
     // Rekkefølgen er den løypeleggeren har satt i Purple Pen (`order`), og
     // ellers den løypene er lagt inn i. Se lib/loypeorden.ts.
     .sort(påLøypeorden)
@@ -242,17 +250,22 @@ function parseVeivalg(el: Element): Veivalg[] {
   const fromId = el.getAttribute('start-control')
   const toId = el.getAttribute('end-control')
   if (!fromId || !toId) return []
-  const beste = besteFraAttributt(el.getAttribute('layout-best-route'))
   const ut: Veivalg[] = lovligFraAttributt(el.getAttribute('layout-legal-route')).map(({ courseId, vei }) => ({
     fromId,
     toId,
     ...(courseId ? { courseId } : {}),
     lovlig: vei,
   }))
-  if (!beste) return ut
-  const felles = ut.find((v) => !v.courseId)
-  if (felles) felles.beste = beste
-  else ut.unshift({ fromId, toId, beste })
+  const legg = (courseId: string | undefined, felt: Pick<Veivalg, 'valg' | 'avvist'>) => {
+    const her = ut.find((v) => v.courseId === courseId)
+    if (her) Object.assign(her, felt)
+    else ut.push({ fromId, toId, ...(courseId ? { courseId } : {}), ...felt })
+  }
+  const valg = valgFraAttributt(el.getAttribute('layout-route-choices'))
+  for (const v of valg) legg(v.courseId, { valg: v.valg })
+  for (const v of avvistFraAttributt(el.getAttribute('layout-rejected-routes'))) legg(v.courseId, { avvist: v.avvist })
+  const beste = valg.length === 0 && besteFraAttributt(el.getAttribute('layout-best-route'))
+  if (beste) legg(undefined, { valg: beste })
   return ut
 }
 
@@ -534,8 +547,9 @@ function parseObjekter(doc: Document): Kartobjekt[] {
     if ((art === 'whiteout' || art === 'korridor') && el.getAttribute('layout-north-lines') === 'true') {
       objekt.nordlinjer = true
     }
-    if (art === 'whiteout' && el.getAttribute('layout-map-shape') === 'true') objekt.kartform = true
-    const kurve = art === 'whiteout' ? kurveFraAttributt(el.getAttribute('layout-map-curve')) : undefined
+    const kanFormes = art === 'whiteout' || (art === 'ramme' && el.hasAttribute('layout-inset-scale'))
+    if (kanFormes && el.getAttribute('layout-map-shape') === 'true') objekt.kartform = true
+    const kurve = kanFormes ? kurveFraAttributt(el.getAttribute('layout-map-curve')) : undefined
     if (kurve) objekt.kurve = kurve
     const merke = el.getAttribute('layout-approval-stamp')
     if (art === 'bilde' && merke) {
@@ -549,6 +563,28 @@ function parseObjekter(doc: Document): Kartobjekt[] {
       if (el.getAttribute('layout-corridor-straight') === 'true') objekt.kantet = true
       if (el.getAttribute('layout-corridor-no-legs') === 'true') objekt.utenStrekk = true
       if (el.getAttribute('layout-corridor-brush') === 'true') objekt.pensel = true
+      const belte = Number(el.getAttribute('layout-corridor-belt'))
+      if (belte > 0) objekt.belte = belte
+    }
+    const innfelt = Number(el.getAttribute('layout-inset-scale'))
+    if (art === 'ramme' && innfelt > 0) {
+      const midt = { x: Number(el.getAttribute('layout-inset-x')), y: Number(el.getAttribute('layout-inset-y')) }
+      if (Number.isFinite(midt.x) && Number.isFinite(midt.y)) {
+        objekt.innfelt = {
+          midt,
+          målestokk: innfelt,
+          ...(el.getAttribute('layout-inset-all-controls') === 'true' ? { allePoster: true as const } : {}),
+          ...(el.getAttribute('layout-inset-no-label') === 'true' ? { utenMålestokk: true as const } : {}),
+        }
+        // Et tomt utvalg er et vanlig kart, også når kartet rundt er forenklet.
+        const skjul = el.getAttribute('layout-inset-filter')
+        if (skjul !== null) {
+          objekt.innfelt.filter = {
+            skjul: rensSkjul(skjul.split(',')),
+            ...(el.getAttribute('layout-inset-grayscale') === 'true' ? { gråtoner: true } : {}),
+          }
+        }
+      }
     }
     if (art === 'tekst' || art === 'linjetekst') {
       const juster = el.getAttribute('layout-text-align')
@@ -626,13 +662,14 @@ function parseCourse(
       kartbytte?: boolean
       vending?: boolean
       drag?: Dragrad
+      etterSløyfe?: number
       poeng?: number
       gafling?: Løypeledd['gafling']
     }
   >,
   byId: Map<string, Control>,
   mapScale: number,
-  strekk: Pick<EventData, 'legs' | 'veivalg'>,
+  strekk: Pick<EventData, 'controls' | 'legs' | 'veivalg'>,
 ): Course {
   const controlIds: string[] = []
   const nummerplass: Record<string, Punkt> = {}
@@ -685,6 +722,7 @@ function parseCourse(
         ...(link.kartbytte ? { kartbytte: true } : {}),
         ...(link.vending ? { vending: true } : {}),
         ...(link.drag ? { drag: link.drag } : {}),
+        ...(link.etterSløyfe !== undefined ? { etterSløyfe: link.etterSløyfe } : {}),
         ...(link.poeng ? { poeng: link.poeng } : {}),
       })
       if (link.next) kø.push(link.next)
@@ -825,15 +863,29 @@ function parseStafett(courseEl: Element): StafettOppsett | undefined {
 const DRAGRAD: Record<string, Dragrad> = { exchange: 'kartbytte', text: 'tekst', none: 'ingen' }
 const DRAGRAD_PPEN: Record<Dragrad, string> = { kartbytte: 'exchange', tekst: 'text', ingen: 'none' }
 
+/** Antall sløyfer før kartbyttet i en sommerfugl (`layout-loop-exchange`), se `Løypeledd.etterSløyfe`. */
+function lesEtterSløyfe(verdi: string | null): number | undefined {
+  return verdi && /^\d$/.test(verdi) ? Number(verdi) : undefined
+}
+
 /**
  * Kartbyttet på et ledd: `map-exchange` og `map-flip`, eller `layout-interval`
- * når det er et nytt drag på samme kart — Purple Pen ville delt løypa der.
+ * når det er et nytt drag på samme kart — Purple Pen ville delt løypa der. Et
+ * bytte mellom sløyfene i en sommerfugl står i `layout-loop-exchange`: Purple
+ * Pen har det bare på ett ledd, og ville delt løypa på feil sted.
  */
-function skrivBytte(l: Element, bytte: Pick<KartbyttePåPost, 'vending' | 'drag'> | undefined): void {
+function skrivBytte(
+  l: Element,
+  bytte: Pick<Løypeledd, 'vending' | 'drag' | 'etterSløyfe'> | undefined,
+): void {
   const sett = (navn: string, verdi: string | undefined) =>
     verdi ? l.setAttribute(navn, verdi) : l.removeAttribute(navn)
-  sett('map-exchange', bytte && !bytte.drag ? 'true' : undefined)
-  sett('map-flip', bytte && !bytte.drag && bytte.vending ? 'true' : undefined)
+  const etter = bytte && !bytte.drag ? bytte.etterSløyfe : undefined
+  const iPurplePen = bytte && !bytte.drag && etter === undefined
+  sett('map-exchange', iPurplePen ? 'true' : undefined)
+  sett('map-flip', iPurplePen && bytte.vending ? 'true' : undefined)
+  sett('layout-loop-exchange', etter === undefined ? undefined : String(etter))
+  sett('layout-loop-exchange-flip', etter !== undefined && bytte?.vending ? 'true' : undefined)
   sett('layout-interval', bytte?.drag ? DRAGRAD_PPEN[bytte.drag] : undefined)
 }
 
@@ -2547,20 +2599,24 @@ function skrivVeivalg(rot: Element, mål: EventData): void {
   for (const el of elementer) {
     const n = nøkkel(el.getAttribute('start-control'), el.getAttribute('end-control'))
     const v = ønsket.get(n)
-    const hadde = el.hasAttribute('layout-best-route') || el.hasAttribute('layout-legal-route')
+    const hadde = ['layout-route-choices', 'layout-rejected-routes', 'layout-best-route', 'layout-legal-route'].some((a) => el.hasAttribute(a))
     if (!v && !hadde) continue
     ønsket.delete(n)
-    sett(el, 'layout-best-route', v?.beste ?? '')
+    // Det ene veivalget fra før det kunne være flere, står nå sammen med de andre.
+    sett(el, 'layout-best-route', '')
+    sett(el, 'layout-route-choices', v?.valg ?? '')
+    sett(el, 'layout-rejected-routes', v?.avvist ?? '')
     sett(el, 'layout-legal-route', v?.lovlig ?? '')
     if (!v && el.children.length === 0) fjern(el)
   }
   for (const v of ønsket.values()) {
-    if (!v.beste && !v.lovlig) continue
+    if (!v.valg && !v.avvist && !v.lovlig) continue
     const el = nyttBarn(rot, 'leg', ['leg', 'course-control', 'course', 'control', 'event'])
     el.setAttribute('id', String(++nesteId))
     el.setAttribute('start-control', filId(v.fromId))
     el.setAttribute('end-control', filId(v.toId))
-    sett(el, 'layout-best-route', v.beste)
+    sett(el, 'layout-route-choices', v.valg)
+    sett(el, 'layout-rejected-routes', v.avvist)
     sett(el, 'layout-legal-route', v.lovlig)
   }
 }
@@ -2706,9 +2762,10 @@ function skrivObjekter(rot: Element, før: EventData, mål: EventData): void {
     else el.removeAttribute('layout-scale')
     if ((o.art === 'whiteout' || o.art === 'korridor') && o.nordlinjer) el.setAttribute('layout-north-lines', 'true')
     else el.removeAttribute('layout-north-lines')
-    if (o.art === 'whiteout' && o.kartform) el.setAttribute('layout-map-shape', 'true')
+    const kanFormes = o.art === 'whiteout' || (o.art === 'ramme' && o.innfelt !== undefined)
+    if (kanFormes && o.kartform) el.setAttribute('layout-map-shape', 'true')
     else el.removeAttribute('layout-map-shape')
-    if (o.art === 'whiteout' && o.kurve) el.setAttribute('layout-map-curve', kurveTilAttributt(o.kurve))
+    if (kanFormes && o.kurve) el.setAttribute('layout-map-curve', kurveTilAttributt(o.kurve))
     else el.removeAttribute('layout-map-curve')
     if (o.art === 'bilde' && o.godkjenningsmerke) el.setAttribute('layout-approval-stamp', o.godkjenningsmerke)
     else el.removeAttribute('layout-approval-stamp')
@@ -2724,12 +2781,28 @@ function skrivObjekter(rot: Element, før: EventData, mål: EventData): void {
       else el.removeAttribute('layout-corridor-no-legs')
       if (o.pensel) el.setAttribute('layout-corridor-brush', 'true')
       else el.removeAttribute('layout-corridor-brush')
+      if (o.belte) el.setAttribute('layout-corridor-belt', tallTekst(o.belte))
+      else el.removeAttribute('layout-corridor-belt')
     } else {
+      el.removeAttribute('layout-corridor-belt')
       el.removeAttribute('layout-corridor-brush')
       el.removeAttribute('layout-corridor-straight')
       el.removeAttribute('layout-corridor-no-legs')
       el.removeAttribute('layout-corridor-widths')
       el.removeAttribute('layout-corridor-edge')
+    }
+    const innfelt = o.art === 'ramme' ? o.innfelt : undefined
+    for (const [navn, verdi] of [
+      ['layout-inset-scale', innfelt && tallTekst(innfelt.målestokk)],
+      ['layout-inset-x', innfelt && tallTekst(innfelt.midt.x)],
+      ['layout-inset-y', innfelt && tallTekst(innfelt.midt.y)],
+      ['layout-inset-all-controls', innfelt?.allePoster && 'true'],
+      ['layout-inset-no-label', innfelt?.utenMålestokk && 'true'],
+      ['layout-inset-filter', innfelt?.filter && rensSkjul(innfelt.filter.skjul).join(',')],
+      ['layout-inset-grayscale', innfelt?.filter?.gråtoner && 'true'],
+    ] as const) {
+      if (typeof verdi === 'string') el.setAttribute(navn, verdi)
+      else el.removeAttribute(navn)
     }
     if (o.art === 'filterområde') el.setAttribute('layout-map-filter', rensSkjul(o.filter?.skjul).join(','))
     else el.removeAttribute('layout-map-filter')

@@ -147,8 +147,8 @@ describe('stigningen', () => {
       motor: { stigning: { siste: stigning, fersk: true, grunnlag, regner: false, feil: null, regn: vi.fn(async () => stigning) } },
     })
     expect(screen.getByText('2,3 %')).toBeTruthy()
-    expect(screen.getByText(/1 av 2 strekk har ikke et tegnet veivalg/)).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Tegn veivalgene' }))
+    expect(screen.getByText(/1 av 2 strekk har ikke et lagret veivalg/)).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: 'Se veivalgene' }))
     expect(onVeivalg).toHaveBeenCalled()
   })
 

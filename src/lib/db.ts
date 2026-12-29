@@ -5,6 +5,8 @@ import type { Modul } from './moduler'
 import type { Utskriftsutgaver } from './trykk/utgaver'
 import type { Kartendringer } from './kartobjekt'
 import type { Postregister } from './postregister'
+import type { Postmarkering } from './postmarkering'
+import type { Synktilstand } from './kartutkastsynk'
 import type { Klasseplan } from './utkast'
 import {
   openDB,
@@ -308,6 +310,16 @@ export interface StoredEvent {
    * i lib/deltarrangement.ts.
    */
   trinnoppsettUsendt?: boolean
+  /**
+   * Hva som står ute på postene: Emit (EKT), emiTag, merkebånd eller ingenting,
+   * se lib/postmarkering.ts. Uten svar er appen som før spørsmålet kom.
+   */
+  postmarkering?: Postmarkering
+  /**
+   * Sann når postmarkeringen er endret her og ikke sendt til laget ennå, som
+   * `modulerUsendt`. Se `synkPostmarkering` i lib/deltarrangement.ts.
+   */
+  postmarkeringUsendt?: boolean
   /**
    * Serien arrangementet hører til («Tirsdagstreninger høst 2026»), se
    * lib/serie.ts. Startsida samler arrangementene i samme serie.
@@ -705,6 +717,11 @@ export async function deleteEvent(id: string) {
   await tx.objectStore('georef').delete(id)
   await tx.objectStore('meta').delete(filsporNøkkel(id))
   await tx.objectStore('meta').delete(visningsnøkkel(id))
+  await tx.objectStore('meta').delete(lagetspeknøkkel(id))
+  for (const slag of ['kartutkast', 'løypeutkast'] as const) {
+    await tx.objectStore('meta').delete(utkastnøkkel(slag, id))
+    await tx.objectStore('meta').delete(andreUtkastnøkkel(slag, id))
+  }
 
   // Filene henger på revisjonene, ikke på arrangementet — uten dette ville de
   // blitt liggende igjen og spist lagringsplass i det stille.
@@ -1698,6 +1715,8 @@ export interface Filspor {
   navn: string
   /** `[lat, lon, tid]`, tid i ms. */
   punkter: [number, number, number][]
+  /** Pulsen, `[ms, slag i minuttet]`, når fila hadde den. */
+  puls?: [number, number][]
   lastetOpp: string
 }
 
@@ -1730,6 +1749,103 @@ export async function getMeta<T>(key: string): Promise<T | undefined> {
 
 export async function setMeta(key: string, value: unknown) {
   await (await db()).put('meta', value, key)
+}
+
+/**
+ * Versjonene laget brukte da enheten sist rettet seg etter dem, så synken ser
+ * om laget har byttet siden. Se `taIBruk` i deltarrangement.ts.
+ *
+ * Står for seg og ikke på arrangementet: det er noe enheten vet om laget, og
+ * skal ikke skrives over av en innstilling som lagres imens.
+ */
+export interface Lagetspek {
+  courseRevId: string | null
+  mapRevId: string | null
+}
+
+const lagetspeknøkkel = (eventId: string) => `lagetspek:${eventId}`
+
+export async function lesLagetspek(eventId: string): Promise<Lagetspek | undefined> {
+  return getMeta<Lagetspek>(lagetspeknøkkel(eventId))
+}
+
+export async function skrivLagetspek(eventId: string, pek: Lagetspek): Promise<void> {
+  await setMeta(lagetspeknøkkel(eventId), pek)
+}
+
+/**
+ * Utkastene i redigererne, som ikke er lagret som versjon.
+ *
+ * Et utkast hører til versjonen det ble laget på (`rev`). Kommer det en ny
+ * versjon fra laget, er utkastet på den gamle fortsatt brukerens arbeid, så
+ * det finnes ett per versjon: det som sist ble skrevet, på hovednøkkelen, og
+ * resten i en liste ved siden av. Et nytt utkast skriver aldri over et som
+ * hører til en annen versjon.
+ */
+export type Utkastslag = 'kartutkast' | 'løypeutkast'
+
+export interface LagretUtkast<T> {
+  /** Versjonen utkastet bygger på. */
+  rev: string
+  utkast: T
+  /** Hvor langt det felles kartutkastet er synket, se kartutkastsynk.ts. */
+  synk?: Synktilstand
+}
+
+const utkastnøkkel = (slag: Utkastslag, eventId: string) => `${slag}:${eventId}`
+const andreUtkastnøkkel = (slag: Utkastslag, eventId: string) => `${slag}-andre:${eventId}`
+
+/** Alle utkastene til arrangementet, det som sist ble skrevet, først. */
+export async function lesAlleUtkast<T>(
+  slag: Utkastslag,
+  eventId: string,
+): Promise<LagretUtkast<T>[]> {
+  const lager = (await db()).transaction('meta').objectStore('meta')
+  const [sist, andre] = (await Promise.all([
+    lager.get(utkastnøkkel(slag, eventId)),
+    lager.get(andreUtkastnøkkel(slag, eventId)),
+  ])) as [LagretUtkast<T> | null | undefined, LagretUtkast<T>[] | undefined]
+  return [...(sist?.utkast ? [sist] : []), ...(andre ?? [])]
+}
+
+/** Utkastet til én versjon, eller `null`. */
+export async function lesUtkast<T>(
+  slag: Utkastslag,
+  eventId: string,
+  rev: string,
+): Promise<T | null> {
+  return (await lesAlleUtkast<T>(slag, eventId)).find((u) => u.rev === rev)?.utkast ?? null
+}
+
+/**
+ * Skriver utkastet til en versjon; `null` tar det bort. `flyttetFra` er versjoner
+ * som mister utkastet sitt i samme slengen, når det er flyttet hit fra dem.
+ *
+ * Én transaksjon, så et avbrudd aldri etterlater arbeidet på ingen av stedene.
+ */
+export async function skrivUtkast<T>(
+  slag: Utkastslag,
+  eventId: string,
+  rev: string,
+  utkast: T | null,
+  { flyttetFra = [], synk }: { flyttetFra?: string[]; synk?: Synktilstand } = {},
+): Promise<void> {
+  const tx = (await db()).transaction('meta', 'readwrite')
+  const lager = tx.objectStore('meta')
+  const [sist, andre] = (await Promise.all([
+    lager.get(utkastnøkkel(slag, eventId)),
+    lager.get(andreUtkastnøkkel(slag, eventId)),
+  ])) as [LagretUtkast<T> | null | undefined, LagretUtkast<T>[] | undefined]
+  const resten = [...(sist?.utkast ? [sist] : []), ...(andre ?? [])].filter(
+    (u) => u.rev !== rev && !flyttetFra.includes(u.rev),
+  )
+  await Promise.all([
+    lager.put(utkast ? { rev, utkast, ...(synk ? { synk } : {}) } : null, utkastnøkkel(slag, eventId)),
+    resten.length > 0
+      ? lager.put(resten, andreUtkastnøkkel(slag, eventId))
+      : lager.delete(andreUtkastnøkkel(slag, eventId)),
+  ])
+  await tx.done
 }
 
 /**

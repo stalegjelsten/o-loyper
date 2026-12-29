@@ -36,6 +36,10 @@ class Synk {
 
     // Det som sist gikk galt, som en kort setning til skjermen. `null` når alt er vel.
     var feil as Lang.String or Null = null;
+    // Koden er sendt, og svaret er ikke kommet. Det er ingen feil, og har derfor
+    // ikke fargen til en.
+    var kobler as Lang.Boolean = false;
+    const KOBLER = "Kobler...";
     // Hvor mange meldinger som er underveis til serveren akkurat nå.
     var sendt as Lang.Number = 0;
 
@@ -77,8 +81,7 @@ class Synk {
     const SPORES_MS = 60000;
 
     // Om feilen bare er at telefonen eller nettet er borte. Det er det
-    // vanlige i et klokkeløp, og vises da som et ikon (LopView.mc).
-    (:loper)
+    // vanlige i skogen, og vises som et ikon (`Skjerm.topp`).
     function uteAvKontakt() as Lang.Boolean {
         var f = feil;
         return f != null && (f.equals(INGEN_TELEFON) || f.equals(INGEN_DEKNING) || f.equals(TIDSAVBRUDD));
@@ -89,6 +92,11 @@ class Synk {
     function sporesNaa() as Lang.Boolean {
         var t = framme;
         return t != null && Lop.iGang() && !Lop.privat && harTelefon() && System.getTimer() - t < SPORES_MS;
+    }
+
+    (:ikkeLoper)
+    function sporesNaa() as Lang.Boolean {
+        return false;
     }
 
     function initialize() {
@@ -119,6 +127,7 @@ class Synk {
     function sjekkOpptattTimeout() as Void {
         if (opptatt && (System.getTimer() - opptattSiden) > OPPTATT_TIMEOUT_MS) {
             opptatt = false;
+            kobler = false;
             sendt = 0;
             kallId++;
             feil = TIDSAVBRUDD;
@@ -137,6 +146,11 @@ class Synk {
             return;
         }
         haddeTelefon = naaHar;
+        if (kobler) {
+            // Uten svar må START virke igjen, også før klokka er koblet.
+            sjekkOpptattTimeout();
+            WatchUi.requestUpdate();
+        }
         kobleFraInnstilling();
 
         if (Modell.nokkel == null && !Lop.aktiv() && Lopsspor.venter() == 0) {
@@ -301,7 +315,8 @@ class Synk {
         }
         markerStart();
         sistKobletKode = kode;
-        feil = "Kobler...";
+        feil = null;
+        kobler = true;
         Communications.makeWebRequest(
             serverUrl() + "/api/klokke/koble",
             { "kode" => kode, "navn" => lopernavn() },
@@ -320,6 +335,7 @@ class Synk {
         data as Lang.Dictionary or Lang.String or PersistedContent.Iterator or Null
     ) as Void {
         opptatt = false;
+        kobler = false;
         if (kallGenerasjon != Modell.generasjon) {
             return;
         }
@@ -340,11 +356,14 @@ class Synk {
                 kobletArrangement(data);
             }
         } else if (svarkode == 401) {
-            feil = fraInnstilling ? "Ukjent løpskode\ni innstillingene." : "Ukjent kode.";
+            feil = fraInnstilling ? "Ukjent kode i\ninnstillingene." : "Ukjent kode.";
         } else if (svarkode == 409) {
             feil = "Løpet er fullt.";
         } else if (svarkode == 429) {
-            feil = "For mange forsøk. Vent litt.";
+            feil = "For mange forsøk.\nVent litt.";
+        } else if (svarkode == 404) {
+            // En ukjent kode er 401: her er det ingen O-løyper på adressen.
+            feil = "Fant ikke serveren.";
         } else {
             feil = feiltekst(svarkode);
         }
@@ -374,7 +393,7 @@ class Synk {
     // Den lille appen med postutsettingen kan ikke løpe en løype.
     (:ikkeLoper)
     function kobletLop(data as Lang.Dictionary) as Void {
-        feil = "Koden er til et løp.\nBruk O-løyper løper.";
+        feil = "Feil app. Bruk\nløperappen.";
     }
 
     (:arrangor)
@@ -392,7 +411,7 @@ class Synk {
     // Den lille appen med klokkeløpene har ingen postutsetting.
     (:ikkeArrangor)
     function kobletArrangement(data as Lang.Dictionary) as Void {
-        feil = "Koden er til poster.\nBruk O-løyper arrangør.";
+        feil = "Feil app. Bruk\narrangørappen.";
     }
 
     // --- Postene --------------------------------------------------------------
@@ -847,7 +866,7 @@ class Synk {
     function vedFeil(svarkode as Lang.Number) as Void {
         if (svarkode == 401) {
             Modell.mistNokkel();
-            feil = "Koblingen gjelder ikke lenger.";
+            feil = "Er ikke koblet.";
         } else {
             markerFeil(feiltekst(svarkode));
         }
@@ -857,7 +876,7 @@ class Synk {
         if (svarkode < 0) {
             if (svarkode == Communications.NETWORK_RESPONSE_TOO_LARGE
                 || svarkode == Communications.NETWORK_RESPONSE_OUT_OF_MEMORY) {
-                return "For mange poster for klokka.";
+                return "For mange poster\nfor klokka.";
             }
             if (svarkode == Communications.NETWORK_REQUEST_TIMED_OUT) {
                 return INGEN_DEKNING;
@@ -870,10 +889,10 @@ class Synk {
             if (svarkode == Communications.INVALID_HTTP_BODY_IN_NETWORK_RESPONSE) {
                 return "Ugyldig svar fra server.";
             }
-            return "Tilkoblingsfeil (" + svarkode.toString() + ").";
+            return "Nettfeil (" + svarkode.toString() + ").";
         }
         if (svarkode == 404) {
-            return "Fant ingen poster. Åpne i appen.";
+            return "Ingen poster.\nÅpne appen.";
         }
         return "Serveren svarte " + svarkode.toString() + ".";
     }

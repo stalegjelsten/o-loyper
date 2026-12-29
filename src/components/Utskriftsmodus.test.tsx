@@ -61,8 +61,12 @@ function lagMotor(advarsler: string[][] = []): Motor {
       pdf: new Uint8Array([1, 2, 3]),
       advarsler: advarsler.length > 0 ? advarsler : sider.map(() => []),
     })),
+    klokkebilder: vi.fn(),
+    klokkefliser: vi.fn(),
+    garminkart: vi.fn(),
+    overlegg: vi.fn(),
     avslutt: vi.fn(),
-  } as Motor
+  }
 }
 
 function lagProps(over: Partial<UtskriftsmodusProps> = {}, motor = lagMotor()) {

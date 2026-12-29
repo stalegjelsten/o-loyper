@@ -11,6 +11,8 @@ import {
   lesTildeling,
   LØPSENDRINGER,
   type Løpsløype,
+  navnenøkkel,
+  medBrikketider,
   medFlyttedePoster,
   lesLøpsmelding,
   lesNyttløp,
@@ -18,14 +20,17 @@ import {
   lesVisningFra,
   iSammeKlasse,
   plassering,
+  resultatgrupper,
   stemplingsposter,
+  visesFra,
 } from '../../../src/lib/klokkelop.ts'
 import { stempleGafling } from '../../../src/lib/stempling.ts'
-import { lesBibliotekvalg } from '../../../src/lib/bibliotek.ts'
+import { erÅpent, iBiblioteket, lesBibliotekvalg } from '../../../src/lib/bibliotek.ts'
 import { klokkestrekk } from '../../../src/lib/klokkestrekk.ts'
 import { lesKlokkebit, MAKS_KLOKKEBIT, iTidsrekkefølge } from '../../../src/lib/lopsspor.ts'
 import { lesResultatendring } from '../../../src/lib/resultatretting.ts'
-import { lesSporbytes } from '../../../src/lib/sporfil.ts'
+import { lesPulsbytes, lesSporbytes, type Pulspunkt, type Sporpunkt } from '../../../src/lib/sporfil.ts'
+import { avstandISammeLøp } from '../../../src/lib/sammelop.ts'
 import { lesCookie } from '../auth.ts'
 import { medSkriptNonce } from '../sikkerhet.ts'
 import { gjestekapsel } from '../gjester.ts'
@@ -33,7 +38,7 @@ import { type Handler, HttpFeil, lesJson, lesKropp, send } from '../http.ts'
 import { Klokkeløplager, klokkeløpsoversikt, klokkeløype, resultatId } from '../klokkelop.ts'
 import { brikkeresultater, IkkeKoblet, lesResultatliste } from '../brikketider.ts'
 import { EventorNede } from '../eventor.ts'
-import { løpsarkiv, løpsside } from '../lopsside.ts'
+import { fremsteLøp, løpsarkiv, løpsdag, løpsside } from '../lopsside.ts'
 import type { Rutekontekst } from '../api.ts'
 import { MAKS_KLOKKER_PER_LØP, MAKS_INNLOGGING } from './felles.ts'
 
@@ -66,11 +71,11 @@ export function klokkelopruter(k: Rutekontekst) {
     sikkerFor,
   } = k
 
-  // Resultatene fra før serveren lette i sporene etter poster klokka ikke
-  // stemplet. Hvert sjekkes én gang; et uten spor venter til sporet kommer.
+  // Resultatene som ikke er holdt opp mot sporet, eller er lest på en eldre måte
+  // (`LESEMÅTE`). Hvert sjekkes én gang; et uten spor venter til sporet kommer.
   for (const { løpId, id } of klokkeløp.ikkeSjekket()) {
     try {
-      klokkeløp.finnISporet(løpId, id, () => løpsspor.forResultat(løpId, id))
+      klokkeløp.lesSporetIgjen(løpId, id, () => løpsspor.forResultat(løpId, id))
     } catch (feil) {
       console.error(`[klokkeløp] Fikk ikke lett i sporet til ${id}:`, feil)
     }
@@ -405,8 +410,7 @@ export function klokkelopruter(k: Rutekontekst) {
       resultater,
       id,
       løype,
-      løp.radius,
-      (r) => løpsspor.forResultat(løp.id, r.id),
+      løpsspor.harSpor(løp.id, id),
       løp.løyper.filter((l) => grunnløype(l) === grunnløype(løype)),
     )
     if (!strekk) throw new HttpFeil(404, 'Fant ikke resultatet.', 'ukjent-resultat')
@@ -438,6 +442,7 @@ export function klokkelopruter(k: Rutekontekst) {
       resultat,
       navn: effektivtNavn,
       punkter: bit.punkter,
+      puls: bit.puls,
     })
     klokkeløp.finnISporet(løp.id, resultat, () => løpsspor.forResultat(løp.id, resultat))
     send(res, 200, { ok: 1 })
@@ -545,10 +550,42 @@ export function klokkelopruter(k: Rutekontekst) {
   })
 
   /**
+   * Løpet klokkeappen alt har sendt, som fila er en kopi av, når fila har puls
+   * fra det: sporene følger hverandre (`avstandISammeLøp`). Løp flere sammen, går
+   * det med navnet som er skrevet, foran, og så det nærmeste.
+   */
+  const løpetFraKlokka = (løp: Klokkeløp, navn: string, punkter: Sporpunkt[], puls: Pulspunkt[]) => {
+    if (puls.length === 0) return null
+    const resultater = klokkeløp.resultater(løp.id)
+    const funnet = løpsspor
+      .fraKlokka(løp.id, punkter[0][2], punkter[punkter.length - 1][2])
+      .flatMap((s) => {
+        const r = resultater.find((x) => x.id === s.resultat)
+        const avstand = r ? avstandISammeLøp(s.punkter, punkter) : null
+        const [fra, til] = [s.punkter[0][2], s.punkter[s.punkter.length - 1][2]]
+        if (!r || avstand === null || !puls.some(([t]) => t >= fra && t <= til)) return []
+        // Med brikketider står løperen med navnet fra Eventor i lista.
+        const iLista = (!r.navnSatt && klokkeløp.passeringer(løp.id, r.id)?.navn) || r.navn
+        const samme = [iLista, r.navn].some((n) => navnenøkkel(n) === navnenøkkel(navn))
+        const løype = løp.løyper.find((l) => l.id === r.løype)
+        return [{ id: r.id, navn: iLista, løype: løype?.navn ?? '', start: fra, samme, avstand }]
+      })
+      .sort((a, b) => Number(b.samme) - Number(a.samme) || a.avstand - b.avstand)
+    if (funnet.length === 0) return null
+    const { id, navn: løper, løype, start } = funnet[0]
+    return { id, navn: løper, løype, start }
+  }
+
+  /**
    * Et spor lastet opp på resultatsida, av en som løp uten klokkeappen (eller
    * når klokka ikke fikk sendt): `?l=<løype>&k=<klasse>&navn=<navn>&filnavn=<fil>`, med
    * fila rå i kroppen. Tidene regnes av sporet (`lib/stempling.ts`) og står i
    * resultatlista med et merke. Sporet kortes til løpet; fila tas vare på.
+   *
+   * Har klokkeappen alt sendt det samme løpet, og fila har pulsen, svarer ruta
+   * 409 `samme-løp` med løpet den fant (`samme`), og ingenting lagres. Sida spør
+   * da løperen, og sender fila igjen med `&puls=<resultat>`, som legger bare pulsen til
+   * det resultatet, eller med `&ny=1`, som gir en egen rad likevel.
    */
   ruter.legg('POST', '/api/lop/:kode/spor', async ({ req, res, params }) => {
     // Den som slipper til (`opplasterI`), kan laste opp for andre løpere
@@ -567,10 +604,12 @@ export function klokkelopruter(k: Rutekontekst) {
         'ikke-innlogget',
       )
     }
-    if (klokkeløp.antallFraFil(løp.id) >= MAKS_FILER_PER_LØP) {
+    const url = new URL(req.url ?? '/', 'http://x')
+    // Pulsen til et løp som alt ligger her, er ikke et spor til.
+    const pulsTil = url.searchParams.get('puls')
+    if (pulsTil === null && klokkeløp.antallFraFil(løp.id) >= MAKS_FILER_PER_LØP) {
       throw new HttpFeil(429, 'Løpet har fått så mange spor det kan ta imot.', 'fullt')
     }
-    const url = new URL(req.url ?? '/', 'http://x')
     const filnavn = (url.searchParams.get('filnavn') ?? '').trim().slice(0, 200)
     if (!/\.(gpx|fit)$/i.test(filnavn)) {
       throw new HttpFeil(415, 'Bare GPX- og FIT-filer kan lastes opp.')
@@ -591,6 +630,28 @@ export function klokkelopruter(k: Rutekontekst) {
       punkter = iTidsrekkefølge(lesSporbytes(filnavn, data))
     } catch (feil) {
       throw new HttpFeil(422, feil instanceof Error ? feil.message : 'Fikk ikke lest fila.')
+    }
+    const puls = lesPulsbytes(filnavn, data)
+    if (pulsTil !== null) {
+      const spor = løpsspor
+        .fraKlokka(løp.id, punkter[0][2], punkter[punkter.length - 1][2])
+        .find((s) => s.resultat === pulsTil)
+      if (!spor || avstandISammeLøp(spor.punkter, punkter) === null) {
+        throw new HttpFeil(422, 'Fila er ikke fra det samme løpet som sporet fra klokka.', 'ikke-samme-løp')
+      }
+      const antall = løpsspor.leggTilPulsFraFil(løp.id, pulsTil, puls)
+      if (antall === 0) throw new HttpFeil(422, 'Fila har ingen puls fra løpet.', 'ingen-puls')
+      send(res, 200, { ok: true, puls: antall })
+      return
+    }
+    const samme = url.searchParams.get('ny') === '1' ? null : løpetFraKlokka(løp, navn, punkter, puls)
+    if (samme) {
+      send(res, 409, {
+        error: `Løpet til ${samme.navn} ligger her alt, fra klokka. Last sida på nytt for å legge pulsen til det.`,
+        code: 'samme-løp',
+        samme,
+      })
+      return
     }
     // Er løypa gaflet, avgjør sporet hvilken gafling det var.
     const varianter = løp.løyper.filter((l) => grunnløype(l) === grunnløype(løype))
@@ -658,21 +719,29 @@ export function klokkelopruter(k: Rutekontekst) {
     let side: string
     if (kode === null) {
       // Arkivet: alle løpene i klubben for den som er logget inn, ellers de åpne.
+      const nå = Date.now()
+      const løpene = klokkeløp
+        .alle()
+        // Et løp som ikke er offentlig, står bare i arkivet for innloggede.
+        // Et offentlig løp står der først når kartet og sporene er åpne:
+        // koden i lenka gir postene til hvem som helst med en klokke.
+        .filter((l) => innlogget || (erOffentlig(l) && klokkeløp.kanSes(l)))
+        .map((l) => ({
+          id: l.id,
+          kode: l.kode,
+          tittel: l.tittel,
+          dato: løpsdag(l, l.første === null ? [] : [l.første]),
+          løyper: l.løyper,
+          antall: l.antall,
+          åpentTil: !erÅpent(l, nå) ? null : iBiblioteket(l.bibliotek, nå) ? (l.bibliotek?.til ?? ('alltid' as const)) : l.utløper,
+          // Postene, og da løypa på sida, er for alle først når kartet er det.
+          kartFra: klokkeløp.kanSes(l) ? null : visesFra(l),
+        }))
+      const siste = fremsteLøp(løpene)
       side = løpsarkiv(
-        klokkeløp
-          .alle()
-          // Et løp som ikke er offentlig, står bare i arkivet for innloggede.
-          // Et offentlig løp står der først når kartet og sporene er åpne:
-          // koden i lenka gir postene til hvem som helst med en klokke.
-          .filter((l) => innlogget || (erOffentlig(l) && klokkeløp.kanSes(l)))
-          .map((l) => ({
-              kode: l.kode,
-              tittel: l.tittel,
-              opprettet: l.opprettet,
-              løyper: grunnløyper(l.løyper).map((løype) => løype.navn),
-              antall: l.antall,
-            })),
+        løpene,
         innlogget,
+        siste ? resultatgrupper(siste.løyper, medBrikketider(klokkeløp.resultater(siste.id))) : [],
       )
     } else {
       const avsender = avsenderFor(req)
@@ -688,6 +757,7 @@ export function klokkelopruter(k: Rutekontekst) {
             : opplasterI(req, løp) !== null
           : false,
         eventor: løp ? eventorForLøp(løp) : false,
+        åpent: løp ? erÅpent(løp, Date.now()) : false,
       })
     }
     const { html, csp } = medSkriptNonce(side)

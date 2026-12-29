@@ -1,4 +1,5 @@
 import { describeControl } from './iof'
+import { utenBuer } from './bueform'
 import { legOppslag, legNøkkel, projiser, strekklengdeMm } from './legs'
 import { strekkmål } from './strekkmal'
 import type { Control, Course, DescriptionEntry, EventData, Merking } from './types'
@@ -67,7 +68,7 @@ export function strekkmerking(
   til: Control,
   courseId?: string,
 ): Strekkmerking {
-  const leg = legOppslag(event.legs ?? [], courseId).get(legNøkkel(fra.id, til.id))
+  const leg = utenBuer(legOppslag(event.legs ?? [], courseId).get(legNøkkel(fra.id, til.id)), event.controls)
   const meter = (v: number) => (v * event.mapScale) / 1000
   let merking: Merking = leg?.merking ?? 'ingen'
   if (merking === 'ingen' && til.kind === 'finish' && målref(til).startsWith('16.1')) {

@@ -232,6 +232,17 @@ Eksport.
   - Med tynningen er det om lag fem timer på de små klokkene og over åtte på
     de andre, før opptaket stopper.
   - Taket er ikke målt på en ekte klokke ennå.
+- **Pulsen** kom til etterpå (28. desember 2026): `h` i biten, kodet som punktene, med en
+  måling hvert femte sekund (sekunder og slag fra målingen før). Den er med
+  bare når løperen har svart ja på klokka (`Lopsspor.sendPuls`). Kan `h` ikke
+  leses, tas sporet uten, siden klokka kaster en bit som avvises.
+- **Pulsen etterpå, fra en fil:** Lastes en fil med puls opp på resultatsida, og
+  klokka alt har sendt det samme løpet (`avstandISammeLøp` i `lib/sammelop.ts`:
+  minst 80 % av punktene innenfor 30 m på samme tid), svarer
+  `POST /api/lop/:kode/spor` 409 `samme-løp`, og sida spør. `&puls=<resultat>`
+  legger bare pulsen til det sporet (`leggTilPulsFraFil`), uten ny rad;
+  `&ny=1` gir en egen rad. Den spør alltid, siden to som løper sammen, har
+  nesten like spor.
 - **Ikke med:** høyde og nøyaktighet fra klokka.
 
 **Fase 3 er bygget** (desember 2026):
@@ -269,6 +280,13 @@ Eksport.
   `Løpsresultat.fraSpor`, merket ≈). Gjelder ikke poengløyper eller et løp der
   postene ble tatt i en annen rekkefølge. Resultatene fra før sjekkes når
   serveren starter.
+- **Tiden ved posten:** Klokka stempler i det den kommer innenfor radiusen, og
+  det kan være 10–15 sekunder før løperen er ved posten. Når sporet er kommet,
+  flyttes derfor også postene klokka stemplet, dit sporet var nærmest dem
+  (`flyttTilNærmest` i `lesSporet`, lagret i `funnet` som `nærmest`), så de er
+  regnet som for et spor fra fil, og strekkene kan sammenlignes. Målet og
+  postene stemplet for hånd står. Et streif av ringen teller ikke når sporet
+  like etter kommer minst 5 m nærmere (`NÆRMERE_M`).
 - **Opplasting på resultatsida:** `POST /api/lop/:kode/spor?l=&navn=&filnavn=`
   tar fila rå (10 MB, 300 per løp; fristen er senere tatt bort, og
   innlogging kreves, se «Løpsarkivet og opplasting»). Resultatet får `kilde: 'fil'` og merket «fil», og
@@ -337,17 +355,90 @@ Eksport.
   følges, eller til strekket som er valgt, står fram med sine egne numre, og
   de andre greinene svakt. I «Strekk for strekk» velges gaflingen i linja
   øverst.
+- **Samme visning i Spor og for publikum:** Spor i appen hadde løypevelgeren
+  fra Poster, som sto på «Alle poster», så kartet viste postene uten strekk, og
+  løypa fulgte ikke løperen. Nå har begge klassevelgeren, åpner i den samme
+  klassen og viser den samme løypa (`løypaIAvspillingen`): strekkets, løperens
+  som følges, klassens, eller den alle løp. Med «Alle klasser» og løpere i
+  ulike løyper står alle postene, til en løper følges. Løypa som er valgt i
+  Poster, endres ikke av det (`sporløype` i App).
+- **Ytterkant i løperens farge:** Med «Farge etter fart» hadde alle sporene de
+  samme fargene, og bare lappen skilte løperne. Sporet har nå en hul kant i
+  løperens farge, med litt mørkt mellom kanten og fartsfargen, så en grønn
+  løper også skilles fra det grønne for høy fart.
 - **Drag for drag:** I en intervalløype spilles ett drag om gangen
   (`iDrag` i `lib/avspilling.ts`), fra løperen gikk ut på det til hen var ved
   posten det slutter ved, så pausene er borte og alle starter samtidig.
-  Avgangene måler klokka selv (`LopDrag.mc`), ellers leses de av sporet.
+  Avgangene leses av sporet (`lib/dragpause.ts`), ellers er de klokkas
+  (`LopDrag.mc`). Et trykk på «Drag 2» i tabellen på resultatsida åpner rett i
+  det draget (`avspillingsstartFraSøk`). Feltene i `Passeringer` leses ett for ett
+  av svaret fra serveren (`lesPasseringer` i `lib/lopsspor.ts`): `drag` manglet
+  der, og da kom valget aldri fram for spor fra et klokkeløp.
   Tiden ved en post løperen ble stående ved, er da hen kom (`kommet`): der
   sporet var nærmest, kunne være hvor som helst i pausen, og ga i en prøve et
-  drag på 193 s 54 s for mye.
+  drag på 193 s 54 s for mye. Avgangen var først sist løperen var innenfor
+  ringen. Ventet laget 25 m unna posten, havnet ventingen da i draget: i
+  simulerte økter med 90 sekunders pauser og 5 m GPS-støy ble nær halvparten av
+  dragene mer enn 15 sekunder feil. Med stoppene i sporet ble 2 av 300 det.
+
+- **Fra kartarkivet utenfor appen** (28. desember 2026):
+  - **Starten:** Felles start ble regnet fra det første punktet i sporet. En fil
+    fra resultatsida har et minutt før starten, så løperen lå et minutt bak hele
+    veien. Nå klippes sporene til løpet (`fraStart` i `lib/avspillingstid.ts`),
+    og første strekk får tiden fra starten også når GPS-en kom sent i gang.
+    Brukeren kan justere starten for én løper (`medJustertStart`), på enheten.
+  - **Felles start fra hver post** (`samletVedPostene`): sporene flyttes strekk
+    for strekk til en felles tid, der hvert strekk varer så lenge som den
+    tregeste brukte. Postene som er felles, er den lengste felles delrekka av
+    kodene, så gaflingene samles der greinene møtes.
+  - **Pausene** der ingen løper, varer tre sekunder (`fellespauser`). Det gjelder
+    også dagene mellom løperne i et løp som har stått åpent lenge.
+  - **Sammenligningen** (`lib/sporsammenligning.ts`): tid, lengde, tempo og
+    anslått tidstap, tiden bak og farten langs løypa, vegvalgene regnet som om
+    løperne var like sterke, og hva som avgjorde. Tidstapet er tiden ut over det
+    løperen vanligvis bruker mot snittet av de tre beste på strekket. Det er ikke
+    det samme tallet som «bom» på resultatsida, som bare merker de store.
+  - **To og to** (`lib/sporduell.ts`): løperne pares etter hvor de var (dynamic
+    time warping), så forskjellen deles i stykkene de løp sammen og hver for seg.
+  - **Kamera bak løperen** (`lib/kamera.ts`): det rolige velger retningene for
+    hele løpet samlet, med en kostnad for hver dreining, og holder én målestokk;
+    det levende ser dit løperen skal, og zoomer til neste post. Avstandene er i
+    kartets millimeter (1 mm er 10 m i 1:10 000), så et sprintkart vises nærmere.
+    Med `prefers-reduced-motion` hopper det i stedet for å gli.
+  - **TV-visning** (`Tvvisning`): kartet alene, i fullskjerm der nettleseren har
+    det, med skjermen våken. Appen sender ingenting til TV-en; brukeren deler
+    skjermen.
+  - **Fart og puls** (`Fartpulsgraf`, `lib/fartpuls.ts`): en graf under
+    tidslinja for én løper, som også er en tidslinje. I kartarkivet står farten og
+    pulsen i samme graf med hver sin akse; her har de hver sin graf over den samme
+    tiden, siden det ikke sier noe hvor to slike kurver krysser hverandre.
+    Pulsen er en egen rekke ved siden av punktene (`Pulspunkt` i `lib/sporfil.ts`,
+    `pakkPuls` i `lib/lopsspor.ts`), så formatet på punktene er som før.
+    Serveren leser den av originalfila første gang noen som skal ha den, spør
+    (`pulsen` i `server/src/lopsspor.ts`), og husker den i kolonnen `puls`. Slik
+    har også sporene fra før pulsen kom, den. Pulsen fra klokkeappen kommer med
+    bitene av sporet og flettes inn i den samme kolonnen (`leggTilFraKlokke`).
+  - **Hvem som ser pulsen:** Den er en helseopplysning. Laget får den; publikum
+    får den ikke, bortsett fra løperen selv, innlogget med navnet sporet har
+    (`fårPuls` i `ruter/lopsspor.ts`). Den er med i utdraget til løperen fra
+    `/api/personvern`, men ikke i det et kartarkiv utenfor appen henter.
+  - **3D** (`useTerreng` i `kartlagTerreng.ts`, `lib/terreng.ts`): kartarkivet har
+    en egen WebGL-scene med kartbildet som tekstur. Her er det MapLibre som draperer
+    kartet over høydene, så løypa, sporene, vegvalgene og «To og to» er med uten å
+    tegnes på nytt et annet sted, og kartet er like skarpt på nært hold: den raske
+    tegneren tegner rett i flisene (`renderToTerrainTile`). Høydene er Kartverkets
+    DTM for hele kartet, høyst 640 ruter langs den lengste siden, hentet én gang
+    og gitt til MapLibre som fliser. Utenfor kartet går de over i en slette.
+    Kameraet er det samme som bak løperen, med en helling (`Skråkamera`,
+    `friSikt`): det rolige holder én helling hele løpet, bratt nok til at terrenget
+    sjelden skjuler veien videre. Målt med Chromium på en Mac: 60 bilder i sekundet
+    både i vanlig og dobbel oppløsning, og med telefonskjerm. Ikke prøvd på en
+    ekte telefon.
 
 **Løpsarkivet og opplasting** (desember 2026):
 - `/lop` er arkivet over alle løpene på serveren (`Klokkeløplager.alle`,
-  `løpsarkiv` i `lopsside.ts`), med søk, åpent for alle. Lenka til
+  `løpsarkiv` i `lopsside.ts`), åpent for alle: det siste løpet øverst, med
+  løypa og de beste i hver klasse, og resten måned for måned (søk fra ni løp). Lenka til
   innloggingen (`/?til=/lop`) sender tilbake dit.
 - **Offentlig eller ikke** velger verten per løp (`Klokkeløp.offentlig`,
   standard sann). Et løp som ikke er offentlig, står bare i arkivet for

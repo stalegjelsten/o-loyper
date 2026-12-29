@@ -30,6 +30,7 @@ import type { Kartinfo } from '../../src/lib/kartinfo.ts'
 import type { Fargejustering } from '../../src/lib/fargejustering.ts'
 import type { Løperlister } from '../../src/lib/loperliste.ts'
 import type { Modul } from '../../src/lib/moduler.ts'
+import type { Postmarkering } from '../../src/lib/postmarkering.ts'
 import type { Trinnoppsett } from '../../src/lib/trinnoppsett.ts'
 import type { DelteUtgaver } from '../../src/lib/trykk/delteUtgaver.ts'
 import type { Kartkropp } from '../../src/lib/kartkropp.ts'
@@ -96,6 +97,12 @@ export interface DelingsArrangement {
    * hver enhet har.
    */
   trinnoppsett: Trinnoppsett | null
+  /**
+   * Hva som står ute på postene, se src/lib/postmarkering.ts. Skrives fra
+   * appen som modulene, og den siste som sender, vinner. `null` er at ingen
+   * har svart.
+   */
+  postmarkering: Postmarkering | null
   /**
    * Arbeidsområdet kartet er beskåret til, se src/lib/kartkropp.ts. Den siste
    * som sender, vinner — som for kartopplysningene.
@@ -537,6 +544,9 @@ export class Store implements Sporlagring {
     if (!kolonner.some((k) => k.name === 'trinnoppsett')) {
       this.#db.exec('alter table events add column trinnoppsett text')
     }
+    if (!kolonner.some((k) => k.name === 'postmarkering')) {
+      this.#db.exec('alter table events add column postmarkering text')
+    }
     if (!kolonner.some((k) => k.name === 'serie')) {
       this.#db.exec('alter table events add column serie text')
     }
@@ -638,6 +648,7 @@ export class Store implements Sporlagring {
         | 'kartfarger'
         | 'moduler'
         | 'trinnoppsett'
+        | 'postmarkering'
         | 'kartkropp'
         | 'utskriftsutgaver'
         | 'serie'
@@ -659,7 +670,7 @@ export class Store implements Sporlagring {
                            plan = ?, postregister = ?, kartinfo = ?,
                            kartfarger = ?, kartkropp = ?, utskriftsutgaver = ?,
                            moduler = ?, trinnoppsett = ?, serie = ?, loperlister = ?,
-                           navn_endret = ?
+                           postmarkering = ?, navn_endret = ?
          where share_code = ?`,
       )
       .run(
@@ -679,6 +690,7 @@ export class Store implements Sporlagring {
         neste.trinnoppsett ? JSON.stringify(neste.trinnoppsett) : null,
         neste.serie ?? null,
         neste.løperlister ? JSON.stringify(neste.løperlister) : null,
+        neste.postmarkering ?? null,
         nyttNavn ? nå : nåværende.navnEndret,
         shareCode,
       )
@@ -1811,6 +1823,7 @@ function tilArrangement(rad: Record<string, unknown>): DelingsArrangement {
     utskriftsutgaver: rad.utskriftsutgaver
       ? (JSON.parse(rad.utskriftsutgaver as string) as DelteUtgaver)
       : null,
+    postmarkering: (rad.postmarkering as Postmarkering | null | undefined) ?? null,
     serie: (rad.serie as string | null | undefined) ?? null,
     løperlister: rad.loperlister ? (JSON.parse(rad.loperlister as string) as Løperlister) : null,
     navnEndret: (rad.navn_endret as string | null | undefined) ?? null,

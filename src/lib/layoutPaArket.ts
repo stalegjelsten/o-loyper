@@ -26,6 +26,7 @@
  * i et tittelfelt — følger feltet, så det som hører sammen, holder sammen.
  */
 import { ALLE_POSTER, boks, hvittUtenfor, kartfaste, nøkkelhull, objekterIVisningen } from './layoutverktoy'
+import { erInnfelt } from './innfelt'
 import type { EventData, Kartobjekt, Punkt, Delvalg } from './types'
 
 /** Arket layouten legges på. */
@@ -82,6 +83,8 @@ interface Arkboks {
 function flyttesHelt(o: Kartobjekt): boolean {
   if (o.art === 'whiteout') return !nøkkelhull(o.punkter)
   return (
+    // Et innfelt kart er like stort på alle ark; en vanlig ramme følger hjørnene.
+    erInnfelt(o) ||
     o.art === 'tekst' ||
     o.art === 'linjetekst' ||
     o.art === 'bilde' ||

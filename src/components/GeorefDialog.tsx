@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Map as MapLibreMap, Marker } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { kobleMidtknappPan } from './editorHooks'
+import { kobleMidtknappPan, useHoppTilPosisjon } from './editorHooks'
 // Peker MapLibre på workeren sin, se lib/maplibreWorker.ts.
 import '../lib/maplibreWorker'
 import {
@@ -203,6 +203,8 @@ export function GeorefDialog({
       fotokart.current = null
     }
   }, [start])
+
+  useHoppTilPosisjon(fotokart, start, egenPosisjon)
 
   useEffect(() => {
     if (valgtKart === påførtKilde.current) return

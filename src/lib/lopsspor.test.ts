@@ -1,6 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { lesGpx, type Sporpunkt } from './sporfil'
-import { flett, fraBase64, iTidsrekkefølge, kodKlokkebit, lesKlokkebit, pakk, pakkUt, sporSomGpx, sporVed, tilBase64 } from './lopsspor'
+import { lesGpx, lesGpxPuls, type Pulspunkt, type Sporpunkt } from './sporfil'
+import {
+  flett,
+  flettPuls,
+  fraBase64,
+  iTidsrekkefølge,
+  kodKlokkebit,
+  lesKlokkebit,
+  lesLøpssporinfo,
+  medPuls,
+  pakk,
+  pakkPuls,
+  pakkUt,
+  pakkUtPuls,
+  type Passeringer,
+  sporSomGpx,
+  sporVed,
+  tilBase64,
+} from './lopsspor'
 import { tidslinje, sporetVed } from './avspilling'
 
 describe('pakket form', () => {
@@ -33,6 +50,40 @@ describe('pakket form', () => {
   it('avviser noe som ikke er et pakket spor', () => {
     expect(() => pakkUt(new Uint8Array([9, 1]))).toThrow()
     expect(() => pakkUt(new Uint8Array([1, 5, 2]))).toThrow()
+  })
+})
+
+describe('pulsen', () => {
+  const t = Date.parse('2026-06-01T10:00:00Z')
+  const puls: Pulspunkt[] = [
+    [t, 121],
+    [t + 1000, 120],
+    [t + 60_000, 171],
+  ]
+
+  it('pakkes for seg, og kommer likt tilbake', () => {
+    expect(pakkUtPuls(pakkPuls(puls))).toEqual(puls)
+    expect(pakkUtPuls(pakkPuls([]))).toEqual([])
+    expect(() => pakkUtPuls(new Uint8Array([9, 1]))).toThrow()
+  })
+
+  it('legges på punktene som er nærmest i tid, ikke på dem langt unna', () => {
+    const punkter = [0, 400, 900, 30_000, 58_000].map((ms) => ({ x: 0, y: 0, t: t + ms }))
+    expect(medPuls(punkter, puls).map((p) => p.p)).toEqual([121, 121, 120, undefined, 171])
+    expect(medPuls(punkter, undefined)).toEqual(punkter)
+    // Punktet mellom to får den som det siste av dem har.
+    expect(sporVed(medPuls(punkter, puls), t + 700, null).at(-1)).toMatchObject({ p: 120 })
+  })
+
+  it('står i GPX-en bare når den er bedt om', () => {
+    const punkter: Sporpunkt[] = [
+      [58.1, 8.7, t],
+      [58.2, 8.7, t + 500],
+    ]
+    expect(sporSomGpx('Kari', punkter)).not.toContain('gpxtpx')
+    const med = sporSomGpx('Kari', punkter, puls)
+    expect(lesGpxPuls(med)).toEqual([[t, 121]])
+    expect(lesGpx(med)).toEqual(punkter)
   })
 })
 
@@ -109,6 +160,25 @@ describe('bitene fra klokka', () => {
     expect(lesKlokkebit(kodKlokkebit(3, punkter))).toEqual({ n: 3, punkter })
   })
 
+  it('leser pulsen klokka koder, og tar sporet uten når den er ødelagt', () => {
+    const t = 1_780_000_000_000
+    const punkter: Sporpunkt[] = [[58, 8, t], [58.000001, 8, t + 11_000]]
+    const puls: Pulspunkt[] = [[t, 121], [t + 6000, 119], [t + 11_000, 140]]
+    const bit = kodKlokkebit(1, punkter, puls)
+    // Den samme fasiten som i klokke/source/LopssporTest.mc.
+    expect(bit.h).toBe('AyHMDKqB')
+    expect(lesKlokkebit(bit)).toEqual({ n: 1, punkter, puls })
+    // En bit uten puls er som før.
+    expect(kodKlokkebit(1, punkter)).not.toHaveProperty('h')
+    // Klokka kaster en bit som avvises, så en puls som ikke kan leses, koster ikke sporet.
+    for (const h of ['!', 'AyHM', 'y', 7, null]) {
+      expect(lesKlokkebit({ ...bit, h })).toEqual({ n: 1, punkter })
+    }
+    // En feilmåling er ikke med, men de etter den står.
+    const feil = kodKlokkebit(1, punkter, [[t, 0], [t + 6000, 119]])
+    expect(lesKlokkebit(feil)?.puls).toEqual([[t + 6000, 119]])
+  })
+
   it('avviser en bit som er avkuttet eller har ukjente tegn', () => {
     const bit = kodKlokkebit(0, [[1, 1, 1000], [1.000001, 1, 2000]]) as { d: string }
     expect(lesKlokkebit({ ...bit, d: bit.d.slice(0, -1) })).toBeNull()
@@ -119,5 +189,34 @@ describe('bitene fra klokka', () => {
 
   it('fletter på tid uten å ta et punkt to ganger', () => {
     expect(flett([[1, 1, 1], [3, 3, 3]], [[2, 2, 2], [3, 9, 3]])).toEqual([[1, 1, 1], [2, 2, 2], [3, 3, 3]])
+    expect(flettPuls([[1, 120], [3, 122]], [[2, 121], [3, 99]])).toEqual([[1, 120], [2, 121], [3, 122]])
+  })
+})
+
+describe('sporlista fra serveren', () => {
+  const info = { id: 'a', navn: 'Kari', kilde: 'klokke', start: 0, slutt: 9, antall: 3, opprettet: 1 }
+  // `Required`: et nytt felt i `Passeringer` må inn her, og dermed i leseren.
+  const passeringer: Required<Passeringer> = {
+    løype: '3',
+    løypenavn: 'Intervall B',
+    gafling: 'B',
+    klasse: 'D21',
+    koder: ['31', '50', '32', 'Mål'],
+    tider: [1000, 61_000, 121_000, 301_000, null],
+    drag: [[2, 211_000]],
+    kilde: 'brikke',
+    navn: 'Kari Nordmann',
+  }
+  const lest = (p: unknown) => lesLøpssporinfo({ ...info, passeringer: p })?.passeringer
+
+  it('beholder alt serveren sier om passeringene, også dragene og at det er brikketider', () => {
+    expect(lest(JSON.parse(JSON.stringify(passeringer)))).toEqual(passeringer)
+    expect(lest({ ...passeringer, drag: [[2, null]] })?.drag).toEqual([[2, null]])
+  })
+
+  it('hopper over drag som ikke kan stemme', () => {
+    // Starten, målet, utenfor løypa og rot.
+    expect(lest({ ...passeringer, drag: [[0, 5], [4, 5], [9, 5], ['2', 5], 'x'] })).not.toHaveProperty('drag')
+    expect(lest({ ...passeringer, drag: 'x', kilde: 'annet' })).not.toHaveProperty('kilde')
   })
 })

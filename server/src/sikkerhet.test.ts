@@ -52,6 +52,8 @@ describe('erÅpenStatiskFil', () => {
   it('slipper gjennom favicon og apple-touch-icon, men ikke appfiler', () => {
     expect(erÅpenStatiskFil('/favicon.png')).toBe(true)
     expect(erÅpenStatiskFil('/apple-touch-icon.png')).toBe(true)
+    expect(erÅpenStatiskFil('/skrifter/schibsted-grotesk-1.woff2')).toBe(true)
+    expect(erÅpenStatiskFil('/skrifter/../index.html')).toBe(false)
     expect(erÅpenStatiskFil('/index.html')).toBe(false)
     expect(erÅpenStatiskFil('/sw.js')).toBe(false)
     expect(erÅpenStatiskFil('/assets/app.js')).toBe(false)

@@ -61,6 +61,8 @@ export interface Sporkilde {
   enhet: string
   navn: string
   punkter: readonly [number, number, number][]
+  /** Pulsen i sporet, `[ms, slag i minuttet]`, når fila hadde den og brukeren kan se den. */
+  puls?: readonly [number, number][]
   info?: { antall: number; start: number; sist: number }
 }
 

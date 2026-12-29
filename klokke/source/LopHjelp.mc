@@ -63,26 +63,28 @@ class VeiView extends WatchUi.View {
         }
         var art = post[Lop.ART] as Lang.String;
         var navn = "s".equals(art) ? "Start" : "m".equals(art) ? "Mål" : (post[Lop.KODE] as Lang.String);
+        var navnY = (h * 0.13).toNumber();
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt, (h * 0.13).toNumber(), Graphics.FONT_SMALL, navn, senter);
 
         if (Modell.lat == null || Modell.lon == null) {
+            Skjerm.linje(dc, navnY, Graphics.FONT_SMALL, navn);
             dc.drawText(midt, h / 2, Graphics.FONT_SMALL, "Venter på GPS...", senter);
             return;
         }
         var nord = ((post[Lop.LAT] as Lang.Numeric).toDouble() - (Modell.lat as Lang.Double)) * Modell.METER_PER_GRAD;
         var ost = ((post[Lop.LON] as Lang.Numeric).toDouble() - (Modell.lon as Lang.Double)) * Modell.METER_PER_GRAD * Modell.cosLat;
         var peiling = Math.atan2(ost, nord).toDouble();
-        var r = ((w < h ? w : h) * 0.22).toNumber();
-        tegnVeipil(dc, midt, (h * 0.47).toNumber(), r, peiling, dempet);
+        var r = ((w < h ? w : h) * 0.215).toNumber();
+        tegnVeipil(dc, midt, (h * 0.465).toNumber(), r, peiling, dempet);
 
         var d = Math.sqrt(nord * nord + ost * ost).toNumber();
-        var tekst = d >= 1000 ? (d / 1000.0).format("%.1f") + " km" : d.toString() + " m";
+        var tekst = Skjerm.meter(d);
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt, (h * 0.78).toNumber(), Graphics.FONT_MEDIUM, tekst, senter);
+        Skjerm.linje(dc, navnY, Graphics.FONT_SMALL, navn);
+        dc.drawText(midt, (h * 0.79).toNumber(), Graphics.FONT_MEDIUM, tekst, senter);
         dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt, (h * 0.90).toNumber(), Graphics.FONT_XTINY,
-            Lop.iGang() ? "Strekket merkes †" : "Uten merke før start", senter);
+        Skjerm.enAv(dc, (h * 0.90).toNumber(), Graphics.FONT_XTINY,
+            Lop.iGang() ? [ "Strekket merkes †", "Merkes †" ] : [ "Uten merke før start", "Uten merke" ]);
     }
 }
 
@@ -93,14 +95,7 @@ function tegnVeipil(dc as Graphics.Dc, x as Lang.Number, y as Lang.Number, r as 
     var retning = Modell.klokkeretning();
     var vinkel = retning != null ? (peiling - (retning as Lang.Double)) : peiling;
     var ringR = (r * 1.18).toNumber();
-    dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-    dc.setPenWidth(1);
-    dc.drawCircle(x, y, ringR);
-    var nordVinkel = retning != null ? -(retning as Lang.Double) : 0.0;
-    var nx = x + Math.sin(nordVinkel) * (ringR + 9);
-    var ny = y - Math.cos(nordVinkel) * (ringR + 9);
-    dc.drawText(nx.toNumber(), ny.toNumber(), Graphics.FONT_XTINY, "N",
-        Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+    Skjerm.kompassring(dc, x, y, ringR, retning != null ? -(retning as Lang.Double) : 0.0, dempet);
     var punkter = [ [0.0d, -1.0d], [0.60d, 0.72d], [0.0d, 0.36d], [-0.60d, 0.72d] ];
     var s = Math.sin(vinkel);
     var c = Math.cos(vinkel);
@@ -110,9 +105,7 @@ function tegnVeipil(dc as Graphics.Dc, x as Lang.Number, y as Lang.Number, r as 
         var py = (punkter[i][1] as Lang.Double) * r;
         ut[i] = [ (x + px * c - py * s).toNumber(), (y + px * s + py * c).toNumber() ] as Graphics.Point2D;
     }
-    // Rødt når pila følger kompasset, grått når den bare peker med nord opp.
-    dc.setColor(retning != null ? Graphics.COLOR_RED : dempet, Graphics.COLOR_TRANSPARENT);
-    dc.fillPolygon(ut);
+    Skjerm.pil(dc, ut, retning != null, dempet);
 }
 
 // BACK lukker. LAP-stemplingen hører til løpeskjermen.

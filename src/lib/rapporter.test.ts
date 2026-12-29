@@ -98,11 +98,13 @@ describe('kvalitetskontroll (Event Audit)', () => {
     })
 
     it('er fornøyd når en knekk leder strekket rundt posten', () => {
-      expect(funnet(gjennom([{ fromId: 's', toId: '32', bends: [{ x: 20, y: 20 }] }]))).toEqual([])
+      expect(funnet(gjennom([{ fromId: 's', toId: '32', bends: [{ x: 20, y: 20 }], merking: 'ingen' }]))).toEqual([])
     })
 
     it('er fornøyd når linja er klippet der den går gjennom ringen', () => {
-      const klippet = gjennom([{ fromId: 's', toId: '32', bends: [], klipp: [{ fra: 15, lengde: 15 }] }])
+      const klippet = gjennom([
+        { fromId: 's', toId: '32', bends: [], klipp: [{ fra: 15, lengde: 15 }], merking: 'ingen' },
+      ])
       expect(funnet(klippet)).toEqual([])
     })
   })

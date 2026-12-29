@@ -2,6 +2,7 @@
   "name": "o-loyper-server",
   "private": true,
   "license": "AGPL-3.0-or-later",
+  "version": "0.2.0",
   "type": "module",
   "description": "Det eneste serveren trenger utenom Node selv. Installeres i kjøresteget i Dockerfile; under utvikling kommer det samme fra node_modules i rota.",
   "dependencies": {

@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import {
+  bareBelter,
   breddeFraHåndtak,
   bredderMedNyttPunkt,
   bredderUtenPunkt,
+  flaterAvRinger,
   hvittRundtKorridorer,
   iKorridor,
   kantpunkter,
   kartMmTilMeter,
+  korridorfelt,
   korridorRinger,
   meterTilKartMm,
   midtlinje,
+  strekkErstattet,
   type Korridor,
 } from './korridor'
 import type { Punkt } from './types'
@@ -172,6 +176,82 @@ describe('hvittRundtKorridorer', () => {
     expect(inne(hvitt, { x: 25, y: 10 })).toBe(true)
     expect(inne(hvitt, { x: 900, y: -700 })).toBe(true)
     expect(hvittRundtKorridorer([], 6)).toEqual([])
+  })
+})
+
+describe('korridor på deler av løypa', () => {
+  const rett: Korridor = { punkter: [{ x: 0, y: 0 }, { x: 50, y: 0 }], bredder: [6, 6], belte: 5 }
+
+  it('er bare hvit i et belte langs sidene, og kartet synes ellers', () => {
+    const { hvitt } = korridorfelt([rett], 6)
+    // Inne i korridoren, i beltet på hver side, og utenfor beltet.
+    expect(inne(hvitt, { x: 25, y: 0 })).toBe(false)
+    expect(inne(hvitt, { x: 25, y: 5 })).toBe(true)
+    expect(inne(hvitt, { x: 25, y: -5 })).toBe(true)
+    expect(inne(hvitt, { x: 25, y: 9 })).toBe(false)
+    expect(inne(hvitt, { x: 25, y: 200 })).toBe(false)
+  })
+
+  it('slutter rett på tvers i endene, så kartet er der når løperen kommer ut', () => {
+    const { hvitt } = korridorfelt([rett], 6)
+    expect(inne(hvitt, { x: 0.5, y: 5 })).toBe(true)
+    expect(inne(hvitt, { x: -0.5, y: 5 })).toBe(false)
+    expect(inne(hvitt, { x: 49.5, y: -5 })).toBe(true)
+    expect(inne(hvitt, { x: 50.5, y: -5 })).toBe(false)
+    // To belter på 50 × 5 mm; de runde endene av korridoren er ikke hvite.
+    const samlet = flaterAvRinger(hvitt).flat().reduce((s, r) => s + areal(r), 0)
+    expect(samlet).toBeCloseTo(500, -1)
+  })
+
+  it('lar kartet synes inne i postringene, og stopper streken ved dem', () => {
+    const smal: Korridor = { ...rett, bredder: [3, 3] }
+    const ringer = [{ x: 0, y: 0, r: 3 }, { x: 50, y: 0, r: 3 }]
+    const { hvitt, kanter } = korridorfelt([smal], 6, ringer)
+    expect(inne(hvitt, { x: 1, y: 2.2 })).toBe(false)
+    expect(inne(korridorfelt([smal], 6).hvitt, { x: 1, y: 2.2 })).toBe(true)
+    // Én linje langs hver side, fra ring til ring.
+    expect(kanter).toHaveLength(2)
+    for (const k of kanter) {
+      for (const [p, r] of [[k[0]!, ringer], [k[k.length - 1]!, ringer]] as const) {
+        expect(Math.min(...r.map((q) => Math.abs(Math.hypot(p.x - q.x, p.y - q.y) - q.r)))).toBeLessThan(0.02)
+      }
+      expect(Math.max(...k.map((p) => Math.abs(Math.abs(p.y) - 1.5)))).toBeLessThan(0.05)
+    }
+  })
+
+  it('følger svingene, også der beltet er bredere enn svingen er', () => {
+    const sving: Korridor = { punkter: [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 20 }], bredder: [4, 4, 4], belte: 8 }
+    const { hvitt } = korridorfelt([sving], 4)
+    for (const p of midtlinje(sving)) expect(inne(hvitt, p)).toBe(false)
+    expect(inne(hvitt, { x: 26, y: 2 })).toBe(true)
+    expect(inne(hvitt, { x: 60, y: 60 })).toBe(false)
+  })
+
+  it('dekker hele arket når én korridor i løypa gjør det', () => {
+    const { belte: _, ...hele } = rett
+    expect(bareBelter([rett])).toBe(true)
+    expect(bareBelter([rett, hele])).toBe(false)
+    expect(bareBelter([])).toBe(false)
+    const { hvitt } = korridorfelt([rett, hele], 6)
+    expect(inne(hvitt, { x: 25, y: 200 })).toBe(true)
+  })
+
+  it('står bare for strekkene den når begge postene på', () => {
+    const post = (x: number, y = 0) => ({ x, y, r: 3 })
+    const k = { ...rett, utenStrekk: true }
+    expect(strekkErstattet([k], 6, post(0), post(50))).toBe(true)
+    expect(strekkErstattet([k], 6, post(50), post(90))).toBe(false)
+    expect(strekkErstattet([rett], 6, post(0), post(50))).toBe(false)
+    // Uten belte er strekene borte i hele løypa.
+    expect(strekkErstattet([{ ...k, belte: undefined }], 6, post(50), post(90))).toBe(true)
+  })
+
+  it('går fort i et stort kart', () => {
+    const lang: Korridor = {
+      punkter: Array.from({ length: 30 }, (_, i) => ({ x: i * 20, y: i % 2 ? 60 : 0 })),
+      belte: 6,
+    }
+    expect(korridorfelt([lang], 6).hvitt.length).toBeGreaterThan(0)
   })
 })
 

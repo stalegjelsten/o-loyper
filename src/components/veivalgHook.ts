@@ -36,6 +36,8 @@ export interface Veivalgsmotor {
   /** Regner alle strekkene i løypa på nytt, også når det er kartet som er endret. */
   regnPåNytt: () => void
   hvorforIkke: string | null
+  /** Arbeideren, som `useVeivalgene` deler. */
+  hentArbeider: () => Veivalgsarbeider
   stigning: {
     /** Det siste som er regnet for løypa, eller `null`. */
     siste: Løypestigning | null
@@ -122,6 +124,7 @@ export function useVeivalg({
         await hentArbeider().veier(
           veioppgaver(ev, l, mangler),
           løypehindre(ev, l),
+          ev.mapScale / 1000,
           (id, vei) => {
             const s = perId.get(id)
             if (!s) return
@@ -278,6 +281,7 @@ export function useVeivalg({
       feil,
       regnPåNytt,
       hvorforIkke: kart.hvorforIkke,
+      hentArbeider,
       stigning: {
         siste,
         fersk: siste?.grunnlag === grunnlag,
@@ -289,6 +293,6 @@ export function useVeivalg({
     }),
     // `versjon` teller opp når noe nytt er husket.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [perPar, finnHusket, versjon, strekk, regner, venter, trengerSvar, feil, regnPåNytt, kart.hvorforIkke, siste, grunnlag, regnerStigning, stigningfeil, løype?.id, regnStigning],
+    [perPar, finnHusket, versjon, strekk, regner, venter, trengerSvar, feil, regnPåNytt, kart.hvorforIkke, hentArbeider, siste, grunnlag, regnerStigning, stigningfeil, løype?.id, regnStigning],
   )
 }

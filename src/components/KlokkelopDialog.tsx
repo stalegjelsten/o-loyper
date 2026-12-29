@@ -366,8 +366,9 @@ export function KlokkelopDialog({
             koblet), velger løype på klokka og løper. Tida starter i starttrekanten og stopper i mål,
             og klokka stempler posten når den er innenfor radiusen, i rekkefølgen løypa har (i en
             poengløype i den rekkefølgen løperen vil, innen makstida). Vil ikke GPS-en, stempler
-            løperen for hånd med LAP og så START. Navnet på resultatet er det som står i
-            klokkeappens innstillinger i Garmin Connect.
+            løperen for hånd med LAP og så START. Aktiviteten på klokka går videre etter mål, så
+            nedjoggen kommer med, til løperen trykker BACK og velger «Lagre og lukk appen». Navnet på
+            resultatet er det som står i klokkeappens innstillinger i Garmin Connect.
           </p>
           <p className="hjelp">
             Første gang i klokkeappen O-løyper skriver løperen{' '}

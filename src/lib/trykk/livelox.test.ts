@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ANDRE_GREINER_DEKNING, anbefaltDpi, LIVELOX_DPI, liveloxFiler, liveloxKartside, liveloxSider } from './livelox'
-import { løypetegning, type Kartkilde } from './loypePdf'
-import type { Paatrykk } from '../kartnorm'
+import { løypetegning, løyperPdf, løyperSvg, type Kartkilde } from './loypePdf'
+import { FARGE_LILLA, FARGE_NUMMER, FARGE_NUMMEROMRISS } from './loypeTegner'
+import { NUMMEROMRISS_MM, nummeromriss, forLøype, type Paatrykk } from '../kartnorm'
 import type { Control, ControlKind, EventData, Kartobjekt } from '../types'
 
 const post = (id: string, x: number, y: number, kind: ControlKind = 'normal'): Control => ({
@@ -56,6 +57,83 @@ describe('Livelox', () => {
     const t = await løypetegning(kilde, { ...s!.side, feltmålestokk: 5000 })
     // Utsnittet er 130 × 70 mm i 1:10 000.
     expect([t.side.bredde, t.side.høyde, t.side.forstørrelse]).toEqual([260, 140, 2])
+  })
+
+  describe('gjennomsiktig løypetrykk', () => {
+    const kilde = { t: 'raster', bilde: new ArrayBuffer(0), plassering: {} } as unknown as Kartkilde
+    const side = (valg: Parameters<typeof liveloxSider>[2]) => liveloxSider(løp(), PAATRYKK, valg)[0]!.side
+
+    it('blander strekene med kartet uten valg, med heldekkende numre med hvit kant over', async () => {
+      const t = await løypetegning(kilde, side({}))
+      const farge = (n: number) => t.farger.find((f) => f.nummer === n)!
+      expect(farge(FARGE_LILLA)).toMatchObject({ blandes: true })
+      expect(farge(FARGE_NUMMER).blandes).toBeUndefined()
+      expect(farge(FARGE_NUMMER).dekning).toBeUndefined()
+      expect(farge(FARGE_NUMMER).cmyk).toEqual(farge(FARGE_LILLA).cmyk)
+      expect(farge(FARGE_NUMMER).orden).toBeLessThan(farge(FARGE_LILLA).orden)
+      expect(t.liste.lag.get(FARGE_NUMMER)!.map((p) => p.t)).toEqual(['tekst', 'tekst'])
+      expect(t.liste.lag.get(FARGE_NUMMEROMRISS)!.map((p) => p.t)).toEqual(['tekst', 'tekst'])
+      const uten = await løypetegning(kilde, side({ nummerkant: false }))
+      expect(uten.liste.lag.has(FARGE_NUMMEROMRISS)).toBe(false)
+    })
+
+    it('har hver sin dekning på strekene og numrene, og kanten bare utenfor sifrene', async () => {
+      const t = await løypetegning(kilde, side({ dekning: { strek: 0.55, numre: 0.85 }, nummerkant: true }))
+      const farge = (n: number) => t.farger.find((f) => f.nummer === n)!
+      expect(farge(FARGE_LILLA).dekning).toBe(0.55)
+      expect(farge(FARGE_NUMMER).dekning).toBe(0.85)
+      expect(farge(FARGE_NUMMEROMRISS).dekning).toBeUndefined()
+      // Kanten ligger mellom strekene og numrene.
+      expect(farge(FARGE_NUMMEROMRISS).orden).toBeLessThan(farge(FARGE_LILLA).orden)
+      expect(farge(FARGE_NUMMEROMRISS).orden).toBeGreaterThan(farge(FARGE_NUMMER).orden)
+      const tall = t.liste.lag.get(FARGE_NUMMER)!
+      const kanter = t.liste.lag.get(FARGE_NUMMEROMRISS)!
+      expect(tall.map((p) => p.t)).toEqual(['fyll', 'fyll'])
+      expect(kanter.map((p) => p.t)).toEqual(['klipp', 'klipp'])
+      // Hullet i kanten er nøyaktig tallet.
+      const [n, k] = [tall[0]!, kanter[0]!]
+      if (n.t !== 'fyll' || k.t !== 'klipp') throw new Error('Uventet form')
+      expect(k.klipp.slice(-n.bane.length)).toEqual(n.bane)
+    })
+
+    it('skriver dekningen i SVG-en og PDF-en', async () => {
+      const s = side({ dekning: { strek: 0.55, numre: 0.85 }, nummerkant: true })
+      const { svg } = await løyperSvg(kilde, [s])
+      const lag = [...new DOMParser().parseFromString(svg[0]!, 'image/svg+xml').querySelectorAll('svg > g')]
+      expect(lag.map((g) => g.getAttribute('opacity'))).toEqual(['0.55', null, '0.85'])
+      expect(lag[1]!.querySelectorAll('g[clip-path] path[stroke="#ffffff"]').length).toBeGreaterThan(0)
+      const pdf = new TextDecoder('latin1').decode((await løyperPdf(kilde, [s], 'Løp')).pdf)
+      expect(pdf).toContain('/ca 0.55 /CA 0.55')
+      expect(pdf).toContain('/ca 0.85 /CA 0.85')
+    })
+
+    it('kan blandes med kartet (multiply), strekene og numrene hver for seg', async () => {
+      const s = side({ dekning: { strek: 'blandet', numre: 'blandet' }, nummerkant: true })
+      const t = await løypetegning(kilde, s)
+      const blandes = (n: number) => Boolean(t.farger.find((f) => f.nummer === n)!.blandes)
+      expect([FARGE_LILLA, FARGE_NUMMEROMRISS, FARGE_NUMMER].map(blandes)).toEqual([true, false, true])
+      // Kanten står utenfor sifrene her også, så tallet blandes med kartet og ikke med hvitt.
+      expect(t.liste.lag.get(FARGE_NUMMEROMRISS)!.every((p) => p.t === 'klipp')).toBe(true)
+      const { svg } = await løyperSvg(kilde, [s])
+      const lag = [...new DOMParser().parseFromString(svg[0]!, 'image/svg+xml').querySelectorAll('svg > g')]
+      const multiply = 'mix-blend-mode:multiply'
+      expect(lag.map((g) => g.getAttribute('style'))).toEqual([multiply, null, multiply])
+      // Sida har ingen egen gruppe, så den blandes med kartet den legges oppå, også i Quartz.
+      const pdf = new TextDecoder('latin1').decode((await løyperPdf(kilde, [s], 'Løp')).pdf)
+      const sida = pdf.match(/\/Type \/Page [\s\S]*?endobj/)![0]
+      expect(sida).toContain('/BM /Multiply')
+      expect(sida).not.toContain('/Group')
+      const bare = await løypetegning(kilde, side({ dekning: { strek: 'blandet', numre: 1 } }))
+      expect(bare.farger.find((f) => f.nummer === FARGE_NUMMER)!.blandes).toBeUndefined()
+    })
+
+    it('tar bredden på kanten fra Kartpåtrykk, og kan slå den av og på', () => {
+      const bredde = (p: Paatrykk, nummerkant?: boolean) =>
+        nummeromriss(forLøype(liveloxSider(løp(), p, nummerkant === undefined ? {} : { nummerkant })[0]!.side.paatrykk, 'a'))
+      expect(bredde(PAATRYKK)).toBe(NUMMEROMRISS_MM)
+      expect(bredde({ ...PAATRYKK, nummeromriss: 0.4 })).toBe(0.4)
+      expect(bredde({ ...PAATRYKK, nummeromriss: 0.4 }, false)).toBe(0)
+    })
   })
 
   it('har verken postbeskrivelse, ramme eller tekst i løypetrykket', () => {

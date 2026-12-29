@@ -32,9 +32,9 @@ import {
   type Tildelt,
 } from './klokkelop.ts'
 
-type LøpMedResultater = Pick<Klokkeløp, 'tittel' | 'løyper' | 'tildeling'> & { resultater: Løpsresultat[] }
+export type LøpMedResultater = Pick<Klokkeløp, 'tittel' | 'løyper' | 'tildeling'> & { resultater: Løpsresultat[] }
 
-interface Splitt {
+export interface Splitt {
   kode: string
   mål: boolean
   /** Sekunder fra start. `null`: ikke tatt, eller godkjent uten tid. */
@@ -45,7 +45,7 @@ interface Splitt {
   tatt: boolean
 }
 
-interface Rad {
+export interface Rad {
   s: Sammenlignet
   /** Løypa løperen løp: gaflingen, når løypa er gaflet. */
   løype: Løpsløype
@@ -76,8 +76,8 @@ function splittene(s: Sammenlignet, løype: Løpsløype): Splitt[] {
   })
 }
 
-/** Resultatlista, gruppe for gruppe, uten dem ingen har løpt. */
-function gruppene(løp: LøpMedResultater): { gruppe: Resultatgruppe; rader: Rad[] }[] {
+/** Resultatlista, gruppe for gruppe, uten dem ingen har løpt. Brukes også av MCP på serveren. */
+export function gruppene(løp: LøpMedResultater): { gruppe: Resultatgruppe; rader: Rad[] }[] {
   const tildelte = new Map<string, Tildelt[]>()
   for (const t of løp.tildeling ?? []) {
     const k = navnenøkkel(t.navn)
@@ -97,7 +97,7 @@ function gruppene(løp: LøpMedResultater): { gruppe: Resultatgruppe; rader: Rad
 type Utfall = 'ok' | 'ute' | 'for sent' | 'ikke i mål' | 'mangler post' | 'fri rekkefølge'
 
 /** Det samme som står i dialogen der plassen mangler. */
-function utfall({ s, løype }: Rad): Utfall {
+export function utfall({ s, løype }: Rad): Utfall {
   const r = s.resultat
   if (s.status === 'ok') return 'ok'
   if (s.status === 'underveis') return 'ute'
@@ -122,7 +122,7 @@ const klokke = (d: Date) => `${to(d.getHours())}:${to(d.getMinutes())}:${to(d.ge
 /** Starten som tidspunkt, eller `null` når den ikke er kjent. */
 const starten = (r: Løpsresultat) => (r.start > 0 ? new Date(r.start * 1000) : null)
 
-const UTFALL: Record<Utfall, string> = {
+export const UTFALL: Record<Utfall, string> = {
   ok: 'Godkjent',
   ute: 'Ute',
   'for sent': 'For sent i mål',
@@ -131,10 +131,10 @@ const UTFALL: Record<Utfall, string> = {
   'fri rekkefølge': 'Fri rekkefølge',
 }
 
-const KILDER = { eventor: 'Brikke (Eventor)', fil: 'Spor fra fil', klokke: 'Klokke' }
+export const KILDER = { eventor: 'Brikke (Eventor)', fil: 'Spor fra fil', klokke: 'Klokke' }
 
 /** Hvordan tidene er kommet til, med postene det gjelder: «Stemplet for hånd (31, 34)». */
-function merknader({ s, løype }: Rad): string {
+export function merknader({ s, løype }: Rad): string {
   const r = s.resultat
   const poster = stemplingsposter(løype)
   const per = new Map<string, string[]>()

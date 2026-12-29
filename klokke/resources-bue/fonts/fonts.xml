@@ -1,0 +1,5 @@
+<fonts>
+    <!-- Laget av ikon/bueskrift.py: teksten langs knappebuene (Skjerm.mc). -->
+    <font id="BueLiten" filename="bue-liten.fnt" antialias="true"/>
+    <font id="BueStor" filename="bue-stor.fnt" antialias="true"/>
+</fonts>

@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
-  FORSLAG,
   OPPGAVETRINN,
   OPPGAVE_EIER,
   erAvkrysset,
   forTrinn,
+  forslagFor,
   gjenstår,
   gjenstårTekst,
   live,
@@ -60,7 +60,7 @@ describe('trinnene som kan ha oppgaver', () => {
   })
 
   it('har forslag til kontrolløren om det brukeren faktisk glemmer', () => {
-    const kontroll = FORSLAG.kontrollert ?? []
+    const kontroll = forslagFor('kontrollert', null)
     expect(kontroll.some((f) => /batteri/i.test(f))).toBe(true)
     expect(kontroll.some((f) => /flagg/i.test(f))).toBe(true)
     expect(kontroll.some((f) => /bukk/i.test(f))).toBe(true)

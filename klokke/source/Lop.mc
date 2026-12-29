@@ -140,6 +140,17 @@ module Lop {
     const KLAR_MS = 10000;
     var klarTil as Lang.Number = 0;
 
+    // START etter LAP svarer på spørsmålet, også når det nettopp er borte
+    // fordi GPS-en stemplet posten først, tiden gikk ut, eller START alt er
+    // trykket. Til da (System.getTimer) setter START derfor ikke aktiviteten
+    // på pause (`fangStart` i LopView.mc). 0: ikke vernet.
+    const VERN_MS = 5000;
+    var vernTil as Lang.Number = 0;
+    // LAP rett etter at GPS-en stemplet, gjelder posten den tok, og ikke den
+    // neste (eller, i mål, å avslutte): til da, og navnet på posten.
+    var gpsTil as Lang.Number = 0;
+    var gpsPost as Lang.String = "";
+
     // Posten som sist ble stemplet, så klokka kan vise hvor den står i løypa
     // (`etterStempling`): mens du er innenfor radiusen etter GPS-stempling,
     // og en stund etter stempling for hånd. Avslører en løype eller
@@ -173,6 +184,11 @@ module Lop {
 
     function iGang() as Lang.Boolean {
         return start > 0 && !ferdig;
+    }
+
+    // Om løpet er startet, også når det er over.
+    function startet() as Lang.Boolean {
+        return start > 0;
     }
 
     // Et privat løp sendes aldri: verken sporet eller tidene forlater klokka.
@@ -431,6 +447,8 @@ module Lop {
         neste = 0;
         ferdig = false;
         plass = null;
+        avbrytKlar();
+        gpsTil = 0;
         versjon++;
         sendtVersjon = versjon;
         lagre();
@@ -525,8 +543,7 @@ module Lop {
         Drag.nullstill();
         // Sikrer at aktiviteten går når løpet starter, med en ny runde så
         // oppvarmingen står for seg i Garmin Connect.
-        Opptak.startMed("O-løp");
-        Opptak.runde();
+        Opptak.startMedRunde();
         dirrStart();
         endret();
     }
@@ -543,8 +560,7 @@ module Lop {
         var ai = Activity.getActivityInfo();
         var ed = ai != null ? ai.elapsedDistance : null;
         startDist = ed != null ? ed : 0.0;
-        Opptak.startMed("O-løp");
-        Opptak.runde();
+        Opptak.startMedRunde();
         dirrStart();
         Modell.visBeskjed("Ny start");
         endret();
@@ -627,6 +643,7 @@ module Lop {
         if (Modell.kvalitet < Position.QUALITY_USABLE) {
             return false;
         }
+        Drag.folg();
         if (start <= 0) {
             return sjekkStart();
         }
@@ -638,14 +655,16 @@ module Lop {
         if (!manuellStart && !harStempletPost() && startPost != null) {
             var ds = avstand(startPost as Lang.Array);
             if (ds != null) {
-                if (ds <= radius) {
+                if (ds <= radius || Drag.venter(ds)) {
                     if (!iStart) {
                         iStart = true;
+                        // Det siden forrige utgang var oppvarming likevel.
+                        Opptak.merkRunde();
                         dirrKlar();
                     }
                     sistIStart = Time.now().value();
-                } else if (iStart) {
-                    oppdaterStart(sistIStart);
+                } else if (iStart && Drag.loper(ds)) {
+                    oppdaterStart(Drag.gikk(sistIStart));
                     return true;
                 }
             }
@@ -674,8 +693,8 @@ module Lop {
                 stemple(false);
                 return true;
             }
-            // Står løperen der draget slutter, er det ikke målet, også om de
-            // to er på samme sted.
+            // Er løperen ved posten draget slutter ved, er det ikke målet, også
+            // om de to er på samme sted.
             var slutt = Drag.sjekkSlutt();
             if (slutt > 0) {
                 return slutt == 2;
@@ -738,7 +757,7 @@ module Lop {
             Drag.startNaa();
         }
         fri = paa;
-        klarTil = 0;
+        avbrytKlar();
         if (paa) {
             // Hjelp som alt er merket på strekket klokka ventet, hører til
             // posten som faktisk blir den neste.
@@ -891,8 +910,10 @@ module Lop {
             sistIStart = Time.now().value();
             return false;
         }
-        if (iStart) {
-            startVed(sistIStart);
+        // I en intervalløype må løperen ha løpt fra starten, som i pausene
+        // (LopDrag.mc).
+        if (iStart && Drag.loper(d)) {
+            startVed(Drag.gikk(sistIStart));
             return true;
         }
         return false;
@@ -908,10 +929,35 @@ module Lop {
 
     function gjorKlar() as Void {
         klarTil = System.getTimer() + KLAR_MS;
+        vernTil = klarTil + VERN_MS;
     }
 
     function avbrytKlar() as Void {
         klarTil = 0;
+        vernTil = 0;
+    }
+
+    // START er trykket, eller LAP kom rett etter GPS-en: enda et trykk på
+    // START skal ikke gjøre noe annet.
+    function vern() as Void {
+        vernTil = System.getTimer() + VERN_MS;
+    }
+
+    // Om et trykk på START nå hører til LAP like før.
+    function vernet() as Lang.Boolean {
+        if (vernTil != 0 && System.getTimer() - vernTil > 0) {
+            vernTil = 0;
+        }
+        return vernTil != 0;
+    }
+
+    // Om GPS-en nettopp stemplet en post eller målet. I pausen mellom to drag
+    // starter LAP det neste draget, også med en gang.
+    function gpsNettopp() as Lang.Boolean {
+        if (gpsTil != 0 && System.getTimer() - gpsTil > 0) {
+            gpsTil = 0;
+        }
+        return gpsTil != 0 && !Drag.pause;
     }
 
     function erKlar() as Lang.Boolean {
@@ -949,7 +995,7 @@ module Lop {
         }
         // Stemples den neste for hånd midt i pausen, var den over.
         if (Drag.pause) {
-            Drag.begynn(Drag.sistVed > 0 ? Drag.sistVed : naar, false);
+            Drag.begynn(Drag.gikk(naar), false);
         }
         var t = naar - start;
         var her = neste;
@@ -962,6 +1008,8 @@ module Lop {
         sistPost = p[neste];
         sistManuell = manuell;
         sistVisTil = System.getTimer() + VIS_MANUELL_MS;
+        gpsTil = manuell ? 0 : System.getTimer() + VERN_MS;
+        gpsPost = maal ? "Målet" : kode;
         staarVed = sistPost;
         // Med fri rekkefølge velges neste ustemplede post med en gang (også uten
         // GPS), så løperen ikke blir stående fast på samme post ved manuell stempling.
@@ -989,14 +1037,14 @@ module Lop {
             }
             neste = nesteUstemplet;
         }
-        Opptak.runde();
         var dragslutt = Drag.stemplet(her, manuell);
         var ps = poengLop ? poengstatus() : null;
         if (friLop ? (maal || antallMangler() == 0) : neste >= p.size()) {
-            ferdig = true;
+            slutt();
             Modell.visBeskjed((maal ? "I mål " : "Ferdig ") + (ps != null ? ps[2] + " p" : tidTekst(Drag.aktiv() ? sluttid() : t)));
             dirrMaal();
         } else if (dragslutt) {
+            Opptak.nyRunde();
             Modell.visBeskjed("Drag " + (Drag.nr() - 1) + ": " + tidTekst(Drag.sisteTid()));
             dirrMaal();
         } else {
@@ -1059,9 +1107,31 @@ module Lop {
         }
         neste = etter(neste);
         if (neste >= p.size()) {
-            ferdig = true;
+            slutt();
         }
         endret();
+    }
+
+    // Løpet er over: resten av aktiviteten er nedjogg, i en egen runde.
+    function slutt() as Void {
+        ferdig = true;
+        Opptak.nyRunde();
+    }
+
+    // Hva løperen gjør nå, til rundene i fit-fila (Opptak.nyRunde): navnet, og
+    // koden i FIT-formatet (0 aktiv, 1 hvile, 2 oppvarming, 3 nedtrapping).
+    // Står løperen i starttrekanten igjen før første post, er hen ikke startet.
+    function rundeNaa() as [ Lang.String, Lang.Number ] {
+        if (ferdig) {
+            return [ "Nedjogg", 3 ];
+        }
+        if (start <= 0 || (iStart && !manuellStart && !harStempletPost())) {
+            return [ "Oppvarming", 2 ];
+        }
+        if (!Drag.aktiv()) {
+            return [ "Løpet", 0 ];
+        }
+        return Drag.pause ? [ "Pause " + (Drag.nr() - 1), 1 ] : [ "Drag " + Drag.nr(), 0 ];
     }
 
     // Løpet er over uten at alt er stemplet.
@@ -1069,7 +1139,7 @@ module Lop {
         if (!iGang()) {
             return;
         }
-        ferdig = true;
+        slutt();
         endret();
     }
 
@@ -1337,23 +1407,15 @@ module Lop {
         iStart = false;
         manuellStart = false;
         forlotMaal = false;
-        klarTil = 0;
+        avbrytKlar();
+        gpsTil = 0;
         sistPost = null;
         Application.Storage.deleteValue("lop");
     }
 
     // «45:12», eller «1:02:03» over en time.
     function tidTekst(s as Lang.Number) as Lang.String {
-        if (s < 0) {
-            s = 0;
-        }
-        var t = s / 3600;
-        var m = (s % 3600) / 60;
-        var ss = (s % 60).format("%02d");
-        if (t > 0) {
-            return t.toString() + ":" + m.format("%02d") + ":" + ss;
-        }
-        return m.toString() + ":" + ss;
+        return Skjerm.tid(s);
     }
 
     // --- Vibrasjon og lyd -----------------------------------------------------

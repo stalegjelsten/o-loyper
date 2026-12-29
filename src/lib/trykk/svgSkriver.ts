@@ -22,13 +22,10 @@
  */
 import type { Bane } from './bane'
 import { enkeltbaner, FLYTT, GJÆRINGSGRENSE, KURVE, LINJE, LUKK } from './bane'
+import { nimbuslinjer } from './nimbus'
 import type { Sideoppsett } from './pdfSkriver'
-import { skriftbane, skriftbredde, type Skriftformer } from './skrifter'
-import { NIMBUS_SANS } from './skrifter/nimbusSans'
 import type { Farge, Primitiv, Tegneliste, Tekst } from './tegneliste'
 import { ENDE_RUND, HJØRNE_GJÆRET, HJØRNE_RUNDT } from './tegneliste'
-
-let nimbus: Skriftformer | null = null
 
 /** Tusendels millimeter holder for alle, og holder fila liten. */
 const tall = (v: number): string => {
@@ -78,28 +75,14 @@ export function skrivSvg(liste: Tegneliste, farger: Farge[], side: Sideoppsett):
     return ut.join(' ')
   }
 
-  const tekst = (t: Tekst, farge: string): string => {
-    const skrift = { former: (nimbus ??= JSON.parse(NIMBUS_SANS) as Skriftformer), fet: t.fet, kursiv: t.kursiv }
-    const cos = Math.cos(t.vinkel)
-    const sin = Math.sin(t.vinkel)
-    return t.linjer
-      .map((linje, i) => {
-        const b = skriftbredde(linje, skrift) * t.størrelse
-        const langs = t.juster === 'midt' ? -b / 2 : t.juster === 'høyre' ? -b : 0
-        const ned = -i * t.linjeavstand
-        const bane = skriftbane(linje, skrift, {
-          x: t.x + langs * cos - ned * sin,
-          y: t.y + langs * sin + ned * cos,
-          størrelse: t.størrelse,
-          vinkel: t.vinkel,
-        })
-        if (!bane || bane.length === 0) return ''
-        return t.omriss
+  const tekst = (t: Tekst, farge: string): string =>
+    nimbuslinjer(t)
+      .map((bane) =>
+        t.omriss
           ? `<path d="${enkeltbaner(bane).map((b) => d(åpnet(b))).join(' ')}" fill="none" stroke="${farge}" stroke-width="${bredde(t.omriss)}" stroke-linejoin="round"/>`
-          : `<path d="${d(bane)}" fill="${farge}"/>`
-      })
+          : `<path d="${d(bane)}" fill="${farge}"/>`,
+      )
       .join('')
-  }
 
   /** Om noe i laget står utenfor arket, som det hvite rundt en korridor. */
   const utenfor = (biter: Primitiv[]): boolean =>

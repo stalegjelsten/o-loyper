@@ -67,40 +67,45 @@ class TallView extends WatchUi.View {
         var bg = lys ? Graphics.COLOR_WHITE : Graphics.COLOR_BLACK;
         var fg = lys ? Graphics.COLOR_BLACK : Graphics.COLOR_WHITE;
         var dempet = lys ? Graphics.COLOR_DK_GRAY : Graphics.COLOR_LT_GRAY;
-        var aktivFarge = lys ? Graphics.COLOR_DK_GREEN : Graphics.COLOR_GREEN;
+        var aktivFarge = Skjerm.gronn(lys);
 
         dc.setColor(fg, bg);
         dc.clear();
 
-        dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, (h * 0.20).toNumber(), Graphics.FONT_XTINY, tittel, senter);
+        // Tittelen over ordet ved START.
+        Skjerm.beskjed(dc, h * 13 / 100, tittel, dempet, lys);
 
         // Sifrene på rekke, med det aktive sifferet markert med piler og strek.
         var steg = (w * 0.72) / sifre.size();
         if (steg > w * 0.16) {
             steg = w * 0.16;
         }
+        var font = Graphics.FONT_NUMBER_MEDIUM;
+        if (dc.getTextWidthInPixels("0", font) > steg * 1.05) {
+            font = Graphics.FONT_NUMBER_MILD;
+        }
         var x = (w / 2.0) - steg * (sifre.size() - 1) / 2.0;
-        var sifferY = (h * 0.48).toNumber();
+        var sifferY = h * 50 / 100;
         for (var i = 0; i < sifre.size(); i++) {
             var aktiv = i == plass;
             var ix = x.toNumber();
             dc.setColor(aktiv ? aktivFarge : fg, Graphics.COLOR_TRANSPARENT);
-            dc.drawText(ix, sifferY, Graphics.FONT_NUMBER_MEDIUM, sifre[i].toString(), senter);
+            dc.drawText(ix, sifferY, font, sifre[i].toString(), senter);
             if (aktiv) {
                 // Små opp/ned-trekanter gjør det tydelig at OPP/NED endrer sifferet.
-                var oppY = (h * 0.34).toNumber();
-                var nedY = (h * 0.65).toNumber();
-                dc.fillPolygon([ [ix, oppY - 6], [ix - 6, oppY + 2], [ix + 6, oppY + 2] ]);
-                dc.fillPolygon([ [ix, nedY + 6], [ix - 6, nedY - 2], [ix + 6, nedY - 2] ]);
-                dc.fillRectangle((x - steg * 0.35).toNumber(), (h * 0.60).toNumber(), (steg * 0.7).toNumber(), 3);
+                var s = Skjerm.maal(dc, 6);
+                var oppY = h * 37 / 100;
+                var nedY = h * 64 / 100;
+                dc.fillPolygon([ [ix, oppY - s], [ix - s, oppY + 2], [ix + s, oppY + 2] ]);
+                dc.fillPolygon([ [ix, nedY + s], [ix - s, nedY - 2], [ix + s, nedY - 2] ]);
+                dc.fillRectangle((x - steg * 0.35).toNumber(), h * 60 / 100, (steg * 0.7).toNumber(), Skjerm.maal(dc, 3));
             }
             x += steg;
         }
 
-        dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, (h * 0.80).toNumber(), Graphics.FONT_XTINY,
-            plass == sifre.size() - 1 ? "START: ferdig" : "START: neste", senter);
+        Skjerm.knapp(dc, Skjerm.START, plass == sifre.size() - 1 ? "ferdig" : "neste", aktivFarge, true);
+        // BACK går til forrige siffer, og fra det første ut av velgeren.
+        Skjerm.knapp(dc, Skjerm.BACK, plass > 0 ? "tilbake" : "avbryt", dempet, false);
     }
 }
 

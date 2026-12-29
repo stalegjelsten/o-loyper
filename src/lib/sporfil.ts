@@ -14,6 +14,13 @@
 /** `[lat, lon, tid]`, tid i ms. Samme form som `Loggspor.punkter`. */
 export type Sporpunkt = [number, number, number]
 
+/**
+ * En pulsmåling: `[tid, slag i minuttet]`, tid i ms. Pulsen er en egen rekke
+ * ved siden av punktene, siden klokka måler den også der den ikke har posisjon,
+ * og siden den er en helseopplysning som ikke skal følge med sporet til alle.
+ */
+export type Pulspunkt = [number, number]
+
 /** Flere punkter enn dette, og sporet tynnes jevnt ut. Et døgn med 1 Hz. */
 export const MAKS_PUNKTER = 20_000
 
@@ -28,19 +35,38 @@ export function lesGpx(tekst: string): Sporpunkt[] {
   if (!/<(?:[\w.-]+:)?gpx[\s>]/.test(tekst) || !/<\/(?:[\w.-]+:)?gpx\s*>/.test(tekst)) {
     throw new Error('Fila er ikke gyldig GPX.')
   }
-  let punkter = lesPunkter(tekst, 'trkpt')
-  // En fil uten spor kan ha en rute — en planlagt vei er også en vei å vise.
-  if (punkter === null) punkter = lesPunkter(tekst, 'rtept') ?? []
-  return punkter
+  return (gpxPunkter(tekst) ?? []).map(({ lat, lon, tid }) => [lat, lon, tid])
+}
+
+/** Pulsen i en GPX-fil, fra utvidelsene til punktene (`gpxtpx:hr` hos Garmin og Strava). */
+export function lesGpxPuls(tekst: string): Pulspunkt[] {
+  return (gpxPunkter(tekst) ?? []).flatMap(({ tid, innhold }): Pulspunkt[] => {
+    const treff = innhold.match(/<(?:[\w.-]+:)?(?:hr|heartrate)\s*>\s*(\d+(?:\.\d+)?)\s*</i)
+    const slag = treff ? Math.round(Number(treff[1])) : 0
+    return gyldigPuls(slag) ? [[tid, slag]] : []
+  })
+}
+
+/** Punktene i sporet. En fil uten spor kan ha en rute — en planlagt vei er også en vei å vise. */
+function gpxPunkter(tekst: string): GpxPunkt[] | null {
+  return lesPunkter(tekst, 'trkpt') ?? lesPunkter(tekst, 'rtept')
+}
+
+interface GpxPunkt {
+  lat: number
+  lon: number
+  tid: number
+  /** Det som står inni punktet, til det andre leserne trenger. */
+  innhold: string
 }
 
 /** Punktene i elementene med navnet, eller `null` når fila ikke har noen. */
-function lesPunkter(tekst: string, element: string): Sporpunkt[] | null {
+function lesPunkter(tekst: string, element: string): GpxPunkt[] | null {
   const mønster = new RegExp(
     `<(?:[\\w.-]+:)?${element}\\b([^>]*?)(?:/>|>([\\s\\S]*?)</(?:[\\w.-]+:)?${element}\\s*>)`,
     'g',
   )
-  const punkter: Sporpunkt[] = []
+  const punkter: GpxPunkt[] = []
   let i = 0
   let funnet = false
   for (const treff of tekst.matchAll(mønster)) {
@@ -53,7 +79,7 @@ function lesPunkter(tekst: string, element: string): Sporpunkt[] | null {
     const tid = tidTekst ? Date.parse(tidTekst) : NaN
     // Uten tid står punktene ett sekund fra hverandre: da deles sporet ikke
     // opp, og rekkefølgen er den fila har.
-    punkter.push([lat, lon, Number.isFinite(tid) ? tid : indeks * 1000])
+    punkter.push({ lat, lon, tid: Number.isFinite(tid) ? tid : indeks * 1000, innhold: treff[2] ?? '' })
   }
   return funnet ? punkter : null
 }
@@ -69,6 +95,8 @@ const FIT_EPOKE_S = 631_065_600
 const GRAD_PER_SEMI = 180 / 2 ** 31
 /** Den globale meldingen `record`, ett punkt i aktiviteten. */
 const RECORD = 20
+/** Feltet `heart_rate` i `record`: ett byte, 0xFF er «ikke målt». */
+const PULSFELT = 3
 
 interface Felt {
   nr: number
@@ -90,8 +118,22 @@ interface Definisjon {
  * samme fil — det Garmin kaller «chained» — leses alle.
  */
 export function lesFit(buffer: ArrayBuffer): Sporpunkt[] {
+  return lesFitAlt(buffer).punkter
+}
+
+/** Pulsen i en FIT-fil, også fra meldingene uten posisjon. */
+export function lesFitPuls(buffer: ArrayBuffer): Pulspunkt[] {
+  return lesFitAlt(buffer).puls
+}
+
+interface Fitdata {
+  punkter: Sporpunkt[]
+  puls: Pulspunkt[]
+}
+
+function lesFitAlt(buffer: ArrayBuffer): Fitdata {
   const v = new DataView(buffer)
-  const punkter: Sporpunkt[] = []
+  const ut: Fitdata = { punkter: [], puls: [] }
   if (v.byteLength < 12) throw new Error('Fila er ikke en FIT-fil.')
   let start = 0
   while (start + 12 <= v.byteLength) {
@@ -112,14 +154,14 @@ export function lesFit(buffer: ArrayBuffer): Sporpunkt[] {
       break
     }
     const slutt = Math.min(start + hodelengde + datalengde, v.byteLength)
-    lesFitDel(v, start + hodelengde, slutt, punkter)
+    lesFitDel(v, start + hodelengde, slutt, ut)
     // To byte sjekksum etter dataene.
     start = slutt + 2
   }
-  return punkter
+  return ut
 }
 
-function lesFitDel(v: DataView, fra: number, til: number, punkter: Sporpunkt[]) {
+function lesFitDel(v: DataView, fra: number, til: number, ut: Fitdata) {
   const definisjoner = new Map<number, Definisjon>()
   let sisteTid = 0
   let p = fra
@@ -135,7 +177,7 @@ function lesFitDel(v: DataView, fra: number, til: number, punkter: Sporpunkt[]) 
       sisteTid = tid
       const def = definisjoner.get(lokal)
       if (!def) throw new Error('Fila er skadet: data uten definisjon.')
-      p = lesData(v, p, til, def, tid, punkter, (t) => (sisteTid = t))
+      p = lesData(v, p, til, def, tid, ut, (t) => (sisteTid = t))
     } else if (hode & 0x40) {
       if (p + 5 > til) break
       const lokal = hode & 0x0f
@@ -164,7 +206,7 @@ function lesFitDel(v: DataView, fra: number, til: number, punkter: Sporpunkt[]) 
     } else {
       const def = definisjoner.get(hode & 0x0f)
       if (!def) throw new Error('Fila er skadet: data uten definisjon.')
-      p = lesData(v, p, til, def, null, punkter, (t) => (sisteTid = t))
+      p = lesData(v, p, til, def, null, ut, (t) => (sisteTid = t))
     }
   }
 }
@@ -176,11 +218,12 @@ function lesData(
   til: number,
   def: Definisjon,
   komprimertTid: number | null,
-  punkter: Sporpunkt[],
+  ut: Fitdata,
   settTid: (t: number) => void,
 ): number {
   let lat: number | null = null
   let lon: number | null = null
+  let slag = 0
   let tid = komprimertTid
   for (const f of def.felt) {
     if (p + f.størrelse > til) return til
@@ -197,14 +240,23 @@ function lesData(
         if (f.nr === 0) lat = verdi * GRAD_PER_SEMI
         else lon = verdi * GRAD_PER_SEMI
       }
+    } else if (def.global === RECORD && f.størrelse === 1 && f.nr === PULSFELT) {
+      slag = v.getUint8(p)
     }
     p += f.størrelse
   }
   p += def.utvikler
-  if (def.global === RECORD && lat !== null && lon !== null && tid !== null && gyldig(lat, lon)) {
-    punkter.push([lat, lon, (tid + FIT_EPOKE_S) * 1000])
+  if (def.global === RECORD && tid !== null) {
+    const ms = (tid + FIT_EPOKE_S) * 1000
+    if (lat !== null && lon !== null && gyldig(lat, lon)) ut.punkter.push([lat, lon, ms])
+    if (gyldigPuls(slag)) ut.puls.push([ms, slag])
   }
   return p
+}
+
+/** 0 og 255 er «ikke målt», og utenfor dette er det målingen som er feil. */
+export function gyldigPuls(slag: number) {
+  return slag >= 30 && slag <= 240
 }
 
 function gyldig(lat: number, lon: number) {
@@ -240,7 +292,29 @@ export function lesSporbytes(filnavn: string, data: Uint8Array): Sporpunkt[] {
   return punkter
 }
 
-/** Leser en opplastet fil til et spor på enheten, tynnet til `MAKS_PUNKTER`. */
-export async function lesSporfil(fil: File): Promise<Sporpunkt[]> {
-  return tynn(lesSporbytes(fil.name, new Uint8Array(await fil.arrayBuffer())))
+/**
+ * Pulsen i en fil, i tidsrekkefølge, eller tom når den ikke har noen. Serveren
+ * leser den av originalfila, også for spor som ble lastet opp før pulsen ble
+ * vist. En fil som ikke kan leses, har ingen puls.
+ */
+export function lesPulsbytes(filnavn: string, data: Uint8Array): Pulspunkt[] {
+  const navn = filnavn.toLowerCase()
+  try {
+    const puls = navn.endsWith('.gpx')
+      ? lesGpxPuls(new TextDecoder().decode(data))
+      : navn.endsWith('.fit')
+        ? lesFitPuls(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)
+        : []
+    return puls.sort((a, b) => a[0] - b[0])
+  } catch {
+    return []
+  }
+}
+
+/** Leser en opplastet fil til et spor på enheten, tynnet til `MAKS_PUNKTER`, med pulsen når den har noen. */
+export async function lesSporfil(fil: File): Promise<{ punkter: Sporpunkt[]; puls?: Pulspunkt[] }> {
+  const data = new Uint8Array(await fil.arrayBuffer())
+  const punkter = tynn(lesSporbytes(fil.name, data))
+  const puls = lesPulsbytes(fil.name, data)
+  return puls.length > 0 ? { punkter, puls } : { punkter }
 }

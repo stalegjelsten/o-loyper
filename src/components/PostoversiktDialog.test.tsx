@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
@@ -40,8 +41,8 @@ const EVENT: EventData = {
   ],
 }
 
-function oppsett(over: Partial<PostoversiktDialogProps> = {}) {
-  const props: PostoversiktDialogProps = {
+function oppsettUtenTegning(over: Partial<PostoversiktDialogProps> = {}): PostoversiktDialogProps {
+  return {
     event: EVENT,
     statuses: new Map(),
     annotations: [],
@@ -50,15 +51,63 @@ function oppsett(over: Partial<PostoversiktDialogProps> = {}) {
     oppgaver: [],
     steg: STEG,
     kjenteNavn: [],
-    onTildel: vi.fn(),
-    onSettStatus: vi.fn(),
+    onEndre: vi.fn(),
     onClose: vi.fn(),
     onSelect: vi.fn(),
     ...over,
   }
+}
+
+function oppsett(over: Partial<PostoversiktDialogProps> = {}) {
+  const props = oppsettUtenTegning(over)
   render(<PostoversiktDialog {...props} />)
   return props
 }
+
+/** Oversikten der endringene skrives på statusene, som i App. */
+function levende(over: Partial<PostoversiktDialogProps> = {}) {
+  let nå = new Map<string, ControlStatus>()
+  function Ramme() {
+    const [statuses, setStatuses] = useState(over.statuses ?? new Map<string, ControlStatus>())
+    nå = statuses
+    return (
+      <PostoversiktDialog
+        event={EVENT}
+        annotations={[]}
+        naming={{ title: 'Sommercup', eventDate: '2026-08-14' }}
+        kontrollAvAnnen={[]}
+        oppgaver={[]}
+        steg={STEG}
+        kjenteNavn={[]}
+        kjenteTagger={['Trenger bukk', 'Meldepost']}
+        signatur="Per"
+        onClose={vi.fn()}
+        onSelect={vi.fn()}
+        {...over}
+        statuses={statuses}
+        onEndre={(endringer) =>
+          setStatuses((m) => {
+            const neste = new Map(m)
+            for (const { controlId, patch } of endringer) {
+              neste.set(controlId, { controlId, state: 'planlagt', ...neste.get(controlId), ...patch })
+            }
+            return neste
+          })
+        }
+      />
+    )
+  }
+  render(<Ramme />)
+  return () => nå
+}
+
+/** Fanen i panelet for utvalget. */
+const fane = (navn: string) =>
+  within(screen.getByRole('group', { name: 'Hva skal endres?' })).getByRole('button', { name: navn })
+
+/** Kodene i tabellen, ovenfra og ned. */
+const koder = () =>
+  screen.queryAllByRole('rowheader').filter((th) => th.getAttribute('scope') === 'row').map((th) => th.textContent)
 
 function statuser(rader: ControlStatus[]): Map<string, ControlStatus> {
   return new Map(rader.map((r) => [r.controlId, r]))
@@ -104,37 +153,47 @@ describe('å fordele arbeid', () => {
 
     await bruker.click(velg('31'))
     await bruker.click(velg('32'))
+    await bruker.click(fane('Gi til noen'))
     await bruker.selectOptions(screen.getByLabelText('Oppgave'), 'prøveløpt')
     await bruker.type(screen.getByLabelText('Hvem'), JENS)
     await bruker.click(screen.getByRole('button', { name: 'Gi oppgaven' }))
 
-    expect(props.onTildel).toHaveBeenCalledWith(['c1', 'c2'], 'prøveløpt', JENS)
+    expect(props.onEndre).toHaveBeenCalledWith([
+      { controlId: 'c1', patch: { tildelt: { prøveløpt: JENS } } },
+      { controlId: 'c2', patch: { tildelt: { prøveløpt: JENS } } },
+    ])
   })
 
   it('frigir uten at et navn må gjettes bort', async () => {
     const bruker = userEvent.setup()
-    const props = oppsett()
+    const props = oppsett({
+      statuses: statuser([{ controlId: 'c1', state: 'planlagt', tildelt: { utsatt: JENS } }]),
+    })
 
     await bruker.click(velg('31'))
+    await bruker.click(fane('Gi til noen'))
     await bruker.click(screen.getByRole('button', { name: 'Frigi' }))
 
-    expect(props.onTildel).toHaveBeenCalledWith(
-      ['c1'],
-      expect.any(String),
-      undefined,
-    )
+    expect(props.onEndre).toHaveBeenCalledWith([
+      { controlId: 'c1', patch: { tildelt: undefined } },
+    ])
   })
 
-  it('tømmer utvalget etter at det er fordelt', async () => {
+  it('beholder utvalget, så det kan gjøres mer med de samme postene', async () => {
+    // De trenger bukk, og Jens tar dem: to grep på det samme utvalget.
     const bruker = userEvent.setup()
-    oppsett({ kjenteNavn: [JENS] })
+    const nå = levende({ kjenteNavn: [JENS] })
 
     await bruker.click(velg('31'))
+    await bruker.click(fane('Gi til noen'))
     await bruker.type(screen.getByLabelText('Hvem'), JENS)
     await bruker.click(screen.getByRole('button', { name: 'Gi oppgaven' }))
+    await bruker.click(fane('Tagger'))
+    await bruker.click(screen.getByRole('button', { name: 'Trenger bukk' }))
 
-    expect(screen.queryByLabelText('Hvem')).not.toBeInTheDocument()
-    expect(velg('31')).not.toBeChecked()
+    expect(velg('31')).toBeChecked()
+    expect(nå().get('c1')?.tildelt).toEqual({ utsatt: JENS })
+    expect(Object.keys(nå().get('c1')!.tagger!)).toEqual(['Trenger bukk'])
   })
 
   it('åpner ikke posten når avkryssingen trykkes', async () => {
@@ -147,36 +206,41 @@ describe('å fordele arbeid', () => {
     expect(props.onSelect).not.toHaveBeenCalled()
   })
 
-  it('viser hvem som har hvilket trinn', () => {
+  it('viser hvem som har det neste trinnet', () => {
     oppsett({
       statuses: statuser([
         {
           controlId: 'c1',
           state: 'utsatt',
-          tildelt: { prøveløpt: JENS },
+          tildelt: { kontrollert: JENS },
         },
       ]),
     })
-    expect(screen.getByText(`Prøveløp post: ${JENS}`)).toBeInTheDocument()
+    expect(screen.getByText(`Kontroller post: ${JENS}`)).toBeInTheDocument()
   })
 
-  it('viser hvem som har hva, per person', () => {
+  it('viser hvem som har hva, per person', async () => {
+    const bruker = userEvent.setup()
     oppsett({
       statuses: statuser([
         { controlId: 'c1', state: 'utsatt', tildelt: { utsatt: JENS } },
         { controlId: 'c2', state: 'planlagt', tildelt: { utsatt: JENS } },
       ]),
     })
+    await bruker.click(screen.getByRole('button', { name: 'Oppgaver' }))
     const fordeling = screen.getByRole('region', { name: 'Hvem har hva' })
     expect(fordeling).toHaveTextContent('Sett ut post: 2 (1 igjen)')
   })
 
-  it('sier ingenting om hvem som har hva når ingenting er fordelt', () => {
+  it('sier ingenting om hvem som har hva når ingenting er fordelt', async () => {
+    const bruker = userEvent.setup()
     oppsett()
+    await bruker.click(screen.getByRole('button', { name: 'Oppgaver' }))
     expect(screen.queryByRole('region', { name: 'Hvem har hva' })).toBeNull()
+    expect(screen.queryByLabelText('Hvem har postene')).toBeNull()
   })
 
-  it('velger ut postene til den som trykkes', async () => {
+  it('viser bare postene til den som velges', async () => {
     const bruker = userEvent.setup()
     oppsett({
       statuses: statuser([
@@ -184,11 +248,9 @@ describe('å fordele arbeid', () => {
         { controlId: 'c3', state: 'planlagt', tildelt: { prøveløpt: JENS } },
       ]),
     })
-    await bruker.click(screen.getByRole('button', { name: JENS }))
-    expect(screen.getByText('2 poster valgt')).toBeInTheDocument()
-    expect(velg('31')).toBeChecked()
-    expect(velg('33')).toBeChecked()
-    expect(velg('32')).not.toBeChecked()
+    await bruker.selectOptions(screen.getByLabelText('Hvem har postene'), JENS)
+    expect(koder()).toEqual(['31', '33'])
+    expect(screen.getByText(/Viser 2 av 4 poster/)).toBeInTheDocument()
   })
 })
 
@@ -269,11 +331,11 @@ describe('postoversikten', () => {
       ]),
     })
 
-    // Velg (0), [kode er en th], løyper (1), beskrivelse (2), status (3) …
+    // Velg (0), [kode er en th], status (1), tagger (2), beskrivelse (3), løyper (4) …
     const celler = within(rad('31')).getAllByRole('cell')
-    expect(celler[3]).toHaveTextContent('Satt ut')
-    expect(celler[4]).toHaveTextContent('2')
-    expect(celler[5]).toHaveTextContent('Ja')
+    expect(celler[1]).toHaveTextContent('Satt ut')
+    expect(celler[5]).toHaveTextContent('2')
+    expect(celler[6]).toHaveTextContent('Ja')
   })
 
   it('summerer det bilen skal ha med', () => {
@@ -441,41 +503,220 @@ describe('å sette status på flere poster', () => {
   const velg = (kode: string) =>
     screen.getByRole('checkbox', { name: `Velg post ${kode}` })
 
+  const status = (navn: string) =>
+    within(screen.getByRole('group', { name: 'Sett status på postene' })).getByRole('button', {
+      name: navn,
+    })
+
   it('setter samme status på hele utvalget', async () => {
     // Fire poster ble hentet inn på samme tur. Å måtte åpne hver av dem i
     // kartet for å si det er fire omveier.
     const bruker = userEvent.setup()
-    const props = oppsett()
+    const nå = levende()
 
     await bruker.click(velg('31'))
     await bruker.click(velg('32'))
-    await bruker.selectOptions(screen.getByLabelText('Status'), 'innhentet')
-    await bruker.click(screen.getByRole('button', { name: 'Sett status' }))
+    await bruker.click(status('Hentet inn'))
 
-    expect(props.onSettStatus).toHaveBeenCalledWith(['c1', 'c2'], 'innhentet')
+    expect([...nå().values()].map((s) => [s.controlId, s.state])).toEqual([
+      ['c1', 'innhentet'],
+      ['c2', 'innhentet'],
+    ])
+    expect(screen.getByRole('status')).toHaveTextContent('Satt til «Hentet inn»: 2 poster.')
   })
 
   it('tilbyr problem, som ikke står på stigen', async () => {
     // En runde der fire poster viste seg å være borte, er like mye en runde.
     const bruker = userEvent.setup()
-    const props = oppsett()
+    const nå = levende()
 
     await bruker.click(velg('31'))
-    await bruker.selectOptions(screen.getByLabelText('Status'), 'problem')
-    await bruker.click(screen.getByRole('button', { name: 'Sett status' }))
+    await bruker.click(status('Problem'))
 
-    expect(props.onSettStatus).toHaveBeenCalledWith(['c1'], 'problem')
+    expect(nå().get('c1')?.state).toBe('problem')
   })
 
-  it('tømmer utvalget etterpå', async () => {
+  it('kan angres', async () => {
+    const bruker = userEvent.setup()
+    const nå = levende({ statuses: statuser([{ controlId: 'c1', state: 'sjekket' }]) })
+
+    await bruker.click(screen.getByRole('checkbox', { name: 'Velg alle poster' }))
+    await bruker.click(status('Satt ut'))
+    expect(nå().get('c1')?.state).toBe('utsatt')
+    await bruker.click(screen.getByRole('button', { name: 'Angre' }))
+
+    expect(nå().get('c1')?.state).toBe('sjekket')
+    expect(nå().get('c2')?.state).toBe('planlagt')
+    expect(screen.queryByRole('button', { name: 'Angre' })).not.toBeInTheDocument()
+  })
+
+  it('spør før poster som er kommet lenger, settes tilbake', async () => {
+    // «Satt ut» på hele lista skal ikke ta kontrollen fra den som er kontrollert.
+    const bruker = userEvent.setup()
+    const nå = levende({ statuses: statuser([{ controlId: 'c1', state: 'kontrollert' }]) })
+
+    await bruker.click(screen.getByRole('checkbox', { name: 'Velg alle poster' }))
+    await bruker.click(status('Satt ut'))
+    expect(screen.getByRole('alert')).toHaveTextContent('1 post er kommet lenger enn «Satt ut»')
+    expect(nå().get('c2')).toBeUndefined()
+
+    await bruker.click(screen.getByRole('button', { name: 'Bare de 3 andre' }))
+    expect(nå().get('c1')?.state).toBe('kontrollert')
+    expect(nå().get('c2')?.state).toBe('utsatt')
+  })
+
+  it('lar bare den som kan føre, velge poster', () => {
+    oppsett({ onEndre: undefined })
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+  })
+})
+
+describe('taggene og det som må ordnes', () => {
+  const FØRT = { by: 'Kari N.', at: '2026-08-14T15:00:00.000Z' }
+  const MED_BUKK = () =>
+    statuser([
+      { controlId: 'c1', state: 'planlagt', tagger: { 'Trenger bukk': FØRT } },
+      { controlId: 'c2', state: 'planlagt', tagger: { 'Trenger bukk': { ...FØRT, ordnet: FØRT } } },
+      { controlId: 'c3', state: 'planlagt', tagger: { Meldepost: FØRT } },
+    ])
+
+  it('viser hvor mange som er ordnet, og filtrerer på taggen', async () => {
+    const bruker = userEvent.setup()
+    oppsett({ statuses: MED_BUKK() })
+
+    await bruker.click(screen.getByRole('button', { name: 'Trenger bukk 1/2' }))
+    expect(koder()).toEqual(['31', '32'])
+
+    await bruker.click(screen.getByRole('button', { name: '1 post har noe som må ordnes' }))
+    expect(koder()).toEqual(['31'])
+
+    await bruker.click(screen.getByRole('button', { name: 'Nullstill filtrene' }))
+    expect(koder()).toEqual(['31', '32', '33', '34'])
+  })
+
+  it('merker en post som ordnet rett i raden, uten å åpne den', async () => {
+    const bruker = userEvent.setup()
+    const onSelect = vi.fn()
+    const nå = levende({ statuses: MED_BUKK(), onSelect })
+
+    await bruker.click(screen.getByRole('button', { name: 'Trenger bukk: gjenstår' }))
+
+    expect(nå().get('c1')?.tagger?.['Trenger bukk'].ordnet?.by).toBe('Per')
+    expect(screen.getByRole('button', { name: 'Trenger bukk 2/2' })).toBeInTheDocument()
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it('setter en tagg bare noen har, på resten, og tar den så av alle', async () => {
+    const bruker = userEvent.setup()
+    const nå = levende({ statuses: MED_BUKK() })
+    const har = () => [...nå().values()].filter((s) => s.tagger?.['Trenger bukk']).length
+
+    await bruker.click(screen.getByRole('checkbox', { name: 'Velg alle poster' }))
+    await bruker.click(fane('Tagger'))
+    const bukk = screen.getByRole('button', { name: 'Trenger bukk' })
+    expect(bukk).toHaveAttribute('aria-pressed', 'mixed')
+
+    await bruker.click(bukk)
+    expect(har()).toBe(4)
+    await bruker.click(bukk)
+    expect(har()).toBe(0)
+  })
+
+  it('lager en ny tagg som må ordnes', async () => {
+    const bruker = userEvent.setup()
+    const nå = levende()
+
+    await bruker.click(screen.getByRole('checkbox', { name: 'Velg post 31' }))
+    await bruker.click(fane('Tagger'))
+    await bruker.type(screen.getByLabelText('Ny tagg'), 'Må lånes strøm')
+    await bruker.click(screen.getByLabelText('Må ordnes før løpet'))
+    await bruker.click(screen.getByRole('button', { name: 'Sett på' }))
+
+    expect(nå().get('c1')?.tagger?.['Må lånes strøm'].ordnes).toBe(true)
+    expect(screen.getByRole('button', { name: 'Må lånes strøm 0/1' })).toBeInTheDocument()
+  })
+})
+
+describe('å finne postene på et stort løp', () => {
+  it('leser en liste med koder i søket', async () => {
     const bruker = userEvent.setup()
     oppsett()
+    await bruker.type(screen.getByLabelText('Søk i postene'), '31-32, 34')
+    expect(koder()).toEqual(['31', '32', '34'])
 
-    await bruker.click(velg('31'))
-    await bruker.click(screen.getByRole('button', { name: 'Sett status' }))
+    // «Velg alle» tar det som vises, ikke det som er filtrert bort.
+    await bruker.click(screen.getByRole('button', { name: 'Velg alle 3' }))
+    expect(screen.getByText('3 poster valgt')).toBeInTheDocument()
+  })
 
-    expect(velg('31')).not.toBeChecked()
-    expect(screen.queryByLabelText('Status')).not.toBeInTheDocument()
+  it('beholder postene som er valgt, når de ikke lenger passer med filteret', async () => {
+    // De planlagte settes ut. De skal ikke forsvinne midt i arbeidet.
+    const bruker = userEvent.setup()
+    levende({ statuses: statuser([{ controlId: 'c4', state: 'utsatt' }]) })
+
+    await bruker.click(screen.getByRole('button', { name: 'Planlagt 3' }))
+    await bruker.click(screen.getByRole('button', { name: 'Velg alle 3' }))
+    await bruker.click(
+      within(screen.getByRole('group', { name: 'Sett status på postene' })).getByRole('button', {
+        name: 'Satt ut',
+      }),
+    )
+    expect(koder()).toEqual(['31', '32', '33'])
+    expect(screen.getByText('3 av dem utenfor filteret')).toBeInTheDocument()
+
+    await bruker.click(screen.getByRole('button', { name: 'Nullstill utvalget' }))
+    expect(koder()).toEqual([])
+  })
+
+  it('grupperer etter løype, og velger en hel gruppe', async () => {
+    const bruker = userEvent.setup()
+    oppsett()
+    await bruker.selectOptions(screen.getByLabelText('Gruppering'), 'løype')
+    expect(koder()).toEqual(['31', '32', '33', '34', '31'])
+
+    await bruker.click(screen.getByRole('checkbox', { name: 'Velg alle under B-løypa' }))
+    expect(screen.getByText('1 post valgt')).toBeInTheDocument()
+
+    await bruker.click(screen.getByRole('button', { name: 'Bare gruppene' }))
+    expect(koder()).toEqual([])
+    expect(screen.getByRole('button', { name: /A-løypa/ })).toHaveTextContent('4 poster')
+  })
+
+  it('sorterer på overskriften, og snur ved neste trykk', async () => {
+    const bruker = userEvent.setup()
+    oppsett({ statuses: statuser([{ controlId: 'c3', state: 'problem' }]) })
+    await bruker.click(screen.getByRole('button', { name: 'Status' }))
+    expect(koder()[0]).toBe('33')
+    expect(screen.getByRole('columnheader', { name: 'Status' })).toHaveAttribute(
+      'aria-sort',
+      'ascending',
+    )
+    await bruker.click(screen.getByRole('button', { name: 'Kode' }))
+    await bruker.click(screen.getByRole('button', { name: 'Kode' }))
+    expect(koder()).toEqual(['34', '33', '32', '31'])
+  })
+
+  it('husker filtrene når oversikten åpnes igjen', async () => {
+    const bruker = userEvent.setup()
+    const { unmount } = render(
+      <PostoversiktDialog {...oppsettUtenTegning()} husk="arrangement-1" />,
+    )
+    await bruker.type(screen.getByLabelText('Søk i postene'), '33')
+    unmount()
+    render(<PostoversiktDialog {...oppsettUtenTegning()} husk="arrangement-1" />)
+    expect(koder()).toEqual(['33'])
+  })
+
+  it('legger det samme notatet på de valgte postene', async () => {
+    const bruker = userEvent.setup()
+    const onNotat = vi.fn()
+    oppsett({ onNotat })
+    await bruker.click(screen.getByRole('checkbox', { name: 'Velg post 31' }))
+    await bruker.click(screen.getByRole('checkbox', { name: 'Velg post 33' }))
+    await bruker.click(fane('Notat'))
+    await bruker.type(screen.getByLabelText('Notat'), 'Bukken står i garasjen')
+    await bruker.click(screen.getByRole('button', { name: 'Legg på 2 poster' }))
+    expect(onNotat).toHaveBeenCalledWith(['c1', 'c3'], 'Bukken står i garasjen')
   })
 })
 
@@ -502,8 +743,8 @@ describe('kolonnene for oppgaver', () => {
     await bytt(bruker)
 
     const celler = within(rad('31')).getAllByRole('cell')
-    // Velg, [kode], løyper, status, og så én kolonne per oppgave.
-    expect(celler[2]).toHaveTextContent('Satt ut')
+    // Velg, [kode], status, løyper, og så én kolonne per oppgave.
+    expect(celler[1]).toHaveTextContent('Satt ut')
     expect(celler[3]).toHaveTextContent('')
     expect(celler[4]).toHaveTextContent(JENS)
     expect(celler[5]).toHaveTextContent(KARI)
@@ -607,16 +848,16 @@ describe('forhåndsvisningen av posten', () => {
 })
 
 describe('løypekolonnen', () => {
-  // Velg (0), [kode er en th], løyper (1).
+  // Velg (0), [kode er en th], status (1), tagger (2), beskrivelse (3), løyper (4).
   const celle = (kode: string) =>
-    within(rad(kode)).getAllByRole('cell')[1]
+    within(rad(kode)).getAllByRole('cell')[4]
 
   it('viser tallet framfor navnene', () => {
     // Løypenavnene er det breieste i tabellen, og som regel er det tallet man
     // er ute etter.
     oppsett()
     expect(celle('31')).toHaveTextContent(/^2$/)
-    expect(screen.queryByText('A-løypa')).not.toBeInTheDocument()
+    expect(celle('31')).not.toHaveTextContent('A-løypa')
   })
 
   it('slår ut navnene for den ene posten man trykker på', async () => {
@@ -647,7 +888,7 @@ describe('løypekolonnen', () => {
   it('slår ut alle med pila i overskriften, og igjen', async () => {
     const bruker = userEvent.setup()
     oppsett()
-    const pil = screen.getByRole('button', { name: /Løyper/ })
+    const pil = screen.getByRole('button', { name: 'Vis navnene på løypene' })
 
     await bruker.click(pil)
     expect(celle('31')).toHaveTextContent('A-løypa, B-løypa')
@@ -657,8 +898,10 @@ describe('løypekolonnen', () => {
     expect(celle('31')).toHaveTextContent(/^2$/)
   })
 
-  it('lar en post ingen løype bruker stå med null', () => {
-    // Null er et svar man vil se, ikke en tom celle man lurer på.
+  it('holder poster ingen løype bruker, for seg', async () => {
+    // De skal ikke settes ut. Null er et svar man vil se når man ber om dem,
+    // ikke en tom celle man lurer på.
+    const bruker = userEvent.setup()
     oppsett({
       event: {
         ...EVENT,
@@ -667,6 +910,8 @@ describe('løypekolonnen', () => {
         ],
       },
     })
+    expect(koder()).toEqual(['32'])
+    await bruker.selectOptions(screen.getByLabelText('Poster i bruk'), 'ubrukt')
     expect(celle('31')).toHaveTextContent(/^0$/)
   })
 })
@@ -740,66 +985,44 @@ describe('å huke av poster i kartutsnittet', () => {
 
     await bruker.click(kartpost('c1'))
     await bruker.click(kartpost('c2'))
+    await bruker.click(fane('Gi til noen'))
     await bruker.type(screen.getByLabelText('Hvem'), 'Jens H.')
     await bruker.click(screen.getByRole('button', { name: 'Gi oppgaven' }))
 
-    expect(props.onTildel).toHaveBeenCalledWith(
-      ['c1', 'c2'],
-      expect.any(String),
-      'Jens H.',
-    )
-  })
-})
-
-describe('verktøylinja for utvalget', () => {
-  const velg = (kode: string) =>
-    screen.getByRole('checkbox', { name: `Velg post ${kode}` })
-
-  /** Gruppene, i den rekkefølgen de står. */
-  const grupper = () =>
-    [...document.querySelectorAll('.fordel-gruppe legend')].map(
-      (el) => el.textContent,
-    )
-
-  it('sier hva hver gruppe gjør', async () => {
-    // To nedtrekk med de samme trinnavnene i er ikke til å skille fra
-    // hverandre uten en overskrift som sier hva de gjør.
-    const bruker = userEvent.setup()
-    oppsett()
-    await bruker.click(velg('31'))
-
-    expect(grupper()).toEqual([
-      'Sett status på postene',
-      'Gi en oppgave til noen',
+    expect(props.onEndre).toHaveBeenCalledWith([
+      expect.objectContaining({ controlId: 'c1' }),
+      expect.objectContaining({ controlId: 'c2' }),
     ])
   })
 
-  it('setter statusen først', async () => {
-    // Statusen er det man kommer hit for oftest — en runde er gjort, og lista
-    // skal si det — mens fordelingen gjøres én gang før løpet.
+  it('viser de samme postene i kartet som i lista', async () => {
     const bruker = userEvent.setup()
-    oppsett()
-    await bruker.click(velg('31'))
-
-    expect(grupper()[0]).toBe('Sett status på postene')
+    oppsett({
+      forhåndsvisning: ({ controls }) => (
+        <div data-testid="poster">{controls.map((c) => c.code).join(',')}</div>
+      ),
+    })
+    await bruker.type(screen.getByLabelText('Søk i postene'), '32-33')
+    expect(screen.getByTestId('poster')).toHaveTextContent('32,33')
   })
+})
 
+describe('panelet for utvalget', () => {
   it('skiller statusen fra oppgaven i ordvalget', async () => {
     // Statusen står i fortid, oppgaven i bydeform: Jens får ikke «Satt ut»,
     // han får beskjed om å sette ut posten.
     const bruker = userEvent.setup()
     oppsett({ steg: ['planlagt', 'utsatt'] })
-    await bruker.click(velg('31'))
-
+    await bruker.click(screen.getByRole('checkbox', { name: 'Velg post 31' }))
     expect(
-      within(screen.getByLabelText('Status')).getByRole('option', {
+      within(screen.getByRole('group', { name: 'Sett status på postene' })).getByRole('button', {
         name: 'Satt ut',
       }),
     ).toBeInTheDocument()
+
+    await bruker.click(fane('Gi til noen'))
     expect(
-      within(screen.getByLabelText('Oppgave')).getByRole('option', {
-        name: 'Sett ut post',
-      }),
+      within(screen.getByLabelText('Oppgave')).getByRole('option', { name: 'Sett ut post' }),
     ).toBeInTheDocument()
   })
 })

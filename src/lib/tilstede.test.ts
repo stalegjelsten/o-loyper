@@ -4,6 +4,8 @@ import {
   INNE_MS,
   iVeienFor,
   iVeienTekst,
+  LIVSTEGN_MS,
+  livstegnMs,
   lesTilstede,
   REDIGERER_MS,
   tilstedelinjer,
@@ -19,6 +21,29 @@ const melding = (m: Partial<Tilstedemelding> = {}): Tilstedemelding => ({
   ulagretLøyper: false,
   usendt: 0,
   ...m,
+})
+
+describe('posten de andre holder på med', () => {
+  const post = { id: 'ppen:3', rev: 'v1' }
+
+  it('går fram så lenge enheten er inne', () => {
+    const lager = new Tilstedelager()
+    lager.sett('a', 'e1', lesTilstede({ ...melding({ usendt: 1 }), post })!, 0)
+    expect(lager.hent('a', 1000)[0]!.post).toEqual(post)
+    lager.sett('a', 'e1', lesTilstede({ ...melding({ usendt: 1, inne: false }), post })!, 2000)
+    expect(lager.hent('a', 3000)[0]!.post).toBeUndefined()
+    expect(lesTilstede({ ...melding(), post: { id: 3 } })!.post).toBeUndefined()
+  })
+
+  it('sendes oftere når andre ser de samme postene', () => {
+    const lager = new Tilstedelager()
+    lager.sett('a', 'e1', melding(), 0)
+    const andre = lager.hent('a', 0)
+    expect(livstegnMs('løyper', andre)).toBeLessThan(livstegnMs('felt', andre))
+    expect(livstegnMs('felt', andre)).toBeLessThan(LIVSTEGN_MS)
+    expect(livstegnMs('kart', andre)).toBe(LIVSTEGN_MS)
+    expect(livstegnMs('løyper', [])).toBe(LIVSTEGN_MS)
+  })
 })
 
 describe('lesTilstede', () => {
@@ -104,7 +129,7 @@ describe('tekstene', () => {
   const andre = lager.hent('a', 0)
 
   it('beskriver hver', () => {
-    expect(tilstedelinjer(andre[0]!)).toEqual(['Redigerer kartet nå', 'Har 3 ulagrede kartendringer'])
+    expect(tilstedelinjer(andre[0]!)).toEqual(['Redigerer kartet nå', 'Har 3 kartendringer som ikke er kommet fram'])
     expect(tilstedelinjer(andre[1]!)).toEqual(['I Poster', '1 endring ikke sendt'])
   })
 
@@ -112,7 +137,9 @@ describe('tekstene', () => {
     expect(iVeienFor(andre, 'kart').map((t) => t.navn)).toEqual(['Kari'])
     expect(iVeienFor(andre, 'løyper')).toEqual([])
     expect(iVeienFor(andre, 'felt')).toEqual([])
-    expect(iVeienTekst(andre, 'kart')).toMatch(/^Kari endrer kartet nå\./)
+    // Den som tegner i kartet nå, vises i kartet selv; ellers mangler det noe.
+    expect(iVeienTekst(andre, 'kart')).toBeNull()
+    expect(iVeienTekst([{ ...andre[0]!, redigerer: undefined }], 'kart')).toMatch(/^Kari har kartendringer/)
     expect(iVeienTekst(andre, 'layout')).toBeNull()
   })
 })

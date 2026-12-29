@@ -172,6 +172,8 @@ export interface UtskriftsmodusProps {
   onKorridor?: () => void
   /** Velger skrapepenselen i kartet, til forenklingskart. */
   onPensel?: () => void
+  /** Velger verktøyet «Innfelt kart» i redigereren ved siden av. */
+  onInnfelt?: () => void
   /** Knapper for å plassere arket i kartet, fra redigereren ved siden av. */
   plassering?: ReactNode
   /**

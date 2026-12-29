@@ -327,7 +327,7 @@ describe('georefereringen', () => {
     await db.putStatus('ev1', {
       controlId: 'c1',
       state: 'utsatt',
-      updatedAt: '2026-12-05T12:00:00.000Z',
+      at: '2026-12-05T12:00:00.000Z',
     })
     expect(await db.countOutbox('ev1')).toBe(1)
 

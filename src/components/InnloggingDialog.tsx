@@ -1,3 +1,4 @@
+import { CalendarDays, Layers, Palette, ShieldCheck, UsersRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { appnavn } from '../lib/appnavn'
 import type { McpKobling } from '../lib/mcp'
@@ -8,6 +9,7 @@ import { Dialog } from './Dialog'
 import { KartarkivDialog } from './KartarkivDialog'
 import { KlubbprofilDialog } from './KlubbprofilDialog'
 import { PersonvernDialog } from './PersonvernDialog'
+import { Verktoyliste, type Verktoy } from './VerktoyMeny'
 import {
   byttPassord,
   fjernPassnøkkel,
@@ -172,12 +174,70 @@ export function InnloggingDialog({ config, navn, onClose }: InnloggingDialogProp
     return <KartarkivDialog config={config} onClose={() => setKartarkiv(false)} />
   }
 
+  const bolk = 'Administrer tjenesten'
+  const administrasjon: Verktoy[] =
+    økt?.bruker && erAdmin(økt.bruker)
+      ? [
+          {
+            id: 'brukere',
+            bolk,
+            ikon: UsersRound,
+            navn: økt.lokale ? 'Brukere og invitasjoner …' : 'Brukere og tilganger …',
+            merkelapp: `du er ${ROLLENAVN[økt.bruker.rolle].toLowerCase()}`,
+            hjelp: `Hvem som er administratorer og hvem som ser kartarkivet${økt.lokale ? ', og nye brukere' : ''}`,
+            ariaLabel: økt.lokale ? 'Brukere og invitasjoner …' : 'Brukere og tilganger …',
+            onClick: () => setBrukere(true),
+          },
+          {
+            id: 'arrangementer',
+            bolk,
+            ikon: CalendarDays,
+            navn: 'Arrangementer på serveren …',
+            hjelp: 'Hvem som har tilgang til hva, be om tilgang, eller rydd bort. Løypene ser du ikke uten tilgang',
+            ariaLabel: 'Arrangementer på serveren …',
+            onClick: () => setArrangementer(true),
+          },
+          {
+            id: 'kartarkiv',
+            bolk,
+            ikon: Layers,
+            navn: 'Kartarkivet …',
+            hjelp: 'Bakgrunnskart du legger ut på tjenesten, kan velges når et nytt løp lages',
+            ariaLabel: 'Kartarkivet …',
+            onClick: () => setKartarkiv(true),
+          },
+          {
+            id: 'klubbprofil',
+            bolk,
+            ikon: Palette,
+            navn: 'Klubbprofilen …',
+            hjelp: 'Navnet, fargene og merket på arkene, og utskriftsinnstillingene til trening og nærløp',
+            ariaLabel: 'Klubbprofilen …',
+            onClick: () => setKlubbprofil(true),
+          },
+          // Administratoren svarer for personvernet. Se `/api/personvern`.
+          {
+            id: 'personvern',
+            bolk,
+            ikon: ShieldCheck,
+            navn: 'Innsyn og sletting for en løper …',
+            hjelp: 'Når en løper ber om å se eller slette resultatene og GPS-sporene sine',
+            ariaLabel: 'Innsyn og sletting for en løper …',
+            onClick: () => setPersonvern(true),
+          },
+        ]
+      : []
+
   return (
     <Dialog label="Innlogging" onClose={onClose} lukkPåBakgrunn={false}>
       <h2>Innlogging</h2>
         <p className="hjelp">
           Du er logget inn som <strong>{navn}</strong>.
         </p>
+
+        {/* Det administratoren gjør for hele tjenesten, samlet og først: under
+            passnøklene og passordet måtte det letes fram hver gang. */}
+        {administrasjon.length > 0 && <Verktoyliste verktoy={administrasjon} />}
 
         {nøkler === null && <p className="hjelp">Henter …</p>}
 
@@ -308,74 +368,6 @@ export function InnloggingDialog({ config, navn, onClose }: InnloggingDialogProp
                 ))}
               </ul>
             )}
-          </>
-        )}
-
-        {erAdmin(økt?.bruker) && økt?.bruker && (
-          <>
-            <h3>Brukere</h3>
-            <p className="hjelp">
-              Du er {ROLLENAVN[økt.bruker.rolle].toLowerCase()}: du velger hvem som er
-              administratorer og hvem som ser kartarkivet
-              {økt.lokale ? ', og inviterer nye brukere' : ''}.
-            </p>
-            <div className="knapperad">
-              <button onClick={() => setBrukere(true)}>
-                {økt.lokale ? 'Brukere og invitasjoner …' : 'Brukere og tilganger …'}
-              </button>
-            </div>
-          </>
-        )}
-
-        {erAdmin(økt?.bruker) && (
-          <>
-            <h3>Arrangementer</h3>
-            <p className="hjelp">
-              Se hvilke arrangementer som ligger på serveren og hvem som har tilgang, be om
-              tilgang, eller rydd bort dem som ikke skal ligge der. Løypene ser du ikke uten
-              tilgang.
-            </p>
-            <div className="knapperad">
-              <button onClick={() => setArrangementer(true)}>Arrangementer på serveren …</button>
-            </div>
-          </>
-        )}
-
-        {erAdmin(økt?.bruker) && (
-          <>
-            <h3>Kartarkiv</h3>
-            <p className="hjelp">
-              Bakgrunnskart du legger ut på tjenesten, kan velges når et nytt løp lages.
-            </p>
-            <div className="knapperad">
-              <button onClick={() => setKartarkiv(true)}>Kartarkivet …</button>
-            </div>
-          </>
-        )}
-
-        {erAdmin(økt?.bruker) && (
-          <>
-            <h3>Klubbprofil</h3>
-            <p className="hjelp">
-              Klubbens navn, farger og merke på arkene, og utskriftsinnstillingene til trening og
-              nærløp.
-            </p>
-            <div className="knapperad">
-              <button onClick={() => setKlubbprofil(true)}>Klubbprofilen …</button>
-            </div>
-          </>
-        )}
-
-        {/* Administratoren svarer for personvernet. Se `/api/personvern`. */}
-        {erAdmin(økt?.bruker) && (
-          <>
-            <h3>Personvern</h3>
-            <p className="hjelp">
-              Når en løper ber om å se eller slette resultatene og GPS-sporene sine.
-            </p>
-            <div className="knapperad">
-              <button onClick={() => setPersonvern(true)}>Innsyn og sletting for en løper …</button>
-            </div>
           </>
         )}
 

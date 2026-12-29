@@ -1,7 +1,9 @@
+using Toybox.Activity;
 using Toybox.Application;
 using Toybox.Lang;
 using Toybox.Math;
 using Toybox.Position;
+using Toybox.Sensor;
 using Toybox.System;
 using Toybox.Time;
 
@@ -31,6 +33,11 @@ using Toybox.Time;
 // Med ett punkt i sekundet er en bit om lag 1,5 kB, med hvert andre 0,75 og
 // med hvert femte 0,3. Det gir rundt fem timer på en klokke med lite minne
 // (om lag 47 kB) og over åtte på de andre (om lag 84 kB).
+//
+// Pulsen er en helseopplysning, og er bare med når løperen har sagt ja til det
+// (`sendPuls`, spurt om én gang når løypa velges, og «Puls i sporet» i
+// løpemenyen). Den tas hvert femte sekund og står for seg i biten, kodet som
+// punktene: sekunder og slag fra målingen før. Det er rundt 0,13 kB per bit.
 (:loper)
 module Lopsspor {
 
@@ -41,6 +48,8 @@ module Lopsspor {
     const LIVE_BIT_S = 15;
     // Biten som fylles, skrives så ofte.
     const SKRIV_S = 60;
+    // Så ofte tas pulsen, i sekunder. Den endrer seg sakte.
+    const PULS_S = 5;
     // Flere biter som venter enn dette, og klokka tar færre punkter. Satt i
     // `last` etter minnet klokka gir appen, se Kartbilder.LITE_MINNE.
     var glisneBiter as Lang.Number = 36;
@@ -60,6 +69,13 @@ module Lopsspor {
     var a0 as Lang.Number = 0;
     var o0 as Lang.Number = 0;
     var data as Lang.String = "";
+    // Pulsen i biten, og målingen før (den første regnes fra t0 og null slag).
+    var puls as Lang.String = "";
+    var pulsT as Lang.Number = 0;
+    var pulsSlag as Lang.Number = 0;
+    // Om løperen vil ha pulsen med i sporet. `null` er ikke spurt ennå, og da
+    // sendes den ikke. Bakgrunn.mc leser det samme fra Storage («lspuls»).
+    var sendPuls as Lang.Boolean or Null = null;
     var sisteT as Lang.Number = 0;
     var sisteA as Lang.Number = 0;
     var sisteO as Lang.Number = 0;
@@ -81,6 +97,8 @@ module Lopsspor {
         var n = Application.Storage.getValue("lsn");
         forste = (f instanceof Lang.Number) ? f : 0;
         neste = (n instanceof Lang.Number) ? n : 0;
+        var p = Application.Storage.getValue("lspuls");
+        sendPuls = (p instanceof Lang.Boolean) ? p : null;
         // En bit som ble skrevet mens den ble fylt, og appen lukket: den er
         // ferdig nå, og sendes som de andre.
         while (Application.Storage.getValue("ls" + neste.toString()) != null) {
@@ -95,6 +113,68 @@ module Lopsspor {
             Application.Storage.setValue("lsn", neste);
         } catch (e) {
         }
+    }
+
+    // Løperen har svart på om pulsen skal være med. Det huskes på klokka. Etter
+    // et nei sendes den heller ikke for biter som alt venter (`melding`).
+    function settPuls(ja as Lang.Boolean) as Void {
+        sendPuls = ja;
+        try {
+            Application.Storage.setValue("lspuls", ja);
+        } catch (e) {
+        }
+        if (ja) {
+            slaaPaaPuls();
+        } else {
+            nyPuls();
+        }
+    }
+
+    // Slår på pulsmåleren, også et belte. Klokka har den gjerne på når
+    // aktiviteten går, men løpet kan gå uten opptak. De nyere (Connect IQ 3.2)
+    // kan slå på den ene uten å røre de andre sensorene.
+    function slaaPaaPuls() as Void {
+        if (sendPuls != true) {
+            return;
+        }
+        try {
+            if (Sensor has :enableSensorType) {
+                Sensor.enableSensorType(Sensor.SENSOR_HEARTRATE);
+            } else {
+                Sensor.setEnabledSensors([ Sensor.SENSOR_HEARTRATE ] as Lang.Array<Sensor.SensorType>);
+            }
+        } catch (e) {
+        }
+    }
+
+    // Pulsen nå, eller `null` når klokka ikke måler den.
+    function pulsNaa() as Lang.Number or Null {
+        var info = Activity.getActivityInfo();
+        if (info != null && info.currentHeartRate != null) {
+            return info.currentHeartRate;
+        }
+        return Sensor.getInfo().heartRate;
+    }
+
+    // Ingen puls i biten ennå.
+    function nyPuls() as Void {
+        puls = "";
+        pulsT = t0;
+        pulsSlag = 0;
+    }
+
+    // Legger en måling til biten. Utenfor 30–240 er det målingen som er feil,
+    // som `gyldigPuls` i src/lib/sporfil.ts.
+    function leggPuls(t as Lang.Number, slag as Lang.Number or Null) as Void {
+        if (sendPuls != true || slag == null || slag < 30 || slag > 240) {
+            return;
+        }
+        if (puls.length() > 0 && t - pulsT < PULS_S) {
+            return;
+        }
+        puls = puls + kod(t - pulsT) + kod(slag - pulsSlag);
+        pulsT = t;
+        pulsSlag = slag;
     }
 
     // Biter som er ferdige og venter på å bli sendt.
@@ -140,6 +220,7 @@ module Lopsspor {
             a0 = a;
             o0 = o;
             data = "";
+            nyPuls();
             skrevet = t;
         } else {
             data = data + kod(t - sisteT) + kod(a - sisteA) + kod(o - sisteO);
@@ -147,6 +228,9 @@ module Lopsspor {
         sisteT = t;
         sisteA = a;
         sisteO = o;
+        if (sendPuls == true) {
+            leggPuls(t, pulsNaa());
+        }
         if (t - skrevet >= SKRIV_S) {
             skriv();
         }
@@ -174,7 +258,7 @@ module Lopsspor {
             return;
         }
         skrevet = sisteT;
-        var bit = [ nokkel, forsok, t0, a0, o0, data ] as Lang.Array<Application.Storage.ValueType>;
+        var bit = [ nokkel, forsok, t0, a0, o0, data, puls ] as Lang.Array<Application.Storage.ValueType>;
         try {
             try {
                 Application.Storage.setValue("ls" + neste.toString(), bit);
@@ -198,6 +282,7 @@ module Lopsspor {
         skriv();
         apen = false;
         data = "";
+        puls = "";
         neste++;
         lagreTellere();
         var v = venter();
@@ -219,11 +304,12 @@ module Lopsspor {
         lukk();
     }
 
-    // Den eldste biten som venter: [nøkkel, forsøk, t0, a0, o0, data], eller `null`.
+    // Den eldste biten som venter: [nøkkel, forsøk, t0, a0, o0, data, puls],
+    // eller `null`. En bit fra en eldre versjon har ingen puls.
     function eldste() as Lang.Array or Null {
         while (forste < neste) {
             var b = Application.Storage.getValue("ls" + forste.toString());
-            if (b instanceof Lang.Array && b.size() == 6) {
+            if (b instanceof Lang.Array && b.size() >= 6) {
                 return b as Lang.Array;
             }
             // En bit som mangler eller er ødelagt, hoppes over.
@@ -247,7 +333,8 @@ module Lopsspor {
         }
     }
 
-    // Det som sendes for biten: forsøket, første punkt og resten, pluss navn om satt.
+    // Det som sendes for biten: forsøket, første punkt og resten, pluss pulsen
+    // når løperen vil ha den med, og navn om satt.
     function melding(b as Lang.Array) as Lang.Dictionary<Lang.Object, Lang.Object> {
         var m = {
             "n" => b[1],
@@ -256,6 +343,9 @@ module Lopsspor {
             "o" => b[4],
             "d" => b[5]
         } as Lang.Dictionary<Lang.Object, Lang.Object>;
+        if (sendPuls == true && b.size() > 6 && b[6] instanceof Lang.String && (b[6] as Lang.String).length() > 0) {
+            m.put("h", b[6] as Lang.String);
+        }
         var nv = Modell.hentLopernavn();
         if (nv.length() > 0) {
             m.put("navn", nv);

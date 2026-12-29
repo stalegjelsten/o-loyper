@@ -5,7 +5,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { openDB } from 'idb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Annotation } from './annotations'
-import { kobleOm, type Revision } from './revisions'
+import { kobleOm } from './revisions'
 import type { ControlStatus, EventData } from './types'
 
 /**
@@ -25,21 +25,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.resetModules()
 })
-
-/**
- * Leser revisjonene rett fra basen. db.ts har ennå ingen lesefunksjon for
- * dem, og testen skal prøve det som finnes — ikke foregripe et API.
- */
-async function lesRevisjoner(eventId: string): Promise<Revision[]> {
-  const database = await openDB('controlcheck')
-  const alle = (await database.getAllFromIndex(
-    'revisions',
-    'byEvent',
-    eventId,
-  )) as Revision[]
-  database.close()
-  return alle
-}
 
 describe('feltstatus', () => {
   const status = (controlId: string, at: string): ControlStatus => ({
@@ -400,7 +385,7 @@ describe('småting', () => {
 
   it('sorterer arrangementer med det sist endrede først', async () => {
     const db = await friskDb()
-    const base = { courseRevId: 'c', mapRevId: 'm', controlCount: 0 }
+    const base = { eventDate: '2025-08-01', courseRevId: 'c', mapRevId: 'm', controlCount: 0 }
     await db.saveEvent({
       ...base,
       id: 'a',
@@ -853,5 +838,39 @@ describe('kart fra kartarkivet uten retten til kartfilene', () => {
     const igjen = await openDB('controlcheck')
     expect(await igjen.get('maps', stored.mapRevId)).toBeDefined()
     igjen.close()
+  })
+})
+
+describe('utkast som ikke er lagret som versjon', () => {
+  it('har ett per versjon, så et nytt aldri skriver over et annet', async () => {
+    const db = await friskDb()
+    await db.skrivUtkast('kartutkast', 'ev1', 'v1', { a: 1 })
+    await db.skrivUtkast('kartutkast', 'ev1', 'v2', { a: 2 })
+    expect(await db.lesUtkast('kartutkast', 'ev1', 'v1')).toEqual({ a: 1 })
+    expect(await db.lesUtkast('kartutkast', 'ev1', 'v2')).toEqual({ a: 2 })
+    expect(await db.lesUtkast('løypeutkast', 'ev1', 'v1')).toBeNull()
+
+    await db.skrivUtkast('kartutkast', 'ev1', 'v1', { a: 3 })
+    expect(await db.lesAlleUtkast('kartutkast', 'ev1')).toEqual([
+      { rev: 'v1', utkast: { a: 3 } },
+      { rev: 'v2', utkast: { a: 2 } },
+    ])
+  })
+
+  it('tar bort bare det som gjelder versjonen, og det som er flyttet fra andre', async () => {
+    const db = await friskDb()
+    await db.skrivUtkast('kartutkast', 'ev1', 'v1', { a: 1 })
+    await db.skrivUtkast('kartutkast', 'ev1', 'v2', { a: 2 })
+    await db.skrivUtkast('kartutkast', 'ev1', 'v2', null)
+    expect(await db.lesAlleUtkast('kartutkast', 'ev1')).toEqual([{ rev: 'v1', utkast: { a: 1 } }])
+
+    await db.skrivUtkast('kartutkast', 'ev1', 'v3', { a: 3 }, { flyttetFra: ['v1'] })
+    expect(await db.lesAlleUtkast('kartutkast', 'ev1')).toEqual([{ rev: 'v3', utkast: { a: 3 } }])
+  })
+
+  it('leser utkastet en eldre utgave av appen lagret', async () => {
+    const db = await friskDb()
+    await db.setMeta('løypeutkast:ev1', { rev: 'v1', utkast: { a: 1 } })
+    expect(await db.lesUtkast('løypeutkast', 'ev1', 'v1')).toEqual({ a: 1 })
   })
 })

@@ -36,6 +36,8 @@ export interface KalibreringSeksjonProps {
    */
   kanJustere: boolean
   gpsAccuracy: number | null
+  /** Hvorfor posisjonen mangler, f.eks. at brukeren har sagt nei til den. */
+  gpsFeil?: string | null
   /**
    * Kartets diagonal i terrenget, i meter, så punktenes spredning kan måles
    * mot den. Null når appen ikke vet det.
@@ -86,6 +88,7 @@ export function KalibreringSeksjon({
   avvik,
   kanJustere,
   gpsAccuracy,
+  gpsFeil = null,
   kartDiagonalM = null,
   ulagret = false,
   harGeoref = false,
@@ -251,7 +254,9 @@ export function KalibreringSeksjon({
       <p className="hjelp">
         {gpsAccuracy !== null
           ? `GPS-nøyaktighet ±${Math.round(gpsAccuracy)} m.`
-          : 'Venter på GPS-posisjon …'}
+          : gpsFeil
+            ? `Ingen GPS: ${gpsFeil}`
+            : 'Venter på GPS-posisjon …'}
       </p>
 
       {/* Den andre veien inn: punktet pekes ut i et flyfoto framfor å måles i

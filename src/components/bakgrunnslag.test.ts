@@ -33,7 +33,8 @@ describe('klipping av bakgrunnsfliser til arbeidsområdet', () => {
     b: 0,
     tx: 0,
     ty: 0,
-    points: [{ mapX: 0, mapY: 0, lat: 58.0, lon: 8.0 }],
+    points: [{ x: 0, y: 0, lat: 58.0, lon: 8.0 }],
+    rmseM: 0,
   }
 
   it('klipper et stort skjermutsnitt ned til arbeidsområdet', () => {

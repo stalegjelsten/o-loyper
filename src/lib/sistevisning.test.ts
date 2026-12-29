@@ -79,6 +79,12 @@ describe('området arrangementet åpnes i igjen', () => {
     }
     expect(områdeVedÅpning({ område: 'spor' }, false)).toBe('spor')
   })
+
+  it('husker Oppsett på bred skjerm, men en telefon har det bak «Mer»', () => {
+    const sist = lesSisteVisning({ eventId: 'a1', område: 'oppsett' })
+    expect(områdeVedÅpning(sist, true)).toBe('oppsett')
+    expect(områdeVedÅpning(sist, false)).toBe('felt')
+  })
 })
 
 describe('utsnittFor', () => {

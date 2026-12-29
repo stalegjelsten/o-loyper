@@ -256,6 +256,50 @@ describe('klokkas stemplinger flyttet dit sporet var nærmest', () => {
   })
 })
 
+describe('et streif av ringen før løperen er ved posten', () => {
+  const t0 = 1_780_000_000_000
+  // Forbi 31 på 18 m, ut av ringen (24 m), og så inn til posten og videre til 32.
+  const spor = langs(t0, [0, 0], [-18, 285], [-18, 300], [-24, 310], [0, 300], [300, 300], [300, 0], [300, -40])
+  const ved31 = spor.find((p) => p[0] === ved(0, 300)[0] && p[1] === ved(0, 300)[1])![2]
+
+  it('stempler der sporet kom klart nærmere, ikke ved streifet', () => {
+    const s = stemple(løype, 20, spor)!
+    expect(Math.abs((s.start + s.tider[0]!) * 1000 - ved31)).toBeLessThanOrEqual(1000)
+    expect(s.utenfor).toEqual([])
+  })
+
+  it('flytter også klokkas stempling dit, men aldri forbi den neste', () => {
+    const inne = t0 + 72_000
+    const klokka = { løype: 'A', løypenavn: 'A', koder: ['31', '32', 'Mål'], tider: [t0, inne, ved31 + 70_000, ved31 + 140_000] }
+    expect(Math.abs(medNærmestePasseringer(klokka, løype, spor, 20).tider[1]! - ved31)).toBeLessThanOrEqual(1000)
+    const tett = { ...klokka, tider: [t0, inne, ved31 - 4_000, ved31 + 140_000] }
+    expect(medNærmestePasseringer(tett, løype, spor, 20).tider[1]!).toBeLessThanOrEqual(ved31 - 4_000)
+  })
+
+  it('men ikke når en av de neste postene da ville manglet', () => {
+    // 41 er tatt mellom streifet og turen tilbake forbi 31.
+    const nær: Pick<Løpsløype, 'poster'> = {
+      poster: [løype.poster[0], løype.poster[1], ['41', ...ved(-34, 312), 'p'], løype.poster[2], løype.poster[3]],
+    }
+    const s = stemple(nær, 14, langs(t0, [0, 0], [-12, 290], [-12, 300], [-25, 310], [0, 300], [300, 300], [300, 0], [300, -40]))!
+    expect(s.tider.every((t) => t !== null)).toBe(true)
+    expect((s.start + s.tider[0]!) * 1000).toBeLessThan(ved31)
+  })
+})
+
+describe('klokkas stempling der sporet har et hull', () => {
+  it('står, siden ingen vet når løperen var nærmest', () => {
+    const t0 = 1_780_000_000_000
+    const spor = langs(t0, [0, 0], [0, 300], [300, 300], [300, 0])
+    const klokka = { løype: 'A', løypenavn: 'A', koder: ['31', '32', 'Mål'], tider: [t0, t0 + 70_000, t0 + 145_000, t0 + 220_000] }
+    expect(medNærmestePasseringer(klokka, løype, spor, 20).tider[1]).toBe(t0 + 75_000)
+    const hull = spor.filter((p) => p[2] < t0 + 66_000 || p[2] > t0 + 90_000)
+    const ut = medNærmestePasseringer(klokka, løype, hull, 20)
+    expect(ut.tider[1]).toBe(t0 + 70_000)
+    expect(ut.tider[2]).toBe(t0 + 150_000)
+  })
+})
+
 describe('en post løperen blir stående ved', () => {
   const t0 = 1_780_000_000_000
   const intervall: Pick<Løpsløype, 'poster' | 'drag'> = { ...løype, drag: [0] }

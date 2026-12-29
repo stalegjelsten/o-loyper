@@ -12,6 +12,7 @@ import {
 import { erMin, klarForMeg, mineTrinn } from '../lib/tildeling'
 import { ROLLER, klarForRollen, lesRolle, rolleinfo, rolletrinn, type Rolle } from '../lib/rolle'
 import { erNotat, erÅpen, preview, type Annotation } from '../lib/annotations'
+import { erViktigTagg, gjøremålPå, gjøremålstagger, taggerPå } from '../lib/tagger'
 import type { Control, ControlState, ControlStatus, EventData } from '../lib/types'
 
 export interface ControlListProps {
@@ -124,6 +125,16 @@ export const ControlList = memo(function ControlList({
     return map
   }, [synlige, distanceTo])
   const avstandFraCache = avstander ? (c: Control) => avstander.get(c.id) ?? null : undefined
+
+  const gjøremål = useMemo(() => gjøremålstagger(statuses.values()), [statuses])
+  /**
+   * Det man må vite om posten før man går: meldepost, postvakt, og det som må
+   * ordnes og ikke er det. Resten av taggene står på posten.
+   */
+  const viktige = (status: ControlStatus | undefined) => [
+    ...taggerPå(status).filter(erViktigTagg),
+    ...gjøremålPå(status, gjøremål).flatMap((g) => (g.ordnet ? [] : g.navn)),
+  ]
 
   return (
     <div className="liste">
@@ -289,6 +300,7 @@ export const ControlList = memo(function ControlList({
                       {/* En endret kode er verdt å se i lista: det er den
                           eneste måten å oppdage at to poster har byttet. */}
                       {gammelKode ? ` · kode endret fra ${gammelKode}` : ''}
+                      {viktige(status).map((t) => ` · ${t}`)}
                       {lappetekst(lapper.get(control.id) ?? [])}
                     </small>
                     {dine.length > 0 && (

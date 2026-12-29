@@ -16,7 +16,7 @@
 import { erIsom2000 } from './kartgjenkjenning'
 import { nyDekning, utenforKartet, type Kartdekning } from './kartdekning'
 import { ocadRinger, type OcadKoordinat } from './kartsymboler'
-import { passerbarhet, type Geometrislag, type Passerbarhet } from './passerbarhet'
+import { passerbarhet, underlag, UNDERLAG, type Geometrislag, type Passerbarhet, type Underlag } from './passerbarhet'
 import {
   finnVei,
   henger,
@@ -34,8 +34,8 @@ import {
 } from './rutesok'
 import type { Boks, Punkt } from './types'
 
-interface Hinderobjekt {
-  slag: Passerbarhet
+interface Hinderobjekt<Slag = Passerbarhet> {
+  slag: Slag
   geometri: Geometrislag
   /** Plassen fargen har i fargetabellen: lavest ligger øverst på kartet. */
   orden: number
@@ -57,6 +57,8 @@ export interface Hinderkart {
   y: Float32Array
   objekter: Hinderobjekt[]
   underganger: Undergang[]
+  /** Hva man løper på, der kartet sier noe om det. Ellers er det hvit skog. */
+  underlag: Hinderobjekt<Underlag>[]
   /** Utstrekningen av alt som er tegnet i kartet. */
   boks: Boks
   /** Hvor det er kart, og hvor det bare er papir. */
@@ -64,8 +66,8 @@ export interface Hinderkart {
 }
 
 /** Et objekt på vei inn i hinderkartet. */
-export interface Råhinder {
-  slag: Passerbarhet
+export interface Råhinder<Slag = Passerbarhet> {
+  slag: Slag
   geometri: Geometrislag
   orden: number
   halv: number
@@ -90,6 +92,8 @@ export const INGEN_LØYPEHINDRE: Løypehindre = { flater: [], grenser: [], kryss
 export const RUTE_MM = 0.1
 /** Flest ruter i et vindu; et større vindu får grovere ruter. */
 const MAKS_RUTER = 6_000_000
+/** Det samme når underlaget er med, siden flere slike vinduer huskes om gangen. */
+const MAKS_LØPERUTER = 2_500_000
 /** Minste halve bredde på en vei eller sti som går gjennom noe. */
 const MINSTE_VEI = 0.1
 /** Hvor langt gjennom et hinder et kryssingspunkt slipper en, til hver side. */
@@ -109,7 +113,19 @@ const BANEBREDDE = 0.5
 /** Så langt fra posten kan plassen man står på, ligge når posten er tegnet på et hinder. */
 const STANDPLASS_MM = 1.5
 
-const boksRundt = (ringer: readonly Punkt[][], luft: number): Boks => {
+/** Boksen klippet til en annen. */
+export const klippBoks = (q: Boks, til: Boks): Boks => ({
+  minX: Math.max(q.minX, til.minX),
+  minY: Math.max(q.minY, til.minY),
+  maxX: Math.min(q.maxX, til.maxX),
+  maxY: Math.min(q.maxY, til.maxY),
+})
+
+/** Om den ene boksen rommer den andre. */
+export const rommer = (stor: Boks, liten: Boks) =>
+  stor.minX <= liten.minX + 1e-6 && stor.minY <= liten.minY + 1e-6 && stor.maxX >= liten.maxX - 1e-6 && stor.maxY >= liten.maxY - 1e-6
+
+export const boksRundt = (ringer: readonly (readonly Punkt[])[], luft: number): Boks => {
   const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }
   for (const r of ringer) {
     for (const p of r) {
@@ -125,16 +141,20 @@ const boksRundt = (ringer: readonly Punkt[][], luft: number): Boks => {
 const møtes = (a: Boks, b: Boks) => a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY
 
 /** Pakker hindrene i flate lister, og finner bruene og undergangene (`medPassasjer`). */
-export function byggHinderkart(rå: readonly Råhinder[], utstrekning?: Boks): Hinderkart {
+export function byggHinderkart(
+  rå: readonly Råhinder[],
+  utstrekning?: Boks,
+  grunn: readonly Råhinder<Underlag>[] = [],
+): Hinderkart {
   const { hindre: alle, underganger } = medPassasjer(rå)
   let antall = 0
-  for (const o of alle) for (const r of o.ringer) antall += r.length
+  for (const o of [...alle, ...grunn]) for (const r of o.ringer) antall += r.length
   const x = new Float32Array(antall)
   const y = new Float32Array(antall)
   const objekter: Hinderobjekt[] = []
   const boks = utstrekning ?? { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }
   let n = 0
-  for (const o of alle) {
+  const pakk = <Slag>(o: Råhinder<Slag>): Hinderobjekt<Slag> | null => {
     const ringer: [number, number][] = []
     for (const r of o.ringer) {
       if (r.length === 0) continue
@@ -144,9 +164,14 @@ export function byggHinderkart(rå: readonly Råhinder[], utstrekning?: Boks): H
         y[n++] = p.y
       }
     }
-    if (ringer.length === 0) continue
-    const b = boksRundt(o.ringer, o.halv + RUTE_MM)
-    objekter.push({ slag: o.slag, geometri: o.geometri, orden: o.orden, halv: o.halv, ringer, boks: b })
+    if (ringer.length === 0) return null
+    return { slag: o.slag, geometri: o.geometri, orden: o.orden, halv: o.halv, ringer, boks: boksRundt(o.ringer, o.halv + RUTE_MM) }
+  }
+  for (const o of alle) {
+    const pakket = pakk(o)
+    if (!pakket) continue
+    const b = pakket.boks
+    objekter.push(pakket)
     if (!utstrekning) {
       boks.minX = Math.min(boks.minX, b.minX)
       boks.minY = Math.min(boks.minY, b.minY)
@@ -154,7 +179,10 @@ export function byggHinderkart(rå: readonly Råhinder[], utstrekning?: Boks): H
       boks.maxY = Math.max(boks.maxY, b.maxY)
     }
   }
-  return { x, y, objekter, underganger, boks }
+  const under = grunn.flatMap((o) => pakk(o) ?? [])
+  // Det som ligger øverst på kartet, tegnes sist.
+  under.sort((p, q) => q.orden - p.orden)
+  return { x, y, objekter, underganger, underlag: under, boks }
 }
 
 /**
@@ -322,14 +350,17 @@ export async function lesHinderkart(buffer: ArrayBuffer): Promise<Hinderkart> {
 export function hinderkartFraOcad(ocad: OcadFelt): Hinderkart {
   const gammel = erIsom2000(ocad.symbols)
   const orden = (nr: number | undefined) => ocad.colors[nr ?? -1]?.renderOrder ?? 0
-  const symboler = new Map<number, { slag: Passerbarhet; geometri: Geometrislag; orden: number; halv: number }>()
+  const symboler = new Map<number, Omit<Råhinder, 'ringer'>>()
+  const grunnsymboler = new Map<number, Omit<Råhinder<Underlag>, 'ringer'>>()
   for (const s of ocad.symbols) {
     const geometri = s.type === 7 ? 3 : s.type
     if (geometri !== 1 && geometri !== 2 && geometri !== 3) continue
     // Symboler som er slått av i kartet, synes ikke for løperen heller.
     if ((s.status ?? 0) & 2) continue
-    const slag = passerbarhet(Math.floor(s.symNum / 1000), s.description, geometri, gammel)
-    if (!slag) continue
+    const nummer = Math.floor(s.symNum / 1000)
+    const slag = passerbarhet(nummer, s.description, geometri, gammel)
+    const grunn = underlag(nummer, s.description, geometri, gammel)
+    if (!slag && !grunn) continue
     const d = s.doubleLine
     const dobbel = d && d.dblWidth > 0
     const farge =
@@ -345,9 +376,11 @@ export function hinderkartFraOcad(ocad: OcadFelt): Hinderkart {
               ? d.dblLeftColor
               : s.lineColor
     const bredde = Math.max(s.lineWidth ?? 0, dobbel ? d.dblWidth + (d.dblLeftWidth || 0) : 0) / 100
-    symboler.set(s.symNum, { slag, geometri, orden: orden(farge), halv: halvBredde(slag, geometri, bredde) })
+    if (slag) symboler.set(s.symNum, { slag, geometri, orden: orden(farge), halv: halvBredde(slag, geometri, bredde) })
+    if (grunn) grunnsymboler.set(s.symNum, { slag: grunn, geometri, orden: orden(farge), halv: grunnbredde(geometri, bredde) })
   }
   const rå: Råhinder[] = []
+  const grunn: Råhinder<Underlag>[] = []
   const boks = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }
   const synlige = ocad.objects.filter((o) => (o.objIndex?.status ?? 1) === 1 && o.coordinates)
   for (const o of synlige) {
@@ -360,8 +393,11 @@ export function hinderkartFraOcad(ocad: OcadFelt): Hinderkart {
       if (py > boks.maxY) boks.maxY = py
     }
     const s = symboler.get(o.sym)
-    if (!s) continue
-    rå.push({ ...s, ringer: ocadRinger(o.coordinates) })
+    const g = grunnsymboler.get(o.sym)
+    if (!s && !g) continue
+    const ringer = ocadRinger(o.coordinates)
+    if (s) rå.push({ ...s, ringer })
+    if (g) grunn.push({ ...g, ringer })
   }
   const dekning = nyDekning(boks)
   for (const o of synlige) {
@@ -370,7 +406,7 @@ export function hinderkartFraOcad(ocad: OcadFelt): Hinderkart {
     if (o.objType === 3) dekning.flate(ring.slice(0, førsteRing(o.coordinates)))
     else dekning.linje(ring)
   }
-  return { ...byggHinderkart(rå, boks), dekning: dekning.ferdig() }
+  return { ...byggHinderkart(rå, boks, grunn), dekning: dekning.ferdig() }
 }
 
 /** Symbolene som er terreng, ikke nordlinjer, løypetrykk, tekst og ramme. */
@@ -387,6 +423,9 @@ function halvBredde(slag: Passerbarhet, geometri: Geometrislag, bredde: number):
   if (geometri === 3) return 0
   return Math.max(bredde / 2, slag === 'vei' ? MINSTE_VEI : 0.05)
 }
+
+/** En sti er smal på kartet. Den må være bred nok til at søket kan følge den. */
+const grunnbredde = (geometri: Geometrislag, bredde: number) => (geometri === 3 ? 0 : Math.max(bredde / 2, 0.16))
 
 type OmapKart = import('./omapLes').OmapKart
 type OmapSymbol = import('./omapLes').OmapSymbol
@@ -414,11 +453,13 @@ export async function hinderkartFraOmap(kart: OmapKart): Promise<Hinderkart> {
     }),
   )
   const symboler = new Map<number, Omit<Råhinder, 'ringer'>>()
+  const grunnsymboler = new Map<number, Omit<Råhinder<Underlag>, 'ringer'>>()
   for (const s of synlige) {
     const geometri = slagFor(s)
     if (!geometri) continue
     const slag = passerbarhet(nummer(s), s.navn, geometri, gammel)
-    if (!slag) continue
+    const under = underlag(nummer(s), s.navn, geometri, gammel)
+    if (!slag && !under) continue
     const d = deler(s)
     const flate = d.find((q) => q.type === 4)
     // Den bredeste streken er selve veien; kantene er smalere og ligger over.
@@ -427,9 +468,12 @@ export async function hinderkartFraOmap(kart: OmapKart): Promise<Hinderkart> {
       { bredde: 0, farge: -1 },
     )
     const farge = flate?.type === 4 ? flate.farge : bredest.farge
-    symboler.set(s.id, { slag, geometri, orden: Math.max(0, farge), halv: halvBredde(slag, geometri, bredest.bredde) })
+    const orden = Math.max(0, farge)
+    if (slag) symboler.set(s.id, { slag, geometri, orden, halv: halvBredde(slag, geometri, bredest.bredde) })
+    if (under) grunnsymboler.set(s.id, { slag: under, geometri, orden, halv: grunnbredde(geometri, bredest.bredde) })
   }
   const rå: Råhinder[] = []
+  const grunn: Råhinder<Underlag>[] = []
   const boks = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }
   for (const o of kart.objekter) {
     for (const p of o.punkter) {
@@ -439,12 +483,16 @@ export async function hinderkartFraOmap(kart: OmapKart): Promise<Hinderkart> {
       if (p.y > boks.maxY) boks.maxY = p.y
     }
     const s = symboler.get(o.symbol)
-    if (!s || o.punkter.length === 0) continue
+    const g = grunnsymboler.get(o.symbol)
+    const geometri = (s ?? g)?.geometri
+    if (!geometri || o.punkter.length === 0) continue
     const ringer =
-      s.geometri === 1
+      geometri === 1
         ? [[{ x: o.punkter[0]!.x, y: o.punkter[0]!.y }]]
-        : omapPolylinjer(o.punkter, s.geometri === 3, 0.05).map((l) => l.x.map((x, i) => ({ x, y: l.y[i]! })))
-    if (ringer.length > 0) rå.push({ ...s, ringer })
+        : omapPolylinjer(o.punkter, geometri === 3, 0.05).map((l) => l.x.map((x, i) => ({ x, y: l.y[i]! })))
+    if (ringer.length === 0) continue
+    if (s) rå.push({ ...s, ringer })
+    if (g) grunn.push({ ...g, ringer })
   }
   const dekning = nyDekning(boks)
   for (const o of kart.objekter) {
@@ -454,7 +502,7 @@ export async function hinderkartFraOmap(kart: OmapKart): Promise<Hinderkart> {
     if (slagFor(s) === 3) dekning.flate(hull < 0 ? o.punkter : o.punkter.slice(0, hull))
     else dekning.linje(o.punkter)
   }
-  return { ...byggHinderkart(rå, boks), dekning: dekning.ferdig() }
+  return { ...byggHinderkart(rå, boks, grunn), dekning: dekning.ferdig() }
 }
 
 // --- Vinduet rundt et strekk ------------------------------------------------
@@ -544,6 +592,30 @@ export function lagHindernett(
   return nett
 }
 
+/** Rutene i et vindu, med hvor langt en meter er i hver av dem (`UNDERLAG`). */
+export interface Løpenett extends Rutenett {
+  kost: Float32Array
+}
+
+/** Vinduet av hindre, med underlaget tegnet inn slik det ligger på kartet. */
+export function medUnderlag(nett: Rutenett, kart: Hinderkart, boks: Boks): Løpenett {
+  const kost = new Float32Array(nett.stengt.length).fill(UNDERLAG.hvitt)
+  const { x, y } = kart
+  const lag = { ...nett, stengt: kost }
+  for (const o of kart.underlag) {
+    if (!møtes(o.boks, boks)) continue
+    const verdi = UNDERLAG[o.slag]
+    if (o.geometri === 3) tegnFlate(lag, x, y, o.ringer, verdi, false)
+    else for (const [fra, antall] of o.ringer) tegnStrek(lag, x, y, fra, antall, o.halv, verdi)
+  }
+  // Bruene og passasjene kartet ikke sier mer om, er det dekke på.
+  for (const o of kart.objekter) {
+    if ((o.slag !== 'bru' && o.slag !== 'åpning') || !møtes(o.boks, boks)) continue
+    if (o.geometri === 3) tegnFlate(lag, x, y, o.ringer, UNDERLAG.hardt, false)
+  }
+  return { ...nett, kost }
+}
+
 function leggUnderganger(nett: Rutenett, kart: Hinderkart, boks: Boks): void {
   const hopp = new Map<number, Hopp[]>()
   const legg = (fra: number, h: Hopp) => {
@@ -607,13 +679,13 @@ function stengPapiret(nett: Rutenett, d: Kartdekning): void {
 /**
  * Ruta man står i ved posten. Er posten tegnet midt på en mur eller en vegg,
  * er det den nærmeste åpne ruta, og helst på den sida postbeskrivelsen sier
- * (`side`, en retning i kartet).
+ * (`side`, en retning i kartet). `innenfor` er hvor langt unna den kan ligge.
  */
-function standplass(nett: Rutenett, p: Punkt, side?: Punkt): number {
+export function standplass(nett: Rutenett, p: Punkt, side?: Punkt, innenfor = STANDPLASS_MM): number {
   const her = ruteVed(nett, p)
   if (her < 0) return -1
   if (!nett.stengt[her]) return her
-  const r = Math.ceil(STANDPLASS_MM / nett.rute)
+  const r = Math.ceil(innenfor / nett.rute)
   const cx = her % nett.bredde
   const cy = (her - cx) / nett.bredde
   let best = -1
@@ -652,6 +724,100 @@ export interface Veiende {
 }
 
 /**
+ * Hvor langt vinduet kan vokse når det søkes mellom punktene, og om det blanke
+ * papiret er åpent. Utenfor det som er tegnet, er det ikke noe kart å løpe på: et
+ * gjerde som går helt ut til kanten, kan ikke rundes der. Står en av postene
+ * utenfor det som er tegnet, er ikke kanten av kartet noe å holde seg innenfor.
+ */
+export function nettgrenser(kart: Hinderkart, punkter: readonly Punkt[]): { ytterst: Boks; medPapiret: boolean } {
+  const b = boksRundt([punkter], RUTE_MM)
+  return {
+    ytterst: {
+      minX: Math.min(kart.boks.minX, b.minX),
+      minY: Math.min(kart.boks.minY, b.minY),
+      maxX: Math.max(kart.boks.maxX, b.maxX),
+      maxY: Math.max(kart.boks.maxY, b.maxY),
+    },
+    medPapiret: Boolean(kart.dekning && punkter.some((p) => utenforKartet(kart.dekning!, p.x, p.y))),
+  }
+}
+
+/** Boksen rundt alle veier fra `a` til `b` som er høyst `lengst`: ellipsen med postene som brennpunkter. */
+export function ellipseboks(a: Punkt, b: Punkt, lengst: number): Boks {
+  const luft = Math.hypot(b.x - a.x, b.y - a.y)
+  const l = Math.max(lengst, luft)
+  const halvStor = l / 2
+  const halvLiten = Math.sqrt(Math.max(0, l * l - luft * luft)) / 2
+  const cos = luft > 0 ? (b.x - a.x) / luft : 1
+  const sin = luft > 0 ? (b.y - a.y) / luft : 0
+  const ex = Math.hypot(halvStor * cos, halvLiten * sin)
+  const ey = Math.hypot(halvStor * sin, halvLiten * cos)
+  const mx = (a.x + b.x) / 2
+  const my = (a.y + b.y) / 2
+  return { minX: mx - ex, minY: my - ey, maxX: mx + ex, maxY: my + ey }
+}
+
+/** En vei gjennom rutene som knekkpunktene mellom postene, og lengden fra post til post. */
+export function veipunkter(nett: Rutenett, vei: readonly number[], a: Punkt, b: Punkt): Lovligvei {
+  const punkter = vei.flatMap((i, k) => [
+    ...(k > 0 ? (hoppMellom(nett, vei[k - 1]!, i)?.via ?? []) : []),
+    midtAvRute(nett, i),
+  ])
+  // Enden av veien er midt i en rute; lengden måles til posten selv. Står posten
+  // på et hinder, er plassen ved siden av den et punkt på veien.
+  const inne = punkter.slice(1, -1)
+  if (Math.hypot(punkter[0]!.x - a.x, punkter[0]!.y - a.y) > 0.15) inne.unshift(punkter[0]!)
+  const sist = punkter[punkter.length - 1]!
+  if (Math.hypot(sist.x - b.x, sist.y - b.y) > 0.15) inne.push(sist)
+  const alle = [a, ...inne, b]
+  let mm = 0
+  for (let i = 1; i < alle.length; i++) mm += Math.hypot(alle[i]!.x - alle[i - 1]!.x, alle[i]!.y - alle[i - 1]!.y)
+  return { punkter: inne, mm }
+}
+
+/** Ruta et vindu får: den vanlige, eller grovere når vinduet er stort. */
+const ruteFor = (boks: Boks, maks = MAKS_RUTER) =>
+  Math.max(RUTE_MM, Math.sqrt(((boks.maxX - boks.minX) * (boks.maxY - boks.minY)) / maks))
+
+/**
+ * Henter vinduene av ruter med underlag, og husker de `antall` siste: mens en
+ * post dras, er det de samme vinduene om og om igjen, og å tegne kartet inn i
+ * dem er det meste av arbeidet. Et vindu som huskes, er litt større enn det må
+ * være, så posten kan flyttes.
+ */
+export function henterNett(antall = 0) {
+  const husket: { kart: Hinderkart; boks: Boks; hindre: string; medPapiret: boolean; nett: Løpenett }[] = []
+  return (kart: Hinderkart, boks: Boks, løype: Løypehindre, medPapiret: boolean): Løpenett => {
+    const lag = (b: Boks) => medUnderlag(lagHindernett(kart, b, løype, ruteFor(b, MAKS_LØPERUTER), medPapiret), kart, b)
+    if (antall === 0) return lag(boks)
+    const hindre = JSON.stringify(løype)
+    const i = husket.findIndex(
+      (h) =>
+        h.kart === kart &&
+        h.hindre === hindre &&
+        h.medPapiret === medPapiret &&
+        // Et mye større vindu enn det trengs, har grovere ruter.
+        h.nett.rute <= ruteFor(boks, MAKS_LØPERUTER) + 1e-9 &&
+        rommer(h.boks, boks),
+    )
+    if (i >= 0) {
+      const [h] = husket.splice(i, 1)
+      husket.unshift(h!)
+      return h!.nett
+    }
+    const luft = 4
+    const rom = { minX: boks.minX - luft, minY: boks.minY - luft, maxX: boks.maxX + luft, maxY: boks.maxY + luft }
+    const nett = lag(rom)
+    husket.unshift({ kart, boks: rom, hindre, medPapiret, nett })
+    husket.length = Math.min(husket.length, antall)
+    return nett
+  }
+}
+
+/** Henter ett vindu, brukt én gang. */
+export type Netthenter = ReturnType<typeof henterNett>
+
+/**
  * Korteste lovlige vei mellom to punkter, eller `null` når det ikke finnes
  * noen. Vinduet vokser til det rommer alle veier som kunne vært kortere enn den
  * som er funnet, så svaret ikke avhenger av hvor stort det var å begynne med.
@@ -661,32 +827,13 @@ export function finnLovligVei(kart: Hinderkart, fra: Veiende, til: Veiende, løy
   const b = til.punkt
   const luft = Math.hypot(b.x - a.x, b.y - a.y)
   if (luft < 0.01) return { punkter: [], mm: 0 }
-  // Utenfor det som er tegnet, er det ikke noe kart å løpe på: et gjerde som
-  // går helt ut til kanten, kan ikke rundes der.
-  const ytterst: Boks = {
-    minX: Math.min(kart.boks.minX, a.x - RUTE_MM, b.x - RUTE_MM),
-    minY: Math.min(kart.boks.minY, a.y - RUTE_MM, b.y - RUTE_MM),
-    maxX: Math.max(kart.boks.maxX, a.x + RUTE_MM, b.x + RUTE_MM),
-    maxY: Math.max(kart.boks.maxY, a.y + RUTE_MM, b.y + RUTE_MM),
-  }
-  const klipp = (q: Boks): Boks => ({
-    minX: Math.max(q.minX, ytterst.minX),
-    minY: Math.max(q.minY, ytterst.minY),
-    maxX: Math.min(q.maxX, ytterst.maxX),
-    maxY: Math.min(q.maxY, ytterst.maxY),
-  })
+  const { ytterst, medPapiret } = nettgrenser(kart, [a, b])
+  const klipp = (q: Boks): Boks => klippBoks(q, ytterst)
   const rundt = (margin: number): Boks => klipp(boksRundt([[a, b]], margin))
-  const rommer = (stor: Boks, liten: Boks) =>
-    stor.minX <= liten.minX + 1e-6 && stor.minY <= liten.minY + 1e-6 && stor.maxX >= liten.maxX - 1e-6 && stor.maxY >= liten.maxY - 1e-6
-
-  // Står en av postene utenfor det som er tegnet, er ikke kanten av kartet noe å
-  // holde seg innenfor.
-  const medPapiret = Boolean(kart.dekning && (utenforKartet(kart.dekning, a.x, a.y) || utenforKartet(kart.dekning, b.x, b.y)))
   let margin = Math.max(6, luft * 0.3)
   let boks = rundt(margin)
   for (let forsøk = 0; ; forsøk++) {
-    const areal = (boks.maxX - boks.minX) * (boks.maxY - boks.minY)
-    const nett = lagHindernett(kart, boks, løype, Math.max(RUTE_MM, Math.sqrt(areal / MAKS_RUTER)), medPapiret)
+    const nett = lagHindernett(kart, boks, løype, ruteFor(boks), medPapiret)
     const s = standplass(nett, a, fra.side)
     const t = standplass(nett, b, til.side)
     const heltUte = rommer(boks, ytterst)
@@ -702,30 +849,9 @@ export function finnLovligVei(kart: Hinderkart, fra: Veiende, til: Veiende, løy
     }
     const vei = finnVei(nett, s, t)
     if (!vei) return null
-    // Enden av veien er midt i en rute; lengden måles til posten selv.
-    const punkter = vei.flatMap((i, k) => [
-      ...(k > 0 ? (hoppMellom(nett, vei[k - 1]!, i)?.via ?? []) : []),
-      midtAvRute(nett, i),
-    ])
-    // Står posten på et hinder, er plassen ved siden av den et punkt på veien.
-    const inne = punkter.slice(1, -1)
-    if (Math.hypot(punkter[0]!.x - a.x, punkter[0]!.y - a.y) > 0.15) inne.unshift(punkter[0]!)
-    const sist = punkter[punkter.length - 1]!
-    if (Math.hypot(sist.x - b.x, sist.y - b.y) > 0.15) inne.push(sist)
-    const alle = [a, ...inne, b]
-    let mm = 0
-    for (let i = 1; i < alle.length; i++) mm += Math.hypot(alle[i]!.x - alle[i - 1]!.x, alle[i]!.y - alle[i - 1]!.y)
-    // Alle veier som er kortere, ligger inni ellipsen med postene som brennpunkter.
-    const lengst = Math.max(mm, veilengde(nett, vei) * nett.rute, luft)
-    const halvStor = lengst / 2
-    const halvLiten = Math.sqrt(Math.max(0, lengst * lengst - luft * luft)) / 2
-    const cos = (b.x - a.x) / luft
-    const sin = (b.y - a.y) / luft
-    const ex = Math.hypot(halvStor * cos, halvLiten * sin)
-    const ey = Math.hypot(halvStor * sin, halvLiten * cos)
-    const mx = (a.x + b.x) / 2
-    const my = (a.y + b.y) / 2
-    const ellipse = klipp({ minX: mx - ex, minY: my - ey, maxX: mx + ex, maxY: my + ey })
+    const { punkter: inne, mm } = veipunkter(nett, vei, a, b)
+    // Alle veier som er kortere, ligger inni ellipsen.
+    const ellipse = klipp(ellipseboks(a, b, Math.max(mm, veilengde(nett, vei) * nett.rute)))
     if (rommer(boks, ellipse) || forsøk > 7) {
       return { punkter: inne.map((p) => ({ x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 })), mm }
     }

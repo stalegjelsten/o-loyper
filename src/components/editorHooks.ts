@@ -1,5 +1,26 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type RefObject } from 'react'
 import type { Map as MapLibreMap } from 'maplibre-gl'
+import { flyttTilPosisjonen, type Kartvisning } from '../lib/bakgrunnskart'
+
+/**
+ * Flytter bakgrunnskartet til enheten når posisjonen kommer etter at dialogen
+ * er åpnet. Nettleseren spør først da, se `flyttTilPosisjonen`.
+ */
+export function useHoppTilPosisjon(
+  kart: RefObject<MapLibreMap | null>,
+  start: Kartvisning,
+  egenPosisjon: { lat: number; lon: number } | null,
+) {
+  const lat = egenPosisjon?.lat
+  const lon = egenPosisjon?.lon
+  useEffect(() => {
+    const map = kart.current
+    if (!map || lat === undefined || lon === undefined) return
+    const c = map.getCenter()
+    const til = flyttTilPosisjonen(start, { lat: c.lat, lon: c.lng, zoom: map.getZoom() }, { lat, lon })
+    if (til) map.jumpTo({ center: [til.lon, til.lat], zoom: til.zoom })
+  }, [kart, start, lat, lon])
+}
 
 /**
  * Kobler midtknapp-drag (klikk på rullehjulet) til panorering på et

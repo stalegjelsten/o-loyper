@@ -58,7 +58,7 @@ describe('treningsbiblioteket', () => {
       tittel,
       lagtUt,
       beskrivelse,
-      løyper: løyper.map((navn) => ({ navn })),
+      løyper: løyper.map((navn, i) => ({ id: String(i), navn, lengde: 4000, poster: 12 })),
     })
     const liste = [t('Kurver', 1, 'Høydekurver i lia'), t('Stier', 3), t('Retning', 2, '', ['Lang'])]
     expect(ordneBibliotek(liste).map((x) => x.tittel)).toEqual(['Stier', 'Retning', 'Kurver'])

@@ -19,6 +19,7 @@ import { erUtenforOpprinnelse } from './sikkerhet.ts'
 import { Brukerlager } from './brukere.ts'
 import { GJEST_COOKIE, Gjestelager, type LagretGjestelenke } from './gjester.ts'
 import { Kartrapportlager } from './kartrapporter.ts'
+import { Kartutkastlager, Tegnerlager } from './kartutkast.ts'
 import { Lokalfeil, type Lokalbrukere } from './lokale.ts'
 import type { Medlemsliste } from './medlemmer.ts'
 import type { Passnøkler } from './passkey.ts'
@@ -56,6 +57,7 @@ import { Eiendomshenter } from './eiendommer.ts'
 import { arrangementsruter } from './ruter/arrangement.ts'
 import { tilgangsruter } from './ruter/tilgang.ts'
 import { kartrapportruter } from './ruter/kartrapporter.ts'
+import { kartutkastruter } from './ruter/kartutkast.ts'
 import { feltruter } from './ruter/felt.ts'
 import { lopssporruter } from './ruter/lopsspor.ts'
 import { klokkeruter } from './ruter/klokke.ts'
@@ -259,6 +261,10 @@ export const KREVER: Record<string, Rett> = {
   // krever bare å se arrangementet (standarden for GET).
   'PUT /api/events/:kode/kartrapporter/:id': 'kart',
   'DELETE /api/events/:kode/kartrapporter/:id': 'kart',
+  // Det felles kartutkastet, se src/lib/kartutkastdeling.ts. Å hente det er det
+  // samme kallet som å sende, så også det er for dem som kan tegne.
+  'POST /api/events/:kode/kartutkast/:rev': 'kart',
+  'POST /api/events/:kode/kartutkast/:rev/lukk': 'kart',
   'GET /api/events/:kode/gjestelenker': 'styre',
   'POST /api/events/:kode/gjestelenker': 'styre',
   'PUT /api/events/:kode/gjestelenker/:id': 'styre',
@@ -376,6 +382,8 @@ function byggKontekst(
   const kartarkiv = new Kartarkivdata(store.db)
   const engangsløyper = oppsett.engangsløyper ?? new Engangsløypelager(store.db)
   const kartrapporter = new Kartrapportlager(store.db)
+  const kartutkast = new Kartutkastlager(store.db)
+  const tegnere = new Tegnerlager()
   const klubbfarger = new Klubbfargedata(store.db)
   const klubblogoer = new Klubblogodata(store.db)
   const klubbprofiler = new Klubbprofildata(store.db)
@@ -894,6 +902,8 @@ function byggKontekst(
     sendMedMerke,
     utenArrangørsystem,
     kartrapporter,
+    kartutkast,
+    tegnere,
     manglerRett,
     gjesteposter,
     gjestekommentarer,
@@ -928,6 +938,7 @@ export function byggRuter(
   arrangementsruter(k)
   tilgangsruter(k)
   kartrapportruter(k)
+  kartutkastruter(k)
   feltruter(k)
   lopssporruter(k)
   klokkeruter(k)

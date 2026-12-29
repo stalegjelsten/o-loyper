@@ -17,7 +17,7 @@ const event = (): EventData => ({
     { id: 'a', kind: 'normal', code: '31', x: 20, y: 1, descriptions: [] },
     { id: 'm', kind: 'finish', x: 20, y: -30, descriptions: [] },
   ],
-  courses: [{ id: 'c', name: 'A', controlIds: ['s', 'a', 'm'] }],
+  courses: [{ id: 'c', name: 'A', controlIds: ['s', 'a', 'm'], lengthM: 510 }],
   legs: [],
 })
 const mål = { radius: () => 4, kryssluft: 1 }

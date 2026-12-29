@@ -9,12 +9,11 @@ Klokkene med mer enn 128 kB til en app får hele appen (`manifest.xml`,
 legges over med kabel: «O-løyper arrangør» (`manifest-arrangor.xml`,
 `arrangor.jungle`) med postutsettingen, og «O-løyper løper»
 (`manifest-loper.xml`, `loper.jungle`) med klokkeløpene. Se «To små apper» i
-README.md.
+README.md. Klokker med svart-hvit skjerm er ikke med.
 
 Bruk:
     ./bygg.sh enheter                # oppdater manifest.xml, monkey.jungle og ikoner
     ./bygg.sh enheter --sjekk        # bare kontroller uten å skrive filer
-    ./bygg.sh enheter --uten-monokrom  # utelat 1-bits svart-hvitt-klokker (Instinct MIP)
 
 For å støtte flere klokker:
 1. Åpne Connect IQ SDK Manager → Devices og last ned ønskede klokkemodeller
@@ -102,6 +101,29 @@ def parse_versjon(s: str) -> tuple[int, int, int]:
     return (deler[0], deler[1], deler[2])
 
 
+# Hvordan ordet ved en knappebue tegnes (`buetekst` i Skjerm.mc): langs buen av
+# klokka selv, langs buen med bokstaver som er dreid ferdig, langs buen med ordet
+# som et bilde klokka dreier bokstav for bokstav, eller vannrett.
+BUER = ("bueNy", "bueGammel", "bueBilde", "bueUten")
+
+
+def finn_bue(data: dict, enhetsmappe: Path) -> str:
+    fil = enhetsmappe / "simulator.json"
+    # Klokkene som kan skalere skriftene sine, har `drawRadialText`.
+    if fil.is_file() and '"system_ttf"' in fil.read_text(encoding="utf-8"):
+        return "bueNy"
+    # De dreide bokstavene er i størrelsen til skjermene på 218-280 piksler. På
+    # AMOLED-skjermene pakkes de dessuten ut til over 1 MB i grafikkminnet.
+    bredde = int((data.get("resolution") or {}).get("width") or 0)
+    rund = str(data.get("deviceFamily") or "").startswith("round")
+    if not rund:
+        return "bueUten"
+    # `drawBitmap2` med en dreining kom i 4.2.1.
+    if min(parse_versjon(str(pn["connectIQVersion"])) for pn in data["partNumbers"]) >= (4, 2, 1):
+        return "bueBilde" if bredde > 280 else "bueGammel"
+    return "bueGammel" if bredde <= 280 else "bueUten"
+
+
 def les_enhet(enhetsmappe: Path) -> dict | None:
     fil = enhetsmappe / "compiler.json"
     if not fil.is_file():
@@ -135,10 +157,11 @@ def les_enhet(enhetsmappe: Path) -> dict | None:
         "max_api": max_api,
         "ikon": (ikon_w, ikon_h),
         "bpp": bpp,
+        "bue": finn_bue(data, enhetsmappe),
     }
 
 
-def vurder_enhet(e: dict, *, med_monokrom: bool, alle_typer: bool) -> str | None:
+def vurder_enhet(e: dict, *, alle_typer: bool) -> str | None:
     """Returnerer grunn til utelatelse, eller None dersom enheten støttes."""
     if not alle_typer:
         if any(e["id"].startswith(p) for p in IKKE_KLOKKE_PREFIKS):
@@ -153,24 +176,22 @@ def vurder_enhet(e: dict, *, med_monokrom: bool, alle_typer: bool) -> str | None
         return "mangler Background"
     if e["min_api"] < MIN_API:
         return f"API {'.'.join(map(str, e['min_api']))} < 3.0.0"
-    if not med_monokrom and e["bpp"] == 1:
-        return "monokrom (1-bit)"
+    # Instinct E, 3 Solar og lignende: en 1-bits skjerm viser ikke fargene, og er for
+    # liten og trang til tekstene.
+    if e["bpp"] == 1:
+        return "svart-hvit skjerm"
     return None
 
 
-def ikon_mappe_for(e: dict) -> tuple[str | None, str, int, int]:
-    """Returnerer (ressursmappe eller None for default, svg-fil, bredde, høyde)."""
+def ikon_mappe_for(e: dict) -> tuple[str | None, int, int]:
+    """Returnerer (ressursmappe eller None for default, bredde, høyde)."""
     w, h = e["ikon"]
-    if e["bpp"] == 1:
-        navn = f"resources-ikon-sh-{w}" if w == h else f"resources-ikon-sh-{w}x{h}"
-        return (navn, "ikon-svarthvit.svg", w, h)
     if (w, h) == STANDARD_IKON:
-        return (None, "ikon.svg", w, h)
-    navn = f"resources-ikon-{w}" if w == h else f"resources-ikon-{w}x{h}"
-    return (navn, "ikon.svg", w, h)
+        return (None, w, h)
+    return (f"resources-ikon-{w}" if w == h else f"resources-ikon-{w}x{h}", w, h)
 
 
-def sikre_ikon(mappe: str, svg: str, w: int, h: int, *, sjekk: bool) -> bool:
+def sikre_ikon(mappe: str, w: int, h: int, *, sjekk: bool) -> bool:
     """Lager `resources-ikon-.../drawables/{launcher_icon.png,ikon.xml}` hvis det mangler."""
     drawables = KLOKKE_DIR / mappe / "drawables"
     png = drawables / "launcher_icon.png"
@@ -181,7 +202,7 @@ def sikre_ikon(mappe: str, svg: str, w: int, h: int, *, sjekk: bool) -> bool:
         return True
     drawables.mkdir(parents=True, exist_ok=True)
     subprocess.run(
-        ["rsvg-convert", "-w", str(w), "-h", str(h), str(IKON_DIR / svg), "-o", str(png)],
+        ["rsvg-convert", "-w", str(w), "-h", str(h), str(IKON_DIR / "ikon.svg"), "-o", str(png)],
         check=True,
     )
     xml.write_text(
@@ -213,11 +234,34 @@ def bygg_manifest(eksisterende: str, enheter: list[dict], app_id: str | None = N
     return resultat
 
 
+def utelat_for(e: dict, liten: dict | None) -> str:
+    """Annotasjonene klokka ikke skal ha med, i rekkefølgen jungle-fila har dem."""
+    # Løperappen har ingen kartbilder, så alle klokkene tar den samme utgaven.
+    api4 = e["min_api"] >= (4, 0, 0) and not (liten is not None and liten["navn"] == "loper")
+    deler = ["bitmapGammel" if api4 else "bitmapNy"]
+    # De små appene har ikke plass til bokstavene.
+    bue = e["bue"] if liten is None else "bueUten"
+    deler += [b for b in BUER if b != bue]
+    if bue == "bueUten":
+        # Det som er felles for dem som har ordet langs buen.
+        deler.append("bue")
+    deler.append(liten["utelat"] if liten is not None else f"ikkeFliser;{FULL_UTELAT}")
+    return ";".join(deler)
+
+
+# En klokke med API 3, som er det `base` i jungle-filene er for.
+VANLIG = {"min_api": (3, 0, 0), "bue": "bueGammel"}
+
+
+def bue_mappe_for(e: dict) -> str | None:
+    """Mappa med de ferdig dreide bokstavene til knappebuene (ikon/bueskrift.py)."""
+    return "resources-bue" if e["bue"] == "bueGammel" else None
+
+
 def bygg_jungle(enheter: list[dict], liten: dict | None = None) -> str:
-    api4 = [e["id"] for e in enheter if e["min_api"] >= (4, 0, 0)]
     ikoner = {}
     for e in enheter:
-        mappe, _, _, _ = ikon_mappe_for(e)
+        mappe, _, _ = ikon_mappe_for(e)
         if mappe is not None:
             ikoner[e["id"]] = mappe
 
@@ -231,11 +275,12 @@ def bygg_jungle(enheter: list[dict], liten: dict | None = None) -> str:
             "# hver klokke får én av dem. `ikkeFliser` er for de små appene, som ikke har",
             "# o-kartet i fliser (Fliskart.mc). `ikkeLoper` og `ikkeArrangor` er erstatningene de små appene",
             "# har for det de mangler (arrangor.jungle, loper.jungle), og er aldri med",
-            "# her. Vedlikeholdes automatisk av `./bygg.sh enheter`.",
-            f"base.excludeAnnotations = bitmapNy;ikkeFliser;{FULL_UTELAT}",
+            "# her. `bueNy` er for klokkene som kan tegne tekst langs en bue selv,",
+            "# `bueGammel` for dem som får bokstavene dreid ferdig (resources-bue),",
+            "# `bueBilde` for dem som dreier et bilde av ordet, og `bueUten` for dem der",
+            "# ordet ved knappebuen står vannrett.",
+            "# Vedlikeholdes automatisk av `./bygg.sh enheter`.",
         ]
-        for eid in api4:
-            linjer.append(f"{eid}.excludeAnnotations = bitmapGammel;ikkeFliser;{FULL_UTELAT}")
     else:
         andre = "loper" if liten["navn"] == "arrangor" else "arrangor"
         linjer = [
@@ -246,23 +291,33 @@ def bygg_jungle(enheter: list[dict], liten: dict | None = None) -> str:
             "# o-kartet i fliser (`fliser`). Vedlikeholdes automatisk av",
             "# `./bygg.sh enheter`, og bygges med `./bygg.sh "
             + liten["navn"] + "`.",
-            f"base.excludeAnnotations = bitmapNy;{liten['utelat']}",
         ]
-        # Løperappen har ingen kartbilder, så alle klokkene tar den samme utgaven.
-        if liten["navn"] == "arrangor":
-            for eid in api4:
-                linjer.append(f"{eid}.excludeAnnotations = bitmapGammel;{liten['utelat']}")
+
+    linjer += [
+        "",
+        "# Bare koden i source/. Ellers leser kompilatoren alle .mc-filene her, også",
+        "# prøver og kopier som ligger i bin/.",
+        "base.sourcePath = source",
+        "",
+    ]
+    vanlig = utelat_for(VANLIG, liten)
+    linjer.append(f"base.excludeAnnotations = {vanlig}")
+    for e in enheter:
+        utelat = utelat_for(e, liten)
+        if utelat != vanlig:
+            linjer.append(f"{e['id']}.excludeAnnotations = {utelat}")
 
     linjer += [
         "",
         "# Startikonet i størrelsen klokka vil ha (launcherIcon i SDK-ens",
         "# compiler.json), laget av ikon/lag.sh eller `./bygg.sh enheter`. Klokkene",
-        "# som ikke står her, tar 40 piksler fra resources/; 1-bits svart-hvitt-",
-        "# klokker får ikonet uten bakgrunn.",
+        "# som ikke står her, tar 40 piksler fra resources/.",
     ]
     if liten is None:
-        for eid, mappe in ikoner.items():
-            linjer.append(f"{eid}.resourcePath = $({eid}.resourcePath);{mappe}")
+        for e in enheter:
+            mapper = [m for m in (ikoner.get(e["id"]), bue_mappe_for(e)) if m is not None]
+            if mapper:
+                linjer.append(f"{e['id']}.resourcePath = $({e['id']}.resourcePath);{';'.join(mapper)}")
     else:
         linjer.append("# Navnet på appen ligger i resources-" + liten["navn"] + "/.")
         for e in enheter:
@@ -276,11 +331,6 @@ def bygg_jungle(enheter: list[dict], liten: dict | None = None) -> str:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Synk Connect IQ-enheter mot SDK Manager.")
     parser.add_argument("--sjekk", action="store_true", help="Bare verifiser uten å endre filer")
-    parser.add_argument(
-        "--uten-monokrom",
-        action="store_true",
-        help="Utelat 1-bits svart-hvitt-klokker (f.eks. Instinct MIP med subscreen)",
-    )
     parser.add_argument(
         "--alle-typer",
         action="store_true",
@@ -298,11 +348,7 @@ def main() -> int:
         e = les_enhet(under)
         if e is None:
             continue
-        grunn = vurder_enhet(
-            e,
-            med_monokrom=not args.uten_monokrom,
-            alle_typer=args.alle_typer,
-        )
+        grunn = vurder_enhet(e, alle_typer=args.alle_typer)
         if grunn is None:
             stottede.append(e)
         else:
@@ -314,8 +360,8 @@ def main() -> int:
 
     manglende_ikoner: list[str] = []
     for e in stottede:
-        mappe, svg, w, h = ikon_mappe_for(e)
-        if mappe is not None and sikre_ikon(mappe, svg, w, h, sjekk=args.sjekk):
+        mappe, w, h = ikon_mappe_for(e)
+        if mappe is not None and sikre_ikon(mappe, w, h, sjekk=args.sjekk):
             manglende_ikoner.append(f"{mappe} ({w}x{h})")
 
     # Hele appen for klokkene med plass til den, de to små for resten.

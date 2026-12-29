@@ -361,7 +361,7 @@ textarea {
   background: var(--bg);
 }
 
-/* Tittelen er en knapp: den åpner det som gjelder arrangementet selv. Den gir
+/* Tittelen er en knapp: den går til Oppsett, som står rett ved siden av. Den gir
    plass før løypevelgeren gjør det, og kortes ned framfor å skyve noe ut. */
 .toppbar .tittelknapp {
   /* Grunnbredde 0 som løypevelgeren, ellers bryter raden før tittelen har
@@ -372,7 +372,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: var(--rom-1);
-  padding: 0 var(--rom-1) 0 var(--rom-2);
+  padding: 0 var(--rom-2);
   font-size: 0.85rem;
   font-weight: 600;
 }
@@ -389,6 +389,7 @@ textarea {
    når løypevelgeren og veksleren skal få stå. */
 .toppbar .delknapp {
   padding: 0 var(--rom-2);
+  font-size: 0.9rem;
 }
 
 /* Gult merke på et område: en av radene i det trenger et blikk. */
@@ -521,6 +522,9 @@ textarea {
   right: 0;
   width: 21rem;
   max-width: 90vw;
+  /* På et lavt vindu ruller menyen framfor å gå ut under skjermen. */
+  max-height: calc(100dvh - 4.25rem);
+  overflow-y: auto;
   padding: var(--rom-1);
   background: var(--lilla-mork);
   color: #fff;
@@ -546,6 +550,18 @@ textarea {
 
 .fanemeny .verktoyliste {
   margin: 0;
+}
+
+.fanemeny .verktoybolk-tittel {
+  padding-top: var(--rom-1);
+  margin: 0;
+  color: rgb(255 255 255 / 0.8);
+}
+
+.fanemeny .verktoybolk + .verktoybolk {
+  margin-top: var(--rom-1);
+  padding-top: var(--rom-1);
+  border-top: 1px solid rgb(255 255 255 / 0.4);
 }
 
 .fanemeny .verktoyliste li + li {
@@ -594,11 +610,6 @@ textarea {
   border-color: transparent;
 }
 
-.tittelknapp .tittelpil {
-  width: 1rem;
-  height: 1rem;
-  color: var(--tekst-svak);
-}
 
 /* Verktøyene i et område. På en telefon fyller de flata der kartet ellers er,
    i sidespalta står de i den vanlige flyten. */
@@ -1477,17 +1488,45 @@ textarea {
   text-align: center;
 }
 
-/* Spor uten noe å spille av: teksten på egen linje, knappene under den,
-   ikke klemt inn i slutten av setningen. */
-.kart-melding.spor-tom {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: var(--rom-2);
+/* Spor uten noe å spille av: det man kan gjøre, der ruta med løperne ellers
+   står. På en telefon nederst, innenfor tommelen. */
+.sporkort {
+  position: absolute;
+  top: var(--rom-2);
+  right: var(--rom-2);
+  z-index: 3;
+  box-sizing: border-box;
+  width: min(21rem, calc(100% - 2 * var(--rom-2)));
+  max-height: calc(100% - 2 * var(--rom-2));
+  overflow-y: auto;
+  padding: var(--rom-3);
+  border: 1px solid var(--kant);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: var(--skygge);
 }
-.kart-melding.spor-tom > span {
-  flex-basis: 100%;
+
+.mobil .sporkort {
+  inset: auto var(--rom-2) var(--rom-2);
+  width: auto;
+}
+
+.sporkort > h2 {
+  margin: 0 0 var(--rom-1);
+  font-size: 1rem;
+}
+
+.sporkort > .hjelp {
+  margin: 0 0 var(--rom-2);
+}
+
+.sporkort > .primar {
+  width: 100%;
+  margin-bottom: var(--rom-2);
+}
+
+.sporkort .verktoyliste {
+  margin: 0;
 }
 
 .kart-knapper {
@@ -2393,104 +2432,151 @@ p.krav-oppgaver {
 
 /* --- Eksportpanelet ------------------------------------------------------- */
 
-/* Eksportene står i sidepanelet i Eksport (Eksportpanel), i bolker som
-   legges sammen. Spalta er smal, så knappen står under teksten og valgene. */
-.eksportpanel .eksportvalg:not(.avkryssing) {
-  flex-direction: column;
-  align-items: stretch;
+.områdepanel > :is(h2, select) + .eksportpanel {
+  margin-top: var(--rom-3);
 }
 
-/* I en kolonne er grunnmålet en høyde, og en kort tekst fikk da luft under seg. */
-.eksportpanel .eksportvalg:not(.avkryssing) .eksportvalg-tekst {
-  flex-basis: auto;
+/* Lista er radene fra VerktoyMeny. En eksport med valg står på sin egen side i
+   panelet, med knappen fast nederst (Eksportpanel). */
+/* Luft over panelet når en side rulles fram fra toppen. */
+.eksportpanel {
+  scroll-margin-top: var(--rom-5);
 }
 
-.eksportpanel .eksportvalg:not(.avkryssing) button {
-  align-self: flex-start;
+.eksport-merknad {
+  border-top: 1px solid var(--kant);
+  padding-top: var(--rom-3);
 }
 
-.eksportpanel > .feil {
+.eksport-merknad .hjelp {
   margin-top: 0;
 }
 
-/* Teksten får bryte til egen linje på en telefon: forklaringen er det som
-   skiller to eksporter fra hverandre, og klemt ned til to ord ville den ikke
-   svart på hvilken av dem man er ute etter. */
-.eksportvalg {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--rom-2) var(--rom-3);
-  padding: var(--rom-3) 0;
-  border-bottom: 1px solid var(--kant);
+.eksport-svar > p,
+.verktoy-under > :is(p, div, label) {
+  margin: 0;
 }
 
-.eksportvalg-tekst {
-  flex: 1 1 13rem;
-}
-
-.eksportvalg-tekst strong {
-  display: block;
-  font-size: 0.92rem;
-}
-
-.eksportvalg-tekst small {
-  display: block;
-  font-size: 0.78rem;
-  color: var(--tekst-svak);
-  line-height: 1.4;
-}
-
-/* En OCAD-fil appen har skrevet i, se OriginalfilVarsel. */
-.eksportvalg-tekst small.eksport-appfil {
-  color: var(--tekst);
-  font-weight: 600;
-}
-
-.eksportvalg-tekst small.eksport-appfil::before {
-  content: '';
-  display: inline-block;
-  width: 0.45rem;
-  height: 0.45rem;
-  margin-right: 0.35rem;
-  border-radius: 50%;
-  background: var(--gul);
-}
-
-/* Knappene får samme bredde selv om de heter «Last ned GPX» og «Last ned»:
-   de gjør det samme og står under hverandre, og ulik bredde på like knapper
-   leses som at de hører til hver sin slags handling. */
-.eksportvalg button {
-  flex-shrink: 0;
-  min-width: 9rem;
-}
-
-/* Format og oppløsning til kartbildet står under teksten, ved siden av
-   hverandre, så knappen til høyre fortsatt står på linje med de andre. */
-.eksportvalg-valg {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--rom-2);
+.eksport-svar > p + p,
+.verktoy-under > * + * {
   margin-top: var(--rom-2);
 }
 
-/* En forklaring som hører til valgene over den. */
-.eksportvalg-valg + small {
-  margin-top: var(--rom-1);
+.eksportside {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-3);
 }
 
-/* Sikkerhetskopien er et valg, ikke en knapp: boksen står først, og hele
-   raden kan trykkes. Ingen strek under, den står for seg etter hjelpeteksten. */
-.eksportvalg.avkryssing {
-  flex-wrap: nowrap;
-  align-items: flex-start;
-  border-bottom: none;
-  cursor: pointer;
+.eksportside > * {
+  margin: 0;
 }
 
-.eksportvalg.avkryssing input {
-  margin-top: 0.15rem;
-  flex-shrink: 0;
+.eksportside > .lenkeknapp {
+  align-self: flex-start;
+  margin-bottom: calc(var(--rom-2) * -1);
+}
+
+.områdepanel .eksportside-tittel {
+  margin: 0 0 calc(var(--rom-2) * -1);
+  outline: none;
+}
+
+.eksportgruppe {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-2);
+  padding-top: var(--rom-3);
+  border-top: 1px solid var(--kant);
+}
+
+.eksportgruppe > * {
+  margin: 0;
+}
+
+/* To velgere i bredden; en med lang tekst får linja alene. */
+.eksportfelter {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--rom-2);
+}
+
+.eksportfelter > :is(.bred, .hjelp, .eksportutsnitt) {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.eksportfelt > span {
+  display: block;
+  margin-bottom: var(--rom-1);
+  font-size: 0.8rem;
+  color: var(--tekst-svak);
+}
+
+.eksportfelt > select {
+  width: 100%;
+}
+
+.eksportutsnitt {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+}
+
+.eksportutsnitt small {
+  color: var(--tekst-svak);
+}
+
+/* «Avanserte innstillinger» på en eksportside: bolken selv er sammenlagt. */
+.eksportside > .foldbolk-tittel {
+  padding-top: var(--rom-2);
+  border-top: 1px solid var(--kant);
+  font-size: 0.92rem;
+}
+
+.eksport-avansert {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-4);
+}
+
+.eksport-avansert .eksportgruppe {
+  gap: var(--rom-3);
+}
+
+.eksport-avansert .eksportgruppe:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.eksport-avansert > button {
+  align-self: flex-start;
+}
+
+.eksportforklart > .hjelp {
+  margin: var(--rom-1) 0 0;
+}
+
+/* Knappen står fast nederst mens valgene ruller, som «Lag PDF» i Utskrift. */
+.eksportside > .eksportside-bunn {
+  position: sticky;
+  /* Helt ned i kanten av panelet, så ingenting synes under knappen. */
+  bottom: calc(var(--rom-3) * -1);
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-2);
+  padding: var(--rom-3) 0;
+  border-top: 1px solid var(--kant);
+  background: var(--bg);
+}
+
+.sidespalte .eksportside-bunn {
+  background: var(--bg-2);
+}
+
+.eksportside-bunn > * {
+  margin: 0;
 }
 
 /* --- Postbeskrivelse som rutenett ---------------------------------------- */
@@ -2807,11 +2893,13 @@ p.krav-oppgaver {
 
 /* En overskrift som legger sammen bolken under seg (Foldbolk). Knappen arver
    utseendet til overskriften, så bolken ser ut som naboene. */
-.foldbolk-knapp {
+button.foldbolk-knapp {
   all: unset;
   box-sizing: border-box;
   display: flex;
   align-items: center;
+  /* Ellers midtstilles den av regelen for knapper med ikon. */
+  justify-content: flex-start;
   gap: var(--rom-1);
   width: 100%;
   min-height: var(--knapp-lav, 2rem);
@@ -3539,6 +3627,15 @@ p.krav-oppgaver {
 
 .versjonslinje button.lukk {
   padding: var(--rom-1) var(--rom-2);
+}
+
+/* Tre valg får ikke plass ved siden av teksten på en telefon. */
+.versjonslinje.løypeutkastlinje {
+  flex-wrap: wrap;
+}
+
+.versjonslinje.løypeutkastlinje span {
+  flex: 1 1 14rem;
 }
 
 /* En engangsløype til kartarkivet: sendingen står framme så lenge den er åpen. */
@@ -4513,7 +4610,9 @@ p.krav-oppgaver {
   /* I løypeleggeren står panelet under lista, så radene ikke flytter seg når
      en post velges eller slippes. */
   .sidespalte-liste ~ .panel {
-    max-height: 46%;
+    /* I et lavt vindu er 46 % for lite til at gafling og kartbytte synes uten
+       å rulle. De skal det, men lista skal fortsatt ha noe igjen. */
+    max-height: max(46%, min(21.5rem, 62%));
     border-top: 1px solid var(--kant);
     border-bottom: 0;
     box-shadow: 0 -6px 14px rgb(0 0 0 / 0.06);
@@ -4561,7 +4660,38 @@ p.krav-oppgaver {
 }
 
 
-/* --- Verktøymenyen bak «⋯» ------------------------------------------------ */
+/* --- Radene med verktøy ---------------------------------------------------- */
+
+/* Bolkene i en liste med mange rader: Oppsett, kartmenyen og administrasjonen. */
+.verktoybolk-tittel {
+  margin: 0 0 var(--rom-1);
+  padding: 0 var(--rom-2);
+  color: var(--tekst-svak);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.verktoybolk + .verktoybolk {
+  margin-top: var(--rom-4);
+}
+
+/* I en dialog står bolken mellom avsnitt med vanlige overskrifter. */
+.dialog .verktoybolk-tittel {
+  padding: 0;
+  color: inherit;
+  font-size: 1.17em;
+}
+
+/* I sidespalta ser de ut som overskriftene i Poster og Eksport. */
+.områdepanel .verktoybolk-tittel {
+  padding: 0;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.områdepanel > h2 + .verktoybolk {
+  margin-top: var(--rom-3);
+}
 
 /* Radene er brede trykkflater med tilstanden til høyre: versjonsnummeret,
    hvor mange endringer som venter på å bli sendt, hvilken målestokk påtrykket
@@ -4596,6 +4726,23 @@ p.krav-oppgaver {
   background: var(--bg-2);
 }
 
+/* Hva trykket gjør, ytterst: laster ned, eller åpner noe med valg. */
+.verktoyliste .verktoy-ende {
+  flex: 0 0 auto;
+  width: 1.1rem;
+  height: 1.1rem;
+  color: var(--tekst-svak);
+}
+
+/* Det som hører til raden, står på linje med teksten i den. */
+.verktoy-under {
+  padding: 0 var(--rom-2) var(--rom-3) calc(var(--rom-2) + 1.35rem + var(--rom-3));
+}
+
+.verktoy-under:empty {
+  display: none;
+}
+
 .verktoyliste .verktoy-ikon {
   flex: 0 0 auto;
   width: 1.35rem;
@@ -4609,11 +4756,11 @@ p.krav-oppgaver {
   }
 }
 
-/* Teksten får minst 12rem før merkelappen må vike: i en smal spalte går
+/* Teksten får minst 9,5rem før merkelappen må vike: i en smal spalte går
    merkelappen ned under teksten i stedet for å klemme den til et ord per
    linje. */
 .verktoy-tekst {
-  flex: 1 1 12rem;
+  flex: 1 1 9.5rem;
   min-width: 0;
 }
 
@@ -4827,7 +4974,7 @@ button.liten.pa {
 }
 
 /* Hvem som har hva, i postoversikten. Kompakt: én linje per person, navnet
-   som knapp som velger ut postene deres. */
+   som knapp som viser bare postene deres. */
 .fordeling {
   margin: var(--rom-2) 0;
 }
@@ -4861,60 +5008,6 @@ button.liten.pa {
   font-size: 0.9rem;
 }
 
-/* Verktøylinja for å fordele mange poster på én gang. Dukker opp først når noe
-   er huket av — en linje som alltid står der, leses forbi. */
-.fordel-linje {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: var(--rom-2);
-  margin: var(--rom-2) 0;
-  padding: var(--rom-2);
-  border: 1px solid var(--valgt);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--valgt) 7%, var(--bg));
-}
-
-/* Tallet og veien ut av utvalget står for seg, over gruppene: de gjelder
-   utvalget selv, ikke én av de to tingene man kan gjøre med det. */
-.fordel-topp {
-  flex: 1 0 100%;
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--rom-2);
-}
-
-.fordel-tall {
-  font-weight: 700;
-}
-
-/* Å sette status og å gi bort en oppgave er to ulike handlinger på de samme
-   postene, med nedtrekk som ligner hverandre. Overskriften er det som skiller
-   dem, så den står inne i rammen rundt gruppa framfor over den — da er det
-   ingen tvil om hvilke felter den gjelder. */
-.fordel-gruppe {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--rom-1);
-  margin: 0;
-  padding: var(--rom-1) var(--rom-2) var(--rom-2);
-  border: 1px solid var(--kant);
-  border-radius: 8px;
-  background: var(--bg);
-  min-width: 0;
-}
-
-.fordel-gruppe legend {
-  padding: 0 var(--rom-1);
-  font-size: 0.78rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  color: var(--tekst-svak);
-}
-
 /* Huket av. Samme farge som posten får i kartutsnittet, så det er ett svar på
    «hva er valgt» enten man ser på tabellen eller på terrenget. */
 .oversikt tr.valgt {
@@ -4942,17 +5035,6 @@ button.liten.pa {
 
 .oversikt tr.min td:first-child {
   box-shadow: inset 3px 0 0 var(--bla);
-}
-
-.ansvar-par {
-  display: block;
-  font-size: 0.85rem;
-  white-space: nowrap;
-}
-
-.ansvar-par.din {
-  font-weight: 700;
-  color: var(--bla);
 }
 
 /* Bare for skjermlesere: en kolonneoverskrift som ikke skal ta plass. */
@@ -5042,18 +5124,42 @@ button.liten.pa {
   min-width: 4.5rem;
 }
 
-/* Knappene i Spor med minst å si: bare tegnet når det er trangt. */
+/* Knappen med navnet ditt: bare tegnet når det er trangt. */
 @media (max-width: 1399px) {
   .hovedbar .kan-kortes > span {
     display: none;
   }
 }
 
-/* Eksport står for seg ved siden av de fire arbeidsmåtene. */
+/* Deg og appen, ytterst til høyre: navnet når det er plass, ellers bare tegnet. */
+.hovedbar .personknapp {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--rom-1);
+  color: var(--tekst-svak);
+  font-size: 0.8rem;
+}
+
+.hovedbar .personknapp > span {
+  max-width: 8rem;
+  padding-right: var(--rom-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Oppsett og Eksport står for seg ved siden av de fire arbeidsmåtene. */
 .toppbar .utskriftsknapp {
   padding: 0 var(--rom-2);
   font-size: 0.8rem;
   color: var(--tekst-svak);
+}
+
+/* Oppsett hører til navnet på løpet, og er like lett å se som «Del» ved siden av. */
+.hovedbar-venstre .utskriftsknapp {
+  font-size: 0.9rem;
+  color: var(--tekst);
 }
 
 .toppbar .utskriftsknapp > span {
@@ -6034,6 +6140,30 @@ button.liten.pa {
   align-items: center;
   gap: var(--rom-2);
   color: var(--tekst-svak);
+}
+
+/* Punktet som er valgt i ramma rundt et innfelt kart: luft til fargene under. */
+.innfelt-punkt {
+  margin-bottom: var(--rom-3);
+}
+
+/* Korridor på deler av løypa: fra en post til en annen. */
+.korridorstrekning,
+.korridorstrekning label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-2);
+}
+
+.korridorstrekning label {
+  flex-wrap: nowrap;
+  margin: 0;
+  color: var(--tekst-svak);
+}
+
+.korridorstrekning select {
+  width: auto;
 }
 
 /* Skrapepenselen: bredden som en glider med tallet bak. */
@@ -7683,6 +7813,7 @@ ol.velkomst-deler li::before {
 .veiviser-oppsummering li .oppsummering-fast {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: var(--rom-2);
   text-align: left;
   text-decoration: none;
@@ -7700,6 +7831,11 @@ ol.velkomst-deler li::before {
   display: flex;
   flex-direction: column;
   gap: var(--rom-2);
+}
+
+/* I dialogen «Postmarkering» kommer knappene rett etter kortene. */
+.veiviser-valg + .knapperad {
+  margin-top: var(--rom-3);
 }
 
 .veiviser-valgkort {
@@ -10190,9 +10326,40 @@ ol.velkomst-deler li::before {
   font-weight: 600;
 }
 
+/*
+ * Et gjøremål («Trenger bukk»): noe som skal være ordnet før løpet. Gult til
+ * det er gjort, grønt etterpå. Som knapp er det en avkryssing.
+ */
+.tagg.gjøremål {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rom-1);
+  border-color: color-mix(in srgb, var(--gul) 55%, var(--kant));
+  color: var(--gul);
+  font-weight: 600;
+}
+
+.tagg.gjøremål.ordnet {
+  border-color: color-mix(in srgb, var(--gronn) 45%, var(--kant));
+  color: var(--gronn);
+}
+
+.tagg.gjøremål .lucide {
+  width: 1.1em;
+  height: 1.1em;
+}
+
 button.tagg {
-  min-height: 0;
+  min-height: var(--knapp-lav);
+  min-width: 0;
   cursor: pointer;
+}
+
+/* I en tabell med mus er raden høy nok som den er. */
+@media (hover: hover) and (pointer: fine) {
+  .taggrad.liten button.tagg {
+    min-height: 0;
+  }
 }
 
 /* Bryterne under «Mer om posten»: en knapp per kjent tagg. */
@@ -10242,8 +10409,15 @@ button.tagg {
   margin-top: var(--rom-2);
 }
 
-.taggny input {
+.taggny input[type='text'] {
   flex: 1 1 10rem;
+}
+
+.taggny-ordnes {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rom-1);
+  font-size: 0.86rem;
 }
 
 .egne-sjekkpunkter select {
@@ -10259,11 +10433,6 @@ button.tagg {
   background: var(--bg-2);
   color: var(--tekst-svak);
   font-size: 0.72rem;
-}
-
-.taggbruk h3 {
-  margin: var(--rom-3) 0 var(--rom-2);
-  font-size: 0.95rem;
 }
 
 /* En lenke som ser ut som en knapp, som «Last ned» på et løpsspor. */
@@ -10340,7 +10509,7 @@ a.knapp {
    som ruller, ikke lista inni den: to rullefelt i hverandre ble trangt. */
 @container (max-width: 759px) {
   .avspilling-liste {
-    max-height: 9.5rem;
+    max-height: 11.5rem;
   }
 }
 /* Overskriften i ruta er bryteren som legger den sammen. */
@@ -10789,14 +10958,116 @@ a.knapp {
   box-shadow: 0 0 0 1.5px var(--raud);
 }
 
-/* Strekk for strekk: linja øverst i kartet, med pilene og alle strekkene. */
-.avspilling-strekknav {
+/* Øverst i kartet: strekkene det blas i, og løperen kartet følger. */
+.avspilling-rutenett > .avspilling-topp {
   grid-row: 1;
   grid-column: 1;
   align-self: start;
   justify-self: center;
   box-sizing: border-box;
   max-width: min(30rem, calc(100% - 6.5rem));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--rom-1);
+  pointer-events: none;
+}
+.avspilling-topp > * {
+  pointer-events: auto;
+}
+.avspilling-folger {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 3px 3px 3px var(--rom-2);
+  border-radius: 999px;
+  background: var(--bg);
+  border: 1px solid var(--kant);
+  box-shadow: var(--skygge);
+  font-size: 0.85rem;
+}
+.avspilling-folger-navn {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font-weight: 600;
+}
+.avspilling-folger-navn .avspilling-navn {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.avspilling-folger .avspilling-modus {
+  margin: 0;
+}
+.avspilling-folger .avspilling-modus button {
+  min-height: calc(2rem - 4px);
+  padding: 0 0.6rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--tekst);
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.avspilling-folger .avspilling-modus button[aria-pressed='true'] {
+  background: var(--bg);
+  color: var(--lilla-mork);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
+}
+.avspilling-folger .avspilling-ikon {
+  flex: 0 0 auto;
+  width: 2rem;
+  height: 2rem;
+  min-height: 0;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--tekst-svak);
+}
+.avspilling-folger .avspilling-ikon.valgt {
+  background: var(--kant);
+  color: var(--tekst);
+}
+@container (max-width: 520px) {
+  .avspilling-folger .avspilling-navn {
+    display: none;
+  }
+  .avspilling-folger .avspilling-lapp {
+    margin-right: 0;
+  }
+  .avspilling-folger-navn {
+    flex: none;
+  }
+  .avspilling-folger .avspilling-modus button {
+    padding: 0 0.45rem;
+    font-size: 0.78rem;
+  }
+}
+.avspilling-kameraslag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rom-1);
+  font-size: 0.85rem;
+}
+.avspilling-kameraslag select {
+  width: auto;
+  min-height: 1.9rem;
+  padding: 0 4px;
+  font-size: 0.85rem;
+}
+
+/* Strekk for strekk: linja med pilene og alle strekkene. */
+.avspilling-strekknav {
+  box-sizing: border-box;
+  max-width: 100%;
   padding: var(--rom-1);
   border-radius: 14px;
   background: var(--bg);
@@ -10935,6 +11206,33 @@ a.knapp {
   width: 1.15rem;
   height: 1.15rem;
 }
+.kartdreining .kart-3d {
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.kartdreining .kart-3d.på {
+  background: var(--lilla-mork);
+  color: #fff;
+}
+.kartdreining:has(.kart-3d) ~ .målestokk {
+  top: calc(0.6rem + 10rem + 2rem);
+}
+/* Kilden til høydene i 3D, som lisensen krever, og hvor langt hentingen er kommet. */
+.kart-terreng {
+  position: absolute;
+  z-index: 2;
+  left: 0.6rem;
+  /* Under dreieknappene og målestokken: resten av kanten dekkes av avspillingen. */
+  top: calc(0.6rem + 10rem + 4.2rem);
+  max-width: 12rem;
+  margin: 0;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  color: var(--tekst-svak);
+  font-size: 0.7rem;
+  pointer-events: none;
+}
 .kartdreining .kompassnål {
   display: inline-flex;
   color: var(--raud);
@@ -10979,9 +11277,84 @@ a.knapp {
   box-shadow: 0 0 0 2px var(--lilla-mork), 0 1px 4px rgb(0 0 0 / 0.4);
   pointer-events: none;
 }
-.avspilling-tid {
+.avspilling-tidslinje {
+  /* Bredden på knotten i glideren: strekkene under begynner og slutter der
+     midten av den gjør det. */
+  --knott: 16px;
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.avspilling-tid {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+/* Strekkene i løypa under tidslinja, like lange som tiden de tok. */
+.avspilling-stripe {
+  position: relative;
+  height: 1.05rem;
+  margin: 1px calc(var(--knott) / 2) 0;
+}
+/* Med strekkene under er ikke glideren høyere enn knotten, heller ikke på telefon. */
+.avspilling .avspilling-tid:has(+ .avspilling-stripe) {
+  height: 1.35rem;
+  min-height: 0;
+}
+/* Smal kartflate: startvalgene, Hele | Strekk og Visning på én linje (375 px). */
+@container (max-width: 520px) {
+  .avspilling .avspilling-valg .avspilling-modus button {
+    padding: 0 0.25rem;
+    font-size: 0.78rem;
+  }
+  .avspilling .avspilling-valg .avspilling-fartknapp {
+    min-width: 2.4rem;
+    padding: 0 0.25rem;
+  }
+  .avspilling .avspilling-valg {
+    gap: var(--rom-1);
+  }
+  .avspilling .avspilling-valg .avspilling-ikon {
+    width: 1.9rem;
+  }
+  .sammenlign .avspilling-tabell th,
+  .sammenlign .avspilling-tabell td {
+    padding-inline: 3px;
+  }
+}
+.avspilling .avspilling-stripe button {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-right: 1.5px solid var(--bg);
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--kant);
+  color: var(--tekst-svak);
+  font-size: 0.65rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+/* Et strekk som er for smalt til nummeret, står uten. */
+.avspilling .avspilling-stripe button {
+  container-type: inline-size;
+}
+@container (max-width: 13px) {
+  .avspilling-stripe button > span {
+    display: none;
+  }
+}
+.avspilling .avspilling-stripe button:hover,
+.avspilling .avspilling-stripe button.nå {
+  background: color-mix(in srgb, var(--lilla-mork) 22%, var(--bg));
+  color: var(--tekst);
+}
+.avspilling .avspilling-stripe button.nå {
+  font-weight: 700;
 }
 .avspilling.sammen {
   padding: var(--rom-1) var(--rom-2);
@@ -10995,6 +11368,12 @@ a.knapp {
   font-variant-numeric: tabular-nums;
   min-width: 4.5em;
   text-align: right;
+  line-height: 1.1;
+}
+.avspilling-klokke small {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--tekst-svak);
 }
 .avspilling-valg {
   flex-wrap: wrap;
@@ -11063,13 +11442,87 @@ a.knapp {
   height: 1em;
   color: inherit;
 }
-.avspilling-lopere li.skjult > button:not(.avspilling-oye),
-.avspilling-tabell th.skjult {
-  opacity: 0.45;
+.avspilling-lopere li.avspilling-skjult .avspilling-navn,
+.avspilling-tabell th.avspilling-skjult .avspilling-navn {
+  color: var(--tekst-svak);
   text-decoration: line-through;
 }
-.avspilling-lopere li.skjult > button:not(.avspilling-oye) {
-  cursor: default;
+.avspilling-lopere li.avspilling-skjult .avspilling-lapp {
+  opacity: 0.45;
+}
+/* Veien tilbake for en som er skjult: teksten bak navnet, og et tydelig øye med strek. */
+.avspilling-liste .avspilling-lopere li.avspilling-skjult button > small,
+.avspilling-tabell .avspilling-visigjen {
+  color: var(--lenke);
+  text-decoration: underline;
+}
+.avspilling-tabell .avspilling-visigjen {
+  display: inline;
+  width: auto;
+  min-height: 0;
+  margin-left: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 0.78rem;
+  font-weight: 400;
+}
+.avspilling-liste .avspilling-lopere button.avspilling-oye.av,
+.avspilling-tabell .avspilling-oye.av {
+  background: var(--lilla-mork);
+  color: #fff;
+}
+.avspilling-liste .avspilling-lopere button.avspilling-oye.av svg,
+.avspilling-tabell .avspilling-oye.av svg {
+  color: #fff;
+}
+.avspilling-angre svg {
+  flex: 0 0 auto;
+  width: 1.1em;
+  height: 1.1em;
+}
+.avspilling-angre > span {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* Stoppeklokka ved løperen: starten flyttet for hånd, under raden. */
+.avspilling-liste .avspilling-lopere button.avspilling-oye.endret {
+  color: var(--lilla-mork);
+}
+.avspilling-lopere li:has(> .avspilling-juster) {
+  flex-wrap: wrap;
+}
+.avspilling-juster {
+  flex: 1 0 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-1);
+  padding: var(--rom-1) 0 var(--rom-2);
+}
+.avspilling-juster > div {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-1);
+}
+.avspilling-liste .avspilling-lopere .avspilling-juster button {
+  width: auto;
+  justify-content: center;
+  padding: 2px 8px;
+  background: var(--kant);
+}
+.avspilling-liste .avspilling-lopere .avspilling-juster button:disabled {
+  opacity: 0.45;
+}
+.avspilling-juster output {
+  min-width: 3.4em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.avspilling-liste .avspilling-lopere .avspilling-juster small {
+  margin: 0;
+  padding: 0;
 }
 
 /* Nytt navn på en løper: feltet står i raden der navnet sto. */
@@ -11101,36 +11554,50 @@ a.knapp {
   gap: 0.3em;
   flex-basis: 100%;
 }
-.avspilling-liste .avspilling-lopere .avspilling-forvalt button.fare,
-.avspilling-liste .avspilling-lopere .avspilling-skjulte button.fare {
+.avspilling-liste .avspilling-lopere .avspilling-forvalt button.fare {
   color: var(--feil, #b42318);
 }
-/* Sporene som er skjult for alle, nederst i lista, sammenlagt. */
-.avspilling-lopere li.avspilling-skjulte {
-  flex-direction: column;
-  align-items: stretch;
-  flex-basis: 100%;
+/* Løperne som er skjult for alle, alltid framme under lista. */
+.avspilling-skjulte {
+  margin-top: var(--rom-2);
+  padding-top: var(--rom-1);
+  border-top: 1px solid var(--kant);
 }
-.avspilling-liste .avspilling-lopere button.avspilling-skjulte-knapp {
+.avspilling-skjulte h3 {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
   color: var(--tekst-svak);
 }
-.avspilling-skjulte ul {
-  list-style: none;
-  margin: 0;
-  padding: 0 0 0 0.6em;
+.avspilling-liste .avspilling-lopere button.avspilling-vis {
+  gap: 0.5em;
+  color: var(--tekst-svak);
 }
-.avspilling-skjulte ul li {
-  gap: 0.3em;
+.avspilling-vis .avspilling-navn {
+  text-decoration: line-through;
 }
-.avspilling-skjulte ul .avspilling-navn {
-  flex: 1 1 auto;
-  min-width: 0;
+.avspilling-liste .avspilling-lopere button.avspilling-vis small {
+  color: var(--lenke);
+  text-decoration: underline;
 }
-.avspilling-liste .avspilling-lopere .avspilling-skjulte ul button {
-  width: auto;
+.avspilling-angre {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--rom-2);
+  margin: 0 0 var(--rom-1);
+  padding: var(--rom-1) var(--rom-2);
+  border-radius: 8px;
+  background: var(--bg-2);
+  font-size: 0.8rem;
+}
+.avspilling-angre button {
+  flex: 0 0 auto;
+  min-height: 1.8rem;
+  padding: 0 0.7rem;
+  font-size: 0.8rem;
 }
 
-/* Tastene, under valgene. Bare der det finnes et tastatur. */
 .avspilling-taster {
   margin: 0;
   font-size: 0.75rem;
@@ -11179,6 +11646,364 @@ a.knapp {
   margin-bottom: var(--rom-1);
 }
 
+/* Det man ellers gjør med sporene, fast nederst i ruta. Forklaringene er
+   droppet her: ruta er smal, og løperne skal ha plassen. */
+.avspilling-handlinger {
+  position: sticky;
+  bottom: calc(var(--rom-2) * -1);
+  width: 0;
+  min-width: 100%;
+  margin-top: var(--rom-2);
+  padding: var(--rom-1) 0;
+  border-top: 1px solid var(--kant);
+  background: var(--bg);
+}
+.avspilling-handlinger .verktoyliste {
+  margin: 0;
+}
+.avspilling-handlinger .verktoyliste li + li {
+  border-top: 0;
+}
+.avspilling-handlinger .verktoyliste button {
+  flex-wrap: nowrap;
+  gap: var(--rom-2);
+  min-height: 2.1rem;
+  padding: 0 var(--rom-1);
+}
+.avspilling-handlinger .verktoyliste .verktoy-ikon {
+  width: 1.1rem;
+  height: 1.1rem;
+}
+.avspilling-handlinger .verktoy-tekst {
+  flex-basis: 0;
+}
+.avspilling-handlinger .verktoy-tekst strong {
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+.avspilling-handlinger .verktoy-tekst small {
+  display: none;
+}
+
+/* TV-visningen (`Tvvisning`): kartet alene på skjermen, over en stripe med
+   løpet og klokka. Det som ligger over kartet, er borte mens ingen rører
+   skjermen (`hvile`). Målene følger skjermen, siden TV-en viser hele. */
+html[data-tv] {
+  --tv: clamp(0.95rem, 2.2vh + 0.35vw, 3.2rem);
+}
+/* Går foran plassen kartflata har i appen, både på bred og smal skjerm. */
+html[data-tv] .kartflate:has(> .tv-stripe) {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 60;
+  background: var(--bg);
+}
+html[data-tv] .kartflate:has(> .tv-stripe) .kart {
+  inset: 0 0 var(--tv-stripe, 0px) 0 !important;
+}
+html[data-tv] .kartflate > .avspilling-ramme {
+  bottom: var(--tv-stripe, 0px);
+}
+/* Bare kartet, linja og veien ut. */
+html[data-tv] .kartflate:has(> .tv-stripe) :is(.kartdreining, .målestokk, .kart-knapper, .kart-melding, .avspilling-liste, .avspilling-tvvalg, .avspilling-taster) {
+  display: none;
+}
+html[data-tv] :is(.avspilling-rutenett, .tv-lukk) {
+  transition: opacity 0.25s, visibility 0.25s;
+}
+html[data-tv='hvile'] .avspilling-rutenett,
+html[data-tv='hvile'] .avspilling-rutenett > *,
+html[data-tv='hvile'] .tv-lukk {
+  opacity: 0;
+  visibility: hidden;
+}
+html[data-tv='hvile'] .kartflate :is(.kart, .maplibregl-canvas-container) {
+  cursor: none;
+}
+.tv-lukk {
+  position: absolute;
+  z-index: 2;
+  top: calc(var(--rom-2) + env(safe-area-inset-top, 0px));
+  right: calc(var(--rom-2) + env(safe-area-inset-right, 0px));
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--rom-1);
+  box-shadow: var(--skygge);
+}
+.tv-lukk svg {
+  width: 1.1em;
+  height: 1.1em;
+}
+.tv-stripe {
+  position: absolute;
+  z-index: 6;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--tv) * 0.3) calc(var(--tv) * 1.4);
+  padding: calc(var(--tv) * 0.35) max(var(--tv), env(safe-area-inset-right, 0px))
+    max(calc(var(--tv) * 0.35), env(safe-area-inset-bottom, 0px)) max(var(--tv), env(safe-area-inset-left, 0px));
+  border-top: 4px solid var(--lilla-mork);
+  background: var(--bg);
+  color: var(--tekst);
+  font-size: var(--tv);
+  line-height: 1.2;
+}
+.tv-hva {
+  /* Navnet på løpet får plassen sin før løperne. */
+  flex: 0 0 auto;
+  max-width: 38%;
+  min-width: 0;
+  display: grid;
+}
+.tv-hva > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tv-hva span,
+.tv-lengde {
+  color: var(--tekst-svak);
+  font-size: calc(var(--tv) * 0.72);
+}
+.tv-lopere {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 calc(var(--tv) * 0.9);
+  max-height: calc(var(--tv) * 2);
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+  font-size: calc(var(--tv) * 0.8);
+  font-weight: 600;
+}
+.tv-lopere li {
+  display: flex;
+  align-items: center;
+  gap: 0.4em;
+  white-space: nowrap;
+}
+.tv-lopere li::before {
+  content: '';
+  width: 0.75em;
+  height: 0.75em;
+  border-radius: 50%;
+  background: var(--farge);
+}
+.tv-naa {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: calc(var(--tv) * 0.45);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.tv-strekk {
+  margin-right: calc(var(--tv) * 0.5);
+  font-weight: 600;
+}
+.tv-naa b {
+  font-size: calc(var(--tv) * 1.9);
+  line-height: 1.1;
+}
+@media (orientation: portrait) {
+  .tv-stripe {
+    flex-wrap: wrap;
+  }
+  .tv-hva {
+    flex: 1 1 100%;
+    max-width: 100%;
+  }
+  .tv-lopere {
+    flex-basis: 100%;
+    justify-content: flex-start;
+  }
+}
+/* Knappene i linja der det er plass; på telefon står de bak «Visning». */
+.avspilling-tvvalg,
+.avspilling-grafvalg {
+  display: none;
+}
+@container (max-width: 520px) {
+  .avspilling .avspilling-tvknapp,
+  .avspilling .avspilling-grafknapp {
+    display: none;
+  }
+  .avspilling-tvvalg,
+  .avspilling-grafvalg {
+    display: inline-flex;
+  }
+}
+
+/* Grafen med fart og puls under tidslinja (`Fartpulsgraf`). Blått og rødt
+   skilles også av den som er fargesvak; rødt og grønt gjør det ikke. */
+.fartpuls {
+  --fart: #2a78d6;
+  --puls: #d1345b;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+@media (prefers-color-scheme: dark) {
+  .fartpuls {
+    --fart: #4a90e2;
+    --puls: #e0436b;
+  }
+}
+.fartpuls-hode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--rom-3);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.fartpuls-hvem {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.fartpuls-hvem .sporfarge {
+  flex: none;
+}
+.fartpuls-hvem select {
+  max-width: 11rem;
+  min-height: 0;
+  height: 1.6rem;
+  padding: 0 1.4rem 0 4px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.fartpuls-verdier {
+  display: inline-flex;
+  gap: var(--rom-2);
+  white-space: nowrap;
+}
+.fartpuls-verdier b {
+  display: inline-block;
+  min-width: 2.1em;
+  text-align: right;
+}
+.fartpuls-verdier i {
+  display: inline-block;
+  width: 0.65em;
+  height: 0.65em;
+  border-radius: 50%;
+}
+.fartpuls-verdier i.fart {
+  background: var(--fart);
+}
+.fartpuls-verdier i.puls {
+  background: var(--puls);
+}
+.fartpuls-tid {
+  color: var(--tekst-svak);
+}
+.fartpuls-snitt {
+  margin-left: auto;
+  color: var(--tekst-svak);
+  white-space: nowrap;
+}
+/* Telefon: løperen og tallene på én linje, og snittet under. */
+@container (max-width: 520px) {
+  .fartpuls-hode {
+    gap: 0 var(--rom-2);
+    font-size: 0.75rem;
+  }
+  .fartpuls-hvem select {
+    max-width: 7.5rem;
+    font-size: 0.75rem;
+  }
+  .fartpuls-snitt {
+    margin-left: 0;
+  }
+}
+.fartpuls-ramme {
+  position: relative;
+  min-width: 0;
+}
+.fartpuls-ramme svg {
+  display: block;
+  touch-action: pan-y;
+  cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.fartpuls-ramme text {
+  font: 10px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  fill: var(--tekst-svak);
+  font-variant-numeric: tabular-nums;
+}
+.fartpuls-enhet {
+  position: absolute;
+  right: 11px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  color: var(--tekst-svak);
+  font-size: 10px;
+  line-height: 1.25;
+  pointer-events: none;
+}
+.fartpuls-akse line,
+.fartpuls-post line {
+  stroke: var(--kant);
+  stroke-width: 1;
+  opacity: 0.6;
+}
+.fartpuls-akse.null line {
+  stroke: var(--tekst-svak);
+  opacity: 0.7;
+}
+.fartpuls-flate {
+  fill: var(--fart);
+  fill-opacity: 0.14;
+}
+.fartpuls-linje {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.fartpuls-linje.fart {
+  stroke: var(--fart);
+}
+.fartpuls-linje.puls {
+  stroke: var(--puls);
+}
+.fartpuls-strek {
+  pointer-events: none;
+}
+.fartpuls-strek line {
+  stroke: var(--tekst);
+  stroke-width: 1.5;
+}
+.fartpuls-strek.pek line {
+  stroke: var(--tekst-svak);
+  stroke-width: 1;
+}
+.fartpuls-strek circle {
+  stroke: var(--bg);
+  stroke-width: 2;
+}
+.fartpuls-strek .fart {
+  fill: var(--fart);
+}
+.fartpuls-strek .puls {
+  fill: var(--puls);
+}
+
 /* Navnet ved hver løper i avspillingen (MapView), i løperens farge. */
 .avspilling-lapp {
   pointer-events: none;
@@ -11187,9 +12012,64 @@ a.knapp {
   /* Litt gjennomsiktig, så kartet under skimtes. */
   background: color-mix(in srgb, var(--farge) 85%, transparent);
   color: #fff;
-  font: 600 11px/1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font: 600 calc(11px * var(--tv-skala, 1)) / 1.4 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   white-space: nowrap;
   box-shadow: 0 0 0 1px rgb(255 255 255 / 0.8), 0 1px 2px rgb(0 0 0 / 0.25);
+}
+
+/* En løper stempler: en ring sprer seg fra posten, og strekktiden står ved
+   siden av for løperen kartet følger (`merkStemplinger` i kartlagSpor). */
+.avspilling-stempling {
+  pointer-events: none;
+  width: 0;
+  height: 0;
+}
+.avspilling-stempling-ring {
+  position: absolute;
+  left: -17px;
+  top: -17px;
+  width: 34px;
+  height: 34px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 3px solid var(--farge);
+  box-shadow: 0 0 0 1.5px rgb(255 255 255 / 0.85);
+  animation: stempling-ring 1.1s ease-out both;
+}
+.avspilling-stempling-tid {
+  position: absolute;
+  left: 22px;
+  bottom: 12px;
+  padding: 1px 8px;
+  border-radius: 8px;
+  background: var(--farge);
+  color: #fff;
+  font: 700 calc(17px * var(--tv-skala, 1)) / 1.35 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 0 0 2px #fff, 0 2px 6px rgb(0 0 0 / 0.35);
+  animation: stempling-tid 2.6s ease-out both;
+}
+.avspilling-stempling-tid small {
+  font-size: 12px;
+  font-weight: 600;
+}
+@keyframes stempling-ring {
+  from { transform: scale(0.35); opacity: 1; }
+  60% { opacity: 0.9; }
+  to { transform: scale(1.5); opacity: 0; }
+}
+@keyframes stempling-tid {
+  from { transform: translateY(12px); opacity: 0; }
+  12% { transform: none; opacity: 1; }
+  85% { transform: none; opacity: 1; }
+  to { transform: translateY(4px); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .avspilling-stempling-ring,
+  .avspilling-stempling-tid {
+    animation: none;
+  }
 }
 
 .avspilling-lapp.i-lista {
@@ -11344,6 +12224,341 @@ a.knapp {
 }
 .avspilling-strekkfarge .avspilling-fartsskala span:last-child {
   margin-left: 4px;
+}
+
+/* Hva ruta viser: løperne, eller sammenligningen av dem (`Sporsammenligning`). */
+.avspilling-panelvalg {
+  display: flex;
+  margin: 0 0 var(--rom-2);
+}
+.avspilling-liste .avspilling-panelvalg button,
+.sammenlign .avspilling-modus button {
+  flex: 1 1 auto;
+  min-height: calc(2rem - 4px);
+  padding: 0 0.6rem;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--tekst);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+.avspilling-liste .avspilling-panelvalg button[aria-pressed='true'],
+.sammenlign .avspilling-modus button[aria-pressed='true'] {
+  background: var(--bg);
+  color: var(--lilla-mork);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.15);
+}
+@container (max-width: 759px) {
+  .avspilling-liste.stor:not(.sammen) {
+    max-height: 42vh;
+  }
+}
+@container (min-width: 760px) {
+  .avspilling-liste.stor:not(.sammen) {
+    width: min(27rem, 46cqw);
+  }
+}
+.sammenlign {
+  display: flex;
+  flex-direction: column;
+  gap: var(--rom-2);
+  font-size: 0.85rem;
+}
+.sammenlign h3 {
+  margin: var(--rom-2) 0 var(--rom-1);
+  font-size: 0.9rem;
+}
+.sammenlign ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sammenlign small {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--tekst-svak);
+}
+.sammenlign-merknad {
+  margin: var(--rom-1) 0 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--tekst-svak);
+}
+.sammenlign-prikk {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 0.7em;
+  height: 0.7em;
+  margin-right: 0.4em;
+  border-radius: 50%;
+}
+.sammenlign-rull {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.sammenlign .avspilling-tabell th:first-child {
+  text-align: left;
+}
+.sammenlign .avspilling-tabell thead th:nth-child(2):not(:first-child) {
+  text-align: right;
+}
+.sammenlign .avspilling-tabell tbody th {
+  max-width: 9.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.sammenlign-ideal > * {
+  border-top: 1px solid var(--kant);
+  color: var(--tekst-svak);
+}
+.sammenlign-valgte {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--rom-1);
+}
+.sammenlign-valgte button,
+.sammenlign-valgte select {
+  display: inline-flex;
+  align-items: center;
+  width: auto;
+  min-height: 1.9rem;
+  padding: 0 0.55rem;
+  border: 1px solid var(--kant);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--tekst);
+  font-size: 0.8rem;
+}
+.sammenlign-valgte button svg {
+  width: 0.95em;
+  height: 0.95em;
+  margin-left: 0.3em;
+  color: var(--tekst-svak);
+}
+.sammenlign-grafvalg {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2);
+  margin-bottom: var(--rom-1);
+}
+.sammenlign-grafvalg .avspilling-modus {
+  margin-left: 0;
+}
+.sammenlign-grafvalg select,
+.sammenlign-duell select {
+  width: auto;
+  max-width: 11rem;
+  min-height: 1.8rem;
+  padding: 0 4px;
+  font-size: 0.8rem;
+}
+/* Strekkene × løperne: én farge i fire toner, etter hvor langt bak den beste. */
+.sammenlign .tone-1 { background: color-mix(in srgb, var(--raud) 5%, var(--bg)); }
+.sammenlign .tone-2 { background: color-mix(in srgb, var(--raud) 12%, var(--bg)); }
+.sammenlign .tone-3 { background: color-mix(in srgb, var(--raud) 22%, var(--bg)); }
+.sammenlign .tone-4 { background: color-mix(in srgb, var(--raud) 33%, var(--bg)); }
+.sammenlign .tone-5 { background: color-mix(in srgb, var(--raud) 46%, var(--bg)); }
+.sammenlign [class^='tone-'] small {
+  color: inherit;
+}
+.sammenlign-strekk th button {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--lenke);
+  font: inherit;
+  text-decoration: underline;
+}
+.sammenlign-funn button,
+.sammenlign-stolper button,
+.sammenlign-stolper div {
+  display: grid;
+  align-items: center;
+  gap: var(--rom-2);
+  width: 100%;
+  min-height: 0;
+  padding: var(--rom-1);
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--tekst);
+  font-size: inherit;
+  text-align: left;
+}
+.sammenlign-funn button {
+  grid-template-columns: 5.2rem minmax(0, 1fr) auto;
+}
+.sammenlign-funn button svg {
+  width: 1em;
+  height: 1em;
+  color: var(--tekst-svak);
+}
+.sammenlign-funn button:hover,
+.sammenlign-stolper button:hover {
+  background: var(--bg-2);
+}
+.sammenlign-stolper button,
+.sammenlign-stolper div {
+  grid-template-columns: minmax(0, 1.25fr) minmax(4rem, 1fr) 3.8rem;
+}
+/* Stolpen går fra midten mot den som vant tiden: venstre er løperen til venstre. */
+.sammenlign-stolpe {
+  position: relative;
+  height: 0.85rem;
+  background: linear-gradient(var(--kant), var(--kant)) center / 1px 100% no-repeat;
+}
+.sammenlign-stolpe i {
+  position: absolute;
+  top: 0;
+  height: 100%;
+}
+.sammenlign-stolpe i.venstre {
+  right: 50%;
+  border-radius: 4px 0 0 4px;
+}
+.sammenlign-stolpe i.høyre {
+  left: 50%;
+  border-radius: 0 4px 4px 0;
+}
+.sammenlign-vant {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.sammenlign-duell {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--rom-2);
+}
+.sammenlign-side {
+  padding: var(--rom-2);
+  border: 1px solid var(--kant);
+  border-radius: 10px;
+  min-width: 0;
+}
+.sammenlign-side.vant {
+  border-color: var(--tekst-svak);
+  background: var(--bg-2);
+}
+.sammenlign-side > span {
+  display: flex;
+  align-items: center;
+}
+.sammenlign-side select {
+  flex: 1;
+  min-width: 0;
+}
+.sammenlign-side > b {
+  display: block;
+  margin-top: 2px;
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+}
+.sammenlign-dom {
+  margin: 0 0 var(--rom-1);
+}
+.sammenlign-veier li {
+  display: grid;
+  grid-template-columns: 1.4rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--rom-2);
+  padding: var(--rom-1);
+  border-radius: 7px;
+}
+.sammenlign-veier li.best {
+  background: color-mix(in srgb, var(--gronn) 12%, var(--bg));
+}
+.sammenlign-veier em {
+  font-style: normal;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+/* Grafen langs løypa (`Løypegraf`). */
+.lopegraf {
+  position: relative;
+}
+.lopegraf svg {
+  display: block;
+  touch-action: pan-y;
+  cursor: crosshair;
+}
+.lopegraf text {
+  font: 10px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  fill: var(--tekst-svak);
+  font-variant-numeric: tabular-nums;
+}
+.lopegraf .lopegraf-navn {
+  font-weight: 600;
+  fill: var(--tekst);
+}
+.lopegraf .lopegraf-side {
+  font-weight: 600;
+}
+.lopegraf-post line,
+.lopegraf-akse line {
+  stroke: var(--kant);
+  stroke-width: 1;
+  opacity: 0.6;
+}
+.lopegraf-akse.null line {
+  stroke: var(--tekst-svak);
+  opacity: 1;
+}
+.lopegraf-linje {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.lopegraf-prikk {
+  stroke: var(--bg);
+  stroke-width: 2;
+}
+.lopegraf-pek {
+  pointer-events: none;
+}
+.lopegraf-pek line {
+  stroke: var(--tekst-svak);
+  stroke-width: 1;
+}
+.lopegraf-tips {
+  position: absolute;
+  top: 18px;
+  z-index: 1;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: var(--bg);
+  border: 1px solid var(--kant);
+  box-shadow: var(--skygge);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.lopegraf-tips i {
+  display: inline-block;
+  width: 0.65em;
+  height: 0.65em;
+  border-radius: 50%;
+}
+.lopegraf-tips b {
+  font-variant-numeric: tabular-nums;
+}
+/* Sekundene på strekkene i «To og to», i kartet. */
+.avspilling-duellapp {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--farge);
+  color: #fff;
+  font: 700 12px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 0 0 1.5px #fff, 0 1px 4px rgb(0 0 0 / 0.35);
 }
 
 /* Vegvalgene på et strekk, over strekktabellen. */
@@ -12530,22 +13745,217 @@ a.knapp {
   font-weight: 600;
 }
 
-/* Verktøyet «Veivalg»: strekket med pil til det forrige og neste, og lengdene. */
+/* Verktøyet «Veivalg»: strekket med pil til det forrige og neste, veivalgene på
+   det, og lappene ved dem i kartet. Fargen på hvert er den veien har i kartet
+   (`veivalgCss` i lib/veivalgsliste.ts). */
+/* To rader som alltid er der og alltid er like høye. Linja er festet nede til
+   venstre, så pilene og knappene i den nederste står i ro når strekket byttes. */
+.verktøyvalg.veivalg {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: var(--rom-2);
+}
+.veivalg-innhold,
+.veivalg-knapper {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.veivalg-innhold::-webkit-scrollbar,
+.veivalg-knapper::-webkit-scrollbar {
+  display: none;
+}
+.veivalg-innhold {
+  /* Knappen med kanten og luften til rammen rundt den som er valgt. */
+  height: 34px;
+  padding: 0 1px;
+}
+.veivalg-innhold .veivalgsliste-valg {
+  flex-wrap: nowrap;
+}
+.veivalg-bunn {
+  display: flex;
+  align-items: center;
+  gap: var(--rom-2) var(--rom-3);
+}
+.veivalg-bunn > :not(.veivalg-knapper) {
+  flex: none;
+}
+.veivalg-knapper {
+  gap: var(--rom-2);
+}
+.veivalg-knapper button {
+  flex: none;
+  white-space: nowrap;
+}
 .veivalg-strekk {
   display: inline-flex;
   align-items: center;
   gap: var(--rom-2);
 }
+/* Bred nok til «Start–100» og «Velg strekk», så pila til høyre ikke flytter seg. */
 .veivalg-strekk strong {
-  min-width: 4.5rem;
+  width: 5.75rem;
+  overflow: hidden;
   text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .veivalg-lengder {
   color: var(--tekst-svak);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.verktøyvalg.veivalg .knapperad {
+.verktøyvalg.veivalg .valgknapper-navn {
+  display: none;
+}
+/* På telefon får bryteren sin egen rad, over pilene. */
+.mobil .veivalg-bunn {
+  flex-wrap: wrap;
+}
+.mobil .veivalg-bunn > .valgknapper {
+  order: -1;
+  flex-basis: 100%;
+}
+.mobil .veivalg-knapper {
+  flex: 1 1 0;
+}
+.mobil .veivalg-innhold {
+  height: 46px;
+}
+.veivalgsliste ol {
+  list-style: none;
+  margin: 0 0 var(--rom-3);
+  padding: 0;
+}
+.veivalgsliste li {
+  padding: var(--rom-2);
+  border-bottom: 1px solid var(--kant);
+}
+.veivalgsliste li.valgt {
+  background: var(--flate-svak, rgb(0 0 0 / 0.04));
+}
+.veivalgsliste-strekk {
+  display: flex;
+  align-items: baseline;
+  gap: var(--rom-2);
+  width: 100%;
+  min-height: 0;
+  padding: 0 0 var(--rom-1);
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+.veivalgsliste-strekk span {
+  color: var(--tekst-svak);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.veivalgsliste-valg {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--rom-1);
+}
+.veivalgsliste-valg .hjelp {
   margin: 0;
+}
+.veivalgsknapp {
+  display: inline-flex;
+  align-items: stretch;
+  overflow: hidden;
+  border: 1px solid var(--kant);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.veivalgsknapp > button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.veivalgsknapp-velg {
+  gap: var(--rom-1);
+}
+.veivalgsknapp-velg > b {
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  min-width: 1.5rem;
+  background: var(--veifarge);
+  color: #fff;
+}
+.veivalgsknapp small {
+  color: var(--tekst-svak);
+}
+.veivalgsknapp > .veivalgsknapp-bort {
+  justify-content: center;
+  min-width: 26px;
+  color: var(--tekst-svak);
+}
+.veivalgsknapp-bort svg {
+  width: 0.85rem;
+  height: 0.85rem;
+}
+.veivalgsknapp-bort:hover {
+  color: var(--raud);
+}
+.veivalgsknapp.valgt {
+  border-color: var(--veifarge);
+  box-shadow: 0 0 0 1px var(--veifarge);
+}
+.veivalgsknapp.venter .veivalgsknapp-velg > span,
+.veivalgslapp.venter > span {
+  opacity: 0.55;
+}
+.mobil .veivalgsknapp > button {
+  min-height: 40px;
+}
+.mobil .veivalgsknapp > .veivalgsknapp-bort {
+  min-width: 40px;
+}
+/* Lappen ved veien i kartet. */
+.veivalgslapp {
+  display: inline-flex;
+  align-items: stretch;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1.5px solid #fff;
+  border-radius: 5px;
+  background: #fff;
+  color: #1a1a1a;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
+  cursor: pointer;
+}
+.veivalgslapp > b {
+  padding: 0 0.35rem;
+  background: var(--veifarge);
+  color: #fff;
+}
+.veivalgslapp > span {
+  padding: 0 0.35rem;
+}
+.veivalgslapp.valgt {
+  z-index: 2;
+  border-color: var(--veifarge);
 }
 
 /* Gaflinger i postlista (Strukturliste): et tre nedover. Stammen er postene
@@ -13990,6 +15400,18 @@ a.knapp {
   margin: var(--rom-1) 2px;
   color: var(--tekst-svak);
   font-size: 0.78rem;
+}
+
+/* Bolkene i kortet. To små står ved siden av hverandre, så kortet ikke dekker
+   mer av kartet enn det må. */
+.kortbolker {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--rom-2) 6px;
+}
+
+.kortbolker > .bred {
+  grid-column: 1 / -1;
 }
 
 .kortfliser,

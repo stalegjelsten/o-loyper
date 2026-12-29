@@ -19,7 +19,9 @@
  * regner ut hvor de andre postene står i trykket av `MapPosition` i XML-fila og
  * målestokken til kartet. Etter veiledningen deres er trykket derfor i samme
  * målestokk som kartet i ZIP-en (`liveloxMålestokk`), beskåret til løypa, og
- * uten postbeskrivelse, ramme og tekst. Hvor store symbolene er i terrenget,
+ * uten postbeskrivelse, ramme og tekst. Trykket kan blandes med kartet
+ * (multiply) eller være gjennomsiktig, så kartet synes gjennom det, og numrene kan ha en hvit kant utenpå
+ * (`dekning` og `nummerkant`). Hvor store symbolene er i terrenget,
  * følger målestokken løypa skrives ut i. Utgavene er ikke med — Livelox trenger ett trykk per løype — og heller
  * ikke dreining, speiling, rundt kart og maskering: trykket skal ligge oppå
  * kartet slik det står.
@@ -28,13 +30,14 @@ import { alleVarianter, harGafling } from '../gafling'
 import { georeferertBilde, type Nedlasting } from '../georefbilde'
 import { byggIofXml } from '../iofXml'
 import type { Kartinfo } from '../kartinfo'
-import { forLøype, kartMm, normmål, type Paatrykk } from '../kartnorm'
+import { forLøype, kartMm, normmål, nummeromriss, NUMMEROMRISS_MM, type Paatrykk } from '../kartnorm'
 import { kartfaste, objekterIVisningen, utenPostbeskrivelse } from '../layoutverktoy'
 import type { Boks, EventData } from '../types'
 import type { Affin } from '../worldfil'
 import { eksportarkoppsett } from './eksportutsnitt'
 import { trykketIBildet, type Engangsvalg } from './engangsbilder'
 import type { Sidevalg } from './loypePdf'
+import type { Trykkdekning } from './loypeTegner'
 import { hentRelieff } from './relieff'
 import { samledeAdvarsler, type Arkadvarsel } from './samledeAdvarsler'
 import type { Utskriftsmotor } from './utskriftMotor'
@@ -95,6 +98,10 @@ export interface Liveloxvalg extends Pick<Engangsvalg, 'trykk' | 'fargejustering
   utenBeskrivelse?: boolean
   /** Kartet til Livelox uten ramma, tittelen og logoene på arket. */
   utenLayout?: boolean
+  /** Hvordan løypetrykket uten kart ligger på kartet. Uten er strekene blandet (multiply) og numrene heldekkende. */
+  dekning?: Trykkdekning
+  /** Hvit kant på postnumrene i løypetrykket uten kart. På når det ikke er satt. */
+  nummerkant?: boolean
 }
 
 /** Papiret et eget utsnitt får i målestokken: det er så stort som kartet i den. */
@@ -126,6 +133,15 @@ const utenBeskrivelse = (event: EventData): EventData => ({
 function trykkluft(paatrykk: Paatrykk, løypeId: string): number {
   const p = forLøype(paatrykk, løypeId)
   return Math.max(15, 2.5 * kartMm(normmål(p).postring, p))
+}
+
+/** Påtrykket til én løype med eller uten hvit kant på numrene: så bred som i Kartpåtrykk, ellers standardbredden. */
+function medNummerkant(paatrykk: Paatrykk, løypeId: string, på: boolean): Paatrykk {
+  const bredde = på ? nummeromriss(forLøype(paatrykk, løypeId)) || NUMMEROMRISS_MM : 0
+  return {
+    ...paatrykk,
+    perLøype: { ...paatrykk.perLøype, [løypeId]: { ...paatrykk.perLøype?.[løypeId], nummeromriss: bredde } },
+  }
 }
 
 /** Hvor mye postene i de andre greinene dekker kartet. */
@@ -181,6 +197,7 @@ export function liveloxSider(
         const luft = trykkluft(felles.paatrykk, løype.id)
         med({
           ...felles,
+          paatrykk: medNummerkant(felles.paatrykk, løype.id, valg.nummerkant ?? true),
           event: barePåKartet(event, løype.id),
           utsnitt: {
             minX: rundt.minX - luft,
@@ -188,9 +205,11 @@ export function liveloxSider(
             maxX: rundt.maxX + luft,
             maxY: rundt.maxY + luft,
           },
-          // Fargen løypa trykkes i, men dekkende: kartet er ikke under.
+          // Fargen løypa trykkes i, men ikke under kartets streker: kartet er
+          // ikke i fila. Hvordan den ligger på det, står i `dekning`.
           lilla: 'over',
           ...(trykket.løypefarge ? { løypefarge: trykket.løypefarge } : {}),
+          dekning: valg.dekning ?? { strek: 'blandet', numre: 1 },
           utenKart: true,
           feltmålestokk,
         })

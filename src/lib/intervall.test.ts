@@ -3,7 +3,8 @@ import { beskrivelsesark } from './beskrivelsesark'
 import { alleVarianter, alleVarianterVisning, dragsteder, dragVedGaflingene, harGafling, opprettGafling, variantLøype } from './gafling'
 import type { Paatrykk } from './kartnorm'
 import { erstattTekstmakroer } from './layoutverktoy'
-import { delErMed, delNavn, delvisning, dragnavn, parIVisningen, dragILøypa, dragoversikt, dragtekst, harKartvending, løypedeler } from './loypedeler'
+import { dragILøypa, dragoversikt, dragtekst } from './drag'
+import { delErMed, delNavn, delvisning, dragnavn, parIVisningen, harKartvending, løypedeler } from './loypedeler'
 import {
   dragHver,
   fjernGafling,

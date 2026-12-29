@@ -15,9 +15,6 @@
             <iq:product id="fr55"/>
             <iq:product id="fr645"/>
             <iq:product id="fr935"/>
-            <iq:product id="instinct3solar45mm"/>
-            <iq:product id="instincte40mm"/>
-            <iq:product id="instincte45mm"/>
             <iq:product id="venusq"/>
             <iq:product id="vivoactive3"/>
         </iq:products>
@@ -25,6 +22,7 @@
             <iq:uses-permission id="Background"/>
             <iq:uses-permission id="Communications"/>
             <iq:uses-permission id="Fit"/>
+            <iq:uses-permission id="FitContributor"/>
             <iq:uses-permission id="Positioning"/>
             <iq:uses-permission id="Sensor"/>
         </iq:permissions>

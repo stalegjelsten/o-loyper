@@ -1,4 +1,5 @@
 import { type Klubbprofil, type Klubbprofilsvar, lesKlubbprofil } from './klubbprofil'
+import type { Utkastspørsmål, Utkastsvar } from './kartutkastdeling'
 import type { DeltTilstede, Tilstedemelding } from './tilstede'
 import type { Kartrapport } from './kartrapport'
 import type { Resultatendring } from './resultatretting'
@@ -13,8 +14,8 @@ import type {
   Omriss,
 } from './kartarkiv'
 import type { Eiendom, Grunneier, OffentligOmråde } from './grunneiere'
-import { fraBase64, lesLøpssporinfo, type Løpssporinfo, pakkUt } from './lopsspor'
-import type { Sporpunkt } from './sporfil'
+import { fraBase64, lesLøpssporinfo, type Løpssporinfo, pakkUt, pakkUtPuls } from './lopsspor'
+import type { Pulspunkt, Sporpunkt } from './sporfil'
 import type { Kartinfo } from './kartinfo'
 import type { Fargejustering } from './fargejustering'
 import { lesKlubbfargeliste, type Klubbfargeliste, type Klubbfargeoppsett } from './klubbfarger'
@@ -24,6 +25,7 @@ import type { Modul } from './moduler'
 import type { Trinnoppsett } from './trinnoppsett'
 import type { Kartkropp } from './kartkropp'
 import type { Postregister } from './postregister'
+import type { Postmarkering } from './postmarkering'
 import type { Klasseplan } from './utkast'
 import type { Annotation } from './annotations'
 import type { Klokkeoppsett } from './klokke'
@@ -120,6 +122,11 @@ export interface DeltArrangement {
    * `null` er at ingen har sendt noe.
    */
   utskriftsutgaver?: DelteUtgaver | null
+  /**
+   * Hva som står ute på postene, se lib/postmarkering.ts. Mangler hos en server
+   * fra før feltet fantes; `null` er at ingen har svart.
+   */
+  postmarkering?: Postmarkering | null
   /**
    * Serien arrangementet hører til, se lib/serie.ts. Mangler hos en server fra
    * før feltet fantes; `null` er ingen serie.
@@ -1357,6 +1364,7 @@ export async function oppdaterArrangement(
       | 'kartfarger'
       | 'moduler'
       | 'trinnoppsett'
+      | 'postmarkering'
       | 'kartkropp'
       | 'utskriftsutgaver'
       | 'serie'
@@ -1735,20 +1743,30 @@ export async function hentLøpsspor(config: ServerConfig, kode: string): Promise
     : []
 }
 
-/** Alle punktene i et løpsspor, eller bare de som er kommet til etter `etter` (ms). */
+/**
+ * Alle punktene i et løpsspor, eller bare de som er kommet til etter `etter`
+ * (ms). Pulsen er med når sporet har den og den som spør, skal ha den.
+ */
 export async function hentLøpssporpunkter(
   config: ServerConfig,
   kode: string,
   id: string,
   etter?: number,
-): Promise<Sporpunkt[]> {
+): Promise<{ punkter: Sporpunkt[]; puls?: Pulspunkt[] }> {
   const qs = etter !== undefined && Number.isFinite(etter) ? `?etter=${Math.floor(etter)}` : ''
-  const svar = await kall<{ punkter?: unknown }>(
+  const svar = await kall<{ punkter?: unknown; puls?: unknown }>(
     config,
     `/api/events/${encodeURIComponent(kode)}/lopsspor/${encodeURIComponent(id)}${qs}`,
   )
   if (typeof svar?.punkter !== 'string') throw new Error('Serveren sendte ikke sporet.')
-  return pakkUt(fraBase64(svar.punkter))
+  const punkter = pakkUt(fraBase64(svar.punkter))
+  if (typeof svar.puls !== 'string') return { punkter }
+  try {
+    return { punkter, puls: pakkUtPuls(fraBase64(svar.puls)) }
+  } catch {
+    // Et format appen ikke kjenner ennå: sporet kan spilles av uten.
+    return { punkter }
+  }
 }
 
 /** Svaret på «Se sporene», se `hentLøpsvisning`. */
@@ -1859,6 +1877,35 @@ export async function sendTilstede(
     `/api/events/${encodeURIComponent(kode)}/tilstede/${encodeURIComponent(enhet)}`,
     { method: 'PUT', body: JSON.stringify(melding), ...(keepalive ? { keepalive: true } : {}) },
   )
+}
+
+/** Sender endringene i det felles kartutkastet, og henter de andres. Se lib/kartutkastkobling.ts. */
+export async function synkKartutkast(
+  config: ServerConfig,
+  kode: string,
+  revId: string,
+  spm: Utkastspørsmål,
+): Promise<Utkastsvar> {
+  return kall<Utkastsvar>(
+    config,
+    `/api/events/${encodeURIComponent(kode)}/kartutkast/${encodeURIComponent(revId)}`,
+    { method: 'POST', body: JSON.stringify(spm) },
+  )
+}
+
+/** Lukker utkastet mens det skrives inn i en kartversjon. `false` når noen kom imellom. */
+export async function lukkKartutkast(
+  config: ServerConfig,
+  kode: string,
+  revId: string,
+  kropp: { enhet: string; navn: string } & ({ seq: number } | { åpne: true }),
+): Promise<boolean> {
+  const svar = await kall<{ ok: boolean }>(
+    config,
+    `/api/events/${encodeURIComponent(kode)}/kartutkast/${encodeURIComponent(revId)}/lukk`,
+    { method: 'POST', body: JSON.stringify(kropp) },
+  )
+  return svar.ok
 }
 
 /** Tar posisjonen bort med en gang, framfor å la den stå til den blir gammel. */

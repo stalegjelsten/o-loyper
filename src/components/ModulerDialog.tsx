@@ -5,7 +5,7 @@ import { Modulvalg } from './Modulvalg'
 import { erBareKart, type Modul } from '../lib/moduler'
 
 /**
- * «Moduler» i menyen bak tittelen: legg til eller ta bort delene av appen
+ * «Moduler» i Oppsett: legg til eller ta bort delene av appen
  * arrangementet bruker. Se `lib/moduler.ts`.
  *
  * Et løp har alltid Postutsetting eller Løypelegging — uten dem er det et

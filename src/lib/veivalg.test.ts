@@ -15,23 +15,24 @@ import {
   lagGafling,
   leggTilSymbol,
   nyLøype,
-  settBesteVei,
   settKartbyttePåPost,
   settLovligeVeier,
+  settAvvist,
   settMerking,
+  settValg,
   slettPost,
   startUtkast,
   type Løypeutkast,
 } from './loypelegging'
 import { strekkmerking } from './merking'
-import { dragILøypa, løypedeler } from './loypedeler'
+import { dragILøypa } from './drag'
+import { løypedeler } from './loypedeler'
 import { hvorforIkkeOcad9 } from './ocadSkrivbar'
 import { purplePenIder } from './ocadKonvertering'
 import { parsePpen, skrivLøyperPpen } from './ppen'
 import { løypeoversikt } from './rapporter'
 import {
   besteFraAttributt,
-  besteTilAttributt,
   grovere,
   kartmerke,
   lovligeStrekk,
@@ -44,9 +45,14 @@ import {
   stigningsgrunnlag,
   stigningskilde,
   strekklengder,
+  avvistFraAttributt,
+  avvistTilAttributt,
+  valgFraAttributt,
+  valgTilAttributt,
 } from './veivalg'
 import { løypestigning, stigningsoppsett, veioppgaver } from './veivalgsoppgaver'
-import type { ControlStatus, Punkt } from './types'
+import { besteValg, veioppslag } from './strekkmal'
+import type { ControlStatus, Punkt, Veialternativ } from './types'
 
 /**
  * Start (0,0) → 31 (10,0) → 32 (10,10) → 33 (0,10) → mål (0,20), i 1:10 000:
@@ -97,6 +103,8 @@ const vei = (fraId: string, tilId: string, punkter: Punkt[] | null, grunnlag = '
   vei: punkter && { punkter },
   grunnlag,
 })
+/** Et veivalg innom punktet, tegnet rett. */
+const valg = (punkter: Punkt[], felt: Partial<Veialternativ> = {}): Veialternativ => ({ via: punkter, punkter, grunnlag: 'k.g', ...felt })
 const lovlig = (u: Løypeutkast, id = A) => endreLøype(u, id, { lengdemåling: 'lovlig' })
 const medOmvei = () => settLovligeVeier(lovlig(start()), A, [vei(P31, P32, OMVEI)])
 
@@ -242,14 +250,14 @@ describe('når en lovlig vei må regnes på nytt', () => {
 describe('veivalgene i løypefila', () => {
   const skrevet = (u: Løypeutkast, fil = FIL) => skrivLøyperPpen(fil, u.event)
 
-  it('beste veivalg, lovlig vei, målemåten og stigningen overlever lagring', () => {
+  it('veivalgene, lovlig vei, målemåten og stigningen overlever lagring', () => {
     let u = medOmvei()
-    u = settBesteVei(u, START, P31, [{ x: 5, y: 3.127 }])
-    u = settBesteVei(u, P32, P33, [])
+    u = settValg(u, A, START, P31, [valg([{ x: 5, y: 3.127 }], { auto: true }), valg([{ x: 5, y: -4 }], { best: true })])
+    u = settValg(u, A, P32, P33, [])
     u = settLovligeVeier(u, A, [vei(P33, MÅL, null, 'k.n')])
     u = endreLøype(u, A, { regnetStigning: { m: 43, grunnlag: 'abc' } })
     const { text, event } = skrevet(u)
-    expect(text).toContain('layout-best-route="5,3.13"')
+    expect(text).toContain('layout-route-choices="=a:k.g:5,3.13:5,3.13;b:k.g:5,-4:5,-4"')
     expect(text).toContain('layout-length="legal"')
     expect(text).toContain('climb="45"')
     const lest = parsePpen(text)
@@ -259,13 +267,15 @@ describe('veivalgene i løypefila', () => {
     expect(lest.courses[1]!.lengdemåling).toBeUndefined()
     // De rette strekkene har fortsatt ingen knekk.
     expect(lest.legs).toEqual([])
+    // Alle er tatt bort, og det skal appen huske, så den ikke foreslår nye.
+    expect(lest.veivalg!.find((v) => v.fromId === P32)!.valg).toEqual([])
     expect(lest.veivalg!.find((v) => v.fromId === P33)!.lovlig).toEqual({ punkter: [], grunnlag: 'k.n', ingen: true })
   })
 
   it('tas bort igjen, og <leg> med det når det var alt som sto der', () => {
-    const { text } = skrevet(settBesteVei(start(), START, P31, [{ x: 5, y: 3 }]))
+    const { text } = skrevet(settValg(start(), A, START, P31, [valg([{ x: 5, y: 3 }])]))
     expect(text).toContain('<leg')
-    const u = settBesteVei(startUtkast(parsePpen(text)), START, P31, null)
+    const u = settValg(startUtkast(parsePpen(text)), A, START, P31, null)
     expect(skrevet(u, text).text).not.toContain('<leg')
   })
 
@@ -298,16 +308,63 @@ describe('veivalgene i løypefila', () => {
   })
 
   it('attributtene leses som de skrives, og tåler rot', () => {
-    expect(besteFraAttributt(besteTilAttributt([{ x: 1.234, y: -5 }]))).toEqual([{ x: 1.23, y: -5 }])
-    expect(besteFraAttributt(besteTilAttributt([]))).toEqual([])
-    expect(besteFraAttributt(null)).toBeUndefined()
-    expect(besteFraAttributt('1,2 tull')).toBeUndefined()
+    const alle = [
+      { valg: [valg([{ x: 1.23, y: -5 }], { rett: true }), valg([], { grunnlag: '', auto: true, best: true })] },
+      { courseId: '3', valg: [] },
+    ]
+    expect(valgFraAttributt(valgTilAttributt(alle))).toEqual(alle)
+    expect(valgFraAttributt(null)).toEqual([])
+    expect(valgFraAttributt('tull')).toEqual([])
+    expect(valgFraAttributt('=a:k:1,2 tull:3,4')).toEqual([{ valg: [] }])
     const veier = [
       { vei: { punkter: [], grunnlag: 'k.1', ingen: true as const } },
       { courseId: '3', vei: { punkter: [{ x: 1, y: 2 }], grunnlag: 'k.2', egen: true as const } },
     ]
     expect(lovligFraAttributt(lovligTilAttributt(veier))).toEqual(veier)
     expect(lovligFraAttributt('tull;;1:2')).toEqual([])
+  })
+
+  it('de avviste forslagene følger med for seg, begge veier, og blir borte når de tas tilbake', () => {
+    const avvist = [{ via: [{ x: 5, y: 3 }], punkter: [{ x: 5, y: 3 }, { x: 6, y: 3 }] }, { via: [], punkter: [] }]
+    const u = settAvvist(start(), A, START, P31, avvist)
+    const { text } = skrevet(u)
+    expect(text).toContain('layout-rejected-routes="=5,3:5,3 6,3;:"')
+    const lest = parsePpen(text)
+    expect(erEndret(lest, u.event)).toBe(false)
+    expect(erEndret(start().event, u.event)).toBe(true)
+    // Ingenting er satt på strekket, så appen foreslår fortsatt.
+    expect(veioppslag(lest, A).valg(START, P31)).toBeUndefined()
+    expect(veioppslag(lest, A).avvist(START, P31)).toEqual(avvist)
+    expect(veioppslag(lest, A).avvist(P31, START)[0]!.punkter).toEqual([{ x: 6, y: 3 }, { x: 5, y: 3 }])
+    // Settes de fra den andre siden, er det den samme lista som endres.
+    const snudd = settAvvist(startUtkast(lest), A, P31, START, [avvist[0]!])
+    expect(snudd.event.veivalg).toHaveLength(1)
+    expect(skrevet(settAvvist(snudd, A, START, P31, []), text).text).not.toContain('<leg')
+    // Veivalgene endres uten at de avviste blir borte.
+    const begge = settValg(u, A, START, P31, [valg([{ x: 5, y: 9 }])])
+    expect(veioppslag(settValg(begge, A, START, P31, null).event, A).avvist(START, P31)).toEqual(avvist)
+    const attributt = [{ avvist }, { courseId: '3', avvist: [avvist[0]!] }]
+    expect(avvistFraAttributt(avvistTilAttributt(attributt))).toEqual(attributt)
+    expect(avvistFraAttributt('tull|=1,2')).toEqual([])
+  })
+
+  it('det ene veivalget fra før det kunne være flere, leses som et tegnet for hånd', () => {
+    expect(besteFraAttributt(null)).toBeUndefined()
+    expect(besteFraAttributt('1,2 tull')).toBeUndefined()
+    expect(besteFraAttributt('-')).toEqual([{ via: [], punkter: [], grunnlag: '', rett: true, best: true }])
+    const gammel = FIL.replace('</course-scribe-event>', '<leg id="1" start-control="10" end-control="11" layout-best-route="5,3" /></course-scribe-event>')
+    const lest = parsePpen(gammel)
+    expect(lest.veivalg).toEqual([
+      { fromId: START, toId: P31, valg: [{ via: [{ x: 5, y: 3 }], punkter: [{ x: 5, y: 3 }], grunnlag: '', rett: true, best: true }] },
+    ])
+    // Den er ikke endret av å bli lest, og skrives på den nye måten.
+    const u = flyttPost(startUtkast(lest), P32, { x: 10, y: 11 })
+    const { text } = skrevet(u, gammel)
+    expect(text).not.toContain('layout-best-route')
+    expect(parsePpen(text).veivalg).toEqual(lest.veivalg)
+    // Et utkast som lå på enheten, har det i det gamle feltet.
+    const utkast = { ...lest, veivalg: [{ fromId: START, toId: P31, beste: [{ x: 5, y: 3 }] }] }
+    expect(veioppslag(utkast).valg(START, P31)).toEqual(lest.veivalg![0]!.valg)
   })
 
   it('en gjest får bare veivalgene i løypene sine', () => {
@@ -323,7 +380,7 @@ describe('veivalgene i løypefila', () => {
 describe('OCAD-løypefiler', () => {
   it('veivalg og målemåten gjør om til Purple Pen; et regnet tall for stigningen gjør det ikke', () => {
     const før = start().event
-    expect(hvorforIkkeOcad9(før, settBesteVei(start(), START, P31, []).event)).toMatch(/veivalgene/)
+    expect(hvorforIkkeOcad9(før, settValg(start(), A, START, P31, [valg([])]).event)).toMatch(/veivalgene/)
     expect(hvorforIkkeOcad9(før, lovlig(start()).event)).toMatch(/løypa A/)
     expect(hvorforIkkeOcad9(før, endreLøype(start(), A, { regnetStigning: { m: 20, grunnlag: 'x' } }).event)).toBeNull()
   })
@@ -345,34 +402,56 @@ describe('stigningen langs beste veivalg', () => {
     }
     expect(bane(u)).toMatchObject({ langs: 'lovlig', bane: [{ x: 10, y: 0 }, ...OMVEI, { x: 10, y: 10 }] })
     expect(bane(settMerking(u, P31, P32, 'hele')).langs).toBe('merket')
-    u = settBesteVei(u, P31, P32, [{ x: 14, y: 5 }])
+    u = settValg(u, A, P31, P32, [valg([{ x: 14, y: 5 }])])
     expect(bane(u)).toMatchObject({ langs: 'beste', bane: [{ x: 10, y: 0 }, { x: 14, y: 5 }, { x: 10, y: 10 }] })
     expect(bane(start()).langs).toBe('rett')
   })
 
-  it('veivalget gjelder strekket løpt andre veien til det får sitt eget', () => {
-    let u = settBesteVei(start(), P32, P31, [{ x: 14, y: 5 }, { x: 13, y: 2 }])
+  it('veivalgene gjelder strekket løpt andre veien til de endres der', () => {
+    let u = settValg(start(), A, P32, P31, [valg([{ x: 14, y: 5 }, { x: 13, y: 2 }])])
     const beste = () => {
       const c = (id: string) => u.event.controls.find((k) => k.id === id)!
       return stigningsbane(u.event, løype(u))(c(P31), c(P32)).bane.slice(1, -1)
     }
     expect(beste()).toEqual([{ x: 13, y: 2 }, { x: 14, y: 5 }])
-    u = settBesteVei(u, P31, P32, null)
+    u = settValg(u, A, P31, P32, null)
     expect(beste()).toEqual([])
     expect(u.event.veivalg).toBeUndefined()
+  })
+
+  it('det beste er det korteste, til løypeleggeren merker et annet', () => {
+    const [fra, til] = [{ x: 0, y: 0 }, { x: 10, y: 0 }]
+    const [lang, kort] = [valg([{ x: 5, y: 8 }]), valg([{ x: 5, y: 1 }])]
+    expect(besteValg(fra, til, [lang, kort])).toBe(1)
+    expect(besteValg(fra, til, [{ ...lang, best: true }, kort])).toBe(0)
+    expect(besteValg(fra, til, [])).toBe(-1)
+    // Flyttes en post, kan et annet bli det korteste.
+    const u = settValg(start(), A, P31, P32, [valg([{ x: 14, y: 5 }]), valg([{ x: 7, y: 5 }])])
+    const c = (x: Løypeutkast, id: string) => x.event.controls.find((k) => k.id === id)!
+    const beste = (x: Løypeutkast) => veioppslag(x.event, A).beste(c(x, P31), c(x, P32))
+    expect(beste(u)).toEqual([{ x: 7, y: 5 }])
+    expect(beste(flyttPost(u, P31, { x: 18, y: 0 }))).toEqual([{ x: 14, y: 5 }])
+  })
+
+  it('en løype med egne forbudte områder får sine egne veivalg', () => {
+    let u = settValg(start(), A, START, P32, [valg([{ x: 1, y: 1 }])])
+    u = leggTilSymbol(u, { art: 'forbudt-område', punkter: [{ x: 4, y: 4 }, { x: 6, y: 4 }, { x: 5, y: 6 }], løyper: [B] }).utkast
+    u = settValg(u, B, START, P32, [valg([{ x: 2, y: 9 }])])
+    expect(veioppslag(u.event, A).valg(START, P32)![0]!.via).toEqual([{ x: 1, y: 1 }])
+    expect(veioppslag(u.event, B).valg(START, P32)![0]!.via).toEqual([{ x: 2, y: 9 }])
   })
 
   it('merket er det samme om den lovlige veien er regnet eller ikke, og endres med veivalget', () => {
     const merke = (u: Løypeutkast, georef = 'g') => stigningsgrunnlag(u.event, løype(u), 'k', georef)
     const u = start()
     expect(merke(settLovligeVeier(u, A, [vei(P31, P32, OMVEI)]))).toBe(merke(u))
-    expect(merke(settBesteVei(u, P31, P32, OMVEI))).not.toBe(merke(u))
+    expect(merke(settValg(u, A, P31, P32, [valg(OMVEI)]))).not.toBe(merke(u))
     expect(merke(flyttPost(u, P31, { x: 10, y: 1 }))).not.toBe(merke(u))
     expect(merke(u, 'en annen')).not.toBe(merke(u))
   })
 
   it('oppgaven og svaret: summen for løypa, og hvor mange strekk som har veivalg', () => {
-    const u = settBesteVei(start(), START, P31, [])
+    const u = settValg(start(), A, START, P31, [valg([])])
     const oppsett = stigningsoppsett(u.event, løype(u))
     expect(oppsett.par).toHaveLength(4)
     expect(oppsett.rekker).toEqual([[0, 1, 2, 3]])

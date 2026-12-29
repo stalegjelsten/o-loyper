@@ -3,6 +3,7 @@ import { lesOcadFil, lesParameterstrenger } from './ocadLes'
 import { skrivLøyperOcad, skrivStrenger, type Strengendringer } from './ocadLoypeSkriv'
 import { medKartfil } from './kartreferanse'
 import { isOcad } from './courseFile'
+import { valgene } from './strekkmal'
 import type { Control, Course, EventData, Leg } from './types'
 
 /**
@@ -105,7 +106,7 @@ export async function lagOcadLøypefil(
   if (utenKlyper) {
     merknader.push('Klype-O: ekstrapostene er med som poster i OCAD-fila, men ikke strekkene til dem.')
   }
-  if (event.veivalg?.some((v) => v.beste)) merknader.push('De beste veivalgene er ikke med i OCAD-fila.')
+  if (event.veivalg?.some((v) => valgene(v)?.length)) merknader.push('Veivalgene er ikke med i OCAD-fila.')
   if (event.courses.some((l) => l.lengdemåling === 'lovlig')) {
     merknader.push('OCAD måler løypene selv, langs strekene, så lengden blir en annen enn langs korteste lovlige vei.')
   }

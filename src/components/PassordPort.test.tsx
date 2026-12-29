@@ -28,6 +28,11 @@ const EVENTOR: Økt = {
   innlogget: false,
   bruker: null,
   passkey: false,
+  lokale: false,
+  egetPassord: false,
+  superadmin: { kan: false, til: null },
+  kartfiler: false,
+  mcp: null,
   måter: [
     {
       id: 'eventor',
@@ -89,7 +94,7 @@ describe('PassordPort', () => {
   })
 
   it('spør om passordet når serveren er fra før måtene fantes', async () => {
-    server.hentØkt.mockResolvedValue({ innlogget: false, bruker: null, måter: [], passkey: false })
+    server.hentØkt.mockResolvedValue({ ...EVENTOR, måter: [] })
     render(<PassordPort />)
     await avvis()
 

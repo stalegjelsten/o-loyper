@@ -79,7 +79,7 @@ describe('IOF XML', () => {
     ).toEqual(['Start', 'Control', 'Control', 'Finish'])
   })
 
-  it('gir posisjonene i kartets millimeter med y oppover, som Purple Pen og Livelox', () => {
+  it('gir posisjonene i kartets millimeter med y oppover, mot skjemaet, men som Condes, OCAD og Purple Pen', () => {
     const dok = les(byggIofXml(løp(), META))
     const punkt = (id: string) => {
       const p = [...dok.querySelectorAll('RaceCourseData > Control')]
@@ -88,7 +88,8 @@ describe('IOF XML', () => {
       return [p.getAttribute('x'), p.getAttribute('y'), p.getAttribute('unit')]
     }
 
-    // Livelox leser y oppover, og legger ellers løypetrykket speilvendt.
+    // Skjemaet sier nedover, men da legger Livelox løypetrykket feil, siden
+    // løypa blir speilvendt. Se `kartpunkt` i iofXml.ts før dette endres.
     expect(punkt('S1')).toEqual(['0', '50', 'mm'])
     expect(punkt('32')).toEqual(['30', '10', 'mm'])
 

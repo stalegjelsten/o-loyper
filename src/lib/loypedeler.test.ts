@@ -359,11 +359,11 @@ describe('postbeskrivelse, tegning og utskrift for flerdelte løyper', () => {
 
   it('løypeStrekkGeometri tar med knekkretninger og alle passeringer for nummerplassering', () => {
     const poster = [
-      { id: 's', code: 'S', kind: 'start' as const, x: 0, y: 0 },
-      { id: 'a', code: '31', kind: 'normal' as const, x: 30, y: 0 },
-      { id: 'b', code: '32', kind: 'normal' as const, x: 30, y: 30 },
-      { id: 'a', code: '31', kind: 'normal' as const, x: 30, y: 0 },
-      { id: 'm', code: 'M', kind: 'finish' as const, x: 60, y: 0 },
+      { id: 's', code: 'S', kind: 'start' as const, x: 0, y: 0, descriptions: [] },
+      { id: 'a', code: '31', kind: 'normal' as const, x: 30, y: 0, descriptions: [] },
+      { id: 'b', code: '32', kind: 'normal' as const, x: 30, y: 30, descriptions: [] },
+      { id: 'a', code: '31', kind: 'normal' as const, x: 30, y: 0, descriptions: [] },
+      { id: 'm', code: 'M', kind: 'finish' as const, x: 60, y: 0, descriptions: [] },
     ]
     const legs = new Map([
       ['s\0a', { fromId: 's', toId: 'a', bends: [{ x: 15, y: 12 }], merking: 'ingen' as const }],

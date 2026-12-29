@@ -7,9 +7,13 @@
     "noEmit": true
   },
   "include": [
+    // Byggnummeret og typene til ocad2geojson, som filene testene prøver, bruker.
+    "src/**/*.d.ts",
     "src/**/*.test.ts",
     "src/**/*.test.tsx",
     "src/test/**/*.ts",
     "vitest.config.ts"
-  ]
+  ],
+  // Uten denne arves «exclude» fra tsconfig.json, som utelater nettopp testene.
+  "exclude": []
 }

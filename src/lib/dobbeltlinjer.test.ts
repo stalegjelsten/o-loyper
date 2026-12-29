@@ -64,7 +64,7 @@ describe('rettDobbeltlinjer', () => {
     ])
     const fyll = style[3] as LayerSpecification & { paint: Record<string, unknown> }
     expect(fyll.paint['line-color']).toBe('rgb(240, 177, 125)')
-    expect(fyll.filter).toEqual(['==', ['get', 'sym'], 502000])
+    expect(fyll).toHaveProperty('filter', ['==', ['get', 'sym'], 502000])
 
     const venstre = style[1] as LayerSpecification & { paint: Record<string, unknown> }
     const høyre = style[2] as LayerSpecification & { paint: Record<string, unknown> }

@@ -2,6 +2,7 @@ import { vedArbeiderfeil } from './nyversjon'
 import type { Løypehindre } from './hinderkart'
 import type { Strekkstigning } from './stigning'
 import type { Strekkoppgave, Veivalgsforespørsel, Veivalgssvar } from './veivalg.worker'
+import type { Veiforslag } from './veiforslag'
 import type { Affin } from './worldfil'
 import type { Punkt } from './types'
 
@@ -65,23 +66,31 @@ export function nyVeivalgsarbeider(hentKart: () => Promise<ArrayBuffer>) {
 
   return {
     /**
-     * Regner lovlige veier. `påVei` kalles for hvert strekk etter hvert som det
-     * er ferdig. Avbrytes signalet, stopper arbeideren etter strekket den er på.
+     * Regner lovlige veier, eller veivalgene når oppgaven har `via`. `påVei`
+     * kalles for hver etter hvert som den er ferdig. Avbrytes signalet, stopper
+     * arbeideren etter den den er på. `meterPerMm` er målestokken på kartet.
      */
     async veier(
       oppgaver: Strekkoppgave[],
       hindre: Løypehindre,
+      meterPerMm: number,
       påVei: (strekk: string, vei: { punkter: Punkt[]; mm: number } | null) => void,
       signal?: AbortSignal,
     ): Promise<void> {
       if (oppgaver.length === 0) return
       await klart()
       if (signal?.aborted) return
-      const { id, svar } = send({ slag: 'veier', oppgaver, hindre }, [], (s) => {
+      const { id, svar } = send({ slag: 'veier', oppgaver, hindre, meterPerMm }, [], (s) => {
         if (s.slag === 'vei' && !signal?.aborted) påVei(s.strekk, s.vei)
       })
       signal?.addEventListener('abort', () => worker.postMessage({ slag: 'avbryt', id } satisfies Veivalgsforespørsel), { once: true })
       await svar
+    },
+    /** Veivalgene appen foreslår på et strekk, det korteste først. */
+    async forslag(oppgave: Strekkoppgave, hindre: Løypehindre, meterPerMm: number): Promise<Veiforslag[]> {
+      await klart()
+      const svar = await send({ slag: 'forslag', oppgave, hindre, meterPerMm }).svar
+      return svar.slag === 'forslag' ? svar.forslag : []
     },
     /** Stigningen på hvert strekk, i hver variant av løypa. */
     async stigning(oppgave: {

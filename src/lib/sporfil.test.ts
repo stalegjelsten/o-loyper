@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lesFit, lesGpx, tynn } from './sporfil'
+import { lesFit, lesGpx, tynn, lesPulsbytes } from './sporfil'
 
 describe('lesGpx', () => {
   it('leser sporpunkter med tid', () => {
@@ -90,6 +90,53 @@ describe('lesFit', () => {
 
   it('avviser en fil som ikke er FIT', () => {
     expect(() => lesFit(new Uint8Array(20).buffer)).toThrow()
+  })
+})
+
+describe('pulsen', () => {
+  const t0 = Date.parse('2026-05-01T17:00:00Z')
+
+  it('leses fra utvidelsene i en GPX, med eller uten forstavelse', () => {
+    const punkt = (s: number, inni: string) =>
+      `<trkpt lat="58.1" lon="8.0"><ele>41</ele><time>2026-05-01T17:00:0${s}Z</time>${inni}</trkpt>`
+    const gpx = `<gpx version="1.1"><trk><trkseg>${punkt(0, '<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>131</gpxtpx:hr><gpxtpx:cad>80</gpxtpx:cad></gpxtpx:TrackPointExtension></extensions>')}${punkt(1, '')}${punkt(2, '<extensions><hr>133</hr></extensions>')}${punkt(3, '<extensions><gpxtpx:hr>0</gpxtpx:hr></extensions>')}</trkseg></trk></gpx>`
+    expect(lesPulsbytes('kari.GPX', new TextEncoder().encode(gpx))).toEqual([
+      [t0, 131],
+      [t0 + 2000, 133],
+    ])
+    // Punktene er de samme som før.
+    expect(lesGpx(gpx)).toHaveLength(4)
+  })
+
+  it('leses fra FIT, også der klokka ikke hadde posisjon, og hopper over «ikke målt»', () => {
+    const EPOKE = 631_065_600_000
+    const b: number[] = []
+    const u32 = (n: number) => b.push(n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >>> 24) & 0xff)
+    b.push(0x40, 0, 0, 20, 0, 4, 253, 4, 0x86, 0, 4, 0x85, 1, 4, 0x85, 3, 1, 0x02)
+    const semi = (g: number) => Math.round((g / 180) * 2 ** 31)
+    for (const [t, lat, puls] of [
+      [1000, 58.15, 120],
+      [1001, null, 121],
+      [1002, 58.16, 255],
+    ] as const) {
+      b.push(0)
+      u32(t)
+      u32(lat === null ? 0x7fffffff : semi(lat))
+      u32(lat === null ? 0x7fffffff : semi(8))
+      b.push(puls)
+    }
+    const n = b.length
+    const fil = new Uint8Array([14, 0x20, 0, 0, n & 0xff, n >> 8, 0, 0, 0x2e, 0x46, 0x49, 0x54, 0, 0, ...b, 0, 0])
+    expect(lesPulsbytes('kari.fit', fil)).toEqual([
+      [EPOKE + 1_000_000, 120],
+      [EPOKE + 1_001_000, 121],
+    ])
+    expect(lesFit(fil.buffer)).toHaveLength(2)
+  })
+
+  it('er tom for en fil som ikke kan leses', () => {
+    expect(lesPulsbytes('kari.fit', new Uint8Array(4))).toEqual([])
+    expect(lesPulsbytes('kari.txt', new Uint8Array(4))).toEqual([])
   })
 })
 

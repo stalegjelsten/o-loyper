@@ -14,6 +14,7 @@
  */
 import { lesToppfelt } from './toppfelt'
 import { hvittUtenfor, nøkkelhull, objekterIVisningen, type Boks } from './layoutverktoy'
+import { erInnfelt } from './innfelt'
 import { NOTO } from './trykk/skrifter'
 import type { EventData, Kartobjekt, KartobjektArt, Punkt } from './types'
 
@@ -458,11 +459,12 @@ export function fraKartobjekter(
     const a = ankerpunkt(anker, bredde, høyde)
     return { x: rund(x - a.x), y: rund(y - a.y), anker }
   }
-  // En korridor følger terrenget i ett kart, og er ikke en del av arket.
+  // En korridor følger terrenget i ett kart, og er ikke en del av arket, og et
+  // innfelt kart viser et sted i det.
   // Tekst langs linje følger som regel noe i kartet, og har ingen plass i
   // arkmalformatet.
   const ut: Oppsettobjekt[] = objekter
-    .filter((o) => o.art !== 'korridor' && o.art !== 'filterområde' && o.art !== 'linjetekst')
+    .filter((o) => o.art !== 'korridor' && o.art !== 'filterområde' && o.art !== 'linjetekst' && !erInnfelt(o))
     .map((o) => {
     const obj: Oppsettobjekt = { art: o.art, punkter: [] }
     if (o.art === 'beskrivelse') {

@@ -1,6 +1,7 @@
 using Toybox.Activity;
 using Toybox.ActivityRecording;
 using Toybox.Attention;
+using Toybox.FitContributor;
 using Toybox.Lang;
 
 // Aktiviteten klokka tar opp mens appen er i bruk.
@@ -38,20 +39,23 @@ module Opptak {
         return 3 as Activity.SubSport;
     }
 
-    function start() as Void {
-        startMed("Postutsetting");
+    // Navnet aktiviteten får i Garmin Connect og Strava, etter hva klokka
+    // gjør. Bestemmes her og ikke der opptaket startes: START på
+    // dataskjermen og et langt trykk på START gjør det i begge modusene.
+    function navn() as Lang.String {
+        return Lop.aktiv() ? "O-løp" : "Postutsetting";
     }
 
     // Starter opptaket om det ikke finnes et. Et opptak på pause får stå.
-    function begynn(navn as Lang.String) as Void {
+    function begynn() as Void {
         if (okt == null) {
-            startMed(navn);
+            start();
         }
     }
 
-    // Starter opptaket med et navn: «O-løp» når en løype løpes (Lop.mc).
-    // Er et opptak alt i gang, fortsetter det med navnet det har.
-    function startMed(navn as Lang.String) as Void {
+    // Starter opptaket. Er et alt i gang, fortsetter det med navnet det har:
+    // Garmin lar ikke en økt bytte det.
+    function start() as Void {
         if (!(Toybox has :ActivityRecording)) {
             return;
         }
@@ -59,10 +63,11 @@ module Opptak {
             var ny = okt == null;
             if (ny) {
                 okt = ActivityRecording.createSession({
-                    :name => navn,
+                    :name => navn(),
                     :sport => sport(),
                     :subSport => underSport()
                 });
+                lagRundefelt();
             }
             var s = okt as ActivityRecording.Session;
             if (!s.isRecording()) {
@@ -119,6 +124,7 @@ module Opptak {
         try {
             if (!s.isRecording()) {
                 s.start();
+                rundeSomVentet();
             }
         } catch (e) {
         }
@@ -137,14 +143,23 @@ module Opptak {
                 s.stop();
             } else {
                 s.start();
+                rundeSomVentet();
             }
         } catch (e) {
         }
     }
 
-    // Ny runde, når en post er krysset av: hver post blir da en runde i
-    // Garmin Connect og Strava, med tid og distanse fra forrige post. Står
-    // aktiviteten på pause, blir det ingen runde.
+    // Aktiviteten ble satt på pause, eller går igjen: et langt og et kort dirr, og
+    // ingen lyd. Lyden for noe som er ferdig, hører til en post som er ført.
+    function dirrSkift() as Void {
+        if (Attention has :vibrate) {
+            Attention.vibrate([ new Attention.VibeProfile(80, erPause() ? 250 : 120) ]);
+        }
+    }
+
+    // Ny runde, når en post er krysset av i postutsettingen: hver post blir da
+    // en runde i Garmin Connect og Strava, med tid og distanse fra forrige post.
+    // Står aktiviteten på pause, blir det ingen runde.
     function runde() as Void {
         if (okt == null) {
             return;
@@ -156,6 +171,100 @@ module Opptak {
             }
         } catch (e) {
         }
+    }
+
+    // --- Rundene i et klokkeløp -------------------------------------------------
+
+    // Et klokkeløp får en runde for hver del av økta, ikke for hver post:
+    // oppvarmingen, løpet og nedjoggen, og i en intervalløype hvert drag og
+    // hver pause. Hva runden er (`Lop.rundeNaa`), følger med i fit-fila i to egne
+    // felt: navnet, og FIT-formatets egen kode for hvor hardt den er
+    // («intensity» i lap-meldingen, nummer 23), for programmene som leser den.
+    (:loper)
+    var navnefelt as FitContributor.Field or Null = null;
+    (:loper)
+    var intensitetsfelt as FitContributor.Field or Null = null;
+    // En ny del begynte mens aktiviteten sto på pause: runden kommer når den går.
+    (:loper)
+    var rundeVenter as Lang.Boolean = false;
+
+    (:loper)
+    function lagRundefelt() as Void {
+        navnefelt = null;
+        intensitetsfelt = null;
+        rundeVenter = false;
+        if (!Lop.aktiv()) {
+            return;
+        }
+        try {
+            var s = okt as ActivityRecording.Session;
+            navnefelt = s.createField("runde", 0, FitContributor.DATA_TYPE_STRING,
+                { :mesgType => FitContributor.MESG_TYPE_LAP, :count => 16 });
+            intensitetsfelt = s.createField("intensity", 1, FitContributor.DATA_TYPE_UINT8,
+                { :mesgType => FitContributor.MESG_TYPE_LAP, :nativeNum => 23 });
+        } catch (e) {
+            // Ikke plass i fit-fila: rundene kommer uten navn.
+        }
+        merkRunde();
+    }
+
+    // Sier hva runden som går nå, er. Verdien skrives når runden er slutt, så
+    // en runde kan bli til noe annet underveis: gikk løperen tilbake til
+    // starten, var det oppvarming likevel.
+    (:loper)
+    function merkRunde() as Void {
+        var r = Lop.rundeNaa();
+        try {
+            if (navnefelt != null) {
+                (navnefelt as FitContributor.Field).setData(r[0]);
+            }
+            if (intensitetsfelt != null) {
+                (intensitetsfelt as FitContributor.Field).setData(r[1]);
+            }
+        } catch (e) {
+        }
+    }
+
+    // En ny del av økta begynte.
+    (:loper)
+    function nyRunde() as Void {
+        if (okt == null) {
+            return;
+        }
+        if (erPause()) {
+            rundeVenter = true;
+            return;
+        }
+        rundeVenter = false;
+        runde();
+        merkRunde();
+    }
+
+    // Løpet eller et drag starter: aktiviteten går, med en ny runde. Er den
+    // startet nå, er den alt på sin første.
+    (:loper)
+    function startMedRunde() as Void {
+        if (okt == null) {
+            start();
+        } else {
+            start();
+            nyRunde();
+        }
+    }
+
+    (:loper)
+    function rundeSomVentet() as Void {
+        if (rundeVenter) {
+            nyRunde();
+        }
+    }
+
+    (:ikkeLoper)
+    function lagRundefelt() as Void {
+    }
+
+    (:ikkeLoper)
+    function rundeSomVentet() as Void {
     }
 
     // Lagrer aktiviteten. Garmin Connect henter den ved neste synk.

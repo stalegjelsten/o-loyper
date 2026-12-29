@@ -12,6 +12,7 @@ import { kortKode, spesialnumre } from './control'
 import { erPoengløype, førsteNummer, poengForPost } from './etikett'
 import { allePostIderILøype, alleVarianter, harGafling } from './gafling'
 import { filnorm, normForMålestokk, normmål, postringYtreMm } from './kartnorm'
+import { utenBuer } from './bueform'
 import { legNøkkel, legOppslag, strekklengdeMm } from './legs'
 import { strekkmål } from './strekkmal'
 import { løypedeler } from './loypedeler'
@@ -280,14 +281,15 @@ function dekketAvKlipp(leg: Leg | undefined, [a, b]: [number, number]): boolean 
   return false
 }
 
-/** Lengde på ett strekk i meter, inkludert eventuelle knekkpunkter. */
+/** Lengde på ett strekk i meter, med knekkpunktene, men ikke buer rundt andre poster. */
 function strekkLengdeMeter(
   fra: Control,
   til: Control,
   leg: Leg | undefined,
   mPerMm: number,
+  poster: Control[],
 ): number {
-  return strekklengdeMm(fra, til, leg) * mPerMm
+  return strekklengdeMm(fra, til, utenBuer(leg, poster)) * mPerMm
 }
 
 // ---------------------------------------------------------------------------
@@ -654,7 +656,7 @@ export function kvalitetskontroll(event: EventData, valg: Kvalitetsvalg = {}): K
         }
 
         const leg = legs.get(legNøkkel(fraId, tilId))
-        const lengdeM = strekkLengdeMeter(fra, til, leg, mPerMm)
+        const lengdeM = strekkLengdeMeter(fra, til, leg, mPerMm, event.controls)
         const strekkNøkkel = `${fraId}|${tilId}`
 
         // Svært kort strekk (ikke kartutdeling→start).
@@ -782,7 +784,7 @@ export function kvalitetskontroll(event: EventData, valg: Kvalitetsvalg = {}): K
         const til = byId.get(førsteSekvens[i]!)
         if (!fra || !til || fra.id === til.id) continue
         if (fra.kind === 'map-issue' || til.kind === 'map-issue' || til.kind === 'finish') continue
-        lengder.push(strekkLengdeMeter(fra, til, legs.get(legNøkkel(fra.id, til.id)), mPerMm))
+        lengder.push(strekkLengdeMeter(fra, til, legs.get(legNøkkel(fra.id, til.id)), mPerMm, event.controls))
       }
       const variasjon = variasjonskoeffisient(lengder)
       const spenn = Math.max(...lengder) / Math.max(1, Math.min(...lengder))
@@ -977,7 +979,7 @@ export function belastningsrapport(
           tilId,
           løyper: [løype.name],
           løypeIder: [løype.id],
-          lengdeM: Math.round(strekkLengdeMeter(fra, til, leg, mPerMm)),
+          lengdeM: Math.round(strekkLengdeMeter(fra, til, leg, mPerMm, event.controls)),
           deltakere: (løypeDeltakere * vAntall) / antallVarianter,
         })
       }

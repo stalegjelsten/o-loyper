@@ -90,6 +90,23 @@ export function medIKartet(revisjoner: MapRevision[], gjeldendeId: string): Set<
 }
 
 /**
+ * Om kartversjonen er laget i kartredigereren av `forfader`, i ett eller flere
+ * ledd. Fila er da patchet, ikke bygget på nytt, så objektene har de samme
+ * nøklene i begge (se ocadKartSkriv.ts).
+ */
+export function byggerPå(revisjoner: MapRevision[], id: string, forfader: string): boolean {
+  const påId = new Map(revisjoner.map((r) => [r.id, r]))
+  const sett = new Set<string>()
+  let nå: string | undefined = id
+  while (nå !== undefined && !sett.has(nå)) {
+    if (nå === forfader) return true
+    sett.add(nå)
+    nå = påId.get(nå)?.endringer?.basis
+  }
+  return false
+}
+
+/**
  * Kartversjonene med endringer gjort i appen som ikke er med i kartet som
  * gjelder — de som kan flettes inn. Eldste først.
  */
@@ -252,10 +269,12 @@ export function forhåndsvalg(endringer: Kartendring[], objekter: Kartobjekt[], 
 
 /**
  * Objektene og symbolene i en OCAD-fil, slik flettingen trenger dem: bare de
- * som er i bruk, uten tekst, og uten slettede eller skjulte.
+ * som er i bruk, uten tekst, og uten slettede eller skjulte. `alleTyper` tar
+ * med tekst og rektangler også, som kan være flyttet eller slettet i et utkast.
  */
 export async function lesKartobjekter(
   buffer: ArrayBuffer,
+  { alleTyper = false }: { alleTyper?: boolean } = {},
 ): Promise<{
   objekter: Kartobjekt[]
   symboler: Set<number>
@@ -285,12 +304,17 @@ export async function lesKartobjekter(
   const faste = new Set<number>()
   for (const s of ocad.symbols) {
     if (s.type === 1 && ((s.flags ?? 1) & 1) === 0) faste.add(s.symNum)
-    if (s.type < 1 || s.type > 3) continue
+    if (!alleTyper && (s.type < 1 || s.type > 3)) continue
     symboler.add(s.symNum)
     navn.set(s.symNum, `${s.number ?? `${Math.floor(s.symNum / 1000)}.${s.symNum % 1000}`} ${s.description ?? ''}`.trim())
   }
   const objekter = ocad.objects
-    .filter((o) => (o.objIndex.status ?? 1) === 1 && o.objType >= 1 && o.objType <= 3)
+    .filter(
+      (o) =>
+        (o.objIndex.status ?? 1) === 1 &&
+        // Et negativt symbolnummer er et grafikkobjekt, som ikke kan redigeres.
+        (alleTyper ? o.sym >= 0 : o.objType >= 1 && o.objType <= 3),
+    )
     .map((o) => ({
       nøkkel: o.objIndex._index,
       sym: o.sym,

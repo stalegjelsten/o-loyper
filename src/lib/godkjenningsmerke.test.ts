@@ -3,7 +3,7 @@ import { TESTMERKE } from '../test/godkjenningsmerke'
 import { harÅrfelt, merkebreddeMm, merkeMedÅr } from './godkjenningsmerke'
 import { layoutPerLøype } from './ppenLayout'
 import { lesSvg, svgData, svgTekst } from './svgVektor'
-import { normmål } from './kartnorm'
+import type { Paatrykk } from './kartnorm'
 import { fraKartobjekter, lesKartoppsett, skrivKartoppsett, tilKartobjekter } from './kartoppsett'
 import type { EventData, Kartobjekt } from './types'
 
@@ -62,7 +62,7 @@ describe('godkjenningsmerket', () => {
         },
       ],
     } as unknown as EventData
-    const paatrykk = normmål({ kartmålestokk: 10000 })
+    const paatrykk: Paatrykk = { kartmålestokk: 10000, utskriftsmålestokk: 10000, modus: 'kart' }
     const [o] = layoutPerLøype(event, { paatrykk, kartinfo: { godkjent: true, godkjentÅr: '2024' } }).objekter!
     expect(o!.godkjenningsmerke).toBeUndefined()
     expect(linjer(o!.bilde!.data)).toContain('o-krets 2024')

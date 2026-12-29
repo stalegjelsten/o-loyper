@@ -4,12 +4,16 @@ project.manifest = manifest-loper.xml
 # som ikke har plass til hele appen. Alt merket `arrangor` holdes utenfor, og
 # o-kartet i fliser (`fliser`). Vedlikeholdes automatisk av
 # `./bygg.sh enheter`, og bygges med `./bygg.sh loper`.
-base.excludeAnnotations = bitmapNy;fliser;hel;arrangor;ikkeLoper
+
+# Bare koden i source/. Ellers leser kompilatoren alle .mc-filene her, også
+# prøver og kopier som ligger i bin/.
+base.sourcePath = source
+
+base.excludeAnnotations = bitmapNy;bueNy;bueGammel;bueBilde;bue;fliser;hel;arrangor;ikkeLoper
 
 # Startikonet i størrelsen klokka vil ha (launcherIcon i SDK-ens
 # compiler.json), laget av ikon/lag.sh eller `./bygg.sh enheter`. Klokkene
-# som ikke står her, tar 40 piksler fra resources/; 1-bits svart-hvitt-
-# klokker får ikonet uten bakgrunn.
+# som ikke står her, tar 40 piksler fra resources/.
 # Navnet på appen ligger i resources-loper/.
 enduro.resourcePath = $(enduro.resourcePath);resources-loper
 fenix5.resourcePath = $(fenix5.resourcePath);resources-loper
@@ -21,8 +25,5 @@ fr245.resourcePath = $(fr245.resourcePath);resources-loper
 fr55.resourcePath = $(fr55.resourcePath);resources-ikon-35;resources-loper
 fr645.resourcePath = $(fr645.resourcePath);resources-loper
 fr935.resourcePath = $(fr935.resourcePath);resources-loper
-instinct3solar45mm.resourcePath = $(instinct3solar45mm.resourcePath);resources-ikon-sh-62;resources-loper
-instincte40mm.resourcePath = $(instincte40mm.resourcePath);resources-ikon-sh-52;resources-loper
-instincte45mm.resourcePath = $(instincte45mm.resourcePath);resources-ikon-sh-62;resources-loper
 venusq.resourcePath = $(venusq.resourcePath);resources-ikon-36;resources-loper
 vivoactive3.resourcePath = $(vivoactive3.resourcePath);resources-ikon-40x33;resources-loper

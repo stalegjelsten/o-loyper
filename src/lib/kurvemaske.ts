@@ -9,6 +9,9 @@
  * hullet — (0, 0) er nederst til venstre i boksen rundt det, (1, 1) øverst til
  * høyre — så kurven følger med når feltet flyttes eller får ny størrelse,
  * uansett hvilken kode som gjør det.
+ *
+ * Ramma rundt et innfelt kart (`innfelt.ts`) kan ha den samme slags kurve. Der
+ * er `punkter` to hjørner i boksen rundt kurven, og ikke noe hvitt felt.
  */
 import { boks, hvittUtenfor, nøkkelhull } from './layoutverktoy'
 import type { Boks, Kartobjekt, Kurvepunkt, Punkt } from './types'
@@ -100,7 +103,14 @@ function omregnet(punkter: readonly Kurvepunkt[], b: Boks, ut: boolean): Kurvepu
 }
 
 /** Ankerpunktene i kurven, i kartets millimeter — eller `null` for et felt uten kurve. */
-export function kurveIKartet(o: Pick<Kartobjekt, 'art' | 'punkter' | 'kurve'>): Kurvepunkt[] | null {
+export function kurveIKartet(
+  o: Pick<Kartobjekt, 'art' | 'punkter' | 'kurve'> & Partial<Pick<Kartobjekt, 'innfelt'>>,
+): Kurvepunkt[] | null {
+  if (o.art === 'ramme') {
+    return o.innfelt && o.kurve && o.kurve.length >= 3 && o.punkter.length >= 2
+      ? omregnet(o.kurve, boks(o.punkter), true)
+      : null
+  }
   if (o.art !== 'whiteout' || !o.kurve || o.kurve.length < 3 || o.punkter.length < 3) return null
   return omregnet(o.kurve, boks(ringen(o.punkter)), true)
 }
@@ -114,11 +124,38 @@ export function kurvefelt(
   return { punkter: hvittUtenfor(ring, ytterkant(ring)), kurve: omregnet(punkter, boks(ring), false) }
 }
 
-/** Det hvite feltet med nye ankerpunkter (kartets millimeter). Ytterkanten står, eller vokser med kurven. */
-export function medKurve<T extends Pick<Kartobjekt, 'punkter' | 'kurve'>>(o: T, punkter: readonly Kurvepunkt[]): T {
+type MedKurve = Pick<Kartobjekt, 'punkter' | 'kurve'> & Partial<Pick<Kartobjekt, 'art' | 'innfelt' | 'målestokk'>>
+
+/**
+ * Det innfelte kartet i ei ramme som er endret fra `før`, så kartet i den
+ * står i ro på arket: midten av området flyttes like langt i terrenget som
+ * midten av ramma er flyttet på arket. Uten målestokken ramma er lagt ut i,
+ * blir området stående om midten sin.
+ */
+export function medKartetIRo<T extends MedKurve>(før: MedKurve, etter: T): T {
+  if (!før.innfelt || !etter.innfelt || !før.målestokk) return etter
+  const k = før.innfelt.målestokk / før.målestokk
+  const [a, b] = [boks(før.punkter), boks(etter.punkter)]
+  const midt = {
+    x: etter.innfelt.midt.x + ((b.minX + b.maxX - a.minX - a.maxX) / 2) * k,
+    y: etter.innfelt.midt.y + ((b.minY + b.maxY - a.minY - a.maxY) / 2) * k,
+  }
+  return { ...etter, innfelt: { ...etter.innfelt, midt } }
+}
+
+/**
+ * Det hvite feltet med nye ankerpunkter (kartets millimeter). Ytterkanten
+ * står, eller vokser med kurven. Ramma rundt et innfelt kart får boksen rundt
+ * kurven, og kartet i den står i ro.
+ */
+export function medKurve<T extends MedKurve>(o: T, punkter: readonly Kurvepunkt[]): T {
   if (punkter.length < 3) return o
   const ring = kurvelinje(punkter)
   const kurve = omregnet(punkter, boks(ring), false)
+  if (o.art === 'ramme') {
+    const b = boks(ring)
+    return medKartetIRo(o, { ...o, kurve, punkter: [{ x: b.minX, y: b.maxY }, { x: b.maxX, y: b.minY }] })
+  }
   const hull = nøkkelhull(o.punkter)
   return { ...o, kurve, punkter: hull ? hvittUtenfor(ring, boks([...hull.ytre, ...ring])) : ring }
 }

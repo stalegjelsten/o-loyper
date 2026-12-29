@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -60,6 +60,8 @@ function lagretLøp(over: Partial<StoredEvent> = {}): StoredEvent {
     courseRevId: 'c1',
     mapRevId: 'm1',
     controlCount: 18,
+    createdAt: '2027-06-01T10:00:00.000Z',
+    updatedAt: '2027-06-01T10:00:00.000Z',
     ...over,
   }
 }
@@ -535,7 +537,8 @@ describe('arbeidsbordet for tilbakevendende brukere', () => {
   it('åpner opplastingsdialogen direkte for et ventende arrangement fra arrangørsystemet', () => {
     oppsett({
       venter: {
-        shareCode: NØKKEL,
+        id: 'ev-venter',
+        nøkkel: NØKKEL,
         title: 'Klubbmesterskap',
         eventDate: '2027-09-02',
       },
@@ -550,7 +553,7 @@ describe('arbeidsbordet for tilbakevendende brukere', () => {
   it('lar brukeren se og endre navnet fra profilknappen øverst', async () => {
     const props = oppsett({
       existing: [lagretLøp()],
-      person: { firstName: 'Ståle', lastName: 'Gjelsten', rolle: 'loypelegger' },
+      person: { firstName: 'Ståle', lastName: 'Gjelsten', rolle: 'løypelegger' },
     })
 
     await userEvent.click(screen.getByRole('button', { name: 'Navnet ditt' }))
@@ -571,12 +574,12 @@ describe('kartbilde med world-fil', () => {
   const PRJ33 =
     'PROJCS["ETRS89 / UTM zone 33N",GEOGCS["ETRS89"],PROJECTION["Transverse_Mercator"],AUTHORITY["EPSG","25833"]]'
 
-  async function fyllUt(filer: File[]) {
+  async function fyllUt(filer: File[], over: Partial<ImportViewProps> = {}) {
     vi.stubGlobal(
       'createImageBitmap',
       vi.fn().mockResolvedValue({ width: 4000, height: 3000, close: () => {} }),
     )
-    const props = oppsett()
+    const props = oppsett(over)
     await åpneNyttLøp()
     await userEvent.upload(screen.getByLabelText(/Trykk eller slipp kartet her/), filer)
     await userEvent.type(await screen.findByLabelText(/Kartets målestokk/), '10000')
@@ -614,6 +617,21 @@ describe('kartbilde med world-fil', () => {
     const felt = vi.mocked(props.onImport).mock.calls[0][0]
     expect(felt.raster?.ramme.code).toBe(25833)
     expect(felt.åpneVeiviser).toBe(true)
+    vi.unstubAllGlobals()
+  })
+
+  it('spør om posisjonen bare når UTM-sona må gjettes', async () => {
+    const utenPrj = vi.fn()
+    await fyllUt([pngFil('skolen.png'), new File([WORLD], 'skolen.pgw')], { onTrengerPosisjon: utenPrj })
+    expect(utenPrj).toHaveBeenCalled()
+    cleanup()
+
+    const medPrj = vi.fn()
+    await fyllUt(
+      [pngFil('skolen.png'), new File([WORLD], 'skolen.pgw'), new File([PRJ33], 'skolen.prj')],
+      { onTrengerPosisjon: medPrj },
+    )
+    expect(medPrj).not.toHaveBeenCalled()
     vi.unstubAllGlobals()
   })
 
@@ -681,11 +699,14 @@ describe('kart uten løp', () => {
  * svaret. Modulene følger med til arrangementet.
  */
 describe('modulene', () => {
-  it('viser de fire modulene første gang, alle valgt', () => {
+  it('viser de fire modulene første gang, alle valgt utenom Spesialkart', () => {
     oppsett()
     expect(screen.getByRole('heading', { name: 'Hva trenger du?' })).toBeInTheDocument()
     for (const n of MODULKNAPPER) {
-      expect(screen.getByRole('button', { name: n })).toHaveAttribute('aria-pressed', 'true')
+      expect(screen.getByRole('button', { name: n })).toHaveAttribute(
+        'aria-pressed',
+        String(!n.source.includes('Spesialkart')),
+      )
     }
     expect(screen.getByRole('button', { name: /^Fortsett/ })).toBeEnabled()
   })
@@ -701,7 +722,7 @@ describe('modulene', () => {
 
   it('kan ikke fortsette uten noen moduler', async () => {
     oppsett()
-    for (const n of MODULKNAPPER) await userEvent.click(screen.getByRole('button', { name: n }))
+    for (const knapp of screen.getAllByRole('button', { pressed: true })) await userEvent.click(knapp)
     expect(screen.getByRole('button', { name: /^Fortsett/ })).toBeDisabled()
   })
 

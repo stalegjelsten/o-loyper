@@ -14,6 +14,7 @@ import type {
 } from './types'
 import { ocadRinger, ocadSymbolArt, type OcadGeometri, type OcadKoordinat } from './kartsymboler'
 import { fra2004 } from './iof'
+import { utenBuer } from './bueform'
 import { legNøkkel, strekklengdeMm } from './legs'
 
 /**
@@ -784,7 +785,8 @@ function mapFileNames(ocad: OcadFileLike): string[] {
 
 /**
  * Løypelengde i meter, målt langs linja slik den er tegnet — altså om
- * knekkene, som er den lengden løypeleggeren har oppgitt.
+ * knekkene, som er den lengden løypeleggeren har oppgitt, men ikke rundt
+ * ringene til poster strekket går gjennom.
  */
 function courseLength(
   course: Course,
@@ -793,6 +795,7 @@ function courseLength(
   legs: Leg[],
 ): number {
   const bøyde = new Map<string, Leg>()
+  const poster = [...byCode.values()]
   for (const leg of legs) {
     if (leg.courseId && leg.courseId !== course.id) continue
     const nøkkel = legNøkkel(leg.fromId, leg.toId)
@@ -804,7 +807,7 @@ function courseLength(
     const a = byCode.get(course.controlIds[i - 1])
     const b = byCode.get(course.controlIds[i])
     if (!a || !b) continue
-    mm += strekklengdeMm(a, b, bøyde.get(legNøkkel(a.id, b.id)))
+    mm += strekklengdeMm(a, b, utenBuer(bøyde.get(legNøkkel(a.id, b.id)), poster))
   }
   return Math.round((mm * mapScale) / 1000)
 }

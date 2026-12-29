@@ -177,3 +177,78 @@ function kartetLagresPaaKlokka(logg as Test.Logger) as Lang.Boolean {
     Test.assert(Application.Storage.getValue("kfi") == null);
     return true;
 }
+
+// START etter LAP hører til spørsmålet, også når det er borte: ellers satte
+// trykket aktiviteten på pause (`fangStart` i LopView.mc).
+(:test :loper)
+function startEtterLapErVernet(logg as Test.Logger) as Lang.Boolean {
+    Testlop.lag(["31", "32", "33", "M"]);
+    Test.assert(!Lop.vernet());
+    // GPS-en tar posten mens klokka spør.
+    Lop.gjorKlar();
+    Test.assert(Lop.erKlar());
+    Test.assert(Testlop.gaaTil(0));
+    Test.assert(!Lop.erKlar() && Lop.vernet());
+    // Spørsmålet gikk ut på tid, og vernet litt etter det.
+    Lop.gjorKlar();
+    Lop.klarTil = System.getTimer() - 1;
+    Test.assert(!Lop.erKlar() && Lop.vernet());
+    Lop.vernTil = System.getTimer() - 1;
+    Test.assert(!Lop.vernet());
+    // Angret med LAP: START er pause igjen.
+    Lop.gjorKlar();
+    Lop.avbrytKlar();
+    Test.assert(!Lop.erKlar() && !Lop.vernet());
+    Lop.glem();
+    return true;
+}
+
+// LAP rett etter at GPS-en stemplet, gjelder posten den tok, også i mål.
+(:test :loper)
+function lapEtterGpsGjelderPosten(logg as Test.Logger) as Lang.Boolean {
+    Testlop.lag(["31", "32", "M"]);
+    Test.assert(!Lop.gpsNettopp());
+    Test.assert(Testlop.gaaTil(0));
+    Test.assert(Lop.gpsNettopp());
+    vedLap();
+    Test.assert(!Lop.erKlar() && Lop.vernet());
+    Test.assertEqual(Lop.gpsPost, "31");
+    Lop.gpsTil = System.getTimer() - 1;
+    vedLap();
+    Test.assert(Lop.erKlar());
+    // Stemplet for hånd kan den neste stemples med en gang.
+    Lop.stemple(true);
+    Test.assert(!Lop.gpsNettopp());
+    vedLap();
+    Test.assert(Lop.erKlar());
+    Test.assert(Testlop.gaaTil(2));
+    Test.assert(Lop.ferdig && Lop.gpsNettopp());
+    Test.assertEqual(Lop.gpsPost, "Målet");
+    Lop.glem();
+    Test.assert(!Lop.gpsNettopp() && !Lop.vernet());
+    return true;
+}
+
+// Aktiviteten går videre etter målgang, til løperen lagrer den.
+(:test :loper)
+function opptaketGaarVidereEtterMaal(logg as Test.Logger) as Lang.Boolean {
+    Testlop.lag(["31", "M"]);
+    Opptak.start();
+    Test.assert(Opptak.erIGang() && !Opptak.erPause());
+    // Trykket like etter LAP tas, og aktiviteten går.
+    Lop.gjorKlar();
+    Test.assert(!fangStart());
+    Test.assert(Testlop.gaaTil(0));
+    Test.assert(fangStart());
+    Test.assert(!Opptak.erPause());
+    // Står den alt på pause, setter START den i gang, som skjermen sier.
+    Opptak.pause();
+    Test.assert(!fangStart());
+    Opptak.fortsett();
+    Test.assert(Testlop.gaaTil(1));
+    Test.assert(Lop.ferdig);
+    Test.assert(Opptak.erIGang() && !Opptak.erPause());
+    Opptak.forkast();
+    Lop.glem();
+    return true;
+}

@@ -41,10 +41,12 @@ import {
   type Oppgave,
   type Postinfo,
 } from '../lib/oppgaver'
-import { erViktigTagg, harTagg, rensTagg, taggerPå } from '../lib/tagger'
+import { erViktigTagg, harTagg, rensTagg, taggerPå, type Gjøremål } from '../lib/tagger'
+import { Taggmerker } from './Taggmerker'
 import { mineTrinn, tildeltTil } from '../lib/tildeling'
 import { erNotat, preview, type Annotation } from '../lib/annotations'
 import { norskDato } from '../lib/eksport'
+import { brukerEnheter, type Postmarkering } from '../lib/postmarkering'
 import { enheterPå } from '../lib/postoversikt'
 import { kreverKode } from '../lib/streng'
 import { KodeDialog } from './KodeDialog'
@@ -126,6 +128,8 @@ export interface ControlSheetProps {
    * Se lib/streng.ts.
    */
   strengModus: boolean
+  /** Hva som står ute på postene, se lib/postmarkering.ts. */
+  postmarkering?: Postmarkering | null
   /** Om kontrollen skal gjøres av en annen enn den som gjorde arbeidet. */
   annenKrav: AnnenKrav
   /**
@@ -153,7 +157,11 @@ export interface ControlSheetProps {
   /** Taggene som er kjent i arrangementet, til valgene. Se lib/tagger.ts. */
   kjenteTagger?: string[]
   /** Setter en tagg på posten eller tar den av. Uten: taggene kan bare leses. */
-  onTagg?: (navn: string, på: boolean) => void
+  onTagg?: (navn: string, på: boolean, ordnes?: boolean) => void
+  /** Taggene på posten som er noe som må ordnes før løpet. */
+  gjøremål?: Gjøremål[]
+  /** Merker et gjøremål som ordnet, eller åpner det igjen. */
+  onOrdnet?: (navn: string, ordnet: boolean) => void
   /**
    * Et sjekkpunkt som bare gjelder denne posten (`Oppgave.post`). Uten: de
    * kan leses, men ikke skrives eller fjernes herfra.
@@ -206,6 +214,7 @@ export function ControlSheet({
   moved,
   moveMode,
   strengModus,
+  postmarkering,
   annenKrav,
   kjenteNavn,
   onTildel,
@@ -219,6 +228,8 @@ export function ControlSheet({
   onAvkryss,
   kjenteTagger = [],
   onTagg,
+  gjøremål = [],
+  onOrdnet,
   onNyttSjekkpunkt,
   onFjernSjekkpunkt,
   onNyLapp,
@@ -500,16 +511,13 @@ export function ControlSheet({
       ))}
 
       {/* Taggene står framme for alle: meldepost og postvakt er noe den som
-          kommer til posten, må vite før noe annet. Endres under «Mer». */}
-      {tagger.length > 0 && (
-        <ul className="taggrad" aria-label="Tagger">
-          {tagger.map((t) => (
-            <li key={t} className={erViktigTagg(t) ? 'tagg viktig' : 'tagg'}>
-              {t}
-            </li>
-          ))}
-        </ul>
-      )}
+          kommer til posten, må vite før noe annet. Endres under «Mer». Et
+          gjøremål («Må bygges») merkes som ordnet rett her, av den som gjør det. */}
+      <Taggmerker
+        tagger={tagger}
+        gjøremål={gjøremål}
+        onOrdnet={bareLes ? undefined : onOrdnet}
+      />
 
       {bareLes && (
         <p className="hjelp" role="note">
@@ -767,7 +775,14 @@ export function ControlSheet({
 
       {!harTildeling && tildeling}
 
-      <Utstyr status={status} onEndre={onUtstyr} />
+      {/* Står det ingenting ute, er det heller ikke noe utstyr å ta med. */}
+      {postmarkering !== 'ingen' && (
+        <Utstyr
+          status={status}
+          medEnheter={brukerEnheter(postmarkering)}
+          onEndre={onUtstyr}
+        />
+      )}
       </div>
       </BareLes>
       )}
@@ -1303,15 +1318,19 @@ function Tildeling({
  */
 function Utstyr({
   status,
+  medEnheter,
   onEndre,
 }: {
   status: ControlStatus | undefined
+  /** Usann når posten er et merkebånd: da er det ingen enheter å telle. */
+  medEnheter: boolean
   onEndre: (endring: { enheter?: number; stativ?: boolean }) => void
 }) {
   const enheter = enheterPå(status)
 
   return (
     <div className="utstyr">
+      {medEnheter && (
       <div className="utstyr-rad">
         <span id="enheter-navn">Stemplingsenheter</span>
         <div className="teller" role="group" aria-labelledby="enheter-navn">
@@ -1333,6 +1352,7 @@ function Utstyr({
           </button>
         </div>
       </div>
+      )}
       <label className="utstyr-rad">
         <span>Trenger stativ eller fot</span>
         <input
@@ -1771,17 +1791,22 @@ function Taggvalg({
 }: {
   tagger: string[]
   kjente: string[]
-  onTagg?: (navn: string, på: boolean) => void
+  onTagg?: (navn: string, på: boolean, ordnes?: boolean) => void
 }) {
   const [ny, setNy] = useState<string | null>(null)
+  const [ordnes, setOrdnes] = useState(false)
   if (!onTagg && tagger.length === 0) return null
   // Rekkefølgen fra de kjente, så knappene ikke hopper når en slås på.
   const vis = [...kjente, ...tagger.filter((t) => !harTagg(kjente, t))]
 
   const lagre = () => {
     const rein = rensTagg(ny ?? '')
-    if (rein && onTagg) onTagg(rein, true)
+    if (rein && onTagg) {
+      if (ordnes) onTagg(rein, true, true)
+      else onTagg(rein, true)
+    }
     setNy(null)
+    setOrdnes(false)
   }
 
   return (
@@ -1823,6 +1848,14 @@ function Taggvalg({
               if (e.key === 'Escape') setNy(null)
             }}
           />
+          <label className="taggny-ordnes">
+            <input
+              type="checkbox"
+              checked={ordnes}
+              onChange={(e) => setOrdnes(e.target.checked)}
+            />
+            Må ordnes før løpet
+          </label>
           <button className="primar" disabled={!ny.trim()} onClick={lagre}>
             Legg til
           </button>

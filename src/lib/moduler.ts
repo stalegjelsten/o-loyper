@@ -2,7 +2,7 @@
  * Modulene i et arrangement: de delene av appen brukeren har sagt at hen
  * trenger. De velges med + på startsida når et nytt løp lages
  * (`Modulvalg`), lagres på arrangementet (`StoredEvent.moduler`) og kan
- * endres i menyen bak tittelen (`ModulerDialog`).
+ * endres under Oppsett (`ModulerDialog`).
  *
  * - `kart`: kartredigereren, sammenligning og endringer til karttegneren.
  *   Uten den viser Kart bare oversikten (kalibrering, kartopplysninger,
@@ -19,6 +19,12 @@
 export type Modul = 'kart' | 'poster' | 'løyper' | 'spesialkart'
 
 export const ALLE_MODULER: readonly Modul[] = ['kart', 'poster', 'løyper', 'spesialkart']
+
+/**
+ * Modulene som står valgt når et nytt løp lages. Spesialkart er til
+ * teknikktrening og ikke noe de fleste løp trenger, så den legger man til selv.
+ */
+export const STANDARDMODULER: readonly Modul[] = ALLE_MODULER.filter((m) => m !== 'spesialkart')
 
 export interface Modulinfo {
   id: Modul
@@ -69,7 +75,7 @@ export const MODULER: readonly Modulinfo[] = [
     passer: 'Treningskart til teknikktrening, på toppen av løypene.',
     kan: [
       'Kurvekart, og kart uten stier eller nordlinjer',
-      'Golf, smultring, blinde strekk, korridor og linje-O',
+      'Golf, smultring, blinde strekk, korridor, mikro-O og linje-O',
       'Karthusk, og kart uten nord, runde eller speilvendte',
       'Forenklingskart med skrapepensel, og kartet i en form',
     ],

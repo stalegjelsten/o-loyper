@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { dragradFor, dragsteder, dragVedGaflingene, harGafling, valgteDragsteder } from '../lib/gafling'
-import { draglengde, dragoversikt, dragposter } from '../lib/loypedeler'
+import { draglengde, dragoversikt, dragposter } from '../lib/drag'
 import { dragHver, settDrag, type Løypeutkast } from '../lib/loypelegging'
 import type { Course, Dragrad } from '../lib/types'
 import { Dialog } from './Dialog'
-import { Valgknapper } from './LoypeleggerLayoutPaneler'
+import { Valgknapper } from './Valgknapper'
 
 /**
  * Intervalløype av løypa som er framme: hvilke poster som er start- og

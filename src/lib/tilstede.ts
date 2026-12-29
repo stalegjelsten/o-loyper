@@ -20,7 +20,7 @@
  */
 
 /** Områdene i appen, slik de heter i koden (`Område` i App). */
-export const TILSTEDEOMRÅDER = ['felt', 'kart', 'løyper', 'layout', 'eksport', 'spor'] as const
+export const TILSTEDEOMRÅDER = ['felt', 'kart', 'løyper', 'layout', 'eksport', 'spor', 'oppsett'] as const
 export type Tilstedeområde = (typeof TILSTEDEOMRÅDER)[number]
 
 /** Navnet brukeren ser på hvert område. */
@@ -31,6 +31,17 @@ export const OMRÅDENAVN: Record<Tilstedeområde, string> = {
   layout: 'Utskrift',
   eksport: 'Eksport',
   spor: 'Spor',
+  oppsett: 'Oppsett',
+}
+
+/**
+ * Posten en enhet har valgt i Poster eller Løyper, med løypeversjonen den står
+ * i. Løypeutkastet er enhetens eget: en post som er ny der, finnes ikke hos de
+ * andre, og sendes ikke.
+ */
+export interface ValgtPost {
+  id: string
+  rev: string
 }
 
 /** Det en enhet sender om seg selv. */
@@ -46,12 +57,14 @@ export interface Tilstedemelding {
    * å være enige; serveren gjør den om til sin egen tid.
    */
   endret?: { i: 'kart' | 'løyper'; forMs: number }
-  /** Antall endrede objekter i utkastet i kartredigereren som ikke er en kartversjon. */
+  /** Antall endringer i kartredigereren som ikke er kommet fram til de andre. */
   ulagretKart: number
   /** Om det ligger et løypeutkast (Løyper eller Utskrift) som ikke er en versjon. */
   ulagretLøyper: boolean
   /** Endringer i køen (statuser, kommentarer, oppgaver) som ikke er sendt. */
   usendt: number
+  /** Posten den holder på med. */
+  post?: ValgtPost
 }
 
 /** Det serveren gir ut om en annen enhet. */
@@ -67,12 +80,26 @@ export interface DeltTilstede {
   ulagretKart: number
   ulagretLøyper: boolean
   usendt: number
+  /** Posten den holder på med, når den er inne. */
+  post?: ValgtPost
   /** Når serveren sist hørte fra enheten, ISO. */
   tid: string
 }
 
 /** Hvor ofte appen sender, så lenge arrangementet er åpent og framme. */
 export const LIVSTEGN_MS = 20_000
+
+/** Når flere er i Løyper samtidig, så hånda på posten følger med. */
+const LIVSTEGN_LØYPER_MS = 5_000
+/** Ute i Poster, der batteriet skal vare. */
+const LIVSTEGN_FELT_MS = 10_000
+
+/** Hvor ofte det sendes nå: oftere når noen andre ser de samme postene. */
+export function livstegnMs(område: string, andre: DeltTilstede[]): number {
+  if (område !== 'løyper' && område !== 'felt') return LIVSTEGN_MS
+  if (!andre.some((t) => t.inne && (t.område === 'løyper' || t.område === 'felt'))) return LIVSTEGN_MS
+  return område === 'løyper' ? LIVSTEGN_LØYPER_MS : LIVSTEGN_FELT_MS
+}
 
 /** Uten livstegn så lenge er enheten ikke inne lenger. */
 export const INNE_MS = 75_000
@@ -105,6 +132,9 @@ export function lesTilstede(rå: unknown): Tilstedemelding | null {
     typeof e.forMs === 'number' && Number.isFinite(e.forMs) && e.forMs >= 0
       ? { i: e.i as 'kart' | 'løyper', forMs: Math.round(e.forMs) }
       : undefined
+  const p = v.post as Record<string, unknown> | undefined
+  const kort = (t: unknown): t is string => typeof t === 'string' && t.length > 0 && t.length <= 100
+  const post = p && typeof p === 'object' && kort(p.id) && kort(p.rev) ? { id: p.id, rev: p.rev } : undefined
   return {
     navn: navn || 'Uten navn',
     ...(område ? { område } : {}),
@@ -113,6 +143,7 @@ export function lesTilstede(rå: unknown): Tilstedemelding | null {
     ulagretKart: heltall(v.ulagretKart, 1_000_000),
     ulagretLøyper: v.ulagretLøyper === true,
     usendt: heltall(v.usendt, 1_000_000),
+    ...(post ? { post } : {}),
   }
 }
 
@@ -187,6 +218,7 @@ export class Tilstedelager {
         ulagretKart: o.melding.ulagretKart,
         ulagretLøyper: o.melding.ulagretLøyper,
         usendt: o.melding.usendt,
+        ...(inne && o.melding.post ? { post: o.melding.post } : {}),
         tid: new Date(o.tid).toISOString(),
       })
     }
@@ -211,7 +243,7 @@ export function tilstedelinjer(t: DeltTilstede): string[] {
   if (t.ulagretLøyper) linjer.push('Har ulagrede endringer i løypene')
   if (t.ulagretKart > 0) {
     linjer.push(
-      `Har ${t.ulagretKart} ${t.ulagretKart === 1 ? 'ulagret kartendring' : 'ulagrede kartendringer'}`,
+      `Har ${t.ulagretKart} ${t.ulagretKart === 1 ? 'kartendring' : 'kartendringer'} som ikke er kommet fram`,
     )
   }
   if (t.usendt > 0) {
@@ -239,17 +271,21 @@ export function iVeienFor(
 
 /** Beskjeden over kartet når andre kan komme i veien. Se `iVeienFor`. */
 export function iVeienTekst(andre: DeltTilstede[], område: string): string | null {
-  const hvem = iVeienFor(andre, område)
-  if (hvem.length === 0) return null
   const kart = område === 'kart'
+  // Den som tegner i kartet nå, vises i kartet selv (lib/hender.ts).
+  const hvem = iVeienFor(andre, område).filter((t) => !kart || t.redigerer !== 'kart')
+  if (hvem.length === 0) return null
   const navn = navneliste(hvem.map((t) => t.navn))
-  const nå = hvem.some((t) => t.redigerer === (kart ? 'kart' : 'løyper'))
-  const hva = kart ? 'kartet' : 'løypene'
-  const versjon = kart ? 'kartversjon' : 'løypeversjon'
-  const råd = `Lager dere hver deres ${versjon}, kommer ikke den enes endringer med i den andres — snakk sammen først.`
-  return nå
-    ? `${navn} endrer ${hva} nå. ${råd}`
-    : `${navn} har ulagrede endringer i ${hva}. ${råd}`
+  // Kartutkastet er felles (lib/kartutkastkobling.ts); et løypeutkast er hele
+  // løypefila, og er det ikke.
+  if (kart) {
+    return `${navn} har kartendringer som ikke er kommet fram ennå. Har dere endret det samme, velger dere hva som gjelder.`
+  }
+  const råd =
+    'Lager dere hver deres løypeversjon, kommer ikke den enes endringer med i den andres — snakk sammen først.'
+  return hvem.some((t) => t.redigerer === 'løyper')
+    ? `${navn} endrer løypene nå. ${råd}`
+    : `${navn} har ulagrede endringer i løypene. ${råd}`
 }
 
 function navneliste(navn: string[]): string {

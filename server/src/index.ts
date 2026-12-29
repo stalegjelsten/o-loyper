@@ -23,6 +23,7 @@ import { invitasjonsside } from './invitasjonsside.ts'
 import { KILDE as LOKAL_KILDE, Lokalbrukere } from './lokale.ts'
 import { Medlemsliste } from './medlemmer.ts'
 import { Engangsløypelager } from './engangsloyper.ts'
+import { Kartutkastlager } from './kartutkast.ts'
 import { Passnøkler, passkeyOppsett } from './passkey.ts'
 import { cacheControlFor, erBygdFil, erÅpenStatiskFil, medSkriptNonce, settSikkerhetshoder } from './sikkerhet.ts'
 import { Store } from './store.ts'
@@ -614,6 +615,7 @@ function ryddRester() {
       },
     ],
     ['utløpte engangsløyper', () => new Engangsløypelager(store.db).rydd()],
+    ['poster i gamle kartutkast', () => new Kartutkastlager(store.db).rydd()],
     ['utløpte økter', () => brukere.ryddØkter()],
     ['utløpte invitasjoner', () => lokale?.ryddInvitasjoner() ?? 0],
   ]

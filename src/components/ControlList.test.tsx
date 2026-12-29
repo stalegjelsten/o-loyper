@@ -293,6 +293,35 @@ describe('gruppene', () => {
   })
 })
 
+describe('det man må vite om posten før man går', () => {
+  it('viser meldepost og det som ikke er ordnet, men ikke resten av taggene', () => {
+    const f = { by: 'Kari N.', at: '2026-08-14T15:00:00.000Z' }
+    const c = post('31')
+    oppsett({
+      controls: [c],
+      statuses: new Map([
+        [
+          c.id,
+          {
+            controlId: c.id,
+            state: 'planlagt',
+            tagger: {
+              Meldepost: f,
+              'Hardt underlag': f,
+              'Må bygges': f,
+              'Trenger bukk': { ...f, ordnet: f },
+            },
+          },
+        ],
+      ]),
+    })
+    const rad = screen.getByRole('button', { name: /^31/ })
+    expect(rad).toHaveTextContent('Meldepost · Må bygges')
+    expect(rad).not.toHaveTextContent('Hardt underlag')
+    expect(rad).not.toHaveTextContent('Trenger bukk')
+  })
+})
+
 describe('lappene på en rad', () => {
   const lapp = (over: Partial<Annotation> = {}): Annotation => ({
     id: 'a1',

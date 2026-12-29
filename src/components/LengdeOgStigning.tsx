@@ -188,12 +188,12 @@ export function LengdeOgStigning({
             {manglerVeivalg > 0 && (
               <p className="hjelp">
                 {manglerVeivalg === siste.strekk.length
-                  ? 'Ingen av strekkene har et tegnet veivalg'
-                  : `${manglerVeivalg} av ${siste.strekk.length} strekk har ikke et tegnet veivalg`}
+                  ? 'Ingen av strekkene har et lagret veivalg'
+                  : `${manglerVeivalg} av ${siste.strekk.length} strekk har ikke et lagret veivalg`}
                 , og er regnet langs {motor.hvorforIkke ? 'streken' : 'korteste lovlige vei'}. Stigningen skal måles langs veien
                 løperne velger.{' '}
                 <button type="button" className="lenkeknapp" onClick={onVeivalg}>
-                  Tegn veivalgene
+                  Se veivalgene
                 </button>
               </p>
             )}
@@ -213,7 +213,7 @@ export function LengdeOgStigning({
                     <tr key={`${s.fraId}|${s.tilId}`}>
                       <th scope="row">
                         {kode(s.fraId)}–{kode(s.tilId)}
-                        {s.langs === 'lovlig' || s.langs === 'rett' ? <span title="Uten et tegnet veivalg"> *</span> : null}
+                        {s.langs === 'lovlig' || s.langs === 'rett' ? <span title="Uten et lagret veivalg"> *</span> : null}
                       </th>
                       <td>{s.lengdeM} m</td>
                       <td>{s.opp} m</td>
@@ -222,7 +222,7 @@ export function LengdeOgStigning({
                   ))}
                 </tbody>
               </table>
-              {manglerVeivalg > 0 && <p className="hjelp">* Uten et tegnet veivalg.</p>}
+              {manglerVeivalg > 0 && <p className="hjelp">* Uten et lagret veivalg.</p>}
             </details>
             <p className="hjelp">Høyder: © Kartverket</p>
           </>

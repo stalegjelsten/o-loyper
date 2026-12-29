@@ -62,7 +62,7 @@ class KlokkeApp extends Application.AppBase {
         // (Lop.velg). Bare et løp som alt var i gang da appen ble lukket, tas
         // opp videre.
         if (Lop.iGang()) {
-            Opptak.startMed("O-løp");
+            Opptak.start();
         }
         Sensor.enableSensorEvents(method(:onSensor));
         synkTimer = new Timer.Timer();

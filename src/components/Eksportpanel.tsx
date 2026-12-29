@@ -1,14 +1,17 @@
-import { RELIEFFSTYRKE, type Relieffstyrke } from '../lib/trykk/relieff'
-import { Foldbolk } from './Foldbolk'
-import { useMemo, useState, type ReactNode } from 'react'
+import { ChevronLeft, FileDown, Files, FileText, FolderDown, Image, Images, Map as MapIcon, MapPin, Route, Table, Timer } from 'lucide-react'
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { feltendringer } from '../lib/commit'
 import { csvBlob, lastNedFil, oversiktFilnavn, pdfBlob } from '../lib/eksport'
 import { iofXmlBlob } from '../lib/iofXml'
 import type { Løperlister } from '../lib/loperliste'
+import { Foldbolk } from './Foldbolk'
 import { lesJson, skrivJson } from '../lib/lagring'
 import type { Eksportark, Eksportutsnitt } from '../lib/trykk/eksportutsnitt'
 import type { Gaflingsbilder, Liveloxløypefil, Liveloxtrykk } from '../lib/trykk/livelox'
+import type { Trykkdekning, Trykkmåte } from '../lib/trykk/loypeTegner'
+import { RELIEFFSTYRKE, type Relieffstyrke } from '../lib/trykk/relieff'
 import { BILDE_DPI } from '../lib/worldfil'
+import { brukerEnheter } from '../lib/postmarkering'
 import { oppsummer, postoversikt, type OversiktArg } from '../lib/postoversikt'
 import {
   erOcadSkrevetAvAppen,
@@ -17,6 +20,7 @@ import {
   type EventNaming,
   type Revision,
 } from '../lib/revisions'
+import { type Verktoy, Verktoyliste } from './VerktoyMeny'
 
 /** Bildeformatene kartet og løypene kan lastes ned i. */
 export type Bildeformat = 'png' | 'jpeg'
@@ -31,6 +35,10 @@ export interface Liveloxeksportvalg {
   /** Kartet i oppløsningen Livelox anbefaler, framfor i 300 dpi. */
   anbefaltOppløsning: boolean
   løypetrykk: Liveloxtrykk
+  /** Hvordan løypetrykket ligger på kartet: blandet (multiply), gjennomsiktig eller heldekkende. */
+  dekning: Trykkdekning
+  /** Hvit kant på postnumrene i løypetrykket. */
+  nummerkant: boolean
   løypefil: Liveloxløypefil
 }
 
@@ -153,9 +161,20 @@ export interface EksportpanelProps extends OversiktArg {
     /** Størrelsen på det egne utsnittet i terrenget, som «2,1 × 1,4 km». */
     størrelse: string | null
   }
-  /** Det som står i bolken «Kartet» etter bildet, som Garmin-klokka. */
-  kartverktøy?: ReactNode
+  /** Radene som står i bolken «Kartet» etter bildet, som Garmin-klokka. */
+  kartverktøy?: Verktoy[]
+  /** Et kart uten løp: bare kartet og filene står framme. */
+  bareKart?: boolean
+  /**
+   * Eksporten som er åpnet på sin egen side, eller null for lista. Ligger i App,
+   * siden panelet er borte på en telefon mens utsnittet dras i kartet.
+   */
+  side: Eksportside | null
+  onSide: (side: Eksportside | null) => void
 }
+
+/** Eksportene med valg, som har hver sin side i panelet. */
+export type Eksportside = 'livelox' | 'løypebilder' | 'kartbilde' | 'ocad'
 
 /** Formatet OCAD-løypefila lages i: 2018 for nyere OCAD, 9 for OCAD 9 og nyere. */
 export type OcadUtformat = 9 | 2018
@@ -180,7 +199,7 @@ function useRelieffvalg(nøkkel: string) {
     try {
       localStorage.setItem(nøkkel, v ?? 'av')
     } catch {
-      // Uten localStorage huskes valget bare så lenge panelet er åpent.
+      // Uten localStorage huskes valget bare så lenge siden er åpen.
     }
   }
   return [valg, velg] as const
@@ -209,6 +228,490 @@ function useHuskaValg<T extends string>(nøkkel: string, lovlige: readonly [T, .
   return [valg, velg] as const
 }
 
+/** Oppløsningen til bildene, husket på enheten. */
+function useHuskaDpi(nøkkel: string, standard: number) {
+  const [dpi, setDpi] = useState(() => {
+    const v = lesJson<number>(nøkkel)
+    return v !== null && (BILDE_DPI as readonly number[]).includes(v) ? v : standard
+  })
+  const velg = (v: number) => {
+    setDpi(v)
+    skrivJson(nøkkel, v)
+  }
+  return [dpi, velg] as const
+}
+
+/** Hvordan det gikk med en eksport: det den ga, eller feilen. */
+type Utfall = { id: string; svar: string[]; feil?: undefined } | { id: string; feil: string }
+
+/** Kjører en eksport. `gjør` gir det brukeren skal få vite etterpå. */
+type Kjør = (id: string, gjør: () => Promise<string[]>, feiltekst?: string) => Promise<void>
+
+function Utfallstekst({ utfall }: { utfall: Utfall }) {
+  if (utfall.feil !== undefined) {
+    return (
+      <p className="feil" role="alert">
+        {utfall.feil}
+      </p>
+    )
+  }
+  if (utfall.svar.length === 0) return null
+  return (
+    <div className="hjelp eksport-svar" role="status">
+      {utfall.svar.map((m) => (
+        <p key={m}>{m}</p>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * Alt som kan tas med ut av appen, i sidepanelet i Eksport, med kartet framme.
+ *
+ * Eksportene er rader som i Oppsett, i bolkene Postene, Løypene, Kartet og
+ * Filene. En rad med nedlastingstegnet gir fila med ett trykk; en rad med pil
+ * åpner eksporten på sin egen side i panelet, med valgene og knappen, og
+ * «Alle eksportene» går tilbake. Valgene sto før i lista, og gjorde den så lang at
+ * bolkene måtte legges sammen.
+ *
+ * Postoversikten beholder sine egne knapper: der har man tabellen foran seg,
+ * og å måtte lukke den for å laste den ned ville vært en omvei.
+ */
+export function Eksportpanel(props: EksportpanelProps) {
+  const { side, onSide } = props
+  const [jobber, setJobber] = useState<string | null>(null)
+  const [utfall, setUtfall] = useState<Utfall | null>(null)
+  const panel = useRef<HTMLDivElement>(null)
+
+  // Fokus følger med inn på siden og tilbake til raden den ble åpnet fra.
+  const forrige = useRef(side)
+  useEffect(() => {
+    const fra = forrige.current
+    forrige.current = side
+    if (fra === side) return
+    if (side) {
+      // Siden begynner øverst, også når raden sto langt nede i lista.
+      panel.current?.querySelector<HTMLElement>('.eksportside-tittel')?.focus({ preventScroll: true })
+      panel.current?.scrollIntoView?.({ block: 'start' })
+    } else panel.current?.querySelector<HTMLElement>(`[data-verktoy="${fra}"]`)?.focus()
+  }, [side])
+
+  const kjør: Kjør = async (id, gjør, feiltekst = 'Klarte ikke å laste ned fila.') => {
+    setUtfall(null)
+    setJobber(id)
+    try {
+      setUtfall({ id, svar: await gjør() })
+    } catch (e) {
+      setUtfall({ id, feil: e instanceof Error ? e.message : feiltekst })
+    } finally {
+      setJobber(null)
+    }
+  }
+
+  const felles = {
+    p: props,
+    kjør,
+    jobber: jobber === side,
+    låst: jobber !== null,
+    utfall: utfall?.id === side ? utfall : null,
+    onTilbake: () => onSide(null),
+  }
+
+  return (
+    <div className="eksportpanel" ref={panel}>
+      {side === 'livelox' && props.onLivelox ? (
+        <Liveloxside {...felles} lag={props.onLivelox} />
+      ) : side === 'løypebilder' && props.onLøypebilder ? (
+        <Løypebildeside {...felles} lag={props.onLøypebilder} />
+      ) : side === 'kartbilde' && props.onKartbilde ? (
+        <Kartbildeside {...felles} lag={props.onKartbilde} />
+      ) : side === 'ocad' && props.onSomOcad ? (
+        <Ocadside {...felles} lag={props.onSomOcad} />
+      ) : (
+        <Eksportliste p={props} kjør={kjør} jobber={jobber} utfall={utfall} />
+      )}
+    </div>
+  )
+}
+
+/** Lista over eksportene. */
+function Eksportliste({
+  p,
+  kjør,
+  jobber,
+  utfall,
+}: {
+  p: EksportpanelProps
+  kjør: Kjør
+  jobber: string | null
+  utfall: Utfall | null
+}) {
+  const { event, statuses, annotations, controls, postmarkering, naming, gjeldendeFiler, løperlister } = p
+  const [autoNedlasting, setAutoNedlasting] = useState(p.lastNedVedLagring ?? false)
+  const [autofeil, setAutofeil] = useState<string | null>(null)
+  const [medLøpere, setMedLøpere] = useState(true)
+
+  const rader = useMemo(
+    () => postoversikt({ event, statuses, annotations, controls, postmarkering }),
+    [event, statuses, annotations, controls, postmarkering],
+  )
+  const sum = useMemo(() => oppsummer(rader), [rader])
+  const venter = useMemo(() => feltendringer(event, statuses).length, [event, statuses])
+  const antallLøpere = event.courses.reduce(
+    (n, l) => n + (løperlister?.[l.id]?.filter((r) => r.gafling).length ?? 0),
+    0,
+  )
+  const utenLøyper = event.courses.length === 0
+
+  // Samme fil som arrangørsystemet henter fra serveren: versjonen som er i bruk,
+  // uten feltrettelsene. To veier til «løypene som IOF XML» som ga hver sin fil,
+  // ville vært verre enn ingen. Det eneste denne har i tillegg, er GPS-posisjonen
+  // på postene, som serveren ikke kan regne ut (se iofXml.ts).
+  const løyperevisjon = gjeldendeFiler.find((r) => r.kind === 'løype')
+  const lastNedIof = () =>
+    lastNedFil(
+      iofXmlBlob(event, {
+        navn: naming.title,
+        dato: naming.eventDate,
+        laget: løyperevisjon?.at,
+        tilWgs84: p.tilWgs84,
+        ...(antallLøpere > 0 && medLøpere ? { løperlister } : {}),
+      }),
+      løyperevisjon
+        ? revisionFileName(løyperevisjon, naming, '.xml')
+        : `${naming.eventDate} ${naming.title} løyper.xml`,
+    )
+
+  const byttAutoNedlasting = async (på: boolean) => {
+    const forrige = autoNedlasting
+    setAutoNedlasting(på)
+    setAutofeil(null)
+    try {
+      await p.onLastNedVedLagring?.(på)
+    } catch (e) {
+      setAutoNedlasting(forrige)
+      setAutofeil(e instanceof Error ? e.message : 'Klarte ikke å laste ned filene.')
+    }
+  }
+
+  /** Raden for en eksport med egne valg: den åpner siden sin. */
+  const medSide = (rad: Omit<Verktoy, 'onClick' | 'ariaLabel' | 'ende'> & { id: Eksportside }): Verktoy => ({
+    ...rad,
+    hjelp: jobber === rad.id ? 'Lager filene …' : rad.hjelp,
+    ariaLabel: rad.navn,
+    ende: 'videre',
+    onClick: () => p.onSide(rad.id),
+  })
+
+  const poster: Verktoy[] = [
+    {
+      id: 'gpx',
+      bolk: 'Postene',
+      ikon: MapPin,
+      navn: 'GPX til GPS-klokke',
+      hjelp: !p.onEksportGpx
+        ? 'Kartet må georefereres eller kalibreres først, så appen vet hvor postene ligger i terrenget'
+        : p.løypenavn
+          ? `Veipunkter med koden som navn: løypa ${p.løypenavn}, ${p.gpxAntall} poster`
+          : `Veipunkter med koden som navn: alle de ${p.gpxAntall} postene. Velg løype øverst for bare én`,
+      ariaLabel: 'Last ned postene som GPX',
+      ende: 'last-ned',
+      av: !p.onEksportGpx || p.gpxAntall === 0,
+      onClick: () => p.onEksportGpx?.(),
+    },
+    {
+      id: 'csv',
+      bolk: 'Postene',
+      ikon: Table,
+      navn: 'Postoversikt som regneark',
+      hjelp: brukerEnheter(postmarkering)
+        ? `Kode, rolle, status, enheter og notater: ${sum.poster} poster og ${sum.enheter} stemplingsenheter`
+        : `Kode, rolle, status og notater: ${sum.poster} poster`,
+      ariaLabel: 'Last ned postoversikten som CSV',
+      ende: 'last-ned',
+      av: rader.length === 0,
+      onClick: () => lastNedFil(csvBlob(rader), oversiktFilnavn(naming, '.csv')),
+    },
+    {
+      id: 'pdf',
+      bolk: 'Postene',
+      ikon: FileText,
+      navn: 'Postoversikt som PDF',
+      hjelp: 'Den samme lista på liggende A4, til å ha med i bilen',
+      ariaLabel: 'Last ned postoversikten som PDF',
+      ende: 'last-ned',
+      av: rader.length === 0,
+      onClick: () => lastNedFil(pdfBlob(rader, naming), oversiktFilnavn(naming, '.pdf')),
+    },
+  ]
+
+  const løyper: Verktoy[] = [
+    {
+      id: 'iof',
+      bolk: 'Løypene',
+      ikon: Timer,
+      navn: 'Løypene som IOF XML',
+      hjelp: utenLøyper
+        ? 'Arrangementet har ingen løyper ennå'
+        : 'Til tidtaking og arrangørsystemer: poster, lengder, strekk og klasser' +
+          (p.tilWgs84 ? '' : '. Uten GPS-posisjon på postene, siden kartet ikke er georeferert'),
+      ariaLabel: 'Last ned løypene som IOF XML',
+      ende: 'last-ned',
+      av: utenLøyper,
+      onClick: lastNedIof,
+      under: (venter > 0 || antallLøpere > 0) && (
+        <>
+          {venter > 0 && (
+            <p className="hjelp">
+              {venter === 1 ? '1 post' : `${venter} poster`} med rettelser gjort i appen er ikke med
+              før de er skrevet inn i en ny versjon.
+            </p>
+          )}
+          {antallLøpere > 0 && (
+            <Avkryss navn={`Ta med løperne fra løperlista (${antallLøpere})`} på={medLøpere} onVelg={setMedLøpere} />
+          )}
+        </>
+      ),
+    },
+    medSide({
+      id: 'livelox',
+      bolk: 'Løypene',
+      ikon: Route,
+      navn: 'Til Livelox',
+      hjelp: utenLøyper
+        ? 'Arrangementet har ingen løyper ennå'
+        : p.onLivelox
+          ? 'Kartet, løypetrykket og løypene i én ZIP'
+          : 'Arrangementet har ingen kartfil',
+      av: !p.onLivelox || utenLøyper,
+    }),
+    medSide({
+      id: 'løypebilder',
+      bolk: 'Løypene',
+      ikon: Images,
+      navn: 'Løypene som bilder',
+      hjelp: utenLøyper
+        ? 'Arrangementet har ingen løyper ennå'
+        : p.onLøypebilder
+          ? 'Til kartarkivet: kartet med løypa på, ett bilde per løype'
+          : 'Arrangementet har ingen kartfil',
+      av: !p.onLøypebilder || utenLøyper,
+    }),
+  ]
+
+  const kart: Verktoy[] = [
+    medSide({
+      id: 'kartbilde',
+      bolk: 'Kartet',
+      ikon: Image,
+      navn: 'Kartet som georeferert bilde',
+      hjelp: p.onKartbilde
+        ? 'Hele kartet uten løyper, til QGIS, OCAD og andre kartprogrammer'
+        : 'Kartet må være georeferert i UTM, fra kartfila eller med en kalibrering',
+      av: !p.onKartbilde,
+    }),
+    ...(p.kartverktøy ?? []).map((v) => ({ ...v, bolk: 'Kartet', ende: 'videre' as const })),
+  ]
+
+  const filrad = (revision: Revision): Verktoy => {
+    const løype = revision.kind === 'løype'
+    const hva = løype ? 'Løypefil' : 'Bakgrunnskart'
+    const finnes = p.nedlastbare.has(revision.id)
+    // Kartet er fra kartarkivet, og brukeren kan bare bruke det.
+    const bareBruk = p.låste?.has(revision.id) ?? false
+    return {
+      id: revision.id,
+      bolk: 'Filene',
+      ikon: løype ? FileDown : MapIcon,
+      navn: `${hva} v${revision.n}`,
+      hjelp: bareBruk
+        ? 'Kartet er fra kartarkivet. Du kan legge løyper på det og skrive ut, men ikke laste ned kartfila.'
+        : !finnes
+          ? 'Fila ligger ikke på denne enheten.'
+          : jobber === revision.id
+            ? 'Laster ned …'
+            : revisionFileName(revision, naming, extensionOf(revision.fileName) || (løype ? '' : '.ocd')),
+      ariaLabel: `Last ned ${hva.toLowerCase()} v${revision.n}`,
+      ende: bareBruk ? undefined : 'last-ned',
+      av: bareBruk || !finnes || jobber !== null,
+      onClick: () => void kjør(revision.id, async () => (await p.onLastNedFil(revision.id), [])),
+      under: erOcadSkrevetAvAppen(revision) && (
+        <div className="varsel" role="note">
+          <strong>Skrevet av appen — ikke bruk den som ny originalfil</strong>
+          <p>
+            Fila er til feltarbeid og utskrift. Appen er ikke OCAD, og en feil i fila synes ikke
+            alltid med en gang. Behold originalen, og la {løype ? 'løypeleggeren' : 'karttegneren'}{' '}
+            gjøre endringene der, i OCAD eller OpenOrienteering Mapper.
+          </p>
+        </div>
+      ),
+    }
+  }
+
+  const filer: Verktoy[] = [
+    ...gjeldendeFiler.map(filrad),
+    ...(p.onLastNedBegge
+      ? [
+          {
+            id: 'begge',
+            bolk: 'Filene',
+            ikon: Files,
+            navn: 'Løypefila og kartet sammen',
+            hjelp:
+              jobber === 'begge'
+                ? 'Laster ned …'
+                : 'Legg dem i samme mappe, så finner Purple Pen og OCAD kartet med en gang',
+            ariaLabel: 'Last ned begge filene',
+            ende: 'last-ned',
+            av: jobber !== null,
+            onClick: () => void kjør('begge', async () => (await p.onLastNedBegge!(), [])),
+          } satisfies Verktoy,
+        ]
+      : []),
+    ...(p.onSomPurplePen
+      ? [
+          {
+            id: 'ppen',
+            bolk: 'Filene',
+            ikon: FolderDown,
+            navn: 'Løypene som Purple Pen-fil',
+            hjelp:
+              jobber === 'ppen'
+                ? 'Laster ned …'
+                : 'OCAD-løypefila gjort om til .ppen. Last ned kartet til samme mappe',
+            ariaLabel: 'Last ned løypene som Purple Pen-fil',
+            ende: 'last-ned',
+            av: jobber !== null,
+            onClick: () => void kjør('ppen', async () => (await p.onSomPurplePen!()) ?? []),
+          } satisfies Verktoy,
+        ]
+      : []),
+    ...(p.onSomOcad && !p.bareKart
+      ? [
+          medSide({
+            id: 'ocad',
+            bolk: 'Filene',
+            ikon: FolderDown,
+            navn: 'Løypene som OCAD-løypefil',
+            hjelp: 'For OCAD 2018 og nyere, eller OCAD 9',
+          }),
+        ]
+      : []),
+  ]
+
+  const alle = [...(p.bareKart ? [] : [...poster, ...løyper]), ...kart, ...filer].map((v) =>
+    utfall?.id === v.id
+      ? {
+          ...v,
+          under: (
+            <>
+              <Utfallstekst utfall={utfall} />
+              {v.under}
+            </>
+          ),
+        }
+      : v,
+  )
+
+  return (
+    <>
+      <Verktoyliste verktoy={alle} />
+      <div className="eksport-merknad">
+        <p className="hjelp">
+          Filene er versjonene i bruk nå. Eldre løyper ligger under «Versjoner» i Løyper, og eldre
+          kart under «Kartfil og kartversjoner» i Kart.
+        </p>
+        {p.onLastNedVedLagring && (
+          <label className="avkryss">
+            <input
+              type="checkbox"
+              checked={autoNedlasting}
+              onChange={(e) => void byttAutoNedlasting(e.target.checked)}
+            />
+            <span>
+              Last ned hver ny versjon på denne enheten
+              <small>
+                En sikkerhetskopi på egen disk: fila lastes ned når en løype- eller kartversjon
+                lages her. Slås det på, lastes filene i bruk ned nå.
+              </small>
+            </span>
+          </label>
+        )}
+        {autofeil && (
+          <p className="feil" role="alert">
+            {autofeil}
+          </p>
+        )}
+      </div>
+    </>
+  )
+}
+
+/** Det hver side får av panelet. `lag` er eksporten den gjelder. */
+interface Sideprops<Lag> {
+  p: EksportpanelProps
+  lag: Lag
+  kjør: Kjør
+  /** Denne eksporten lages nå. */
+  jobber: boolean
+  /** En eksport lages nå, denne eller en annen. */
+  låst: boolean
+  utfall: Utfall | null
+  onTilbake: () => void
+}
+
+/**
+ * En eksport på sin egen side: tilbake til lista øverst, valgene, og knappen
+ * fast nederst med svaret over seg.
+ */
+function Side({
+  tittel,
+  ingress,
+  knapp,
+  onLag,
+  jobber,
+  låst,
+  utfall,
+  onTilbake,
+  children,
+}: Pick<Sideprops<unknown>, 'jobber' | 'låst' | 'utfall' | 'onTilbake'> & {
+  tittel: string
+  ingress: ReactNode
+  /** Teksten på knappen, og mens filene lages. */
+  knapp: [string, string]
+  onLag: () => void
+  children: ReactNode
+}) {
+  return (
+    <section className="eksportside" aria-label={tittel}>
+      <button type="button" className="lenkeknapp" onClick={onTilbake}>
+        <ChevronLeft className="i-tekst" aria-hidden="true" /> Alle eksportene
+      </button>
+      <h2 className="eksportside-tittel" tabIndex={-1}>
+        {tittel}
+      </h2>
+      <p className="hjelp">{ingress}</p>
+      {children}
+      <div className="eksportside-bunn">
+        {utfall && <Utfallstekst utfall={utfall} />}
+        <button type="button" className="primar" disabled={låst} onClick={onLag}>
+          {jobber ? knapp[1] : knapp[0]}
+        </button>
+      </div>
+    </section>
+  )
+}
+
+/** Valg som hører sammen, under en overskrift som de i lista. */
+function Gruppe({ tittel, children }: { tittel: string; children: ReactNode }) {
+  return (
+    <section className="eksportgruppe">
+      <h3 className="verktoybolk-tittel">{tittel}</h3>
+      {children}
+    </section>
+  )
+}
+
 function Avkryss({ navn, på, onVelg }: { navn: string; på: boolean; onVelg: (på: boolean) => void }) {
   return (
     <label className="avkryss">
@@ -218,37 +721,57 @@ function Avkryss({ navn, på, onVelg }: { navn: string; på: boolean; onVelg: (p
   )
 }
 
+/** En nedtrekksliste med navnet over. To smale står ved siden av hverandre. */
 function Velger<T extends string>({
-  etikett,
+  navn,
   verdi,
   valg,
   onVelg,
+  bred = false,
 }: {
-  etikett: string
+  navn: string
   verdi: T
   valg: readonly (readonly [T, string])[]
   onVelg: (v: T) => void
+  bred?: boolean
 }) {
   return (
-    <select aria-label={etikett} value={verdi} onChange={(e) => onVelg(e.target.value as T)}>
-      {valg.map(([v, navn]) => (
-        <option key={v} value={v}>
-          {navn}
-        </option>
-      ))}
-    </select>
+    <label className={bred ? 'eksportfelt bred' : 'eksportfelt'}>
+      <span>{navn}</span>
+      <select value={verdi} onChange={(e) => onVelg(e.target.value as T)}>
+        {valg.map(([v, tekst]) => (
+          <option key={v} value={v}>
+            {tekst}
+          </option>
+        ))}
+      </select>
+    </label>
   )
 }
 
-/** Det egne utsnittet: hvor stort det er, og knappen som lar det dras i kartet. */
-function Utsnittslinje({ utsnitt }: { utsnitt: NonNullable<EksportpanelProps['utsnitt']> }) {
+/** Et valg med en forklaring under på hva det gjør. */
+function Forklart({ hjelp, children }: { hjelp: string; children: ReactNode }) {
   return (
-    <span className="eksportvalg-valg">
-      <button type="button" className="liten" aria-pressed={utsnitt.endrer} onClick={() => utsnitt.onEndre(!utsnitt.endrer)}>
-        {utsnitt.endrer ? 'Ferdig med utsnittet' : 'Endre utsnittet i kartet'}
-      </button>
-      {utsnitt.størrelse && <small>{utsnitt.størrelse}</small>}
-    </span>
+    <div className="eksportforklart">
+      {children}
+      <p className="hjelp">{hjelp}</p>
+    </div>
+  )
+}
+
+const FORMATER = [
+  ['png', 'PNG'],
+  ['jpeg', 'JPEG'],
+] as const
+
+function Dpivelger({ verdi, onVelg }: { verdi: number; onVelg: (v: number) => void }) {
+  return (
+    <Velger
+      navn="Oppløsning"
+      verdi={String(verdi)}
+      onVelg={(v) => onVelg(Number(v))}
+      valg={BILDE_DPI.map((d) => [String(d), `${d} dpi`] as const)}
+    />
   )
 }
 
@@ -256,755 +779,462 @@ function Utsnittslinje({ utsnitt }: { utsnitt: NonNullable<EksportpanelProps['ut
 function Relieffvelger({
   verdi,
   onVelg,
-  etikett = 'Høyderelieff',
 }: {
   verdi: Relieffstyrke | null
   onVelg: (v: Relieffstyrke | null) => void
-  etikett?: string
 }) {
   return (
-    <select
-      aria-label={etikett}
-      value={verdi ?? 'av'}
-      onChange={(e) => onVelg(e.target.value === 'av' ? null : (e.target.value as Relieffstyrke))}
-    >
-      <option value="av">Uten høyderelieff</option>
-      <option value="svak">Høyderelieff, svakt</option>
-      <option value="middels">Høyderelieff, middels</option>
-      <option value="sterk">Høyderelieff, sterkt</option>
-    </select>
+    <>
+      <Velger
+        navn="Høyderelieff"
+        verdi={verdi ?? 'av'}
+        onVelg={(v) => onVelg(v === 'av' ? null : v)}
+        valg={[
+          ['av', 'Uten'],
+          ['svak', 'Svakt'],
+          ['middels', 'Middels'],
+          ['sterk', 'Sterkt'],
+        ]}
+      />
+      {verdi && (
+        <p className="hjelp">
+          Terrenget ligger skyggelagt i morgenlys under kartet. Det hentes fra Kartverket mens
+          kartet tegnes.
+        </p>
+      )}
+    </>
   )
 }
 
-const RELIEFFTEKST =
-  ' Med høyderelieff ligger terrenget skyggelagt i morgenlys (alpenglow) under kartet, fra Kartverkets terrengmodell, som nettleseren henter mens kartet tegnes.'
+/** Det egne utsnittet: hvor stort det er, og knappen som lar det dras i kartet. */
+function Utsnittslinje({ utsnitt }: { utsnitt: NonNullable<EksportpanelProps['utsnitt']> }) {
+  return (
+    <div className="eksportutsnitt">
+      <button
+        type="button"
+        className="liten"
+        aria-pressed={utsnitt.endrer}
+        onClick={() => utsnitt.onEndre(!utsnitt.endrer)}
+      >
+        {utsnitt.endrer ? 'Ferdig med utsnittet' : 'Endre utsnittet i kartet'}
+      </button>
+      {utsnitt.størrelse && <small>{utsnitt.størrelse}</small>}
+    </div>
+  )
+}
+
+const tegner = (relieff: Relieffstyrke | null) => (relieff ? 'Henter terrenget …' : 'Tegner …')
 
 /**
- * Alt som kan tas med ut av appen, i sidepanelet i Eksport.
- *
- * Eksportene lå i en lang dialog før, og før det spredt: GPX-en øverst i
- * postlista, regneark og PDF nederst i postoversikten, og løype- og kartfila
- * som en knapp per rad i versjonsdialogen. Nå står de i panelet til høyre,
- * med kartet framme, i fire bolker som legges sammen — Postene, Løypene,
- * Kartet og Filene — så man finner fram uten å rulle gjennom alt.
- *
- * Postoversikten beholder sine egne knapper: der har man tabellen foran seg,
- * og å måtte lukke den for å laste den ned ville vært en omvei.
+ * Hvordan løypetrykket kan ligge på kartet: blandet (multiply), heldekkende,
+ * eller dekningen i prosent. Under 40 er det vanskelig å se. Det første er
+ * standard, som i `liveloxSider`.
  */
-export function Eksportpanel({
-  event,
-  statuses,
-  annotations,
-  controls,
-  naming,
-  løypenavn,
-  onEksportGpx,
-  tilWgs84,
-  onLivelox,
-  kanRelieff = false,
-  gpxAntall,
-  løperlister,
-  onKartbilde,
-  onLøypebilder,
-  gaflinger = null,
-  georeferert = false,
-  gjeldendeFiler,
-  nedlastbare,
-  låste,
-  onLastNedFil,
-  onLastNedBegge,
-  onSomPurplePen,
-  onSomOcad,
-  lastNedVedLagring = false,
-  onLastNedVedLagring,
-  utsnitt,
-  kartverktøy,
-}: EksportpanelProps) {
-  const [jobber, setJobber] = useState<string | null>(null)
-  const [autoNedlasting, setAutoNedlasting] = useState(lastNedVedLagring)
-  const [feil, setFeil] = useState<string | null>(null)
-  const [bildeformat, setBildeformat] = useState<Bildeformat>('png')
-  const [bildeDpi, setBildeDpi] = useState<number>(BILDE_DPI[0])
-  const [bildeZip, setBildeZip] = useState(true)
-  const [bildeSvar, setBildeSvar] = useState<string | null>(null)
-  const [løypeformat, setLøypeformat] = useState<Bildeformat>('png')
-  const [løypeDpi, setLøypeDpi] = useState<number>(BILDE_DPI[BILDE_DPI.length - 1])
-  const [løypeSvar, setLøypeSvar] = useState<string | null>(null)
-  const [ocadformat, setOcadformat] = useState<OcadUtformat>(2018)
-  const [liveloxRelieff, velgLiveloxRelieff] = useRelieffvalg('livelox.relieff')
-  const [liveloxNord, setLiveloxNord] = useHuskaBryter('livelox.nordlinjer', false)
-  const [liveloxLayout, setLiveloxLayout] = useHuskaBryter('livelox.layout', true)
-  const [liveloxOppløsning, setLiveloxOppløsning] = useHuskaValg('livelox.opplosning', ['300', 'anbefalt'])
-  const [liveloxTrykk, setLiveloxTrykk] = useHuskaValg('livelox.loypetrykk', ['svg', 'pdf', 'uten'])
-  const [liveloxLøypefil, setLiveloxLøypefil] = useHuskaValg('livelox.loypefil', ['iof', 'ppen', 'uten'])
-  const [løypeNord, setLøypeNord] = useHuskaBryter('loypebilder.nordlinjer', false)
-  const [løypeBeskrivelse, setLøypeBeskrivelse] = useHuskaBryter('loypebilder.beskrivelse', false)
-  const [løypeBlankt, setLøypeBlankt] = useHuskaBryter('loypebilder.utenloype', false)
-  const [gaflingsslag, setGaflingsslag] = useHuskaValg('loypebilder.gaflinger', ['tonet', 'hver', 'samlet'])
-  const [gaflingSamlet, setGaflingSamlet] = useHuskaBryter('loypebilder.gaflinger.samlet', true)
-  const [bareValgte, setBareValgte] = useHuskaBryter('loypebilder.gaflinger.valgte', true)
-  const [løypeEget, setLøypeEget] = useHuskaBryter('loypebilder.egetutsnitt', false)
-  const harEget = Boolean(utsnitt?.valg.eget)
-  const liveloxArk = utsnitt?.valg.valgt === 'eget' ? null : (utsnitt?.valg.valgt.ark ?? '')
-  const [kartRelieff, velgKartRelieff] = useRelieffvalg('kartbilde.relieff')
-  const [løypeRelieff, velgLøypeRelieff] = useRelieffvalg('loypebilder.relieff')
+const STREKMÅTER = ['blandet', '100', '85', '70', '55', '40'] as const
+const NUMMERMÅTER = ['100', 'blandet', '85', '70', '55', '40'] as const
+type Måtevalg = (typeof STREKMÅTER)[number]
 
-  const rader = useMemo(
-    () => postoversikt({ event, statuses, annotations, controls }),
-    [event, statuses, annotations, controls],
+const somTrykkmåte = (v: Måtevalg): Trykkmåte => (v === 'blandet' ? v : Number(v) / 100)
+
+const måtevalg = (måter: readonly Måtevalg[]) =>
+  måter.map(
+    (v) => [v, v === '100' ? 'Heldekkende' : v === 'blandet' ? 'Blandet (multiply)' : `${v} %`] as const,
   )
-  const sum = useMemo(() => oppsummer(rader), [rader])
 
-  const lastNed = (blob: Blob, endelse: string) => {
-    lastNedFil(blob, oversiktFilnavn(naming, endelse))
+/**
+ * Filene til Livelox. Bare utsnittet og høyderelieffet står framme: standardene
+ * passer til vanlig, og resten ligger i «Avanserte innstillinger» med en
+ * forklaring til hvert valg. Hvor mange som er endret, står i overskriften, så et
+ * valg fra en annen gang ikke gjemmer seg der.
+ */
+function Liveloxside({ p, lag, kjør, ...side }: Sideprops<NonNullable<EksportpanelProps['onLivelox']>>) {
+  const { utsnitt, kanRelieff = false } = p
+  const [relieffvalg, velgRelieff] = useRelieffvalg('livelox.relieff')
+  const [nord, setNord] = useHuskaBryter('livelox.nordlinjer', false)
+  const [layout, setLayout] = useHuskaBryter('livelox.layout', true)
+  const [oppløsning, setOppløsning] = useHuskaValg('livelox.opplosning', ['300', 'anbefalt'])
+  const [trykk, setTrykk] = useHuskaValg('livelox.loypetrykk', ['svg', 'pdf', 'uten'])
+  const [strektrykk, setStrektrykk] = useHuskaValg('livelox.trykk.strek', STREKMÅTER)
+  const [nummertrykk, setNummertrykk] = useHuskaValg('livelox.trykk.numre', NUMMERMÅTER)
+  const [nummerkant, setNummerkant] = useHuskaBryter('livelox.trykk.kant', true)
+  const [løypefil, setLøypefil] = useHuskaValg('livelox.loypefil', ['iof', 'ppen', 'uten'])
+  const relieff = kanRelieff ? relieffvalg : null
+  const ark = utsnitt?.valg.valgt === 'eget' ? null : (utsnitt?.valg.valgt.ark ?? '')
+  const medTrykk = trykk !== 'uten'
+
+  const endret = [
+    oppløsning !== '300',
+    ark !== null && !layout,
+    nord,
+    trykk !== 'svg',
+    medTrykk && strektrykk !== 'blandet',
+    medTrykk && nummertrykk !== '100',
+    medTrykk && !nummerkant,
+    løypefil !== 'iof',
+  ].filter(Boolean).length
+  const tilStandard = () => {
+    setOppløsning('300')
+    setLayout(true)
+    setNord(false)
+    setTrykk('svg')
+    setStrektrykk('blandet')
+    setNummertrykk('100')
+    setNummerkant(true)
+    setLøypefil('iof')
   }
 
-  const [svar, setSvar] = useState<string[] | null>(null)
-
-  /** Kjører en nedlasting, med «Tegner …» på knappen og feilen over panelet. */
-  const kjør = async (hva: string, gjør: () => Promise<void>, feiltekst = 'Klarte ikke å laste ned fila.') => {
-    setFeil(null)
-    setJobber(hva)
-    try {
-      await gjør()
-    } catch (e) {
-      setFeil(e instanceof Error ? e.message : feiltekst)
-    } finally {
-      setJobber(null)
-    }
-  }
-
-  // Samme fil som arrangørsystemet henter fra serveren: versjonen som er i bruk,
-  // uten feltrettelsene. To veier til «løypene som IOF XML» som ga hver sin fil,
-  // ville vært verre enn ingen. Det eneste denne har i tillegg, er GPS-posisjonen
-  // på postene, som serveren ikke kan regne ut (se iofXml.ts).
-  const løyperevisjon = gjeldendeFiler.find((r) => r.kind === 'løype')
-  const venter = useMemo(
-    () => feltendringer(event, statuses).length,
-    [event, statuses],
-  )
-  const antallLøpere = event.courses.reduce(
-    (sum, l) => sum + (løperlister?.[l.id]?.filter((r) => r.gafling).length ?? 0),
-    0,
-  )
-  const [medLøpere, setMedLøpere] = useState(true)
-  const lastNedIof = () => {
-    lastNedFil(
-      iofXmlBlob(event, {
-        navn: naming.title,
-        dato: naming.eventDate,
-        laget: løyperevisjon?.at,
-        tilWgs84,
-        ...(antallLøpere > 0 && medLøpere ? { løperlister } : {}),
-      }),
-      løyperevisjon
-        ? revisionFileName(løyperevisjon, naming, '.xml')
-        : `${naming.eventDate} ${naming.title} løyper.xml`,
-    )
-  }
-
-  const [liveloxSvar, setLiveloxSvar] = useState<string | null>(null)
-  const lagLivelox = () =>
+  const lagFilene = () =>
     kjør(
       'livelox',
       async () => {
-        if (!onLivelox) return
-        setLiveloxSvar(null)
-        const r = await onLivelox({
-          relieff: kanRelieff ? liveloxRelieff : null,
-          utenNordlinjer: !liveloxNord,
-          utenLayout: !liveloxLayout,
-          anbefaltOppløsning: liveloxOppløsning === 'anbefalt',
-          løypetrykk: liveloxTrykk,
-          løypefil: liveloxLøypefil,
+        const r = await lag({
+          relieff,
+          utenNordlinjer: !nord,
+          utenLayout: !layout,
+          anbefaltOppløsning: oppløsning === 'anbefalt',
+          løypetrykk: trykk,
+          dekning: { strek: somTrykkmåte(strektrykk), numre: somTrykkmåte(nummertrykk) },
+          nummerkant,
+          løypefil,
         })
-        setLiveloxSvar(
+        return [
           `${r.løyper === 1 ? '1 løype' : `${r.løyper} løyper`} lastet ned.` +
-            (r.målestokk ? ` Målestokken i Livelox er 1:${r.målestokk.toLocaleString('nb-NO')}, for kartet og løypetrykket.` : '') +
-            (r.advarsler.length > 0 ? ` ${r.advarsler.join(' ')}` : ''),
-        )
+            (r.målestokk
+              ? ` Målestokken i Livelox er 1:${r.målestokk.toLocaleString('nb-NO')}, for kartet og løypetrykket.`
+              : ''),
+          ...r.advarsler,
+        ]
       },
       'Klarte ikke å lage filene til Livelox.',
     )
 
-  const lagLøypebilder = () =>
+  return (
+    <Side
+      {...side}
+      tittel="Til Livelox"
+      ingress={
+        'Én ZIP med mappene «Kart» og «Løyper», etter de to sidene i Livelox filene lastes opp på. ' +
+        (p.tilWgs84
+          ? 'Kartet er georeferert, så alt legger seg på plass av seg selv.'
+          : 'Kartet er ikke georeferert, så kartet og postene må legges på plass der.')
+      }
+      knapp={['Last ned til Livelox', tegner(relieff)]}
+      onLag={() => void lagFilene()}
+    >
+      <div className="eksportfelter">
+        {utsnitt && (
+          <label className="eksportfelt bred">
+            <span>Utsnitt</span>
+            <select
+              value={ark === null ? 'eget' : `ark:${utsnitt.ark.some((a) => a.nøkkel === ark) ? ark : ''}`}
+              onChange={(e) => utsnitt.onVelg(e.target.value === 'eget' ? 'eget' : { ark: e.target.value.slice(4) })}
+            >
+              <optgroup label="Utsnittet fra Utskrift">
+                {utsnitt.ark.map((a) => (
+                  <option key={a.nøkkel} value={`ark:${a.nøkkel}`}>
+                    Arket til {a.navn}
+                  </option>
+                ))}
+              </optgroup>
+              <option value="eget">Eget utsnitt</option>
+            </select>
+          </label>
+        )}
+        {utsnitt && ark === null && <Utsnittslinje utsnitt={utsnitt} />}
+        {kanRelieff && <Relieffvelger verdi={relieffvalg} onVelg={velgRelieff} />}
+      </div>
+      <Foldbolk
+        nøkkel="eksport.livelox.avansert"
+        tittel="Avanserte innstillinger"
+        overskrift=""
+        {...(endret > 0 ? { sammendrag: `${endret} endret` } : {})}
+      >
+        <div className="eksport-avansert">
+          <Gruppe tittel="Kartet">
+            <Forklart hjelp="300 dpi er skarpest når man zoomer inn. Livelox anbefaler 0,75 piksler per meter i terrenget, og 2,5 for sprint: et mindre bilde, som gjør avspillingen raskere.">
+              <Velger
+                navn="Oppløsning"
+                verdi={oppløsning}
+                onVelg={setOppløsning}
+                valg={[
+                  ['300', '300 dpi'],
+                  ['anbefalt', 'Som Livelox anbefaler'],
+                ]}
+              />
+            </Forklart>
+            {ark !== null && (
+              <Forklart hjelp="Ramma, tittelen og logoene fra arket i Utskrift. Uten er det bare kartet.">
+                <Avkryss navn="Ramme og tittel på kartet" på={layout} onVelg={setLayout} />
+              </Forklart>
+            )}
+            <Forklart hjelp="Tegner nordlinjene på kartet. De er ikke med til vanlig.">
+              <Avkryss navn="Nordlinjer" på={nord} onVelg={setNord} />
+            </Forklart>
+          </Gruppe>
+          <Gruppe tittel="Løypene">
+            <Forklart hjelp="Løypa slik du har tegnet den, med kuttede ringer og streker, forbudte områder og flyttede postnumre. SVG og PDF viser det samme. Uten løypetrykk tegner Livelox løypene selv.">
+              <Velger
+                navn="Løypetrykk"
+                verdi={trykk}
+                onVelg={setTrykk}
+                valg={[
+                  ['svg', 'SVG'],
+                  ['pdf', 'PDF'],
+                  ['uten', 'Uten'],
+                ]}
+              />
+            </Forklart>
+            {medTrykk && (
+              <>
+                <Forklart hjelp="Blandet legger lilla på kartet som trykkfarge, så stier og kurver synes gjennom. Heldekkende skjuler det som er under. En prosent gjør løypa gjennomsiktig, og blekere.">
+                  <Velger
+                    navn="Ringer og streker"
+                    verdi={strektrykk}
+                    onVelg={setStrektrykk}
+                    valg={måtevalg(STREKMÅTER)}
+                  />
+                </Forklart>
+                <Forklart hjelp="De samme valgene for tallene. Heldekkende er lettest å lese.">
+                  <Velger
+                    navn="Postnumre"
+                    verdi={nummertrykk}
+                    onVelg={setNummertrykk}
+                    valg={måtevalg(NUMMERMÅTER)}
+                  />
+                </Forklart>
+                <Forklart hjelp="Skiller tallene fra kartet under. Kanten er så bred som omrisset i «Kartpåtrykk», eller 0,25 mm når det ikke er satt.">
+                  <Avkryss navn="Hvit kant på postnumrene" på={nummerkant} onVelg={setNummerkant} />
+                </Forklart>
+              </>
+            )}
+            <Forklart hjelp="IOF XML har GPS-posisjonen til postene, så de legger seg på plass selv. Med Purple Pen-fila må postene dras på plass i Livelox. Uten poster må løypene alt ligge der.">
+              <Velger
+                navn="Poster"
+                verdi={løypefil}
+                onVelg={setLøypefil}
+                valg={[
+                  ['iof', 'IOF XML'],
+                  ['ppen', 'Purple Pen-fil'],
+                  ['uten', 'Uten'],
+                ]}
+              />
+            </Forklart>
+          </Gruppe>
+          {endret > 0 && (
+            <button type="button" className="liten" onClick={tilStandard}>
+              Tilbake til standard
+            </button>
+          )}
+        </div>
+      </Foldbolk>
+    </Side>
+  )
+}
+
+function Løypebildeside({ p, lag, kjør, ...side }: Sideprops<NonNullable<EksportpanelProps['onLøypebilder']>>) {
+  const { utsnitt, kanRelieff = false, gaflinger = null } = p
+  const [format, setFormat] = useHuskaValg<Bildeformat>('loypebilder.format', ['png', 'jpeg'])
+  const [dpi, setDpi] = useHuskaDpi('loypebilder.dpi', BILDE_DPI[BILDE_DPI.length - 1])
+  const [relieffvalg, velgRelieff] = useRelieffvalg('loypebilder.relieff')
+  const [nord, setNord] = useHuskaBryter('loypebilder.nordlinjer', false)
+  const [beskrivelse, setBeskrivelse] = useHuskaBryter('loypebilder.beskrivelse', false)
+  const [blankt, setBlankt] = useHuskaBryter('loypebilder.utenloype', false)
+  const [slag, setSlag] = useHuskaValg('loypebilder.gaflinger', ['tonet', 'hver', 'samlet'])
+  const [medSamlet, setMedSamlet] = useHuskaBryter('loypebilder.gaflinger.samlet', true)
+  const [bareValgte, setBareValgte] = useHuskaBryter('loypebilder.gaflinger.valgte', true)
+  const [egetValgt, setEgetValgt] = useHuskaBryter('loypebilder.egetutsnitt', false)
+  const relieff = kanRelieff ? relieffvalg : null
+  const harEget = Boolean(utsnitt?.valg.eget)
+  const eget = egetValgt && harEget
+
+  const lagBildene = () =>
     kjør(
       'løypebilder',
       async () => {
-        if (!onLøypebilder) return
-        setLøypeSvar(null)
-        const r = await onLøypebilder({
-          format: løypeformat,
-          dpi: løypeDpi,
-          relieff: kanRelieff ? løypeRelieff : null,
-          utenNordlinjer: !løypeNord,
-          utenBeskrivelse: !løypeBeskrivelse,
-          egetUtsnitt: løypeEget && harEget,
-          medUtenLøype: løypeBlankt,
+        const r = await lag({
+          format,
+          dpi,
+          relieff,
+          utenNordlinjer: !nord,
+          utenBeskrivelse: !beskrivelse,
+          egetUtsnitt: eget,
+          medUtenLøype: blankt,
           gaflinger: gaflinger
             ? {
-                slag: gaflingsslag,
-                medSamlet: gaflingsslag !== 'samlet' && gaflingSamlet,
+                slag,
+                medSamlet: slag !== 'samlet' && medSamlet,
                 bareValgte: bareValgte && gaflinger.valgte < gaflinger.alle,
               }
             : null,
         })
-        setLøypeSvar(
-          `${r.bilder === 1 ? '1 bilde' : `${r.bilder} bilder`} lastet ned.` +
-            (r.advarsler.length > 0 ? ` ${r.advarsler.join(' ')}` : ''),
-        )
+        return [`${r.bilder === 1 ? '1 bilde' : `${r.bilder} bilder`} lastet ned.`, ...r.advarsler]
       },
       'Klarte ikke å tegne løypene.',
     )
 
-  const lagKartbilde = () =>
+  return (
+    <Side
+      {...side}
+      tittel="Løypene som bilder"
+      ingress={
+        'Kartet med løypetrykket på, ett bilde per løype i én ZIP, til kartarkivet. ' +
+        (p.georeferert
+          ? 'Bildene har plasseringen i seg, og world-fil og .prj ved siden av, så kartarkivet, QGIS og OCAD legger dem rett på plass.'
+          : 'Kartet er ikke georeferert i UTM, så bildene får ingen world-fil.')
+      }
+      knapp={['Last ned bildene', tegner(relieff)]}
+      onLag={() => void lagBildene()}
+    >
+      <Gruppe tittel="Bildet">
+        <div className="eksportfelter">
+          {utsnitt && (
+            <Velger
+              bred
+              navn="Utsnitt"
+              verdi={eget ? 'eget' : 'ark'}
+              onVelg={(v) => {
+                setEgetValgt(v === 'eget')
+                if (v === 'eget' && !harEget) utsnitt.onEndre(true)
+              }}
+              valg={[
+                ['ark', 'Arket hver løype har i Utskrift'],
+                ['eget', 'Eget utsnitt'],
+              ]}
+            />
+          )}
+          {utsnitt && eget && <Utsnittslinje utsnitt={utsnitt} />}
+          <Velger navn="Format" verdi={format} onVelg={setFormat} valg={FORMATER} />
+          <Dpivelger verdi={dpi} onVelg={setDpi} />
+          {kanRelieff && <Relieffvelger verdi={relieffvalg} onVelg={velgRelieff} />}
+        </div>
+      </Gruppe>
+      <Gruppe tittel="Ta med">
+        <div className="avkryssliste">
+          <Avkryss navn="Nordlinjer" på={nord} onVelg={setNord} />
+          <Avkryss navn="Postbeskrivelse" på={beskrivelse} onVelg={setBeskrivelse} />
+          <Avkryss navn="Også kartet uten løype" på={blankt} onVelg={setBlankt} />
+        </div>
+      </Gruppe>
+      {gaflinger && (
+        <Gruppe tittel="Gaflede løyper">
+          <div className="eksportfelter">
+            <Velger
+              bred
+              navn="Bilder av gaflingene"
+              verdi={slag}
+              onVelg={setSlag}
+              valg={[
+                ['tonet', 'Hver gafling, de andre tonet ned'],
+                ['hver', 'Hver gafling for seg'],
+                ['samlet', 'Alle gaflingene på ett kart'],
+              ]}
+            />
+            {slag === 'tonet' && (
+              <p className="hjelp">
+                Postene i greinene løypa ikke går, er halvt gjennomsiktige, i fargen til greina og med
+                bokstaven dens.
+              </p>
+            )}
+          </div>
+          {slag !== 'samlet' && (
+            <div className="avkryssliste">
+              <Avkryss navn="Også alle gaflingene på ett kart" på={medSamlet} onVelg={setMedSamlet} />
+              {gaflinger.valgte < gaflinger.alle && (
+                <Avkryss
+                  navn={`Bare de ${gaflinger.valgte} av ${gaflinger.alle} gaflingene som er valgt i Utskrift`}
+                  på={bareValgte}
+                  onVelg={setBareValgte}
+                />
+              )}
+            </div>
+          )}
+        </Gruppe>
+      )}
+    </Side>
+  )
+}
+
+function Kartbildeside({ p, lag, kjør, ...side }: Sideprops<NonNullable<EksportpanelProps['onKartbilde']>>) {
+  const { kanRelieff = false } = p
+  const [format, setFormat] = useHuskaValg<Bildeformat>('kartbilde.format', ['png', 'jpeg'])
+  const [dpi, setDpi] = useHuskaDpi('kartbilde.dpi', BILDE_DPI[0])
+  const [pakking, setPakking] = useHuskaValg('kartbilde.pakking', ['zip', 'filer'])
+  const [relieffvalg, velgRelieff] = useRelieffvalg('kartbilde.relieff')
+  const relieff = kanRelieff ? relieffvalg : null
+
+  const lagBildet = () =>
     kjør(
       'kartbilde',
       async () => {
-        if (!onKartbilde) return
-        setBildeSvar(null)
-        const r = await onKartbilde({
-          format: bildeformat,
-          dpi: bildeDpi,
-          somZip: bildeZip,
-          relieff: kanRelieff ? kartRelieff : null,
-        })
-        setBildeSvar(
+        const r = await lag({ format, dpi, somZip: pakking === 'zip', relieff })
+        return [
           `${r.bredde} × ${r.høyde} piksler, ${r.dpi} dpi, EPSG:${r.epsg}` +
-            (r.dpi < bildeDpi ? ' — oppløsningen er satt ned, for kartet er stort.' : '.') +
-            (r.advarsler?.length ? ` ${r.advarsler.join(' ')}` : ''),
-        )
+            (r.dpi < dpi ? ' — oppløsningen er satt ned, for kartet er stort.' : '.'),
+          ...(r.advarsler ?? []),
+        ]
       },
       'Klarte ikke å tegne kartet.',
     )
 
-  const byttAutoNedlasting = async (på: boolean) => {
-    const forrige = autoNedlasting
-    setAutoNedlasting(på)
-    setFeil(null)
-    try {
-      await onLastNedVedLagring?.(på)
-    } catch (e) {
-      setAutoNedlasting(forrige)
-      setFeil(e instanceof Error ? e.message : 'Klarte ikke å laste ned filene.')
-    }
-  }
-
-  const gjelder = løypenavn
-    ? `løypa ${løypenavn}, ${gpxAntall} poster`
-    : `alle postene i arrangementet, ${gpxAntall} i alt`
-
-  const tegner = (relieff: Relieffstyrke | null) => (relieff && kanRelieff ? 'Henter terrenget …' : 'Tegner …')
-
   return (
-    <div className="eksportpanel">
-      {feil && (
-        <p className="feil" role="alert">
-          {feil}
-        </p>
-      )}
-
-      {/* Rekkefølgen følger hvor tidlig i forberedelsene formatet brukes:
-          klokka programmeres før man drar ut, regnearket når enhetene
-          settes opp, og papiret sist — det skrives ut når resten er klart. */}
-      <Foldbolk nøkkel="eksport.poster" tittel="Postene" sammendrag="GPX, CSV, PDF">
-        <Valg
-          tittel="GPX til GPS-klokke"
-          forklaring={
-            onEksportGpx
-              ? `Ett veipunkt per post, med koden som navn og postbeskrivelsen som detalj. Gjelder ${gjelder}.`
-              : 'Kartet må georefereres eller kalibreres først — uten det vet ikke appen hvor postene ligger i virkeligheten.'
-          }
-          knapp="Last ned GPX"
-          disabled={!onEksportGpx || gpxAntall === 0}
-          onClick={() => onEksportGpx?.()}
-        />
-
-        <Valg
-          tittel="Postoversikt som regneark"
-          forklaring={`Én linje per post med kode, rolle, status, antall enheter og notater. ${sum.poster} poster, ${sum.enheter} stemplingsenheter.`}
-          knapp="Last ned CSV"
-          disabled={rader.length === 0}
-          onClick={() => lastNed(csvBlob(rader), '.csv')}
-        />
-
-        <Valg
-          tittel="Postoversikt som PDF"
-          forklaring="Den samme lista satt opp som en tabell på liggende A4, til den som vil ha den på papir i bilen."
-          knapp="Last ned PDF"
-          disabled={rader.length === 0}
-          onClick={() => lastNed(pdfBlob(rader, naming), '.pdf')}
-        />
-      </Foldbolk>
-
-      <Foldbolk nøkkel="eksport.loyper" tittel="Løypene" sammendrag="IOF XML, Livelox, bilder">
-        <Valg
-          tittel="Løypene som IOF XML"
-          forklaring={
-            'Poster, løyper med lengde og strekk, og klassene per løype — formatet tidtaker- og arrangørsystemer leser. ' +
-            (tilWgs84
-              ? 'Postene har GPS-posisjon, så de legger seg på plass i kartprogrammer og Livelox. '
-              : 'Kartet er ikke georeferert, så Livelox får ikke vite hvor postene ligger — georeferer eller kalibrer kartet først. ') +
-            (venter > 0
-              ? `Gjelder versjonen som er i bruk: ${venter === 1 ? '1 post' : `${venter} poster`} med rettelser gjort i appen er ikke med før de er skrevet inn i en ny versjon.`
-              : 'Gjelder versjonen som er i bruk.')
-          }
-          knapp="Last ned IOF XML"
-          disabled={event.courses.length === 0}
-          onClick={lastNedIof}
-        />
-        {antallLøpere > 0 && (
-          <label className="avkryss">
-            <input type="checkbox" checked={medLøpere} onChange={(e) => setMedLøpere(e.target.checked)} />
-            <span>
-              Ta med løperne fra løperlista ({antallLøpere})
-              <small> Navn, startnummer og gafling, så tidtakersystemet vet hvem som løper hva.</small>
-            </span>
-          </label>
-        )}
-
-        <div className="eksportvalg">
-          <div className="eksportvalg-tekst">
-            <strong>Løypene som bilder, til kartarkivet</strong>
-            <small>
-              {'Kartet med løypetrykket oppå, ett bilde per løype på arket den har i Utskrift, eller i et eget utsnitt, i én ZIP. ' +
-                (georeferert
-                  ? 'Bildene har plasseringen i seg, og world-fil og .prj ved siden av, så kartarkivet, QGIS og OCAD legger dem rett på plass.'
-                  : 'Kartet er ikke georeferert i UTM, så bildene får ingen world-fil.') +
-                (kanRelieff ? RELIEFFTEKST : '')}
-              {løypeSvar && <> {løypeSvar}</>}
-            </small>
-            {utsnitt && (
-              <span className="eksportvalg-valg">
-                <select
-                  aria-label="Utsnitt for løypene"
-                  value={løypeEget && harEget ? 'eget' : 'ark'}
-                  onChange={(e) => {
-                    setLøypeEget(e.target.value === 'eget')
-                    if (e.target.value === 'eget' && !harEget) utsnitt.onEndre(true)
-                  }}
-                >
-                  <option value="ark">Arket til hver løype</option>
-                  <option value="eget">Eget utsnitt</option>
-                </select>
-              </span>
-            )}
-            {utsnitt && løypeEget && harEget && <Utsnittslinje utsnitt={utsnitt} />}
-            <span className="eksportvalg-valg">
-              <Avkryss navn="Nordlinjer" på={løypeNord} onVelg={setLøypeNord} />
-              <Avkryss navn="Postbeskrivelse" på={løypeBeskrivelse} onVelg={setLøypeBeskrivelse} />
-              <Avkryss navn="Også kartet uten løype" på={løypeBlankt} onVelg={setLøypeBlankt} />
-            </span>
-            {gaflinger && (
-              <>
-                <span className="eksportvalg-valg">
-                  <Velger
-                    etikett="Gaflede løyper"
-                    verdi={gaflingsslag}
-                    onVelg={setGaflingsslag}
-                    valg={[
-                      ['tonet', 'Hver gafling, de andre tonet ned'],
-                      ['hver', 'Hver gafling for seg'],
-                      ['samlet', 'Alle gaflingene på ett kart'],
-                    ]}
-                  />
-                  {gaflingsslag !== 'samlet' && (
-                    <Avkryss navn="Også alle gaflingene på ett kart" på={gaflingSamlet} onVelg={setGaflingSamlet} />
-                  )}
-                  {gaflingsslag !== 'samlet' && gaflinger.valgte < gaflinger.alle && (
-                    <Avkryss
-                      navn={`Bare de ${gaflinger.valgte} av ${gaflinger.alle} gaflingene som er valgt i Utskrift`}
-                      på={bareValgte}
-                      onVelg={setBareValgte}
-                    />
-                  )}
-                </span>
-                {gaflingsslag === 'tonet' && (
-                  <small>
-                    Løypa står som på utskriften. Postene i greinene den ikke går, er halvt gjennomsiktige, i
-                    fargen til greina og med bokstaven dens.
-                  </small>
-                )}
-              </>
-            )}
-            <span className="eksportvalg-valg">
-              <Formatvelger etikett="Bildeformat for løypene" verdi={løypeformat} onVelg={setLøypeformat} />
-              <Dpivelger etikett="Oppløsning for løypene" verdi={løypeDpi} onVelg={setLøypeDpi} />
-              {kanRelieff && (
-                <Relieffvelger etikett="Høyderelieff for løypene" verdi={løypeRelieff} onVelg={velgLøypeRelieff} />
-              )}
-            </span>
-          </div>
-          <button
-            disabled={!onLøypebilder || event.courses.length === 0 || jobber !== null}
-            onClick={() => void lagLøypebilder()}
-          >
-            {jobber === 'løypebilder' ? tegner(løypeRelieff) : 'Last ned bildene'}
-          </button>
-        </div>
-
-        <div className="eksportvalg">
-          <div className="eksportvalg-tekst">
-            <strong>Til Livelox</strong>
-            <small>
-              {'Kartet uten poster, løypetrykket uten kart og løypene, i én ZIP med mappene «Kart» og «Løyper», etter de to sidene i Livelox de lastes opp på. ' +
-                (tilWgs84
-                  ? 'Kartet har plasseringen i seg og i world-fila, og postene GPS-posisjon, så alt legger seg på plass. '
-                  : 'Kartet er ikke georeferert, så kartet og postene må legges på plass der. ') +
-                'Postene står der de er satt ut.'}
-              {kanRelieff ? RELIEFFTEKST : ''}
-              {liveloxSvar && <> {liveloxSvar}</>}
-            </small>
-            {utsnitt && (
-              <span className="eksportvalg-valg">
-                <select
-                  aria-label="Utsnitt for kartet til Livelox"
-                  value={liveloxArk === null ? 'eget' : `ark:${utsnitt.ark.some((a) => a.nøkkel === liveloxArk) ? liveloxArk : ''}`}
-                  onChange={(e) =>
-                    utsnitt.onVelg(e.target.value === 'eget' ? 'eget' : { ark: e.target.value.slice(4) })
-                  }
-                >
-                  <optgroup label="Utsnittet fra Utskrift">
-                    {utsnitt.ark.map((a) => (
-                      <option key={a.nøkkel} value={`ark:${a.nøkkel}`}>
-                        Arket til {a.navn}
-                      </option>
-                    ))}
-                  </optgroup>
-                  <option value="eget">Eget utsnitt</option>
-                </select>
-              </span>
-            )}
-            {utsnitt && liveloxArk === null && <Utsnittslinje utsnitt={utsnitt} />}
-            <span className="eksportvalg-valg">
-              <Velger
-                etikett="Oppløsning for kartet til Livelox"
-                verdi={liveloxOppløsning}
-                onVelg={setLiveloxOppløsning}
-                valg={[
-                  ['300', 'Kart i 300 dpi'],
-                  ['anbefalt', 'Kart som Livelox anbefaler'],
-                ]}
-              />
-              {kanRelieff && <Relieffvelger verdi={liveloxRelieff} onVelg={velgLiveloxRelieff} />}
-              <Avkryss navn="Nordlinjer" på={liveloxNord} onVelg={setLiveloxNord} />
-              {liveloxArk !== null && (
-                <Avkryss navn="Ramme og tittel på kartet" på={liveloxLayout} onVelg={setLiveloxLayout} />
-              )}
-            </span>
-            <span className="eksportvalg-valg">
-              <Velger
-                etikett="Løypetrykk"
-                verdi={liveloxTrykk}
-                onVelg={setLiveloxTrykk}
-                valg={[
-                  ['svg', 'Løypetrykk som SVG'],
-                  ['pdf', 'Løypetrykk som PDF'],
-                  ['uten', 'Uten løypetrykk'],
-                ]}
-              />
-              <Velger
-                etikett="Løypefil"
-                verdi={liveloxLøypefil}
-                onVelg={setLiveloxLøypefil}
-                valg={[
-                  ['iof', 'Poster som IOF XML'],
-                  ['ppen', 'Poster som Purple Pen-fil'],
-                  ['uten', 'Uten poster'],
-                ]}
-              />
-            </span>
-            <small>
-              {liveloxTrykk === 'uten'
-                ? 'Uten løypetrykk tegner Livelox løypene selv, uten kuttede ringer og streker, forbudte områder og flyttede postnumre.'
-                : 'Løypetrykket gir kuttede ringer og streker, forbudte områder og flyttede postnumre, også sammen med IOF XML.'}
-              {liveloxLøypefil === 'ppen' &&
-                ' Purple Pen-fila har ingen georeferering, så postene må dras på plass i Livelox. IOF XML gjør det av seg selv.'}
-              {liveloxLøypefil === 'uten' && ' Uten poster må løypene alt ligge i Livelox.'}
-            </small>
-          </div>
-          <button
-            disabled={!onLivelox || event.courses.length === 0 || jobber !== null}
-            onClick={() => void lagLivelox()}
-          >
-            {jobber === 'livelox' ? tegner(liveloxRelieff) : 'Last ned til Livelox'}
-          </button>
-        </div>
-      </Foldbolk>
-
-      <Foldbolk nøkkel="eksport.kart" tittel="Kartet" sammendrag="Bilde, klokke">
-        <div className="eksportvalg">
-          <div className="eksportvalg-tekst">
-            <strong>Kartet som georeferert bilde</strong>
-            <small>
-              {onKartbilde
-                ? `Hele kartet uten løyper, med world-fil (${bildeformat === 'png' ? '.pgw' : '.jgw'}) og .prj, i en ZIP eller som tre filer — QGIS, OCAD og OpenOrienteering Mapper legger det rett på plass. PNG er skarpest, JPEG minst.`
-                : 'Kartet må være georeferert i UTM, fra kartfila eller med en kalibrering, for at bildet skal kunne legges på plass.'}
-              {onKartbilde && kanRelieff ? RELIEFFTEKST : ''}
-              {bildeSvar && <> {bildeSvar}</>}
-            </small>
-            {onKartbilde && (
-              <span className="eksportvalg-valg">
-                <Formatvelger etikett="Bildeformat" verdi={bildeformat} onVelg={setBildeformat} />
-                <Dpivelger etikett="Oppløsning" verdi={bildeDpi} onVelg={setBildeDpi} />
-                {/* Tre nedlastinger på rad kan få nettleseren til å spørre om
-                    lov først; ZIP-en er derfor standard. */}
-                <select
-                  aria-label="Pakking"
-                  value={bildeZip ? 'zip' : 'filer'}
-                  onChange={(e) => setBildeZip(e.target.value === 'zip')}
-                >
-                  <option value="zip">I en ZIP</option>
-                  <option value="filer">Egne filer</option>
-                </select>
-                {kanRelieff && (
-                  <Relieffvelger etikett="Høyderelieff for kartet" verdi={kartRelieff} onVelg={velgKartRelieff} />
-                )}
-              </span>
-            )}
-          </div>
-          <button disabled={!onKartbilde || jobber !== null} onClick={() => void lagKartbilde()}>
-            {jobber === 'kartbilde' ? tegner(kartRelieff) : 'Last ned bilde'}
-          </button>
-        </div>
-        {kartverktøy}
-      </Foldbolk>
-
-      <Foldbolk nøkkel="eksport.filer" tittel="Filene" sammendrag="Løypefil og kart">
-        {gjeldendeFiler.some(erOcadSkrevetAvAppen) && (
-          <div className="varsel" role="note">
-            <strong>OCAD-filer skrevet av appen</strong>
-            <p>
-              Filene merket under har appen skrevet endringer inn i. De er til feltarbeid og
-              utskrift, ikke nye originalfiler: appen er ikke OCAD, og en feil i fila synes
-              ikke alltid med en gang. Behold originalfilene, og la karttegneren eller
-              løypeleggeren gjøre endringene der, i OCAD eller OpenOrienteering Mapper.
-            </p>
-          </div>
-        )}
-
-        {gjeldendeFiler.map((revision) => (
-          <Filvalg
-            key={revision.id}
-            revision={revision}
-            naming={naming}
-            finnes={nedlastbare.has(revision.id)}
-            bareBruk={låste?.has(revision.id) ?? false}
-            jobber={jobber === revision.id}
-            låst={jobber !== null}
-            onClick={() => void kjør(revision.id, () => onLastNedFil(revision.id))}
+    <Side
+      {...side}
+      tittel="Kartet som georeferert bilde"
+      ingress={`Hele kartet uten løyper, med world-fil (${format === 'png' ? '.pgw' : '.jgw'}) og .prj, så QGIS, OCAD og OpenOrienteering Mapper legger det rett på plass.`}
+      knapp={['Last ned bildet', tegner(relieff)]}
+      onLag={() => void lagBildet()}
+    >
+      <Gruppe tittel="Bildet">
+        <div className="eksportfelter">
+          <Velger navn="Format" verdi={format} onVelg={setFormat} valg={FORMATER} />
+          <Dpivelger verdi={dpi} onVelg={setDpi} />
+          {/* Tre nedlastinger på rad kan få nettleseren til å spørre om
+              lov først; ZIP-en er derfor standard. */}
+          <Velger
+            navn="Pakking"
+            verdi={pakking}
+            onVelg={setPakking}
+            valg={[
+              ['zip', 'I en ZIP'],
+              ['filer', 'Egne filer'],
+            ]}
           />
-        ))}
+          {kanRelieff && <Relieffvelger verdi={relieffvalg} onVelg={velgRelieff} />}
+        </div>
+      </Gruppe>
+    </Side>
+  )
+}
 
-        {onLastNedBegge && (
-          <Valg
-            tittel="Løypefila og kartet sammen"
-            forklaring="Begge filene etter hverandre. Løypefila peker på kartet under navnet det får her, så Purple Pen og OCAD finner det med en gang når de ligger i samme mappe."
-            knapp={jobber === 'begge' ? 'Laster ned …' : 'Last ned begge'}
-            disabled={jobber !== null}
-            onClick={() => void kjør('begge', onLastNedBegge)}
+function Ocadside({ lag, kjør, p: _p, ...side }: Sideprops<NonNullable<EksportpanelProps['onSomOcad']>>) {
+  const [versjon, setVersjon] = useHuskaValg('ocadloypefil.versjon', ['2018', '9'])
+  return (
+    <Side
+      {...side}
+      tittel="Løypene som OCAD-løypefil"
+      ingress="Postene, beskrivelsene, løypene, knekk og flyttede nummer, georeferert som kartet. Påtrykk, layout, klasser og merket løype er ikke med. Last ned kartet til samme mappe."
+      knapp={['Last ned .ocd', 'Laster ned …']}
+      onLag={() =>
+        void kjør('ocad', async () => [
+          'Løypefila er lastet ned.',
+          ...((await lag(Number(versjon) as OcadUtformat)) ?? []),
+        ])
+      }
+    >
+      <Gruppe tittel="Fila">
+        <div className="eksportfelter">
+          <Velger
+            bred
+            navn="Format"
+            verdi={versjon}
+            onVelg={setVersjon}
+            valg={[
+              ['2018', 'OCAD 2018 (og nyere)'],
+              ['9', 'OCAD 9 (og nyere)'],
+            ]}
           />
-        )}
-
-        {onSomPurplePen && (
-          <Valg
-            tittel="Løypene som Purple Pen-fil"
-            forklaring="OCAD-løypefila gjort om til .ppen, med kartet over som bakgrunn. Last ned kartet til samme mappe."
-            knapp={jobber === 'ppen' ? 'Laster ned …' : 'Last ned .ppen'}
-            disabled={jobber !== null}
-            onClick={() =>
-              void kjør('ppen', async () => setSvar((await onSomPurplePen()) ?? []))
-            }
-          />
-        )}
-        {onSomOcad && (
-          <div className="eksportvalg">
-            <div className="eksportvalg-tekst">
-              <strong>Løypene som OCAD-løypefil</strong>
-              <small>
-                {ocadformat === 2018
-                  ? 'En løypefil i OCAD 2018-format, som OCAD 2018 og nyere åpner,'
-                  : 'En løypefil i OCAD 9-format, som OCAD 9 og nyere åpner,'}{' '}
-                med postene, beskrivelsene, løypene, knekk og flyttede nummer, georeferert som kartet.
-                Påtrykk, layout, klasser og merket løype er ikke med. Last ned kartet til samme mappe.
-              </small>
-              <span className="eksportvalg-valg">
-                <select
-                  aria-label="OCAD-versjon"
-                  value={ocadformat}
-                  onChange={(e) => setOcadformat(Number(e.target.value) as OcadUtformat)}
-                >
-                  <option value={2018}>OCAD 2018</option>
-                  <option value={9}>OCAD 9</option>
-                </select>
-              </span>
-            </div>
-            <button
-              disabled={jobber !== null}
-              onClick={() =>
-                void kjør('ocad', async () => setSvar((await onSomOcad(ocadformat)) ?? []))
-              }
-            >
-              {jobber === 'ocad' ? 'Laster ned …' : 'Last ned .ocd'}
-            </button>
-          </div>
-        )}
-        {svar && svar.length > 0 && (
-          <ul className="hjelp">
-            {svar.map((m) => (
-              <li key={m}>{m}</li>
-            ))}
-          </ul>
-        )}
-
-        <p className="hjelp">
-          Dette er versjonene som er i bruk nå. Løypefila peker på kartet under
-          navnet det får her. Eldre versjoner hentes i versjonsdialogen.
-        </p>
-
-        {onLastNedVedLagring && (
-          <label className="eksportvalg avkryssing">
-            <input
-              type="checkbox"
-              checked={autoNedlasting}
-              onChange={(e) => void byttAutoNedlasting(e.target.checked)}
-            />
-            <span className="eksportvalg-tekst">
-              <strong>Last ned hver ny versjon på denne enheten</strong>
-              <small>
-                Når en løypeversjon lagres eller en kartversjon lages her, lastes
-                fila ned med én gang — kartet følger med løypa når det er nytt.
-                En sikkerhetskopi på egen disk, om serveren skulle bli borte før
-                løpet. Slås det på, lastes filene som er i bruk ned nå.
-              </small>
-            </span>
-          </label>
-        )}
-      </Foldbolk>
-    </div>
-  )
-}
-
-function Formatvelger({
-  etikett,
-  verdi,
-  onVelg,
-}: {
-  etikett: string
-  verdi: Bildeformat
-  onVelg: (v: Bildeformat) => void
-}) {
-  return (
-    <select aria-label={etikett} value={verdi} onChange={(e) => onVelg(e.target.value as Bildeformat)}>
-      <option value="png">PNG</option>
-      <option value="jpeg">JPEG</option>
-    </select>
-  )
-}
-
-function Dpivelger({ etikett, verdi, onVelg }: { etikett: string; verdi: number; onVelg: (v: number) => void }) {
-  return (
-    <select aria-label={etikett} value={verdi} onChange={(e) => onVelg(Number(e.target.value))}>
-      {BILDE_DPI.map((d) => (
-        <option key={d} value={d}>
-          {d} dpi
-        </option>
-      ))}
-    </select>
-  )
-}
-
-/** En eksport: hva den er, hvorfor man vil ha den, og knappen som gir den. */
-function Valg({
-  tittel,
-  forklaring,
-  knapp,
-  disabled,
-  onClick,
-}: {
-  tittel: string
-  forklaring: string
-  knapp: string
-  disabled?: boolean
-  onClick: () => void
-}) {
-  return (
-    <div className="eksportvalg">
-      <div className="eksportvalg-tekst">
-        <strong>{tittel}</strong>
-        <small>{forklaring}</small>
-      </div>
-      <button disabled={disabled} onClick={onClick}>
-        {knapp}
-      </button>
-    </div>
-  )
-}
-
-/**
- * Løype- eller kartfila slik den ble lastet opp.
- *
- * Arrangementer fra før originalfilene ble tatt vare på, og versjoner appen
- * selv har laget av feltrettelser, har ingen fil å gi tilbake. Da sier raden
- * det framfor å tilby en knapp som feiler når den trykkes.
- */
-function Filvalg({
-  revision,
-  naming,
-  finnes,
-  bareBruk,
-  jobber,
-  låst,
-  onClick,
-}: {
-  revision: Revision
-  naming: EventNaming
-  finnes: boolean
-  /** Kartet er fra kartarkivet, og brukeren kan bare bruke det. */
-  bareBruk: boolean
-  jobber: boolean
-  låst: boolean
-  onClick: () => void
-}) {
-  const hva = revision.kind === 'løype' ? 'Løypefil' : 'Bakgrunnskart'
-  const navn = revisionFileName(
-    revision,
-    naming,
-    extensionOf(revision.fileName) || (revision.kind === 'kart' ? '.ocd' : ''),
-  )
-
-  return (
-    <div className="eksportvalg">
-      <div className="eksportvalg-tekst">
-        <strong>
-          {hva} v{revision.n}
-        </strong>
-        <small>
-          {bareBruk
-            ? 'Kartet er fra kartarkivet. Du kan legge løyper på det og skrive ut, men ikke laste ned kartfila.'
-            : finnes
-              ? navn
-              : 'Fila ligger ikke på denne enheten.'}
-        </small>
-        {erOcadSkrevetAvAppen(revision) && (
-          <small className="eksport-appfil">
-            Skrevet av appen — ikke bruk den som ny originalfil
-          </small>
-        )}
-      </div>
-      {/* Knappeteksten er den samme på begge radene, og «Last ned, Last ned»
-          sier ingenting til den som hører lista framfor å se den. Filnavnet
-          står i `title` og i teksten ved siden av. */}
-      {!bareBruk && (
-        <button
-          disabled={!finnes || låst}
-          onClick={onClick}
-          title={navn}
-          aria-label={`Last ned ${hva.toLowerCase()} v${revision.n}`}
-        >
-          {jobber ? 'Laster ned …' : 'Last ned'}
-        </button>
-      )}
-    </div>
+        </div>
+      </Gruppe>
+    </Side>
   )
 }

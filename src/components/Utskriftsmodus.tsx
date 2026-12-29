@@ -30,7 +30,8 @@ import { greinsteder,type Greinsted } from '../lib/gaflingsvalg'
 import { georeferertBilde,lastNedFiler,type Nedlasting } from '../lib/georefbilde'
 import { VANLIGE_MALESTOKKER,målestokkTekst,normForMålestokk,type Paatrykk } from '../lib/kartnorm'
 import { harLøpertekst, iKartvinduet, objekterIVisningen, type Kartløper } from '../lib/layoutverktoy'
-import { delNavn,dragoversikt,harKartvending,løypedeler } from '../lib/loypedeler'
+import { dragoversikt } from '../lib/drag'
+import { delNavn,harKartvending,løypedeler } from '../lib/loypedeler'
 import { useMellomrom } from '../lib/skjerm'
 import { harKorridor,trykketErTreningskart } from '../lib/treningskart'
 import { sammeDelte } from '../lib/trykk/delteUtgaver'
@@ -161,7 +162,7 @@ import { BILDE_DPI,FORMATNAVN,huskFilformat,lesFilformat,tilProjeksjon,type Filf
 import { Portal } from './Ark'
 import { Foldbolk } from './Foldbolk'
 import { Arkdeling } from './Arkdeling'
-import { Valgknapper } from './LoypeleggerLayoutPaneler'
+import { Valgknapper } from './Valgknapper'
 import { IkonFlyttIRamma,IkonFlyttRamma } from './ikoner'
 import { Kartfarger } from './Kartfarger'
 import { KarthuskDialog } from './KarthuskDialog'
@@ -253,6 +254,7 @@ export function Utskriftsmodus({
   skjulTreningskart = false,
   onKorridor,
   onPensel,
+  onInnfelt,
   plassering,
   onVelgLøype,
   onKartform,
@@ -3899,7 +3901,16 @@ export function Utskriftsmodus({
                 <button type="button" className="liten" disabled={jobber} onClick={onKorridor}>
                   Tegn korridor …
                 </button>{' '}
-                Kartet synes bare i et belte du tegner selv, med verktøyet «Korridor» (K).
+                Kartet synes bare i et belte, i hele løypa eller en del av den, med verktøyet «Korridor» (K).
+              </p>
+            )}
+            {onInnfelt && (
+              <p className="hjelp">
+                <button type="button" className="liten" disabled={jobber} onClick={onInnfelt}>
+                  Innfelt kart …
+                </button>{' '}
+                Mikroorientering: en del av løypa i større målestokk på det samme arket, med «Innfelt
+                kart» (N).
               </p>
             )}
             {onPensel && (

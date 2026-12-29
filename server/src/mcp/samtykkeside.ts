@@ -29,9 +29,10 @@ export function samtykkeside(valg: {
     <fieldset>
       <legend>Hva får den gjøre?</legend>
       <label class="valg"><input type="radio" name="valg" value="les"${skrive ? '' : ' checked'} />
-        Bare lese: arrangementer, løyper, poststatus, kommentarer og kartarkivet</label>
+        Bare lese: arrangementer, løyper, poster, kommentarer og kartarkivet, og i arrangementer
+        du eier, resultatene fra løpene med klokka (med navnene på løperne)</label>
       <label class="valg"><input type="radio" name="valg" value="skriv"${skrive ? ' checked' : ''} />
-        Lese, og skrive og svare på kommentarer i ditt navn (der du har nivået Felt)</label>
+        Lese det samme, og skrive og svare på kommentarer i ditt navn (der du har nivået Felt)</label>
     </fieldset>
     <input type="hidden" name="foresporsel" value="${tryggHtml(forespørsel)}" />
     <button type="submit" id="knapp" name="svar" value="godta">Godta</button>

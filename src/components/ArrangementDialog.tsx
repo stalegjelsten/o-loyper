@@ -8,7 +8,7 @@ import { MAKS_SERIENAVN, vaskSerie } from '../lib/serie'
  *
  * Lå før gjemt øverst i versjonsdialogen, bak en linje som så ut som ren tekst.
  * Det er arrangementet man endrer, ikke en versjon av noe, og derfor står det i
- * menyen bak tittelen. Filnavnene ved nedlasting bygges av disse to. Serien
+ * Oppsett. Filnavnene ved nedlasting bygges av disse to. Serien
  * (lib/serie.ts) samler arrangementer som hører sammen, på startsida.
  */
 export function ArrangementDialog({
@@ -93,7 +93,7 @@ export function ArrangementDialog({
         </div>
         <p className="hjelp">
           Filnavnene ved nedlasting bygges av navnet og datoen. Er løpet lagret på
-          serveren, får de andre enhetene og laget dem også.
+          serveren, får de andre enhetene og klubben dem også.
         </p>
         <div className="felt">
           <label htmlFor="arr-serie">Serie (valgfritt)</label>
@@ -114,7 +114,7 @@ export function ArrangementDialog({
           </datalist>
           <p className="hjelp">
             Arrangementer i samme serie står samlet på startsida. Serien deles
-            med laget.
+            med klubben.
           </p>
         </div>
         {feil && <p className="feil">{feil}</p>}

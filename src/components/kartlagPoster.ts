@@ -294,10 +294,12 @@ export function usePostlag(
       // Under kalibrering og tegning skal hvert klikk treffe kartet. Ellers
       // ville en postring stjålet trykket — og det er nettopp ved en post man
       // gjerne står når kartet skal kalibreres, og nettopp på en post pila
-      // oftest skal peke.
+      // oftest skal peke. Unntaket er en post verktøyet selv lar deg dra, som de to
+      // i strekket det ses på i «Veivalg».
       const el = marker.getElement()
-      el.classList.toggle('gjennomtrykk', plukkModus)
-      el.classList.toggle('flyttbar', !plukkModus && ringposter.has(control.id))
+      const flyttbar = ringposter.has(control.id)
+      el.classList.toggle('gjennomtrykk', plukkModus && !flyttbar)
+      el.classList.toggle('flyttbar', flyttbar)
       el.dataset.kind = control.kind
       const huketAv = valgtePoster?.has(control.id) ?? false
 

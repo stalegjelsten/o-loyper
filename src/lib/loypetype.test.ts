@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { hvorforIkkeVanlig, løypetypeFor, løypevalgFor } from './loypetype'
+import { hvorforIkkeVanlig, LØYPETYPER, løypetypeFor, løypevalgFor } from './loypetype'
 import {
   erEndret,
   lagGafling,
@@ -87,6 +87,14 @@ describe('løypetypen', () => {
     const drag = settKartbyttePåPost(u, id, 2, { aktiv: true, vending: false, drag: 'tekst' }).event.courses[0]!
     expect(løypetypeFor(drag)).toBe('intervaller')
     expect(løypevalgFor(drag).kartbytte).toBe(false)
+  })
+
+  it('teksten viser til postlista når en post skal velges', () => {
+    // Med «Sett post» tar et trykk i kartet posten med en gang til, og panelet
+    // med valgene kommer ikke. En rad i lista velger alltid posten.
+    const velgerPost = LØYPETYPER.filter((t) => t.hjelp?.toLowerCase().includes('trykk'))
+    expect(velgerPost.map((t) => t.verdi)).toEqual(['gaflet', 'intervaller', 'klype'])
+    for (const t of velgerPost) expect(t.hjelp).toContain('postlista')
   })
 
   it('stanser ikke skrivingen av en OCAD-løypefil', () => {

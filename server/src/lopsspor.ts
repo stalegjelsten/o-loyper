@@ -5,11 +5,14 @@ import {
   type Løpssporinfo,
   type Løpssporkilde,
   flett,
+  flettPuls,
   iTidsrekkefølge,
   pakk,
+  pakkPuls,
   pakkUt,
+  pakkUtPuls,
 } from '../../src/lib/lopsspor.ts'
-import type { Sporpunkt } from '../../src/lib/sporfil.ts'
+import { lesPulsbytes, type Pulspunkt, type Sporpunkt } from '../../src/lib/sporfil.ts'
 
 /**
  * Løpssporene: spor i full oppløsning til avspilling etter løpet, se
@@ -17,7 +20,9 @@ import type { Sporpunkt } from '../../src/lib/sporfil.ts'
  *
  * Punktene står pakket i `punkter`, og fila som ble lastet opp, urørt i
  * `original`, så den kan leses på nytt og sendes videre til Livelox som den
- * var. Sporene slettes med arrangementet, og ryddes når de er eldre enn
+ * var. Pulsen leses ut av den første gang noen som skal se den, spør
+ * (`pulsen`), og står i `puls`; fra klokka kommer den med bitene, når løperen
+ * har sagt ja til det (`leggTilFraKlokke`). Sporene slettes med arrangementet, og ryddes når de er eldre enn
  * `LEVETID_DAGER` (eller `SPOR_LEVETID_DAGER` i miljøet, se `konfig.ts`). Det er et
  * arbeidslager, ikke et arkiv.
  */
@@ -61,6 +66,8 @@ export class Løpssporlager {
     | 'info'
     | 'punkter'
     | 'original'
+    | 'pulsgrunnlag'
+    | 'settPuls'
     | 'lagre'
     | 'slett'
     | 'rydd'
@@ -73,7 +80,8 @@ export class Løpssporlager {
     | 'skjul'
     | 'iLøpet'
     | 'alle'
-    | 'slettPåResultat',
+    | 'slettPåResultat'
+    | 'fraKlokka',
     StatementSync
   >
   #sistRyddet = 0
@@ -92,6 +100,9 @@ export class Løpssporlager {
     // Skjult for alle av den som kan føre (`skjul`): gjester får det ikke, og
     // avspillingen tar det ikke med. Sporet står ellers urørt.
     if (!har.includes('skjult')) db.exec('alter table lopsspor add column skjult integer')
+    // Pulsen, pakket (`pakkPuls`). `null` er ikke lett etter ennå: sporene fra
+    // før pulsen kom, har den bare i `original`.
+    if (!har.includes('puls')) db.exec('alter table lopsspor add column puls blob')
     db.exec('create index if not exists lopsspor_by_resultat on lopsspor (lop_id, resultat)')
     const kolonner = 'id, navn, kilde, filnavn, start, slutt, antall, opprettet, resultat, lop_id, navn_satt, skjult'
     this.#stmt = {
@@ -99,19 +110,25 @@ export class Løpssporlager {
       info: db.prepare(`select ${kolonner} from lopsspor where id = ? and event_id = ?`),
       punkter: db.prepare('select punkter from lopsspor where id = ? and event_id = ?'),
       original: db.prepare('select original, filnavn, navn from lopsspor where id = ? and event_id = ?'),
+      pulsgrunnlag: db.prepare('select puls, start, slutt, filnavn from lopsspor where id = ? and event_id = ?'),
+      settPuls: db.prepare('update lopsspor set puls = ? where id = ?'),
       lagre: db.prepare(
         `insert into lopsspor (id, event_id, navn, kilde, filnavn, punkter, original, start, slutt, antall, opprettet)
          values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ),
       slett: db.prepare('delete from lopsspor where id = ? and event_id = ?'),
       rydd: db.prepare('delete from lopsspor where opprettet < ?'),
-      påResultat: db.prepare('select id, punkter from lopsspor where lop_id = ? and resultat = ?'),
+      påResultat: db.prepare('select id, event_id, punkter from lopsspor where lop_id = ? and resultat = ?'),
       oppdater: db.prepare(
         `update lopsspor set navn = case when navn_satt = 1 then navn else ? end,
          punkter = ?, start = ?, slutt = ?, antall = ? where id = ?`,
       ),
       slettForLøp: db.prepare('delete from lopsspor where lop_id = ?'),
       alle: db.prepare(`select event_id, ${kolonner} from lopsspor order by start`),
+      fraKlokka: db.prepare(
+        `select resultat, punkter from lopsspor
+         where lop_id = ? and kilde = 'klokke' and resultat is not null and start <= ? and slutt >= ?`,
+      ),
       slettPåResultat: db.prepare('delete from lopsspor where lop_id = ? and resultat = ?'),
       iLøpet: db.prepare('select count(*) as n from lopsspor where lop_id = ?'),
       knytt: db.prepare('update lopsspor set lop_id = ?, resultat = ? where id = ?'),
@@ -157,6 +174,26 @@ export class Løpssporlager {
     return rad ? { data: rad.original, filnavn: rad.filnavn, navn: rad.navn } : null
   }
 
+  /**
+   * Pulsen i sporet, eller tom når det ikke har noen: lest av fila som ble
+   * lastet opp, bare den delen sporet dekker (en fil fra resultatsida er
+   * klippet til løpet), og husket, så fila leses én gang. Det er en
+   * helseopplysning: ruta som gir den ut, avgjør hvem som skal ha den.
+   */
+  pulsen(eventId: string, id: string): Pulspunkt[] {
+    const rad = this.#stmt.pulsgrunnlag.get(id, eventId) as
+      | { puls: Uint8Array | null; start: number; slutt: number; filnavn: string | null }
+      | undefined
+    if (!rad) return []
+    if (rad.puls) return pakkUtPuls(rad.puls)
+    const original = rad.filnavn ? this.original(eventId, id)?.data : null
+    // Et spor fra klokka uten puls: løperen har ikke sagt ja, eller den ble ikke målt.
+    if (!original) return []
+    const puls = lesPulsbytes(rad.filnavn!, original).filter(([t]) => t >= rad.start && t <= rad.slutt)
+    this.#stmt.settPuls.run(pakkPuls(puls), id)
+    return puls
+  }
+
   lagre(nytt: NyttLøpsspor): Løpssporinfo {
     this.rydd()
     const punkter = iTidsrekkefølge(nytt.punkter)
@@ -190,7 +227,8 @@ export class Løpssporlager {
   /**
    * Legger punkter fra klokka til sporet for et resultat i et klokkeløp, og
    * lager sporet første gang. Klokka sender i biter, kanskje samme bit to
-   * ganger, og ikke nødvendigvis i rekkefølge: de flettes inn på tid.
+   * ganger, og ikke nødvendigvis i rekkefølge: de flettes inn på tid, og
+   * pulsen likeså, når biten har den.
    */
   leggTilFraKlokke(nytt: {
     eventId: string
@@ -198,6 +236,7 @@ export class Løpssporlager {
     resultat: string
     navn: string
     punkter: Sporpunkt[]
+    puls?: Pulspunkt[]
   }): Løpssporinfo | null {
     if (nytt.punkter.length === 0) return null
     const rad = this.#stmt.påResultat.get(nytt.løpId, nytt.resultat) as
@@ -213,6 +252,7 @@ export class Løpssporlager {
         original: null,
       })
       this.#stmt.knytt.run(nytt.løpId, nytt.resultat, info.id)
+      this.#leggTilPuls(nytt.eventId, info.id, nytt.puls)
       return { ...info, resultat: nytt.resultat, løp: nytt.løpId }
     }
     const flettet = flett(pakkUt(rad.punkter), nytt.punkter)
@@ -226,7 +266,14 @@ export class Løpssporlager {
       punkter.length,
       rad.id,
     )
+    this.#leggTilPuls(nytt.eventId, rad.id, nytt.puls)
     return this.info(nytt.eventId, rad.id)
+  }
+
+  /** Fletter pulsen inn i den sporet alt har. */
+  #leggTilPuls(eventId: string, id: string, puls: readonly Pulspunkt[] | undefined): void {
+    if (!puls || puls.length === 0) return
+    this.#stmt.settPuls.run(pakkPuls(flettPuls(this.pulsen(eventId, id), puls).slice(0, 50_000)), id)
   }
 
   /**
@@ -257,6 +304,31 @@ export class Løpssporlager {
   forResultat(løpId: string, resultat: string): Sporpunkt[] | null {
     const rad = this.#stmt.påResultat.get(løpId, resultat) as { punkter: Uint8Array } | undefined
     return rad ? pakkUt(rad.punkter) : null
+  }
+
+  /** Pulsen i sporet til et resultat i et klokkeløp, til innsynet per løper. */
+  pulsForResultat(løpId: string, resultat: string): Pulspunkt[] {
+    const rad = this.#stmt.påResultat.get(løpId, resultat) as { id: string; event_id: string } | undefined
+    return rad ? this.pulsen(rad.event_id, rad.id) : []
+  }
+
+  /** Sporene fra klokkeappen i løpet som var i gang mellom `fra` og `til` (ms). */
+  fraKlokka(løpId: string, fra: number, til: number): { resultat: string; punkter: Sporpunkt[] }[] {
+    const rader = this.#stmt.fraKlokka.all(løpId, til, fra) as { resultat: string; punkter: Uint8Array }[]
+    return rader.map((r) => ({ resultat: r.resultat, punkter: pakkUt(r.punkter) }))
+  }
+
+  /**
+   * Legger pulsen fra en fil til sporet klokka sendte for resultatet: bare den
+   * delen sporet dekker, og bare pulsen, ikke fila. Gir antallet målinger.
+   */
+  leggTilPulsFraFil(løpId: string, resultat: string, puls: readonly Pulspunkt[]): number {
+    const rad = this.#stmt.påResultat.get(løpId, resultat) as { id: string; event_id: string } | undefined
+    const info = rad && this.info(rad.event_id, rad.id)
+    if (!info) return 0
+    const iLøpet = puls.filter(([t]) => t >= info.start && t <= info.slutt)
+    this.#leggTilPuls(rad.event_id, rad.id, iLøpet)
+    return iLøpet.length
   }
 
   /** Knytter et spor til et resultat i et klokkeløp. */

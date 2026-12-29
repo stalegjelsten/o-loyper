@@ -59,8 +59,76 @@ function lopssporBiterVenterOgFjernes(logg as Test.Logger) as Lang.Boolean {
     return true;
 }
 
+// Pulsen står for seg i biten, og sendes bare når løperen har sagt ja.
+// Fasiten er `h` i «leser pulsen klokka koder» i src/lib/lopsspor.test.ts.
+(:test)
+function pulsenSendesBareEtterJa(logg as Test.Logger) as Lang.Boolean {
+    var forPuls = Lopsspor.sendPuls;
+    Lopsspor.forste = 0;
+    Lopsspor.neste = 0;
+    Lopsspor.apen = true;
+    Lopsspor.nokkel = "nokkel";
+    Lopsspor.forsok = 1;
+    Lopsspor.t0 = 1780000000;
+    Lopsspor.data = "CCA";
+    Lopsspor.sisteT = 1780000001;
+    Lopsspor.nyPuls();
+
+    // Ikke spurt, og nei: ingenting tas opp.
+    Lopsspor.sendPuls = null;
+    Lopsspor.leggPuls(1780000000, 121);
+    Lopsspor.sendPuls = false;
+    Lopsspor.leggPuls(1780000000, 121);
+    Test.assertEqual(Lopsspor.puls, "");
+
+    Lopsspor.sendPuls = true;
+    Lopsspor.leggPuls(1780000000, 121);
+    // For tett på den forrige, ikke målt, og en feilmåling: hoppes over.
+    Lopsspor.leggPuls(1780000003, 150);
+    Lopsspor.leggPuls(1780000005, null);
+    Lopsspor.leggPuls(1780000005, 255);
+    Lopsspor.leggPuls(1780000006, 119);
+    Lopsspor.leggPuls(1780000011, 140);
+    logg.debug(Lopsspor.puls);
+    Test.assertEqual(Lopsspor.puls, "AyHMDKqB");
+    Lopsspor.lukk();
+
+    var b = Lopsspor.eldste() as Lang.Array;
+    Test.assertEqual(Lopsspor.melding(b)["h"] as Lang.String, "AyHMDKqB");
+    // Et nei etterpå gjelder også biten som venter.
+    Lopsspor.sendPuls = false;
+    Test.assert(Lopsspor.melding(b)["h"] == null);
+    // En bit fra en eldre versjon har ingen puls.
+    Lopsspor.sendPuls = true;
+    Test.assert(Lopsspor.melding(b.slice(0, 6))["h"] == null);
+    Lopsspor.fjern();
+    Lopsspor.sendPuls = forPuls;
+    return true;
+}
+
+// Pulsmåleren slås på og leses av uten å krasje, også på klokkene med et eldre
+// Connect IQ, som mangler `enableSensorType`. Svaret huskes til neste gang.
+(:test)
+function pulsmaalerenSlaasPaa(logg as Test.Logger) as Lang.Boolean {
+    var forPuls = Lopsspor.sendPuls;
+    Lopsspor.settPuls(true);
+    var slag = Lopsspor.pulsNaa();
+    logg.debug((Toybox.Sensor has :enableSensorType ? "enableSensorType" : "setEnabledSensors")
+        + ", puls " + (slag == null ? "ikke målt" : slag.toString()));
+    Lopsspor.sendPuls = null;
+    Lopsspor.last();
+    Test.assert(Lopsspor.sendPuls == true);
+    Lopsspor.settPuls(false);
+    Lopsspor.last();
+    Test.assert(Lopsspor.sendPuls == false);
+    Application.Storage.deleteValue("lspuls");
+    Lopsspor.sendPuls = forPuls;
+    return true;
+}
+
 // Taket: så mange biter som klokka tar opp (`maksBiter`), med det glisne
-// tatt med, skal få plass: 1,5 kB til `glisneBiter`, så 0,75 kB, så 0,3.
+// tatt med, skal få plass: 1,5 kB til `glisneBiter`, så 0,75 kB, så 0,3, og
+// 0,15 kB puls i hver.
 // Simulatoren er ikke klokka, men et tak her er et tak der også.
 (:test)
 function lopssporTaketHolder(logg as Test.Logger) as Lang.Boolean {
@@ -74,7 +142,7 @@ function lopssporTaketHolder(logg as Test.Logger) as Lang.Boolean {
         for (n = 0; n < Lopsspor.maksBiter; n++) {
             var lengde = n < Lopsspor.glisneBiter ? 1500 : (n < Lopsspor.glisnestBiter ? 750 : 300);
             Application.Storage.setValue("lstest" + n.toString(),
-                [ "nokkel-til-lopet-12345678", 1, 1780000000, 58123456, 8654321, tett.substring(0, lengde) ] as Lang.Array<Application.Storage.ValueType>);
+                [ "nokkel-til-lopet-12345678", 1, 1780000000, 58123456, 8654321, tett.substring(0, lengde), tett.substring(0, 150) ] as Lang.Array<Application.Storage.ValueType>);
         }
     } catch (e) {
         logg.error("Storage tok bare " + n.toString() + " biter");

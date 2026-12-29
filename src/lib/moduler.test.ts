@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { erBareKart, lesModuler, moduleneTil, ordnet, sammeModuler } from './moduler'
+import { erBareKart, lesModuler, moduleneTil, ordnet, sammeModuler, STANDARDMODULER } from './moduler'
 
 describe('moduler', () => {
   it('et arrangement uten valg har alle', () => {
     expect([...moduleneTil({})]).toEqual(['kart', 'poster', 'løyper', 'spesialkart'])
+  })
+
+  it('et nytt løp starter uten Spesialkart', () => {
+    expect(STANDARDMODULER).toEqual(['kart', 'poster', 'løyper'])
   })
 
   it('et arrangement med valg har bare dem', () => {

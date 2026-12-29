@@ -105,7 +105,7 @@ describe('flatemønsterlag', () => {
     flatemønsterlag(style, [skravert], farger, 1)
     expect(style.map((l) => l.id)).toEqual(['symbol-407000-skravur'])
     expect(style[0]!.type).toBe('line')
-    expect(style[0]!.filter).toEqual(['==', ['get', 'element'], '407000-skravur'])
+    expect(style[0]).toHaveProperty('filter', ['==', ['get', 'element'], '407000-skravur'])
   })
 
   it('beholder fyllet og legger prikkene over i sin egen farges rekkefølge', () => {

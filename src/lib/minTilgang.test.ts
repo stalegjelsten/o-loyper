@@ -25,7 +25,11 @@ describe('kanMed', () => {
   })
 
   it('håndhever nivået når tilgangen er brukerstyrt', () => {
-    const innsyn: MinTilgang = { nivå: 'innsyn', styrt: true, bruker: { id: 'u1', navn: 'Kari', rolle: 'medlem' } }
+    const innsyn: MinTilgang = {
+      nivå: 'innsyn',
+      styrt: true,
+      bruker: { id: 'u1', navn: 'Kari', rolle: 'medlem', kartarkiv: false, kartfiler: false },
+    }
     expect(kanMed(innsyn, 'se', true)).toBe(true)
     expect(kanMed(innsyn, 'felt', true)).toBe(false)
     expect(kanMed(innsyn, 'løyper', true)).toBe(false)

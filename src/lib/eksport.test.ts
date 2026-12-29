@@ -14,6 +14,7 @@ const NAVN = { title: 'Sommercup #4', eventDate: '2026-08-14' }
 function rad(over: Partial<OversiktRad> = {}): OversiktRad {
   return {
     controlId: 'c1',
+    kind: 'normal',
     kode: '31',
     løyper: ['A-løypa'],
     beskrivelse: 'Kolle, nordøstsiden',
@@ -22,6 +23,10 @@ function rad(over: Partial<OversiktRad> = {}): OversiktRad {
     enheter: 1,
     stativ: false,
     tagger: [],
+    gjøremål: [],
+    glemteSjekkpunkter: false,
+    ansvar: [],
+    mine: [],
     sammePerson: [],
     åpne: 0,
     notat: [],
@@ -42,6 +47,21 @@ describe('regnearket', () => {
     const ut = linjer(tilCsv([rad()]))
     expect(ut[0].startsWith('Kode;Var kode;Løyper;')).toBe(true)
     expect(ut[1].split(';')[0]).toBe('31')
+  })
+
+  it('sier hva som må ordnes og ikke er det', () => {
+    const f = { by: 'Kari N.', at: '2026-08-14T15:00:00.000Z' }
+    const ut = linjer(
+      tilCsv([
+        rad({
+          tagger: ['Må bygges', 'Trenger bukk'],
+          gjøremål: [{ navn: 'Må bygges' }, { navn: 'Trenger bukk', ordnet: f }],
+        }),
+      ]),
+    ).map((l) => l.split(';'))
+    const felt = (navn: string) => ut[1][ut[0].indexOf(navn)]
+    expect(felt('Tagger')).toBe('Må bygges, Trenger bukk')
+    expect(felt('Må ordnes')).toBe('Må bygges')
   })
 
   it('avslutter linjene slik regneark venter seg', () => {

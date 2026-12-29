@@ -51,8 +51,10 @@ const MAKS_VENTENDE = 1000
 
 const INSTRUKSER =
   'Arrangementene til brukeren i en tjeneste for orienteringsløp: løpene, løypene, ' +
-  'postene laget setter ut og kontrollerer, kommentarene og kartarkivet. Begynn med ' +
-  'mine_arrangementer for å finne delingsnøkkelen («kode») de andre verktøyene trenger. ' +
+  'postene klubben setter ut og kontrollerer, resultatene fra løpene med klokka, kommentarene ' +
+  'og kartarkivet. Begynn med mine_arrangementer for å finne delingsnøkkelen («kode») de ' +
+  'andre verktøyene trenger. les_arrangement har løypene, poststatus oppsummerer postene, og ' +
+  'les_post har alt om én av dem. ' +
   'Du har aldri mer tilgang enn brukeren har i hvert arrangement; et avslag betyr at ' +
   'brukeren mangler nivået. Spør brukeren før du skriver noe i hens navn.'
 
@@ -457,7 +459,7 @@ export function lagMcp(o: McpOppsett): (req: IncomingMessage, res: ServerRespons
         const args = (p.arguments && typeof p.arguments === 'object' ? p.arguments : {}) as Record<string, unknown>
         try {
           const data = await verktøy.kjør(args, k)
-          return rpc(id, resultat(JSON.stringify(data, null, 2), false))
+          return rpc(id, resultat(JSON.stringify(data), false))
         } catch (feil) {
           if (feil instanceof Verktøyfeil) return rpc(id, resultat(feil.message, true))
           console.error('[mcp]', verktøy.navn, feil)

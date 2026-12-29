@@ -6,26 +6,18 @@ using Toybox.WatchUi;
 // direkte på klokka, med norske bokstaver (Æ, Ø, Å) og automatisk stor
 // forbokstav i hvert ord.
 //
-// OPP og NED blar gjennom tegnene, START legger til tegnet (eller bekrefter
-// på «OK» / sletter på «←»), BACK sletter siste tegn (eller avbryter når
-// teksten er tom).
+// OPP og NED blar gjennom tegnene, som står over hverandre. START legger til
+// tegnet (eller lagrer på «OK» og sletter på «←»), BACK sletter siste tegn
+// (eller avbryter når teksten er tom).
+(:loper)
 class TekstView extends WatchUi.View {
 
     const MAKS_LENGDE = 30;
-    // Spesialvalg først, så hele det norske alfabetet.
-    const VALG = [
-        "OK", "←", "␣",
-        "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
-        "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
-        "Æ", "Ø", "Å"
-    ] as Lang.Array<Lang.String>;
-
-    const SMA = [
-        "ok", "←", " ",
-        "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
-        "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z",
-        "æ", "ø", "å"
-    ] as Lang.Array<Lang.String>;
+    // «OK», slett og mellomrom først, så hele det norske alfabetet. Som to tekster
+    // og ikke en liste: hver bokstav for seg tar mye plass på de minste klokkene.
+    const STORE = "ABCDEFGHIJKLMNOPQRSTUVWXYZÆØÅ";
+    const SMA = "abcdefghijklmnopqrstuvwxyzæøå";
+    const ANTALL = 32;
 
     var tittel as Lang.String;
     var bokstaver as Lang.Array<Lang.String> = [] as Lang.Array<Lang.String>;
@@ -48,7 +40,7 @@ class TekstView extends WatchUi.View {
     }
 
     function endre(steg as Lang.Number) as Void {
-        var n = VALG.size();
+        var n = ANTALL;
         plass = (plass + steg + n) % n;
         WatchUi.requestUpdate();
     }
@@ -71,7 +63,7 @@ class TekstView extends WatchUi.View {
                 bokstaver.add(" ");
             }
         } else {
-            bokstaver.add(erStor() ? VALG[plass] : SMA[plass]);
+            bokstaver.add(visningstegn(plass));
         }
         WatchUi.requestUpdate();
         return false;
@@ -97,12 +89,10 @@ class TekstView extends WatchUi.View {
     }
 
     function visningstegn(i as Lang.Number) as Lang.String {
-        var n = VALG.size();
+        var n = ANTALL;
         var idx = (i + n) % n;
-        if (idx < 3) {
-            return VALG[idx];
-        }
-        return erStor() ? VALG[idx] : SMA[idx];
+        // Slett og mellomrom (1 og 2) tegnes som streker, se `tegnValg`.
+        return idx < 3 ? "OK" : (erStor() ? STORE : SMA).substring(idx - 3, idx - 2) as Lang.String;
     }
 
     // Ett valg i hjulet, med fargen som er satt. «←» og «␣» finnes ikke i
@@ -110,7 +100,7 @@ class TekstView extends WatchUi.View {
     // like store som en bokstav i fonten.
     function tegnValg(dc as Graphics.Dc, x as Lang.Number, y as Lang.Number, i as Lang.Number,
             font as Graphics.FontType) as Void {
-        var n = VALG.size();
+        var n = ANTALL;
         var idx = (i + n) % n;
         if (idx != 1 && idx != 2) {
             dc.drawText(x, y, font, visningstegn(idx),
@@ -152,47 +142,57 @@ class TekstView extends WatchUi.View {
         var bg = lys ? Graphics.COLOR_WHITE : Graphics.COLOR_BLACK;
         var fg = lys ? Graphics.COLOR_BLACK : Graphics.COLOR_WHITE;
         var dempet = lys ? Graphics.COLOR_DK_GRAY : Graphics.COLOR_LT_GRAY;
-        var aktivFarge = lys ? Graphics.COLOR_DK_GREEN : Graphics.COLOR_GREEN;
+        var aktivFarge = Skjerm.gronn(lys);
 
         dc.setColor(fg, bg);
         dc.clear();
 
         dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt, (h * 0.14).toNumber(), Graphics.FONT_XTINY, tittel, senter);
+        Skjerm.linje(dc, (h * 0.14).toNumber(), Graphics.FONT_XTINY, tittel);
 
-        // Teksten så langt, med en markør bakerst. Lange navn viser slutten.
+        // Teksten så langt, med en markør bakerst. Lange navn viser slutten. Den
+        // står ved siden av ordet langs START, eller under et som står vannrett.
         var t = tekst();
         var vist = t + "_";
-        var maksBredde = (w * 0.80).toNumber();
-        while (vist.length() > 2 && dc.getTextWidthInPixels(vist, Graphics.FONT_SMALL) > maksBredde) {
+        var font = Graphics.FONT_SMALL;
+        var vistY = (h * (Skjerm.ordVannrett() ? 0.39 : 0.28)).toNumber();
+        var maksBredde = Skjerm.plass(dc, vistY, font);
+        var luft = w * (Skjerm.ordVannrett() ? 80 : 57) / 100;
+        if (maksBredde > luft) {
+            maksBredde = luft;
+        }
+        while (vist.length() > 2 && dc.getTextWidthInPixels(vist, font) > maksBredde) {
             vist = "…" + vist.substring(2, vist.length());
         }
         dc.setColor(fg, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(midt, (h * 0.28).toNumber(), Graphics.FONT_SMALL, vist, senter);
+        dc.drawText(midt, vistY, font, vist, senter);
 
-        // Tegnhjulet: forrige, aktivt og neste tegn side om side, med piler på det aktive.
-        var hjulY = (h * 0.54).toNumber();
-        var stegX = (w * 0.22).toNumber();
+        // Tegnhjulet, loddrett som OPP og NED: forrige tegn over, neste under, og
+        // to til hver vei der det er plass.
+        var hs = dc.getFontHeight(font);
+        var hl = dc.getFontHeight(Graphics.FONT_LARGE);
+        var hx = dc.getFontHeight(Graphics.FONT_XTINY);
+        var topp = vistY + hs * 50 / 100;
+        var bunn = (h * 0.95).toNumber();
+        var hjulY = (topp + bunn) / 2;
+        var ett = (hl + hs) * 42 / 100;
+        var to = ett + (hs + hx) * 40 / 100;
         dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-        tegnValg(dc, midt - stegX * 2, hjulY, plass - 2, Graphics.FONT_XTINY);
-        tegnValg(dc, midt - stegX, hjulY, plass - 1, Graphics.FONT_SMALL);
-        tegnValg(dc, midt + stegX, hjulY, plass + 1, Graphics.FONT_SMALL);
-        tegnValg(dc, midt + stegX * 2, hjulY, plass + 2, Graphics.FONT_XTINY);
-
+        tegnValg(dc, midt, hjulY - ett, plass - 1, font);
+        tegnValg(dc, midt, hjulY + ett, plass + 1, font);
+        if (hx < hs && to + hx * 35 / 100 <= bunn - hjulY) {
+            tegnValg(dc, midt, hjulY - to, plass - 2, Graphics.FONT_XTINY);
+            tegnValg(dc, midt, hjulY + to, plass + 2, Graphics.FONT_XTINY);
+        }
         dc.setColor(aktivFarge, Graphics.COLOR_TRANSPARENT);
         tegnValg(dc, midt, hjulY, plass, Graphics.FONT_LARGE);
-        var oppY = (h * 0.40).toNumber();
-        var nedY = (h * 0.68).toNumber();
-        dc.fillPolygon([ [midt, oppY - 5], [midt - 6, oppY + 2], [midt + 6, oppY + 2] ]);
-        dc.fillPolygon([ [midt, nedY + 5], [midt - 6, nedY - 2], [midt + 6, nedY - 2] ]);
 
-        dc.setColor(dempet, Graphics.COLOR_TRANSPARENT);
-        var hint = plass == 0 ? "START: lagre navn"
-            : (plass == 1 ? "START: slett tegn" : "START: velg · BACK: slett");
-        dc.drawText(midt, (h * 0.82).toNumber(), Graphics.FONT_XTINY, hint, senter);
+        Skjerm.knapp(dc, Skjerm.START, plass == 0 ? "lagre" : plass == 1 ? "slett" : "velg", aktivFarge, true);
+        Skjerm.knapp(dc, Skjerm.BACK, t.length() > 0 ? "slett" : "avbryt", dempet, false);
     }
 }
 
+(:loper)
 class TekstDelegate extends WatchUi.BehaviorDelegate {
 
     var view as TekstView;

@@ -212,6 +212,12 @@ export interface Paatrykk {
   kartmålestokk: number
   /** Målestokken kartet er tenkt skrevet ut i. */
   utskriftsmålestokk: number
+  /**
+   * Målestokken størrelsen på symbolene regnes av, når den er en annen enn
+   * målestokken kartet tegnes i: i et innfelt kart er ringene like store på
+   * arket som i kartet rundt, se `lib/innfelt.ts`.
+   */
+  symbolmålestokk?: number
   modus: PaatrykkModus
   /** Kartnormen påtrykket følger. Uten den avgjør kartets målestokk, se `normForMålestokk`. */
   norm?: Kartnorm
@@ -294,8 +300,9 @@ export function strekluft(p: Paatrykk): number {
 /** Faktoren normmålene forstørres med. */
 export function forstørrelse(p: Paatrykk): number {
   if (p.modus === 'utskrift') return 1
-  if (p.modus === 'kart') return p.kartmålestokk / p.utskriftsmålestokk
-  return normmål(p).målestokk / p.utskriftsmålestokk
+  const målestokk = p.symbolmålestokk ?? p.utskriftsmålestokk
+  if (p.modus === 'kart') return p.kartmålestokk / målestokk
+  return normmål(p).målestokk / målestokk
 }
 
 /** Normmålet slik det kommer ut på papiret, i millimeter. */

@@ -385,7 +385,7 @@ export function KartrapportDialog({
           <>
             <h2>Rapporter til karttegneren</h2>
             <p className="hjelp">
-              Rapportene laget har lagret på serveren. Åpne en for å rette kommentarene, ta ut
+              Rapportene klubben har lagret på serveren. Åpne en for å rette kommentarene, ta ut
               eller legge til endringer, og lage PDF, GPX eller GeoJSON på nytt.
             </p>
             {rapporter === null && <p className="hjelp">Henter rapportene …</p>}

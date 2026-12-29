@@ -5,7 +5,7 @@ import { ocadKolonner, skrivOcad, uendredeKolonner } from './ocadSkriv'
 import { lesOcad } from './courseFile'
 import { parseOcadCourses } from './ocadCourse'
 import { filId } from './postid'
-import type { Control, EventData, Postendring } from './types'
+import type { Control, EventData } from './types'
 
 const FIL = resolve(process.cwd(), 'testfil løypefil OCAD 2018.ocd')
 const harFil = existsSync(FIL)

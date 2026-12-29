@@ -135,6 +135,20 @@ describe('layoutPåArket: målestokken', () => {
   })
 })
 
+describe('layoutPåArket: innfelt kart', () => {
+  it('er like stort på et annet ark, og viser det samme stedet', () => {
+    // 60 × 40 mm øverst til høyre på et liggende A4-ark.
+    const innfelt = { midt: { x: 12, y: 8 }, målestokk: 5000 }
+    const o = ramme({ punkter: [{ x: 80, y: 95 }, { x: 140, y: 55 }], ark: A4L, innfelt })
+    const ut = layoutPåArket(arrangement([o]), '1', null, ark({ papir: A5S }), 10000).objekter![0]!
+    const [a, b] = ut.punkter
+    expect(b!.x - a!.x).toBeCloseTo(60)
+    expect(a!.y - b!.y).toBeCloseTo(40)
+    expect(A5S.bredde / 2 - b!.x).toBeCloseTo(A4L.bredde / 2 - 140)
+    expect(ut.innfelt).toEqual(innfelt)
+  })
+})
+
 describe('layoutPåArket: arket', () => {
   // Et A4 liggende ark i 1:10 000 med midten i (0, 0): x −148,5 til 148,5 og
   // y −105 til 105 i kartet, som er millimeter på arket.

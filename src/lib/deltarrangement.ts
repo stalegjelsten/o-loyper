@@ -366,6 +366,7 @@ export async function hentDeltArrangement(
     fjernt.kartfarger ||
     fjernt.moduler ||
     fjernt.trinnoppsett ||
+    fjernt.postmarkering ||
     fjernt.kartkropp ||
     fjernt.utskriftsutgaver ||
     fjernt.serie ||
@@ -381,6 +382,7 @@ export async function hentDeltArrangement(
       ...(fjernt.moduler ? { moduler: fjernt.moduler } : {}),
       // Og trinnene laget bruker, med kravene som hører til.
       ...(fjernt.trinnoppsett ? medTrinnoppsett({}, fjernt.trinnoppsett) : {}),
+      ...(fjernt.postmarkering ? { postmarkering: fjernt.postmarkering } : {}),
       ...(fjernt.kartkropp ? { kartkropp: fjernt.kartkropp } : {}),
       ...(fjernt.serie ? { serie: fjernt.serie } : {}),
       ...(fjernt.løperlister ? { løperlister: fjernt.løperlister } : {}),
@@ -442,9 +444,12 @@ export interface RevisjonsSynk {
  * den versjonen den selv bruker. Å ta i bruk en gammel versjon lokalt — for å
  * se på noe — er derfor en lokal handling, og river ingen andre med seg.
  *
- * **Bare det som nettopp kom inn tas i bruk automatisk.** Har enheten alt
- * versjonen fra før, har den også hatt sjansen til å bytte til den. Da skal
- * ikke synkroniseringen dra brukeren tilbake hvert halve minutt.
+ * **Enheten bytter når laget bytter, og bare da.** Den husker hvilke versjoner
+ * laget brukte sist den rettet seg etter dem (`Lagetspek`). Har laget ikke byttet
+ * siden, har brukeren selv valgt det som står, og skal ikke dras tilbake hvert
+ * halve minutt. At versjonen nettopp kom inn, er ikke nok å gå etter: den som
+ * laster opp, sender opplysningene først, så fila, og bytter til slutt, og en
+ * enhet som synker imens, har alt versjonen når laget går over til den.
  */
 export async function synkRevisjoner(
   config: ServerConfig,
@@ -464,6 +469,7 @@ export async function synkRevisjoner(
   // Leser arrangementet på nytt: feltene over kan ha lagret det.
   const moduler = await synkModuler(config, nøkkel, eventId, fjernt)
   const trinn = await synkTrinnoppsett(config, nøkkel, eventId, fjernt)
+  const postmarkering = await synkPostmarkering(config, nøkkel, eventId, fjernt)
   const kartkropp = await synkKartkropp(config, nøkkel, eventId, fjernt)
   const utgaver = await synkUtgaver(config, nøkkel, eventId, fjernt)
   const serie = await synkSerie(config, nøkkel, eventId, fjernt)
@@ -475,6 +481,7 @@ export async function synkRevisjoner(
     kartfarger ||
     moduler ||
     trinn ||
+    postmarkering ||
     kartkropp ||
     utgaver ||
     serie ||
@@ -521,8 +528,16 @@ export async function synkRevisjoner(
     gjeldende,
     meld,
   )
-  const ibruk = await taIBruk(eventId, stored, nye, gjeldende)
-  const filer = await hentManglendeFiler(config, nøkkel, eventId, fjerne, meld)
+  const ibruk = await taIBruk(config, nøkkel, eventId, stored, nye, fjerne, gjeldende, meld)
+  let filer: Revision[] = []
+  try {
+    filer = await hentManglendeFiler(config, nøkkel, eventId, fjerne, meld)
+  } catch (err) {
+    // Byttet er alt skrevet, og må fram til appen: ellers viste den den gamle
+    // versjonen til arrangementet ble åpnet på nytt. Fila prøves igjen ved neste
+    // synk.
+    if (ibruk.length === 0) throw err
+  }
 
   return { sendte, nye, ibruk, filer, register }
 }
@@ -625,6 +640,30 @@ async function synkModuler(
     sett: (e, v) => {
       const ut: StoredEvent = { ...e, moduler: v ?? undefined }
       if (!v) delete ut.moduler
+      return ut
+    },
+  })
+}
+
+/**
+ * Sender postmarkeringen som er endret her, eller tar imot lagets — som
+ * `synkModuler`, med `postmarkeringUsendt` som merket. `null` er at ingen har
+ * svart.
+ */
+async function synkPostmarkering(
+  config: ServerConfig,
+  nøkkel: string,
+  eventId: string,
+  fjernt: DeltArrangement,
+): Promise<boolean> {
+  return synkFelt(config, nøkkel, eventId, fjernt, undefined, {
+    felt: 'postmarkering',
+    usendt: 'postmarkeringUsendt',
+    lokal: (e) => e.postmarkering ?? null,
+    like: (a, b) => (a ?? null) === (b ?? null),
+    sett: (e, v) => {
+      const ut: StoredEvent = { ...e, postmarkering: v ?? undefined }
+      if (!v) delete ut.postmarkering
       return ut
     },
   })
@@ -856,6 +895,7 @@ type Deltfelt =
   | 'kartfarger'
   | 'moduler'
   | 'trinnoppsett'
+  | 'postmarkering'
   | 'utskriftsutgaver'
   | 'serie'
   | 'løperlister'
@@ -868,6 +908,7 @@ interface DeltFelt<K extends Deltfelt> {
     | 'kartfargerUsendt'
     | 'modulerUsendt'
     | 'trinnoppsettUsendt'
+    | 'postmarkeringUsendt'
     | 'utskriftsutgaverUsendt'
     | 'serieUsendt'
     | 'løperlisterUsendt'
@@ -1228,40 +1269,66 @@ async function hentNyeRevisjoner(
 }
 
 /**
- * Tar i bruk versjonen laget har gått over til, når den nettopp kom inn.
+ * Tar i bruk versjonene laget har gått over til siden sist.
  *
  * Peket skrives til basen her framfor i appen, slik at byttet er gjort selv om
  * appen skulle bli lukket i samme øyeblikk. Ellers kunne versjonen ligget nede
  * på enheten uten at noen fikk vite at den fantes.
+ *
+ * Hva laget brukte sist (`Lagetspek`), skrives først når enheten har rettet seg
+ * etter det. Et kart som mangler fila, er derfor fortsatt et bytte som venter,
+ * og prøves igjen ved neste synk.
  */
 async function taIBruk(
+  config: ServerConfig,
+  nøkkel: string,
   eventId: string,
   før: StoredEvent,
   nye: Revision[],
+  fjerne: SlankRevisjon[],
   fjernt: DeltArrangement,
+  meld?: MeldFramdrift,
 ): Promise<Revision[]> {
-  // Nedlastingen kan ha tatt et minutt, og i mellomtiden kan noen ha byttet
-  // versjon for hånd. Da er det den ferske utgaven vi skal skrive videre på,
-  // ikke den vi leste før nedlastingen.
-  const stored = (await db.getEvent(eventId)) ?? før
-  const nyePerId = new Map(nye.map((r) => [r.id, r]))
+  const sist = await db.lesLagetspek(eventId)
+  // Nedlastingene kan ha tatt et minutt, og i mellomtiden kan noen ha byttet
+  // versjon for hånd. Da er det den ferske utgaven som gjelder, ikke den synken
+  // begynte med.
+  const start = (await db.getEvent(eventId)) ?? før
+  const nyeIder = new Set(nye.map((r) => r.id))
+  /**
+   * Versjonen laget har byttet til, når enheten ikke har rettet seg etter den.
+   * En enhet som ikke har noe å sammenlikne med ennå, bytter bare til det som
+   * nettopp kom inn.
+   */
+  const byttetTil = async (felt: keyof db.Lagetspek): Promise<Revision | undefined> => {
+    const id = fjernt[felt]
+    if (!id || id === start[felt]) return undefined
+    if (sist ? sist[felt] === id : !nyeIder.has(id)) return undefined
+    return db.getRevision(id)
+  }
 
-  const løype = nyePerId.get(fjernt.courseRevId ?? '')
-  const nyLøype =
-    løype?.kind === 'løype' && løype.id !== stored.courseRevId ? løype : undefined
+  const løype = await byttetTil('courseRevId')
+  const nyLøype = løype?.kind === 'løype' ? løype : undefined
 
-  const kart = nyePerId.get(fjernt.mapRevId ?? '')
-  // Uten kartfila er det ingenting å vise postene på, og byttet må vente til
-  // fila er hentet. Versjonen står i lista, og kan tas i bruk derfra.
-  const nyttKart =
-    kart?.kind === 'kart' &&
-    kart.id !== stored.mapRevId &&
-    (await db.hasRevisionFile(kart))
-      ? kart
-      : undefined
+  const kart = await byttetTil('mapRevId')
+  let nyttKart = kart?.kind === 'kart' ? kart : undefined
+  if (nyttKart && !(await db.hasRevisionFile(nyttKart))) {
+    // Uten kartfila er det ingenting å vise postene på, og byttet må vente til
+    // den er hentet. Var versjonen ny, er fila hentet med den når den fantes.
+    const påServeren = fjerne.some((r) => r.id === nyttKart!.id && r.hasFile)
+    try {
+      if (påServeren) await hentFilTilRevisjon(config, nøkkel, nyttKart, meld)
+      else nyttKart = undefined
+    } catch (err) {
+      // Løypene skal ikke vente på kartet.
+      if (!nyLøype) throw err
+      nyttKart = undefined
+    }
+  }
+  const kartetVenter = kart !== undefined && nyttKart === undefined
 
-  if (!nyLøype && !nyttKart) return []
-
+  // Kartfila kan nettopp ha blitt hentet her, så arrangementet leses igjen.
+  const stored = (await db.getEvent(eventId)) ?? start
   if (nyLøype && stored.courseRevId) {
     const gammel = await db.getRevision(stored.courseRevId)
     if (gammel?.kind === 'løype') {
@@ -1270,13 +1337,23 @@ async function taIBruk(
     }
   }
 
-  await db.saveEvent({
-    ...stored,
-    courseRevId: nyLøype?.id ?? stored.courseRevId,
-    mapRevId: nyttKart?.id ?? stored.mapRevId,
-    controlCount: nyLøype?.event.controls.length ?? stored.controlCount,
-    updatedAt: new Date().toISOString(),
-  })
+  if (nyLøype || nyttKart) {
+    await db.saveEvent({
+      ...stored,
+      courseRevId: nyLøype?.id ?? stored.courseRevId,
+      mapRevId: nyttKart?.id ?? stored.mapRevId,
+      controlCount: nyLøype?.event.controls.length ?? stored.controlCount,
+      updatedAt: new Date().toISOString(),
+    })
+  }
+
+  const nå: db.Lagetspek = {
+    courseRevId: fjernt.courseRevId,
+    mapRevId: kartetVenter ? (sist?.mapRevId ?? stored.mapRevId) : fjernt.mapRevId,
+  }
+  if (sist?.courseRevId !== nå.courseRevId || sist?.mapRevId !== nå.mapRevId) {
+    await db.skrivLagetspek(eventId, nå)
+  }
 
   return [nyLøype, nyttKart].filter((r): r is Revision => r !== undefined)
 }

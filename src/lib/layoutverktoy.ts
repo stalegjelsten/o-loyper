@@ -301,7 +301,7 @@ export function objekterIRamme(
 
 /**
  * Laget et layoutobjekt tegnes i på arket. Trykket legges ut farge for farge
- * (se `tegnLøype`): hvite felt nederst, så lilla, fylte flater, egne farger,
+ * (se `tegnLøype`): hvite felt nederst, så lilla, innfelte kart, fylte flater, egne farger,
  * SVG-bilder, svart og bilder, og postbeskrivelsen øverst. Hvilket lag som ligger over
  * hvilket, er derfor gitt av fargen. Bare innenfor ett lag bestemmer
  * rekkefølgen objektene står i, hva som ligger foran.
@@ -313,7 +313,9 @@ export interface Tegnelag {
   rang: number
 }
 
-export function tegnelag(o: Pick<Kartobjekt, 'art' | 'farge' | 'bilde'>): Tegnelag {
+export function tegnelag(o: Pick<Kartobjekt, 'art' | 'farge' | 'bilde' | 'innfelt'>): Tegnelag {
+  // Et innfelt kart dekker kartet og løypa, og ligger under resten av layouten.
+  if (o.innfelt) return { nøkkel: 'innfelt', navn: 'Innfelte kart', rang: 22 }
   if (o.art === 'beskrivelse') return { nøkkel: 'beskrivelse', navn: 'Postbeskrivelse', rang: 60 }
   if (o.art === 'filterområde') return { nøkkel: 'kartinnhold', navn: 'Kartinnhold i områder', rang: -10 }
   if (o.art === 'whiteout' || o.art === 'korridor') return { nøkkel: 'hvitt', navn: 'Hvite felt', rang: 0 }
@@ -336,7 +338,7 @@ export function tegnelag(o: Pick<Kartobjekt, 'art' | 'farge' | 'bilde'>): Tegnel
  * Lag med samme rang (egne farger) står i den rekkefølgen trykket gir dem:
  * etter hvor de først dukker opp.
  */
-export function tegnerekkefølge<T extends Pick<Kartobjekt, 'art' | 'farge' | 'bilde'>>(
+export function tegnerekkefølge<T extends Pick<Kartobjekt, 'art' | 'farge' | 'bilde' | 'innfelt'>>(
   objekter: readonly T[],
 ): { lag: Tegnelag; objekter: T[] }[] {
   const grupper = new Map<string, { lag: Tegnelag; objekter: T[]; først: number }>()

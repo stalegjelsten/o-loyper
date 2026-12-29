@@ -237,7 +237,7 @@ describe('endringer gjort i appen', () => {
     // oppdages før kartene ligger ferdige.
     const bruker = userEvent.setup()
     const props = oppsett({ edits: [FLYTTET] })
-    props.onCommit.mockResolvedValue([])
+    vi.mocked(props.onCommit).mockResolvedValue([])
 
     await bruker.click(screen.getByRole('button', { name: 'Lag versjon 3' }))
 
@@ -255,7 +255,7 @@ describe('det som står igjen etter «Lag versjon»', () => {
     // forsvant tidligere i det man gjorde nettopp det.
     const bruker = userEvent.setup()
     const props = oppsett({ edits: [FLYTTET] })
-    props.onCommit.mockResolvedValue(['Kolonne G på post 31 kom ikke med'])
+    vi.mocked(props.onCommit).mockResolvedValue(['Kolonne G på post 31 kom ikke med'])
 
     await bruker.click(screen.getByRole('button', { name: 'Lag versjon 3' }))
     expect(
@@ -274,7 +274,7 @@ describe('det som står igjen etter «Lag versjon»', () => {
   it('beholder utvalget og forklaringen når skrivingen feiler', async () => {
     const bruker = userEvent.setup()
     const props = oppsett({ edits: [FLYTTET, NY_KODE] })
-    props.onCommit.mockRejectedValue(new Error('Fila lot seg ikke skrive'))
+    vi.mocked(props.onCommit).mockRejectedValue(new Error('Fila lot seg ikke skrive'))
 
     await bruker.click(screen.getByRole('checkbox', { name: 'Ta med 32' }))
     const felt = screen.getByRole('textbox', { name: 'Hva er endret?' })
